@@ -4853,6 +4853,22 @@ main on 28 November, checked with the commits API), static source:
   local bare repository with `GITHUB_SERVER_URL`), and loopback GitHub
   (`--remote github:archive` with VERSION/manifest ZIPs; a failing Release listing
   propagates without the token).
+- **Review (independent, 28 November):** fixed: `restore-repo` ignored
+  `--non-interactive` and `--machine` (handled before the flag was applied), so a
+  clone could wait for credentials; both now apply it, and a noninteractive clone
+  sets `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and drops
+  `GIT_ASKPASS`/`SSH_ASKPASS`. Kept and documented: installing a changed label
+  copies the whole directory into a sibling stage before the swap (temporary
+  double disk use, new inodes/mtimes for unchanged files, hard links to the old
+  files broken, a writable parent required; on Windows an open file blocks the
+  swap), the price of never modifying a directory before every label is ready;
+  a `LICENSE` written by `proj init license --label` into a raw folder counts as a
+  local file (projr exempts only licences it manages through
+  `directories.<label>.license`, which projcli does not accept); `--remote` with
+  `--label` accepts non-raw declared labels, as projr does; null `get` values are
+  ignored, as projr's assertions accept NULL; verified downloads stay in system
+  temp until the build ends. Discovery already reads only ordinary local remotes
+  (CAS/Xet definitions are registered separately).
 - **Ponytail (full):** `src/source.rs` is the one new module. It reuses
   `get::resolve` (extracted from `get::get`), `get::install` for verified staging,
   and the rename-swap now shared as `get::Stage`/`get::commit`; `build.dest`'s

@@ -95,6 +95,9 @@ pub(crate) fn run(cli: &Cli) -> i32 {
         return emit_capabilities();
     }
     if let command @ Commands::RestoreRepo { .. } = &cli.command {
+        // Machine calls never prompt, including for Git credentials.
+        let mut guard = proj::EnvGuard::new();
+        let _ = guard.track_and_set(proj::NON_INTERACTIVE_ENV, "true");
         return emit(
             crate::restore_repo(command)
                 .map(|result| json!({"restore_repo": result}))

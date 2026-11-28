@@ -1336,7 +1336,12 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
     let mut command = crate::git::git_command_in(None, &environment)?;
     if crate::is_non_interactive() {
         // A noninteractive call never waits for a credential prompt.
-        command.env("GIT_TERMINAL_PROMPT", "0");
+        // Credential managers and askpass helpers are told not to prompt either.
+        command
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS");
     }
     let status = command
         .args(["clone", "--quiet", "--"])

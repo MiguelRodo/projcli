@@ -638,6 +638,12 @@ fn main() {
     if matches!(&cli.command, Commands::Capabilities) {
         std::process::exit(machine::emit_capabilities());
     }
+    let mut interaction_guard = proj::EnvGuard::new();
+    if cli.non_interactive {
+        interaction_guard
+            .track_and_set(proj::NON_INTERACTIVE_ENV, "true")
+            .unwrap_or_else(|error| fail(format_args!("Invalid interaction environment: {error}")));
+    }
     // restore-repo creates a project; it needs no current one.
     if let command @ Commands::RestoreRepo { .. } = &cli.command {
         match restore_repo(command) {
@@ -648,12 +654,6 @@ fn main() {
             Err(error) => fail(format_args!("Restore-repo failed: {error:#}")),
         }
         return;
-    }
-    let mut interaction_guard = proj::EnvGuard::new();
-    if cli.non_interactive {
-        interaction_guard
-            .track_and_set(proj::NON_INTERACTIVE_ENV, "true")
-            .unwrap_or_else(|error| fail(format_args!("Invalid interaction environment: {error}")));
     }
     let root = match proj::resolve_project_root(cli.project.as_deref()) {
         Ok(root) => root,

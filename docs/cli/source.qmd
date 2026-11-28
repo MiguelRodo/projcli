@@ -62,7 +62,8 @@ Run proj source to choose, or set conflict: local to keep these files or conflic
 `--non-interactive` and `--machine` never ask. Changed labels are staged beside
 their directories (a copy of the current files with the planned changes,
 checked) and then replaced together; a directory that changes during the fetch
-stops it before anything is replaced. `--version current` delegates to
+stops it before anything is replaced. Staging needs room for a second copy of
+each changed directory, and unchanged files get new modification times. `--version current` delegates to
 [`proj restore`](get.qmd): `--conflict remote` maps to `--clear`, `local` is an
 error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`).
