@@ -778,3 +778,27 @@ fn source_updates_change_only_the_changed_files() {
         .unwrap();
     assert_eq!(fs::read(&notes).unwrap(), b"nested+");
 }
+
+#[test]
+fn a_local_directory_is_never_discarded_to_place_a_remote_file() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_producer, store) = producer(&base, &["abc", "xyz"]);
+    let root = consumer(&base, &store, "");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    // The user turns the fetched file into a folder holding their own work.
+    fs::remove_file(root.join("input/data.csv")).unwrap();
+    fs::create_dir(root.join("input/data.csv")).unwrap();
+    fs::write(root.join("input/data.csv/mine.txt"), "mine").unwrap();
+    let before = files(&root);
+    for extra in [
+        &["--strategy", "download-missing"][..],
+        &["--conflict", "local"][..],
+    ] {
+        let mut args = vec!["source", "--version", "1.2.4"];
+        args.extend_from_slice(extra);
+        let message = failure(proj(&root, &args));
+        assert!(message.contains("local directory with files"), "{message}");
+        assert_eq!(files(&root), before);
+    }
+}

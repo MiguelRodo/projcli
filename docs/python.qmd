@@ -159,11 +159,12 @@ by accident.
 | `path_get(label, *parts, safe=True, format=None, relative_to=None)` | `path get` | `projr_path_get()` |
 | `version_get()` | `version get --no-v` | `projr_version_get()` |
 | `version_set(version, only_if_exists=True)` | `version set` | `projr_version_set()` |
-| `restore(labels=None, *, version, destination, clear, profile)` | `restore` | none in this R source (`projr_restore()` expected from the parallel R parity work) |
-| `get_local(path=None, *, remote, labels, version, out, overwrite, profile)` | `get local` | none in this R source (`projr_get_local()` expected from the parallel R parity work) |
-| `get_github(repo=None, *, remote, tag, labels, version, out, overwrite, profile)` | `get github` | none in this R source (`projr_get_github()` expected from the parallel R parity work) |
-| `source(labels=None, *, remote, version, cue, strategy, inspect, conflict, profile)` | `source` | none in this R source (`projr_source()` expected from the parallel R parity work) |
-| `restore_repo(repo, path=None, *, labels, remote)` | `restore-repo` | none in this R source (`projr_restore_repo()` expected from the parallel R parity work) |
+| `restore(labels=None, *, version, destination, clear, profile)` | `restore` | `projr_restore()` |
+| `get_local(path=None, *, remote, labels, version, out, overwrite, profile)` | `get local` | `projr_get_local()` |
+| `get_github(repo=None, *, remote, tag, labels, version, out, overwrite, profile)` | `get github` | `projr_get_github()` |
+| `source(labels=None, *, remote, version, cue, strategy, inspect, conflict, profile)` | `source` | `projr_source()` |
+| `restore_repo(repo, path=None, *, labels, remote)` | `restore-repo` | `projr_restore_repo()`, `projr_restore_repo_wd()` |
+| `history(attempt=None, limit=20)` | `history` | `proj_history()` |
 | `init(*, description_file, readme_rmd, renv, citation, title, purpose, contact_name, contact_email, code_license, copyright_holder, author_family, author_given, author_name, git, github)` | `init` | `projr_init()` |
 | `init_plan()` | `init plan` | `projr_init_plan()` |
 | `init_readme(readme_rmd=False, title=None, purpose=None)` | `init readme` | `projr_init_readme()` |
@@ -174,17 +175,20 @@ Return values: `cli()` returns the protocol envelope (a dict with `result`);
 build, version-set and init helpers return `True` once proj confirms completion;
 `yml_get()` returns a dict, `param_get()` the JSON value (or `None` when absent),
 `path_get()` and `version_get()` strings, `init_plan()` a dict of booleans, and
-`restore()`, `get_local()`, `get_github()`, `source()` and `restore_repo()` the
-CLI's result dict for that command.
+`restore()`, `get_local()`, `get_github()`, `source()`, `restore_repo()` and
+`history()` the CLI's result dict for that command (R returns TRUE/FALSE or named
+paths for some of these).
 
 Argument notes:
 
 - `pipeline`: a name or glob, a list of them, or `False` for none.
-- `archive_local`, `archive_github`: `True` for every output, raw and docs label,
+- `archive_local`, `archive_github`: `None` or `False` is off; `True` sends every output, raw and docs label,
   or a label or list of labels. `always_archive` sets the one-off cue.
 - `args_engine`: a dict sent as `--args-engine` JSON. proj validates it against
   the selected engines (see [build](cli/build.qmd)); a rejection is a
   `CommandError` whose reason is in the logs.
+- `labels`: `None` selects the CLI default (for `restore`, every raw label); an
+  empty list is an error, as in projr.
 - `scripts`: a list replacing the configured preview scripts; `[]` runs none.
 - `clear_output`: `"none"` (or `"never"`), `"pre"` or `"post"`.
 - Labels, profiles and other values are passed as `--option=value`, so values
@@ -205,7 +209,10 @@ Command details are in the [CLI reference](cli/build.qmd),
 - `yml_get()` passes `profile` to the CLI rather than rejecting it.
 - Standard error is inherited instead of discarded.
 - `PROJCLI_BIN` is forwarded to the child; R does not forward its option.
-- There is no counterpart to `proj_renv_restore()`, which runs R.
+- There is no counterpart to `proj_renv_restore()`, which runs R, or to the
+  `projr_get(type, ...)` dispatcher.
+- restore, get, source and restore-repo return the CLI's result dict rather than
+  R's TRUE/FALSE or named path vector.
 
 ## Limits
 

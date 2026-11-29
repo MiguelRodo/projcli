@@ -118,6 +118,37 @@ pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
     Ok(files)
 }
 
+/// Whether `path` is a directory holding any non-directory entry, at any depth.
+/// Writing a file there would discard those entries, so callers refuse it.
+fn holds_files(path: &Utf8Path) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).with_context(|| format!("Cannot inspect {path}")),
+    };
+    if !metadata.is_dir() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(path).with_context(|| format!("Cannot list {path}"))? {
+        let entry = entry.with_context(|| format!("Cannot list {path}"))?;
+        let child = Utf8PathBuf::from_path_buf(entry.path())
+            .map_err(|_| anyhow::anyhow!("Non-UTF-8 path under {path}"))?;
+        if !entry.file_type()?.is_dir() || holds_files(&child)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn refuse_directory_overwrite(target: &Utf8Path) -> Result<()> {
+    anyhow::ensure!(
+        !holds_files(target)?,
+        "{target} is a local directory with files, but the remote has a file there; \
+         move or remove the directory first. Nothing was replaced"
+    );
+    Ok(())
+}
+
 fn missing(path: &Utf8Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
@@ -788,6 +819,7 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         create_dirs(target.parent().context("Invalid file path")?, changes)?;
         crate::path_safety::resolve_path(target.as_std_path(), true)?;
         if !missing(&target)? {
+            refuse_directory_overwrite(&target)?;
             set_aside(name, changes)?;
         }
         fs::rename(new.join(name), &target).with_context(|| format!("Cannot install {target}"))?;
@@ -811,6 +843,21 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
             hash_dir(path, &labels[stage.index])? == stage.existing,
             "{path} changed while restoring; nothing was replaced"
         );
+        // Deletions run first, so a write onto a directory is safe only when
+        // every file under that directory is itself being deleted.
+        for name in &stage.write {
+            let prefix = format!("{name}/");
+            let kept = stage
+                .existing
+                .iter()
+                .any(|(file, _)| file.starts_with(&prefix) && !stage.delete.contains(file));
+            anyhow::ensure!(
+                !kept,
+                "{} is a local directory with files, but the remote has a file there; \
+                 move or remove the directory first. Nothing was replaced",
+                path.join(name)
+            );
+        }
     }
     let mut changes = Vec::new();
     let result = stages.iter().enumerate().try_for_each(|(position, stage)| {

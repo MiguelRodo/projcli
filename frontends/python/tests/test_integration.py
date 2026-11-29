@@ -199,6 +199,8 @@ class NativeIntegration(unittest.TestCase):
         self.assertEqual((archive / "raw-data" / "v0.1.1" / "data.csv").read_text(), "raw\n")
         self.assertTrue((archive / "output" / "v0.1.1" / "result.json").is_file())
 
+        self.assertTrue(projcli.history(**options)["entries"])
+
         # Restore round trip from the registered local archive.
         (self.project / "input" / "data.csv").unlink()
         result = projcli.restore("raw-data", destination="local:archive", **options)

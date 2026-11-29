@@ -15,6 +15,7 @@ COMMANDS = [
     "init readme",
     "init license",
     "init renv",
+    "history",
     "restore",
     "source",
     "restore-repo",
@@ -112,6 +113,8 @@ def main():
         fields = ["git_available", "git_repository", "remote"]
         fields += ["readme_md", "readme_rmd", "description", "citation"]
         reply({"initialization": {name: False for name in fields}})
+    if command == "history":
+        reply({"history": {"entries": []}})
     if command in ("restore", "source", "restore-repo", "get local", "get github"):
         key = {"restore-repo": "restore_repo", "get local": "get", "get github": "get"}
         reply({key.get(command, command): {"labels": ["raw-data"]}})

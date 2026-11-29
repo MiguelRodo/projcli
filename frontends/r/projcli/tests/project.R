@@ -29,12 +29,7 @@ stopifnot(
   )
 )
 code(projr_build(), "unsupported_implicit_bump")
-code(
-  projr_build_patch(args_engine = list(quiet = TRUE)),
-  "unsupported_arguments"
-)
-code(projr_build_patch(archive_local = FALSE), "unsupported_arguments")
-code(projr_build_dev(bump = TRUE), "unsupported_arguments")
+code(projr_build_patch(unknown = TRUE), "unsupported_arguments")
 code(projr_build_dev(old_dev_remove = TRUE), "unsupported_arguments")
 code(projr_path_get("output", create = TRUE), "unsupported_creation")
 code(projr_path_get("code"), "unsupported_legacy_label")

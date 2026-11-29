@@ -90,15 +90,35 @@ secrets. Help topic: help("projr_yml_get", package="projcli").
 | projr_build_patch(...) | Production patch bump. |
 | projr_build_dev(...) | Preview configured scripts without publication/version bump. |
 
-Build/dev return invisible TRUE on CLI success. Common build options include msg,
-profile, clear_output and execution_dir; transport options are backend/project/
-binary/env/timeout. Unspecified execution_dir follows configured/native behavior;
-"project" explicitly selects root execution. Clearing accepts none/never/pre/post.
+Build/dev return invisible TRUE on CLI success. The build options follow projr 0.9:
+msg, args_engine, profile, pipeline, archive_github, archive_local, always_archive and
+clear_output, plus the projcli option execution_dir; transport options are backend/
+project/binary/env/timeout. Unspecified execution_dir follows configured/native
+behavior; "project" explicitly selects root execution. Clearing accepts none/never/pre/post.
 A production build can modify managed outputs and publish configured destinations.
 
-The supported preview controls are file=NULL, bump=FALSE, old_dev_remove=FALSE and
-empty args_engine. Arbitrary renderer objects, old archive switches and implicit
-production bump require an explicit existing R callback, not guessed translation.
+~~~r
+projr_build_patch(
+  archive_local = "raw-data", always_archive = FALSE,
+  pipeline = c("prepare", "fit*"),
+  args_engine = list(rmd = list(quiet = TRUE)), project = ".")
+projr_build_dev(scripts = c("reports/*.Rmd", "!reports/draft.Rmd"), project = ".")
+~~~
+
+| Argument | CLI option | Notes |
+|---|---|---|
+| args_engine | --args-engine JSON | Named list. One selected engine takes options directly (list(quiet = TRUE)); several take one list per engine (quarto_project, quarto_document, rmd, bookdown). The CLI accepts only Quarto profile/quiet/execute_params, rmd quiet/params and bookdown quiet. Length-one vectors become JSON scalars; use I() for an array. |
+| pipeline | --pipeline | Names or globs, or FALSE for none. |
+| archive_github, archive_local | --archive-github, --archive-local | Production only. TRUE for every output, raw and docs label, or directory labels. |
+| always_archive | --always-archive | Production only; sent only when supplied. |
+| scripts (dev) | --scripts | Paths, globs or !exclusions; character() or "" runs no scripts. |
+
+These options need a CLI newer than preview.6. When an older CLI rejects them, the
+error names that requirement. Development builds take no archive arguments, as in
+projr. bump=TRUE on projr_build_dev warns and continues, as in projr 0.9.
+old_dev_remove must stay FALSE because CLI previews never delete earlier development
+caches; projr's default is TRUE. An implicit production bump needs an explicit
+existing R callback.
 VERSION is authoritative; existing DESCRIPTION versions are synchronized by default.
 Bookdown markers remain rejected by the named build wrappers;
 generic proj_cli exposes documented CLI behavior. Help topic:
@@ -117,6 +137,45 @@ creates folders; create=TRUE and legacy code/data special lookups need an existi
 R callback. safe=FALSE selects the final configured location. VERSION helpers do
 synchronize an existing DESCRIPTION by default (settings.sync-description-version).
 Explicit creation is available through projr_init(description_file=TRUE). Help topic: help("projr_build", package="projcli").
+
+## Inputs, copies and history {#inputs}
+
+| Function | Purpose |
+|---|---|
+| projr_restore(label=NULL, version=NULL, destination="archive", clear=FALSE, profile=NULL, ...) | Restore the raw inputs a checked-out build used ([proj restore](cli/get.qmd)). |
+| projr_get(type, ...) | Dispatch to the local or GitHub copy below. |
+| projr_get_local(path=NULL, remote=NULL, label=NULL, version=NULL, out=".", overwrite=FALSE, profile=NULL, ...) | Copy verified directories from another local build. |
+| projr_get_github(repo=NULL, remote=NULL, tag=NULL, label=NULL, version=NULL, out=".", overwrite=FALSE, profile=NULL, ...) | Copy verified directories from GitHub Releases. |
+| projr_source(label=NULL, remote=NULL, version=NULL, cue=NULL, strategy=NULL, inspect=NULL, conflict=NULL, profile=NULL, ...) | Fetch raw inputs from their remotes ([proj source](cli/source.qmd)). |
+| projr_restore_repo(repo, path=NULL, label=NULL, remote=NULL, ...) | Clone a GitHub project, then fetch its inputs. |
+| projr_restore_repo_wd(repo, label=NULL, remote=NULL, ...) | The same, into the R working directory. |
+| proj_history(attempt=NULL, limit=20, ...) | Read recorded build outcomes ([proj history](cli/history.qmd)). |
+
+~~~r
+projr_restore(label = "raw-data", project = ".")
+paths <- projr_get_local(path = "../analysis", label = "output", out = "downloads")
+projr_source(remote = "github:archive", conflict = "remote", project = ".")
+proj_history(limit = 5, project = ".")$entries
+~~~
+
+Names, arguments and return values follow projr 0.9, so existing calls keep working:
+projr_restore returns invisible TRUE, or FALSE when no raw directory is declared;
+projr_get_* return a named vector of absolute directory paths; projr_source and
+projr_restore_repo return invisible TRUE. The common backend/binary/env/timeout
+controls apply, and every function except the restore-repo pair takes project.
+Relative out, path and clone directories resolve against the R working directory,
+as in projr.
+
+Differences from projr: profile is a projcli addition, and the R session's
+PROJR_PROFILE is not forwarded (pass profile or env). destination also accepts
+`local:<title>`. projr_source never asks about conflicting local files, even in an
+interactive session; without conflict, the configured policy applies. A failed
+clone or fetch in projr_restore_repo signals projcli_error instead of returning
+FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the CLI
+only through env. proj_history has no projr equivalent. All but proj_history need a
+CLI newer than preview.6; an older CLI fails with unsupported_command naming the
+command. Help topics: help("projr_restore"), help("projr_get"),
+help("projr_source") and help("proj_history"), package="projcli".
 
 ## Dependencies {#dependencies}
 

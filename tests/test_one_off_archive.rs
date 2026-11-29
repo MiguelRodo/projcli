@@ -592,3 +592,30 @@ fn one_off_archives_join_the_archive_version_check_before_registration() {
     assert!(!root.join("hook-ran").exists());
     assert_eq!(config(&root), named);
 }
+
+#[test]
+fn registrations_that_later_builds_would_reject_fail_before_hooks() {
+    // `Archive` and `archive` share a portable spelling.
+    let extra = "remotes:\n  local:\n    Archive:\n      path: ../other\n";
+    let (_temporary, root) = project(extra);
+    let before = config(&root);
+    let error = failed(build(&root, &["--archive-local", "output"]));
+    assert!(error.contains("conflicting remote name"), "{error}");
+    assert!(!root.join("hook-ran").exists());
+    assert!(!root.join("_archive").exists());
+    assert_eq!(config(&root), before);
+    // A later plain build still accepts the configuration.
+    ok(build(&root, &[]));
+}
+
+#[test]
+fn a_legacy_cas_archive_is_rejected_rather_than_shadowed() {
+    let extra = "remotes:\n  local:\n    archive:\n      path: ../store\n      structure: cas\n      content: [output]\n      inspect: file\n";
+    let (_temporary, root) = project(extra);
+    let before = config(&root);
+    let error = failed(build(&root, &["--archive-local", "output"]));
+    assert!(error.contains("not a CAS/Xet store"), "{error}");
+    assert!(!root.join("hook-ran").exists());
+    assert!(!root.join("_archive").exists());
+    assert_eq!(config(&root), before);
+}

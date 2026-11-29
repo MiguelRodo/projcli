@@ -78,10 +78,125 @@
   }
   paste0("--execution-dir=", value)
 }
+# Argument adapters for options added after preview.6. Values are passed
+# through; the CLI validates labels, pipelines and renderer options.
+# jsonlite writes an empty list as [], but the CLI expects option objects.
+.proj_json_objects <- function(x) {
+  if (!is.list(x)) {
+    return(x)
+  }
+  if (!length(x)) {
+    return(structure(list(), names = character()))
+  }
+  x[] <- lapply(x, .proj_json_objects)
+  x
+}
+.proj_engine_arg <- function(args_engine) {
+  if (is.null(args_engine) || (is.list(args_engine) && !length(args_engine))) {
+    return(character())
+  }
+  keys <- names(args_engine)
+  if (
+    !is.list(args_engine) ||
+      is.null(keys) ||
+      anyNA(keys) ||
+      !all(nzchar(keys)) ||
+      anyDuplicated(keys)
+  ) {
+    .proj_error(
+      "invalid_arguments",
+      paste0(
+        "args_engine must be a named list, such as list(quiet = TRUE) or ",
+        "list(rmd = list(quiet = TRUE))."
+      )
+    )
+  }
+  json <- tryCatch(
+    jsonlite::toJSON(
+      .proj_json_objects(args_engine),
+      auto_unbox = TRUE,
+      null = "null",
+      na = "null",
+      digits = NA
+    ),
+    error = function(e) {
+      .proj_error(
+        "invalid_arguments",
+        "args_engine must contain only lists, strings, numbers and logicals."
+      )
+    }
+  )
+  paste0("--args-engine=", json)
+}
+.proj_names_arg <- function(value, name) {
+  if (
+    !.proj_strings(value, empty = FALSE) ||
+      any(grepl(",", value, fixed = TRUE))
+  ) {
+    .proj_error(
+      "invalid_arguments",
+      paste0(name, " must be nonempty character values without commas.")
+    )
+  }
+  value
+}
+.proj_pipeline_arg <- function(pipeline) {
+  if (is.null(pipeline)) {
+    return(character())
+  }
+  if (identical(pipeline, FALSE)) {
+    return("--pipeline=false")
+  }
+  values <- .proj_names_arg(pipeline, "pipeline (or FALSE)")
+  paste0("--pipeline=", paste(values, collapse = ","))
+}
+.proj_archive_arg <- function(value, name) {
+  # projr treats NULL like FALSE.
+  if (is.null(value) || identical(value, FALSE)) {
+    return(character())
+  }
+  flag <- paste0("--", chartr("_", "-", name))
+  if (identical(value, TRUE)) {
+    return(flag)
+  }
+  paste0(flag, "=", .proj_names_arg(value, paste0(name, " (or TRUE/FALSE)")))
+}
+# An old CLI rejects the newer build options as unknown arguments. It also
+# lacks the restore command, which distinguishes it from a value the current
+# CLI rejected.
+.proj_old_cli <- function(binary, env) {
+  commands <- tryCatch(
+    unlist(proj_cli(binary = binary, env = env)$result$machine_commands),
+    error = function(e) "restore"
+  )
+  !"restore" %in% commands
+}
+.proj_newer_options <- function(reply, argv, binary, env) {
+  newer <- "^--(scripts|pipeline|args-engine|archive-|always-archive)"
+  tryCatch(reply, projcli_error = function(e) {
+    if (
+      identical(e$code, "invalid_arguments") &&
+        any(grepl(newer, argv)) &&
+        .proj_old_cli(binary, env)
+    ) {
+      .proj_error(
+        "invalid_arguments",
+        paste0(
+          "proj rejected the build arguments. scripts, pipeline, ",
+          "args_engine and the archive options need a proj CLI newer than ",
+          "0.4.0-preview.6."
+        ),
+        e$status
+      )
+    }
+    stop(e)
+  })
+}
 .proj_build_options <- function(
   msg = NULL,
   args_engine = list(),
   profile = NULL,
+  pipeline = NULL,
   archive_github = FALSE,
   archive_local = FALSE,
   always_archive = TRUE,
@@ -92,9 +207,55 @@
     msg = msg,
     args_engine = args_engine,
     profile = profile,
+    pipeline = pipeline,
+    archive_github = archive_github,
+    archive_local = archive_local,
+    always_archive = always_archive,
     clear_output = clear_output,
     execution_dir = execution_dir,
     provided = names(match.call())[-1L]
+  )
+}
+.proj_build_argv <- function(component, options) {
+  if (!is.null(options$msg) && !.proj_strings(options$msg, scalar = TRUE)) {
+    .proj_error("invalid_arguments", "msg must be NULL or one character value.")
+  }
+  if (
+    !is.null(options$profile) &&
+      !.proj_strings(options$profile, scalar = TRUE, empty = FALSE)
+  ) {
+    .proj_error(
+      "invalid_arguments",
+      "profile must be NULL or one profile-list string."
+    )
+  }
+  stage <- options$clear_output
+  if (
+    !is.null(stage) &&
+      (!.proj_strings(stage, scalar = TRUE) ||
+        !stage %in% c("none", "never", "pre", "post"))
+  ) {
+    .proj_error(
+      "invalid_arguments",
+      "clear_output must be NULL, none, never, pre or post."
+    )
+  }
+  always <- .proj_flag(options$always_archive)
+  c(
+    paste0("--", component),
+    .proj_execution_arg(options$execution_dir),
+    if (!is.null(options$msg)) paste0("--description=", options$msg),
+    if (!is.null(options$profile)) paste0("--profile=", options$profile),
+    if (!is.null(stage)) {
+      paste0("--output-clear-stage=", if (stage == "never") "none" else stage)
+    },
+    .proj_pipeline_arg(options$pipeline),
+    .proj_archive_arg(options$archive_github, "archive_github"),
+    .proj_archive_arg(options$archive_local, "archive_local"),
+    if ("always_archive" %in% options$provided) {
+      paste0("--always-archive=", tolower(always))
+    },
+    .proj_engine_arg(options$args_engine)
   )
 }
 .proj_build_call <- function(
@@ -126,70 +287,31 @@
     .proj_error(
       "unsupported_arguments",
       paste0(
-        "Unsupported build arguments; select an explicit R function ",
-        "for the legacy API."
+        "Unsupported build arguments; the CLI wrapper accepts msg, ",
+        "args_engine, profile, pipeline, archive_github, archive_local, ",
+        "always_archive, clear_output and execution_dir."
       )
     )
   })
-  if (
-    length(options$args_engine) ||
-      (!is.null(options$args_engine) && !is.list(options$args_engine)) ||
-      any(
-        c("archive_github", "archive_local", "always_archive") %in%
-          options$provided
-      )
-  ) {
-    .proj_error(
-      "unsupported_arguments",
-      paste0(
-        "Renderer objects and legacy archive switches are not CLI ",
-        "overrides. Use configured destinations or an explicit ",
-        "existing R function."
-      )
-    )
-  }
-  if (!is.null(options$msg) && !.proj_strings(options$msg, scalar = TRUE)) {
-    .proj_error("invalid_arguments", "msg must be NULL or one character value.")
-  }
-  if (
-    !is.null(options$profile) &&
-      !.proj_strings(options$profile, scalar = TRUE, empty = FALSE)
-  ) {
-    .proj_error(
-      "invalid_arguments",
-      "profile must be NULL or one profile-list string."
-    )
-  }
-  stage <- options$clear_output
-  if (
-    !is.null(stage) &&
-      (!.proj_strings(stage, scalar = TRUE) ||
-        !stage %in% c("none", "never", "pre", "post"))
-  ) {
-    .proj_error(
-      "invalid_arguments",
-      "clear_output must be NULL, none, never, pre or post."
-    )
-  }
-  execution <- .proj_execution_arg(options$execution_dir)
+  argv <- .proj_build_argv(component, options)
   .proj_build_root(project, binary, env, timeout)
-  args <- c(
-    paste0("--", component),
-    execution,
-    if (!is.null(options$msg)) paste0("--description=", options$msg),
-    if (!is.null(options$profile)) paste0("--profile=", options$profile),
-    if (!is.null(stage)) {
-      paste0("--output-clear-stage=", if (stage == "never") "none" else stage)
-    }
-  )
-  .proj_complete(proj_cli("build", args, project, binary, env, timeout))
+  .proj_complete(.proj_newer_options(
+    proj_cli("build", argv, project, binary, env, timeout),
+    argv,
+    binary,
+    env
+  ))
 }
 
 #' Build a configured VERSION project
+#'
+#' The production build wrappers take projr 0.9's build arguments and pass them
+#' to `proj build`. The CLI validates their values before hooks run.
+#'
 #' @param bump_component Explicit major, minor or patch.
-#' @param ... Common build options: msg, empty args_engine, profile,
-#'   clear_output, execution_dir.
-#'   Explicit legacy archive switches require an existing R callback.
+#' @param ... Build options, as in projr 0.9: `msg`, `args_engine`, `profile`,
+#'   `pipeline`, `archive_github`, `archive_local`, `always_archive`,
+#'   `clear_output`, plus the projcli option `execution_dir`.
 #' @param backend,project,binary,env,timeout See projr_yml_get.
 #' @return Invisible TRUE on CLI success; callback results stay unchanged.
 #' @export
@@ -256,66 +378,15 @@ projr_build_patch <- function(
 ) {
   .proj_build_call("patch", list(...), backend, project, binary, env, timeout)
 }
-
-#' Preview configured R steps without version or publication changes
-#' @param file,bump,old_dev_remove,args_engine Legacy controls; CLI supports
-#'   only
-#'   NULL file, FALSE bump, FALSE removal and empty renderer arguments.
-#' @param profile,clear_output Explicit CLI profile/clear policy.
-#' @param backend,project,binary,env,timeout See projr_yml_get.
-#' @return Invisible TRUE on CLI success; callback results stay unchanged.
-#' @export
-projr_build_dev <- function(
-  file = NULL,
-  bump = FALSE,
-  old_dev_remove = FALSE,
-  args_engine = list(),
-  profile = NULL,
-  clear_output = "never",
-  backend = "cli",
-  project = NULL,
-  binary = NULL,
-  env = character(),
-  timeout = Inf,
-  execution_dir = NULL
+.proj_dev_argv <- function(
+  scripts,
+  args_engine,
+  profile,
+  pipeline,
+  clear_output,
+  execution_dir,
+  supplied
 ) {
-  supplied <- names(match.call())[-1L]
-  values <- list(
-    file = file,
-    bump = bump,
-    old_dev_remove = old_dev_remove,
-    args_engine = args_engine,
-    profile = profile,
-    clear_output = clear_output,
-    execution_dir = execution_dir
-  )
-  if (is.function(backend)) {
-    return(.proj_callback(
-      backend,
-      values[intersect(names(values), supplied)],
-      project,
-      binary,
-      env,
-      timeout
-    ))
-  }
-  .proj_cli_backend(backend)
-  if (
-    !is.null(file) ||
-      !identical(bump, FALSE) ||
-      !identical(old_dev_remove, FALSE) ||
-      length(args_engine) ||
-      (!is.null(args_engine) && !is.list(args_engine))
-  ) {
-    .proj_error(
-      "unsupported_arguments",
-      paste0(
-        "CLI preview uses configured scripts without dev bumps, ",
-        "old-cache removal or renderer objects. Select an explicit ",
-        "existing R function for those controls."
-      )
-    )
-  }
   if (
     !is.null(profile) && !.proj_strings(profile, scalar = TRUE, empty = FALSE)
   ) {
@@ -330,19 +401,123 @@ projr_build_dev <- function(
   ) {
     .proj_error("invalid_arguments", "Select a supported clear policy.")
   }
-  execution <- .proj_execution_arg(execution_dir)
-  .proj_build_root(project, binary, env, timeout)
-  args <- c(
-    execution,
+  if (!is.null(scripts) && !.proj_strings(scripts)) {
+    .proj_error(
+      "invalid_arguments",
+      "scripts must be NULL or a character vector of paths and globs."
+    )
+  }
+  # projr treats character() and "" as "run no scripts": a bare --scripts.
+  none <- !is.null(scripts) && (!length(scripts) || identical(scripts, ""))
+  if (!is.null(scripts) && !none && !all(nzchar(scripts))) {
+    .proj_error("invalid_arguments", "scripts entries must be nonempty.")
+  }
+  c(
+    .proj_execution_arg(execution_dir),
     if (!is.null(profile)) paste0("--profile=", profile),
     if ("clear_output" %in% supplied) {
       paste0(
         "--output-clear-stage=",
         if (clear_output == "never") "none" else clear_output
       )
-    }
+    },
+    .proj_pipeline_arg(pipeline),
+    if (none) {
+      "--scripts"
+    } else if (!is.null(scripts)) {
+      paste0("--scripts=", scripts)
+    },
+    .proj_engine_arg(args_engine)
   )
-  .proj_complete(proj_cli("build-dev", args, project, binary, env, timeout))
+}
+
+#' Preview configured steps without version or publication changes
+#'
+#' Arguments follow projr 0.9's `projr_build_dev()`. Development builds take no
+#' archive arguments; those are production-only.
+#'
+#' @param scripts NULL for configured scripts, paths/globs/exclusions to run
+#'   instead, or `character()`/`""` to run no scripts.
+#' @param bump TRUE warns and runs an ordinary development build (projr 0.9).
+#' @param old_dev_remove FALSE (projr's default is TRUE); TRUE requires an
+#'   existing R callback because CLI previews never delete earlier
+#'   development caches.
+#' @param args_engine Named list of renderer options; see projr_build.
+#' @param profile,pipeline,clear_output As for projr_build; clear_output
+#'   defaults to never.
+#' @param execution_dir NULL to inherit policy, or native/project.
+#' @param backend,project,binary,env,timeout See projr_yml_get.
+#' @return Invisible TRUE on CLI success; callback results stay unchanged.
+#' @export
+projr_build_dev <- function(
+  scripts = NULL,
+  bump = FALSE,
+  old_dev_remove = FALSE,
+  args_engine = list(),
+  profile = NULL,
+  pipeline = NULL,
+  clear_output = "never",
+  backend = "cli",
+  project = NULL,
+  binary = NULL,
+  env = character(),
+  timeout = Inf,
+  execution_dir = NULL
+) {
+  supplied <- names(match.call())[-1L]
+  values <- list(
+    scripts = scripts,
+    bump = bump,
+    old_dev_remove = old_dev_remove,
+    args_engine = args_engine,
+    profile = profile,
+    pipeline = pipeline,
+    clear_output = clear_output,
+    execution_dir = execution_dir
+  )
+  if (is.function(backend)) {
+    return(.proj_callback(
+      backend,
+      values[intersect(names(values), supplied)],
+      project,
+      binary,
+      env,
+      timeout
+    ))
+  }
+  .proj_cli_backend(backend)
+  if (.proj_flag(old_dev_remove)) {
+    .proj_error(
+      "unsupported_arguments",
+      paste0(
+        "CLI previews never delete earlier development caches. Use ",
+        "old_dev_remove = FALSE or an explicit existing R function."
+      )
+    )
+  }
+  if (.proj_flag(bump)) {
+    warning(
+      "Development builds do not change the project version. ",
+      "Remove bump = TRUE.",
+      call. = FALSE
+    )
+  }
+  argv <- .proj_dev_argv(
+    scripts,
+    args_engine,
+    profile,
+    pipeline,
+    clear_output,
+    execution_dir,
+    supplied
+  )
+  .proj_build_root(project, binary, env, timeout)
+  .proj_complete(.proj_newer_options(
+    proj_cli("build-dev", argv, project, binary, env, timeout),
+    argv,
+    binary,
+    env
+  ))
 }
 
 #' Resolve one logical project path without creating directories

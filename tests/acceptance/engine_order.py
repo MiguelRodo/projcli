@@ -95,9 +95,10 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-args-") as temporary:
     mark = MARK.replace('"{0}\\n"', 'paste0(params$who, "\\n")')
     (root / "index.qmd").write_text(f"---\ntitle: Home\nparams:\n  who: default\n---\n\n{FENCE}{{r}}\n{mark}{FENCE}\n")
     (root / "appendix.Rmd").write_text(f"---\ntitle: Appendix\noutput: html_document\nparams:\n  who: default\n---\n\n{FENCE}{{r}}\n{mark}{FENCE}\n")
-    run(root, "--args-engine", json.dumps({"quarto_project": {"quiet": True, "execute_params": {"who": "quarto-cli"}},
-                                           "rmd": {"quiet": True, "params": {"who": "rmd-cli"}}}))
-    assert order(root) == ["quarto-cli", "rmd-cli"], order(root)
+    run(root, "--args-engine", json.dumps({"quarto_project": {"quiet": True, "execute_params": {"who": "on"}},
+                                           "rmd": {"quiet": True, "params": {"who": "no"}}}))
+    # YAML 1.1 words stay strings for both renderers.
+    assert order(root) == ["on", "no"], order(root)
     evidence["args_engine_params"] = {"order": order(root)}
 
 Path(args.evidence).write_text(json.dumps(evidence, indent=2) + "\n")

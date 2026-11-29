@@ -396,6 +396,10 @@ class FakeCliTests(Base):
             ),
             (lambda **k: projcli.init_renv(**k), ["init", "renv"]),
             (
+                lambda **k: projcli.history("a1", limit=5, **k),
+                ["history", "--attempt=a1", "--limit=5"],
+            ),
+            (
                 lambda **k: projcli.init(
                     citation=True,
                     title="T",
@@ -457,6 +461,9 @@ class FakeCliTests(Base):
             (projcli.path_get, ("output",), {"safe": 1}),
             (projcli.path_get, ("output",), {"format": "posix"}),
             (projcli.restore, (["a,b"],), {}),
+            (projcli.restore, ([],), {}),
+            (projcli.source, ((),), {}),
+            (projcli.history, (), {"limit": 0}),
             (projcli.init, (), {"author_family": ["F"], "author_given": ["G", "H"]}),
             (projcli.init, (), {"title": "two\nlines"}),
             (projcli.init_license, ("gpl",), {}),

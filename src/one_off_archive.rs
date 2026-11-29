@@ -115,6 +115,16 @@ pub(crate) fn selected(
                 "--archive-{provider} names {label}, which is not a declared directory label"
             );
         }
+        // Legacy flat CAS definitions live outside the ordinary registry.
+        anyhow::ensure!(
+            provider != "local"
+                || !config
+                    .remotes
+                    .local
+                    .as_ref()
+                    .is_some_and(|legacy| legacy.contains_key(TITLE)),
+            "--archive-{provider} needs remotes.{provider}.{TITLE} to be an ordinary archive, not a CAS/Xet store"
+        );
         let mut value = crate::remote_registry::definition_of(config, provider, TITLE)
             .cloned()
             .unwrap_or_else(|| registration(provider));

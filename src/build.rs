@@ -316,6 +316,9 @@ pub fn build_project_with_policies(
         // Remote titles stay available to the pre-render archive version check.
         let mut remote_config = project_config.clone();
         crate::one_off_archive::register_in(&mut remote_config, &one_off);
+        // The registered title must satisfy the same name rules later builds apply.
+        crate::remote_registry::validate_names(&remote_config)
+            .context("A one-off archive would register a conflicting remote name")?;
         let execution = execution_override
             .or(config.settings.execution_directory)
             .unwrap_or(ExecutionDirectory::Native);
@@ -2964,7 +2967,9 @@ fn engine_params_file(
         .suffix(".yml")
         .tempfile()
         .context("Cannot create the renderer parameter file")?;
-    std::io::Write::write_all(&mut file, serde_yaml::to_string(params)?.as_bytes())
+    // JSON is YAML that keeps every string quoted: R's YAML 1.1 reader would
+    // otherwise turn unquoted words such as `no` or `on` into booleans.
+    std::io::Write::write_all(&mut file, serde_json::to_string(params)?.as_bytes())
         .context("Cannot write the renderer parameter file")?;
     Ok(Some(file))
 }
@@ -3083,8 +3088,13 @@ fn stage_frozen_document(
     // A project renders into the same staging tree; never overwrite its output.
     for path in [&destination, &destination_assets] {
         crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        let absent = match fs::symlink_metadata(path) {
+            Ok(_) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error).with_context(|| format!("Cannot inspect {path}")),
+        };
         anyhow::ensure!(
-            fs::symlink_metadata(path).is_err(),
+            absent,
             "Standalone document output collides with project output in docs: {path}; give the document a distinct output filename"
         );
     }

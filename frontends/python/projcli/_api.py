@@ -50,7 +50,11 @@ def _names(value: Any, name: str) -> list:
 
 
 def _label_options(labels: Labels) -> list:
-    return [f"--label={label}" for label in _names(labels, "labels")]
+    # None selects the CLI default; an empty list is an error, as in projr.
+    names = _names(labels, "labels")
+    if labels is not None and not names:
+        raise _invalid("labels must be None or a nonempty label list.")
+    return [f"--label={label}" for label in names]
 
 
 def _value(reply: Dict[str, Any], key: str) -> Any:
@@ -550,6 +554,30 @@ def restore_repo(
         args.append(_text(os.fspath(path), "path"))
     reply = cli("restore-repo", args, binary=binary, env=env, timeout=timeout)
     return _mapping(reply, "restore_repo")
+
+
+def history(
+    attempt: Optional[str] = None,
+    limit: int = 20,
+    *,
+    project: Optional[PathLike] = None,
+    binary: Optional[PathLike] = None,
+    env: Optional[Mapping[str, str]] = None,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Inspect recorded build outcomes (``proj history``).
+
+    Args:
+        attempt: None for recent summaries, or one attempt ID for its final files.
+        limit: Number of summaries, 1 to 100.
+
+    Returns:
+        The CLI's ``history`` result dict (summaries in ``entries``).
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise _invalid("limit must be a whole number, 1 to 100.")
+    args = _option("attempt", attempt, "attempt") + [f"--limit={limit}"]
+    return _mapping(cli("history", args, **_transport(project, binary, env, timeout)), "history")
 
 
 # --- Initialization ----------------------------------------------------------

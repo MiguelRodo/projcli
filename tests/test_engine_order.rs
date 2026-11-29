@@ -315,7 +315,7 @@ fn args_engine_options_reach_each_engine_as_argument_vectors() {
         &["index.qmd", "appendix.Rmd"],
     );
     fs::write(root.join("_quarto.yml"), "project:\n  type: default\n").unwrap();
-    let args = r#"{"quarto_project": {"profile": "print", "quiet": true, "execute_params": {"n": 3}}, "rmd": {"quiet": true, "params": {"label": "a; b"}}}"#;
+    let args = r#"{"quarto_project": {"profile": "print", "quiet": true, "execute_params": {"n": 3}}, "rmd": {"quiet": true, "params": {"label": "a; b", "answer": "no"}}}"#;
     succeeded(&build_with(&root, Some("env"), &["--args-engine", args]));
     // The args_engine profile wins over QUARTO_PROFILE, as in projr.
     assert_eq!(
@@ -328,8 +328,8 @@ fn args_engine_options_reach_each_engine_as_argument_vectors() {
     assert_eq!(
         details(&root),
         [
-            "quarto quiet=True params=n: 3",
-            "rmd quiet params=label: a; b"
+            r#"quarto quiet=True params={"n":3}"#,
+            r#"rmd quiet params={"label":"a; b","answer":"no"}"#
         ]
     );
 
