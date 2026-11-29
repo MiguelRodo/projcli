@@ -1153,8 +1153,9 @@ manifest field.
 Known gaps (the `profile` key, short `.projr/config/` names, pipelines, restore
 from recorded destinations and `build.source` fetching are implemented):
 directory paths and CAS/Xet store paths are not template-expanded; the build UUID
-is not exported to scripts; a local remote `ignore` field and one-off archives
-(`archive_local`/`archive_github`) are not supported; GitHub upload confirmation
+is not exported to scripts; a local remote `ignore` field is not supported (and
+only the one-off local archive, not other `build.dest` local folders inside the
+project, is Git-ignored automatically); GitHub upload confirmation
 (a later slice; readback acceptance of a byte-identical asset, never a retry)
 after a server error (projr deletes and retries once) is not ported.
 
@@ -1259,3 +1260,48 @@ exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `build.source` is not part of the analysis-configuration
 fingerprint (the fetched files are recorded as build inputs); `sync-purge`
 behaves as `sync-diff`, as in projr.
+
+## projr 0.9 one-off archives
+
+Confirmed behavior (MiguelRodo/issues#910 slice 3b; SATVILab/projr@5f915ef
+`R/dest-send.R:142-215,272-520`, `R/yml-dest.R:180-240`,
+`R/build-pre.R:558-595`, `R/ignore-auto.R:304-335`):
+
+- `proj build --archive-local [LABEL,...]` and `--archive-github [LABEL,...]`
+  (projr's `archive_local`/`archive_github`) send directories to the title
+  `archive` in this production build. No value means every output, raw and docs
+  class label (in that class order, each in declaration order); listed labels
+  must be declared, and GitHub drops `code` unless it is declared. Development
+  builds and previews do not accept them; builds with `output_run: false`
+  publish nothing and ignore them.
+- A type whose `build.dest` already selects `archive` (even with empty content)
+  ignores its flag and `--always-archive`. Otherwise `archive` joins that type's
+  selected destinations: a registered `remotes.<type>.archive` keeps its fields
+  and `send.cue`, with the flag's labels as content; unregistered, local uses
+  `path: _archive` and GitHub the Release tagged `archive` in the origin
+  repository. `--always-archive` (default `true`) gives the generated cue:
+  `always`, or `if-change` when `false`.
+- The one-off title is an ordinary selected destination from configuration
+  validation onwards: placeholders, the `not_behind_remote` archive version check
+  (also by name), Release creation, publication and the attempt record's
+  destinations treat it like a `build.dest` selection.
+- After the read-only checks, the recovery capture and Release creation, and
+  before start hooks, `remotes.<type>.archive` is written to the base
+  configuration file (`_projr.yml`, else `.projr/config/` or `_projr/config/`)
+  when that file lacks it: local `{path: _archive}`, GitHub `{}`. It is never
+  added to `build.dest`. A block-style file gets the new lines only; other
+  layouts are rewritten with the same meaning (comments lost), as projr's
+  `.yml_set` rewrites the file. A failure before distribution restores the
+  file's exact bytes; a successful build commits it with its other changes. The
+  build's frozen plan and configuration fingerprint are not re-read from it.
+- A production build with `--archive-local` Git-ignores the local archive folder
+  when it is inside the project (`_archive/**`), and R-build-ignores it where
+  `.Rbuildignore` is maintained.
+
+projcli differences: a registered `archive` that is a CAS or Xet store is
+rejected for one-off use (projr has no such stores); the base file keeps its
+existing bytes where the layout allows rather than always being re-serialised.
+Known gaps: the R frontend (`frontends/r/projcli`) has no matching arguments;
+projr also Git-ignores every selected local `build.dest` folder inside the
+project, which projcli does only for the one-off archive; a remote's `ignore`
+field is not supported.

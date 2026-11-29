@@ -20,6 +20,25 @@ Document renderers and hooks keep their own execution rules.
 - `--scripts SCRIPT...` (`proj build-dev` only): Scripts in place of `dev.scripts`
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
+- `--archive-local [LABEL,...]`, `--archive-github [LABEL,...]` (`proj build`
+  only; projr's `archive_local`/`archive_github`): also send directories to the
+  title `archive` (a local folder, or the GitHub Release tagged `archive`) without
+  selecting it under `build.dest`. With no value, every output, raw and docs label
+  is sent; otherwise the listed labels (comma-separated or repeated). Undeclared
+  labels stop the build before hooks; for GitHub, `code` is dropped unless it is a
+  declared directory. A registered `remotes.<type>.archive` supplies the
+  definition (its other fields and `send.cue` are kept, the content comes from the
+  flag); otherwise local uses `path: _archive` and GitHub the default Release.
+  Before start hooks, `remotes.<type>.archive` is added to the base `_projr.yml`
+  if missing (`local`: `{path: _archive}`; `github`: `{}`), never to `build.dest`,
+  so `proj restore` and `build.source` can find it; the edit keeps the file's
+  other bytes where its layout allows, is restored if the build fails before
+  distribution, and is committed with the build. The local `_archive` folder is
+  Git-ignored. A type whose `build.dest` already selects `archive` ignores its
+  flag and `--always-archive`.
+- `--always-archive true|false` (default `true`): cue for one-off archives;
+  `true` sends on every build, `false` only when the content changed
+  (`if-change`). A registered `send.cue` wins.
 - `--description`: An optional description string for the build commit. If omitted during a production build that involves git commits, the CLI will interactively prompt for a one-line description when running inside a valid terminal session.
 
 ## Features
