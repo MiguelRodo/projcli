@@ -83,9 +83,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -568,6 +568,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#configuration" id="toc-configuration" class="nav-link" data-scroll-target="#configuration">Configuration</a></li>
   <li><a href="#builds" id="toc-builds" class="nav-link" data-scroll-target="#builds">Builds and previews</a></li>
   <li><a href="#paths" id="toc-paths" class="nav-link" data-scroll-target="#paths">Paths and versions</a></li>
+  <li><a href="#inputs" id="toc-inputs" class="nav-link" data-scroll-target="#inputs">Inputs, copies and history</a></li>
   <li><a href="#dependencies" id="toc-dependencies" class="nav-link" data-scroll-target="#dependencies">Dependencies</a>
   <ul class="collapse">
   <li><a href="#proj-renv-restore" id="toc-proj-renv-restore" class="nav-link" data-scroll-target="#proj-renv-restore">proj_renv_restore()</a></li>
@@ -723,8 +724,54 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 </tbody>
 </table>
-<p>Build/dev return invisible TRUE on CLI success. Common build options include msg, profile, clear_output and execution_dir; transport options are backend/project/ binary/env/timeout. Unspecified execution_dir follows configured/native behavior; “project” explicitly selects root execution. Clearing accepts none/never/pre/post. A production build can modify managed outputs and publish configured destinations.</p>
-<p>The supported preview controls are file=NULL, bump=FALSE, old_dev_remove=FALSE and empty args_engine. Arbitrary renderer objects, old archive switches and implicit production bump require an explicit existing R callback, not guessed translation. VERSION is authoritative; existing DESCRIPTION versions are synchronized by default. Bookdown markers remain rejected by the named build wrappers; generic proj_cli exposes documented CLI behavior. Help topic: help(“projr_build”, package=“projcli”).</p>
+<p>Build/dev return invisible TRUE on CLI success. The build options follow projr 0.9: msg, args_engine, profile, pipeline, archive_github, archive_local, always_archive and clear_output, plus the projcli option execution_dir; transport options are backend/ project/binary/env/timeout. Unspecified execution_dir follows configured/native behavior; “project” explicitly selects root execution. Clearing accepts none/never/pre/post. A production build can modify managed outputs and publish configured destinations.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_patch</span>(</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">archive_local =</span> <span class="st">"raw-data"</span>, <span class="at">always_archive =</span> <span class="cn">FALSE</span>,</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">pipeline =</span> <span class="fu">c</span>(<span class="st">"prepare"</span>, <span class="st">"fit*"</span>),</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">args_engine =</span> <span class="fu">list</span>(<span class="at">rmd =</span> <span class="fu">list</span>(<span class="at">quiet =</span> <span class="cn">TRUE</span>)), <span class="at">project =</span> <span class="st">"."</span>)</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_dev</span>(<span class="at">scripts =</span> <span class="fu">c</span>(<span class="st">"reports/*.Rmd"</span>, <span class="st">"!reports/draft.Rmd"</span>), <span class="at">project =</span> <span class="st">"."</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Argument</th>
+<th>CLI option</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>args_engine</td>
+<td>–args-engine JSON</td>
+<td>Named list. One selected engine takes options directly (list(quiet = TRUE)); several take one list per engine (quarto_project, quarto_document, rmd, bookdown). The CLI accepts only Quarto profile/quiet/execute_params, rmd quiet/params and bookdown quiet. Length-one vectors become JSON scalars; use I() for an array.</td>
+</tr>
+<tr class="even">
+<td>pipeline</td>
+<td>–pipeline</td>
+<td>Names or globs, or FALSE for none.</td>
+</tr>
+<tr class="odd">
+<td>archive_github, archive_local</td>
+<td>–archive-github, –archive-local</td>
+<td>Production only. TRUE for every output, raw and docs label, or directory labels.</td>
+</tr>
+<tr class="even">
+<td>always_archive</td>
+<td>–always-archive</td>
+<td>Production only; sent only when supplied.</td>
+</tr>
+<tr class="odd">
+<td>scripts (dev)</td>
+<td>–scripts</td>
+<td>Paths, globs or !exclusions; character() or “” runs no scripts.</td>
+</tr>
+</tbody>
+</table>
+<p>These options need a CLI newer than preview.6. When an older CLI rejects them, the error names that requirement. Development builds take no archive arguments, as in projr. bump=TRUE on projr_build_dev warns and continues, as in projr 0.9. old_dev_remove must stay FALSE because CLI previews never delete earlier development caches; projr’s default is TRUE. An implicit production bump needs an explicit existing R callback. VERSION is authoritative; existing DESCRIPTION versions are synchronized by default. Bookdown markers remain rejected by the named build wrappers; generic proj_cli exposes documented CLI behavior. Help topic: help(“projr_build”, package=“projcli”).</p>
 </section>
 <section id="paths" class="level2">
 <h2 class="anchored" data-anchor-id="paths">Paths and versions</h2>
@@ -756,12 +803,63 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>The common backend/project/binary/env/timeout controls apply. Path lookup never creates folders; create=TRUE and legacy code/data special lookups need an existing R callback. safe=FALSE selects the final configured location. VERSION helpers do synchronize an existing DESCRIPTION by default (settings.sync-description-version). Explicit creation is available through projr_init(description_file=TRUE). Help topic: help(“projr_build”, package=“projcli”).</p>
 </section>
+<section id="inputs" class="level2">
+<h2 class="anchored" data-anchor-id="inputs">Inputs, copies and history</h2>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>projr_restore(label=NULL, version=NULL, destination=“archive”, clear=FALSE, profile=NULL, …)</td>
+<td>Restore the raw inputs a checked-out build used (<a href="./cli/get.html">proj restore</a>).</td>
+</tr>
+<tr class="even">
+<td>projr_get(type, …)</td>
+<td>Dispatch to the local or GitHub copy below.</td>
+</tr>
+<tr class="odd">
+<td>projr_get_local(path=NULL, remote=NULL, label=NULL, version=NULL, out=“.”, overwrite=FALSE, profile=NULL, …)</td>
+<td>Copy verified directories from another local build.</td>
+</tr>
+<tr class="even">
+<td>projr_get_github(repo=NULL, remote=NULL, tag=NULL, label=NULL, version=NULL, out=“.”, overwrite=FALSE, profile=NULL, …)</td>
+<td>Copy verified directories from GitHub Releases.</td>
+</tr>
+<tr class="odd">
+<td>projr_source(label=NULL, remote=NULL, version=NULL, cue=NULL, strategy=NULL, inspect=NULL, conflict=NULL, profile=NULL, …)</td>
+<td>Fetch raw inputs from their remotes (<a href="./cli/source.html">proj source</a>).</td>
+</tr>
+<tr class="even">
+<td>projr_restore_repo(repo, path=NULL, label=NULL, remote=NULL, …)</td>
+<td>Clone a GitHub project, then fetch its inputs.</td>
+</tr>
+<tr class="odd">
+<td>projr_restore_repo_wd(repo, label=NULL, remote=NULL, …)</td>
+<td>The same, into the R working directory.</td>
+</tr>
+<tr class="even">
+<td>proj_history(attempt=NULL, limit=20, …)</td>
+<td>Read recorded build outcomes (<a href="./cli/history.html">proj history</a>).</td>
+</tr>
+</tbody>
+</table>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_restore</span>(<span class="at">label =</span> <span class="st">"raw-data"</span>, <span class="at">project =</span> <span class="st">"."</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>paths <span class="ot">&lt;-</span> <span class="fu">projr_get_local</span>(<span class="at">path =</span> <span class="st">"../analysis"</span>, <span class="at">label =</span> <span class="st">"output"</span>, <span class="at">out =</span> <span class="st">"downloads"</span>)</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_source</span>(<span class="at">remote =</span> <span class="st">"github:archive"</span>, <span class="at">conflict =</span> <span class="st">"remote"</span>, <span class="at">project =</span> <span class="st">"."</span>)</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="fu">proj_history</span>(<span class="at">limit =</span> <span class="dv">5</span>, <span class="at">project =</span> <span class="st">"."</span>)<span class="sc">$</span>entries</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Names, arguments and return values follow projr 0.9, so existing calls keep working: projr_restore returns invisible TRUE, or FALSE when no raw directory is declared; projr_get_* return a named vector of absolute directory paths; projr_source and projr_restore_repo return invisible TRUE. The common backend/binary/env/timeout controls apply, and every function except the restore-repo pair takes project. Relative out, path and clone directories resolve against the R working directory, as in projr.</p>
+<p>Differences from projr: profile is a projcli addition, and the R session’s PROJR_PROFILE is not forwarded (pass profile or env). destination also accepts <code>local:&lt;title&gt;</code>. projr_source never asks about conflicting local files, even in an interactive session; without conflict, the configured policy applies. A failed clone or fetch in projr_restore_repo signals projcli_error instead of returning FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the CLI only through env. proj_history has no projr equivalent. All but proj_history need a CLI newer than preview.6; an older CLI fails with unsupported_command naming the command. Help topics: help(“projr_restore”), help(“projr_get”), help(“projr_source”) and help(“proj_history”), package=“projcli”.</p>
+</section>
 <section id="dependencies" class="level2">
 <h2 class="anchored" data-anchor-id="dependencies">Dependencies</h2>
 <section id="proj-renv-restore" class="level3">
 <h3 class="anchored" data-anchor-id="proj-renv-restore">proj_renv_restore()</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">proj_renv_restore</span>(project, library, <span class="at">lockfile =</span> <span class="st">"renv.lock"</span>,</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>                  <span class="at">rscript =</span> <span class="cn">NULL</span>, <span class="at">env =</span> <span class="fu">character</span>(), <span class="at">timeout =</span> <span class="cn">Inf</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">proj_renv_restore</span>(project, library, <span class="at">lockfile =</span> <span class="st">"renv.lock"</span>,</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>                  <span class="at">rscript =</span> <span class="cn">NULL</span>, <span class="at">env =</span> <span class="fu">character</span>(), <span class="at">timeout =</span> <span class="cn">Inf</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>An explicit operation using already installed renv in a fresh –vanilla Rscript. Project, library and lockfile must exist; library/lockfile remain inside project. It uses transactional=TRUE, clean=FALSE and prompt=FALSE, checks locked package versions and unchanged lockfile, and returns lockfile_md5, renv_version and packages. That checksum identifies bytes, not a security guarantee. It does not install renv, update/activate the project or reproduce all legacy package-source/update selectors. rscript defaults to the calling R; config.r.rscript separately controls CLI drivers. Help topic: help(“proj_renv_restore”, package=“projcli”).</p>
 </section>
 </section>

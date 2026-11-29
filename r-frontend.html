@@ -83,9 +83,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -565,6 +565,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#quick-start" id="toc-quick-start" class="nav-link" data-scroll-target="#quick-start">Quick start</a></li>
   <li><a href="#read-settings-and-parameters" id="toc-read-settings-and-parameters" class="nav-link" data-scroll-target="#read-settings-and-parameters">Read settings and parameters</a></li>
   <li><a href="#optional-r-setup-and-maintenance" id="toc-optional-r-setup-and-maintenance" class="nav-link" data-scroll-target="#optional-r-setup-and-maintenance">Optional R setup and maintenance</a></li>
+  <li><a href="#restore-inputs-and-copy-data" id="toc-restore-inputs-and-copy-data" class="nav-link" data-scroll-target="#restore-inputs-and-copy-data">Restore inputs and copy data</a></li>
   <li><a href="#restore-packages-explicitly" id="toc-restore-packages-explicitly" class="nav-link" data-scroll-target="#restore-packages-explicitly">Restore packages explicitly</a></li>
   <li><a href="#keep-an-explicit-legacy-backend" id="toc-keep-an-explicit-legacy-backend" class="nav-link" data-scroll-target="#keep-an-explicit-legacy-backend">Keep an explicit legacy backend</a></li>
   <li><a href="#evidence-and-limits" id="toc-evidence-and-limits" class="nav-link" data-scroll-target="#evidence-and-limits">Evidence and limits</a></li>
@@ -712,18 +713,27 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>They default off. document uses installed devtools to generate documentation; readme uses rmarkdown to render README.Rmd to README.md; renv-snapshot records dependencies before start hooks and again before post-build documentation/README. It does not restore packages. Install optional task dependencies deliberately.</p>
 <p>Starting in preview.6, VERSION remains authoritative and the named build/version helpers synchronize an existing DESCRIPTION by default. Set settings.sync-description-version: false to leave DESCRIPTION unchanged. An explicit legacy backend retains its original version policy. Citation support is separate. <a href="./configuration.html#optional-r-project-setup-and-build-maintenance-local-candidate">Exact task reference</a> covers prerequisites, order and bounded recovery.</p>
 </section>
+<section id="restore-inputs-and-copy-data" class="level2">
+<h2 class="anchored" data-anchor-id="restore-inputs-and-copy-data">Restore inputs and copy data</h2>
+<p>These follow projr 0.9’s names and arguments and need a source CLI newer than preview.6:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_patch</span>(<span class="at">archive_local =</span> <span class="cn">TRUE</span>, <span class="at">project =</span> <span class="st">"."</span>)  <span class="co"># one-off local archive</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_restore</span>(<span class="at">project =</span> <span class="st">"."</span>)                            <span class="co"># this checkout's raw inputs</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_source</span>(<span class="at">remote =</span> <span class="st">"github:archive"</span>, <span class="at">project =</span> <span class="st">"."</span>)  <span class="co"># fetch inputs from a remote</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_get_local</span>(<span class="at">path =</span> <span class="st">"../analysis"</span>, <span class="at">label =</span> <span class="st">"output"</span>, <span class="at">out =</span> <span class="st">"downloads"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Machine calls never prompt: pass conflict to projr_source to choose how changed local files are handled. Credentials reach the CLI only through env. See <a href="./r-reference.html#inputs">inputs, copies and history</a> for the differences from projr.</p>
+</section>
 <section id="restore-packages-explicitly" class="level2">
 <h2 class="anchored" data-anchor-id="restore-packages-explicitly">Restore packages explicitly</h2>
 <p>For a trusted project with renv.lock and already installed renv:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">dir.create</span>(<span class="st">"restored-library"</span>, <span class="at">showWarnings =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>receipt <span class="ot">&lt;-</span> <span class="fu">proj_renv_restore</span>(<span class="st">"."</span>, <span class="st">"restored-library"</span>)</span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>receipt<span class="sc">$</span>packages</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="fu">dir.create</span>(<span class="st">"restored-library"</span>, <span class="at">showWarnings =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>receipt <span class="ot">&lt;-</span> <span class="fu">proj_renv_restore</span>(<span class="st">"."</span>, <span class="st">"restored-library"</span>)</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>receipt<span class="sc">$</span>packages</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>This restores locked versions in an existing project-contained library. It does not install renv, update the lockfile, activate your interactive session or run automatically during builds. Installation can execute package code and affect its cache. See the <a href="./r-reference.html#dependencies">dependency reference</a>.</p>
 </section>
 <section id="keep-an-explicit-legacy-backend" class="level2">
 <h2 class="anchored" data-anchor-id="keep-an-explicit-legacy-backend">Keep an explicit legacy backend</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_patch</span>(<span class="at">backend =</span> projr<span class="sc">::</span>projr_build_patch)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>That existing function runs in your R session with its original arguments, results and effects; the old package must already be installed. No automatic fallback occurs. Bookdown render_book, legacy DESCRIPTION authority, arbitrary renderer objects, dev bump/ cache deletion, implicit path creation and caller-state hooks are outside the supported CLI-wrapper subset.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_patch</span>(<span class="at">backend =</span> projr<span class="sc">::</span>projr_build_patch)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>That existing function runs in your R session with its original arguments, results and effects; the old package must already be installed. No automatic fallback occurs. Bookdown render_book, legacy DESCRIPTION authority, renderer options outside the CLI’s args_engine subset, dev cache deletion, implicit path creation and caller-state hooks are outside the supported CLI-wrapper subset.</p>
 <p>Plain analysis R processes are isolated by default. config.r.session: shared reuses a child for plain scripts in a build, not your interactive process. Hooks and renderers remain separate; config.r.rscript selects an installed executable. <a href="./configuration.html#r-processes-and-executable">Execution reference</a> covers libraries, working folders and startup behavior. The maintenance post batch is separate; there is no permanent background daemon.</p>
 </section>
 <section id="evidence-and-limits" class="level2">
