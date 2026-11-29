@@ -253,7 +253,9 @@ def build(
     if bump not in ("major", "minor", "patch"):
         raise _invalid("bump must be 'major', 'minor' or 'patch'.", "unsupported_bump")
     args = (
-        [f"--{bump}"] + ([] if msg is None else [f"--description={_message(msg, 'msg')}"]) + _option("profile", profile, "profile")
+        [f"--{bump}"]
+        + ([] if msg is None else [f"--description={_message(msg, 'msg')}"])
+        + _option("profile", profile, "profile")
     )
     args += _common(execution_dir, clear_output, pipeline, args_engine)
     args += _archive("archive-local", archive_local, "archive_local")
