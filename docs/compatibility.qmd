@@ -5005,13 +5005,14 @@ static source: `R/build.R:50-75,545-600`, `R/build-pre.R:374-376,558-595`,
   file, which is what projr's `.yml_set` always does. Labels are validated before
   hooks (projr fails later, in the send). The frozen build plan and the
   configuration fingerprint come from the configuration read before the edit.
+- **R frontend:** `projr_build*(archive_github, archive_local, always_archive)` map
+  to these options; see "R frontend parity with the projr 0.9 CLI" below.
 - **Different (CLI shape):** `--archive-local`/`--archive-github` take no value
   for all or comma-separated/repeated labels; `--always-archive true|false`.
   Only `proj build` accepts them (`proj build-dev` rejects them as unknown
   arguments; the library rejects them for development builds). A registered
   CAS/Xet `archive` is rejected for one-off use.
-- **Gaps:** no matching arguments in `frontends/r/projcli` (out of scope for this
-  slice); projr also ignores every selected local `build.dest` folder inside the
+- **Gaps:** projr also ignores every selected local `build.dest` folder inside the
   project and honours a remote `ignore` field, neither of which projcli does yet.
 - **Tests:** unit tests in `src/one_off_archive.rs` (class order, selection and
   precedence, registered definitions, label and store rejection, text-preserving
@@ -5092,8 +5093,8 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   directory. Options become argument vectors, and parameters a private YAML file
   read with `--execute-params` or `yaml::read_yaml`, never shell text. The options
   are not recorded in the attempt record or the configuration fingerprint
-  (parameters are analysis data); the R frontend still rejects a nonempty
-  `args_engine`.
+  (parameters are analysis data). The R frontend sends `args_engine` as this JSON
+  (see "R frontend parity with the projr 0.9 CLI" below).
 - **Not adopted (needs a decision):** projr's exclusion-only selections beside a
   project, which exclude project documents by rewriting `project.render`, book
   chapters and `rmd_files` in every active Quarto file including profiles and
@@ -5134,3 +5135,74 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   the standalone documents instead of branching on "no project". Profiles reuse the
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
+
+## R frontend parity with the projr 0.9 CLI (29 November 2026)
+
+`frontends/r/projcli` against SATVILab/projr@5f915ef (0.9.0), static source
+`R/build.R:1-300`, `R/restore-build.R:1-60`, `R/get.R:1-80`, `R/source.R:1-70` and
+`R/restore-repo.R:1-57`. Stacked on the one-off archive, engine and per-file install
+slices above. Every wrapper builds an argument vector for the existing processx
+transport; the CLI validates values and owns the workflow.
+
+- **Same: names, arguments and returns.** `projr_build*` take projr 0.9's `msg`,
+  `args_engine`, `profile`, `pipeline`, `archive_github`, `archive_local`,
+  `always_archive` and `clear_output`; `projr_build_dev` takes `scripts`, `bump`,
+  `old_dev_remove`, `args_engine`, `profile`, `pipeline` and `clear_output`. New
+  exports `projr_restore`, `projr_get`, `projr_get_local`, `projr_get_github`,
+  `projr_source`, `projr_restore_repo` and `projr_restore_repo_wd` keep projr's
+  argument names, defaults and return values (invisible TRUE/FALSE for restore, a
+  named vector of absolute paths for get, invisible TRUE for source and
+  restore-repo). Archive arguments are production-only, so `projr_build_dev` has
+  none, as in projr. `bump = TRUE` on a development build warns and continues, as
+  in projr 0.9.
+- **Same: `args_engine`.** A named list becomes `--args-engine` JSON
+  (`jsonlite::toJSON(auto_unbox = TRUE)`); projr's direct (one engine) and grouped
+  (per engine name) forms are decided by the CLI. Length-one vectors become JSON
+  scalars, which matches how quarto/rmarkdown receive R values; `I()` keeps an
+  array. The CLI's option subset (see "projr 0.9 build engines") still applies.
+- **Different (deliberate, documented in roxygen/Rd):** `old_dev_remove` defaults
+  to FALSE and TRUE is rejected (projr's default is TRUE) because CLI previews never
+  delete earlier development caches. `projr_source` never prompts about conflicting
+  files, even interactively; without `conflict`, the configured policy applies.
+  `projr_restore_repo` signals a `projcli_error` on a failed clone or fetch instead
+  of returning FALSE. `profile` on restore/get/source is a projcli addition, and the
+  R session's PROJR_PROFILE, GitHub tokens and GITHUB_SERVER_URL are not forwarded
+  unless passed through `env` (the existing transport contract). `destination`
+  also accepts `local:<title>`. Builds still reject Bookdown projects and require an
+  explicit bump.
+- **New:** `proj_history()` wraps `proj history` (no projr equivalent). Values
+  containing commas are rejected for labels and pipeline names, because the CLI
+  splits those lists on commas; labels are sent as repeated `--label=` options and
+  `--scripts=` entries one per value, so no shell or delimiter quoting is involved.
+- **Capability gating:** the transport already refuses commands the CLI does not
+  advertise; the new wrappers re-signal that as `unsupported_command` naming the
+  command and "a proj CLI newer than 0.4.0-preview.6". Build options have no
+  capability flag, so when a build that used `scripts`, `pipeline`, `args_engine` or
+  an archive option gets `invalid_arguments`, the error names the same requirement.
+  Defaults send none of the new options, so preview.6 builds keep working.
+- **Deliberately omitted (use `proj_cli`):** `proj ignore add|remove` (projr's
+  `projr_ignore_*` helpers manage a different block and were not compared), the
+  explicit `proj remote ...` transfer/CAS/Xet commands (no projr equivalents), and
+  `proj init` options beyond the existing named init helpers.
+- **Tests:** `frontends/r/projcli/tests/parity.R`. Unconditional: a recorder
+  replaces `proj_cli` in the namespace and checks exact argument vectors for every
+  new argument and wrapper, defaults that send nothing new, invalid values,
+  callback forwarding of supplied arguments only, `bump` warning, archive arguments
+  rejected on dev builds, and both old-CLI messages. Native (both Linux and Windows
+  candidate jobs of the R subprocess adapter workflow, against the CLI built from
+  the PR source): `args_engine` direct options rejected for the R engine and
+  grouped unselected options ignored; `pipeline = FALSE`; `scripts = character()`;
+  a patch build with `archive_local = "raw-data"`, `always_archive = FALSE` checked
+  byte for byte in `_archive/raw-data/v1.2.4` and the configured store; history
+  entries; `projr_restore(destination = "local:arch")` refilling a deleted file;
+  `projr_source` and `projr_get_local` in a consumer (named absolute paths, a
+  failing missing path); and `projr_restore_repo` cloning from a local bare server
+  via `GITHUB_SERVER_URL` in env, then failing honestly on an existing clone. The
+  existing preview.4 transport compatibility job is unchanged. Locally: R CMD check
+  (Status OK), Air 0.12.0 and lintr 3.4.0 clean on the changed R files, and the
+  native parity, project, sessions, configuration and quick-start tests passed in
+  an R 4.6.1 container against a debug build of this source.
+- **Gaps:** GitHub paths (`projr_get_github`, GitHub restore destinations) are
+  covered by argument-vector tests only here; their CLI behaviour has its own mocked
+  REST tests. No live GitHub evidence. The man pages remain hand-written Rd (no
+  roxygen in this package), checked by R CMD check's code/documentation comparison.
