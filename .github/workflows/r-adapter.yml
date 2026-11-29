@@ -83,6 +83,7 @@ jobs:
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" Rscript --vanilla frontends/r/projcli/tests/configuration.R
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" Rscript --vanilla frontends/r/projcli/tests/project.R
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" Rscript --vanilla frontends/r/projcli/tests/sessions.R
+          runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" Rscript --vanilla frontends/r/projcli/tests/parity.R
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" PROJCLI_R_RENDER_TESTS_REQUIRED=1 Rscript --vanilla tests/acceptance/r_frontend_renderers.R
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_RENV_TESTS_REQUIRED=1 Rscript --vanilla tests/acceptance/r_frontend_renv.R
           runuser -u rstudio -- env R_LIBS_USER="$RUNNER_TEMP/r-adapter-library" PROJCLI_R_API_TEST_BINARY="$GITHUB_WORKSPACE/target/debug/proj" PROJCLI_R_HOUSEKEEPING_REQUIRED=1 Rscript --vanilla tests/acceptance/r_housekeeping.R
@@ -176,6 +177,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Required project API integration failed' }
           & Rscript.exe --vanilla frontends/r/projcli/tests/sessions.R
           if ($LASTEXITCODE -ne 0) { throw 'Required R session integration failed' }
+          & Rscript.exe --vanilla frontends/r/projcli/tests/parity.R
+          if ($LASTEXITCODE -ne 0) { throw 'Required projr 0.9 parity integration failed' }
           $env:PROJCLI_R_RENV_TESTS_REQUIRED = "1"
           & Rscript.exe --vanilla tests/acceptance/r_frontend_renv.R
           if ($LASTEXITCODE -ne 0) { throw 'Required explicit dependency restoration failed' }

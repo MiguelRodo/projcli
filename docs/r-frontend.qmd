@@ -166,6 +166,22 @@ legacy backend retains its original version policy. Citation support is separate
 [Exact task reference](configuration.qmd#optional-r-project-setup-and-build-maintenance-local-candidate)
 covers prerequisites, order and bounded recovery.
 
+## Restore inputs and copy data
+
+These follow projr 0.9's names and arguments and need a source CLI newer than
+preview.6:
+
+~~~r
+projr_build_patch(archive_local = TRUE, project = ".")  # one-off local archive
+projr_restore(project = ".")                            # this checkout's raw inputs
+projr_source(remote = "github:archive", project = ".")  # fetch inputs from a remote
+projr_get_local(path = "../analysis", label = "output", out = "downloads")
+~~~
+
+Machine calls never prompt: pass conflict to projr_source to choose how changed local
+files are handled. Credentials reach the CLI only through env. See
+[inputs, copies and history](r-reference.qmd#inputs) for the differences from projr.
+
 ## Restore packages explicitly
 
 For a trusted project with renv.lock and already installed renv:
@@ -189,9 +205,9 @@ projr_build_patch(backend = projr::projr_build_patch)
 
 That existing function runs in your R session with its original arguments, results
 and effects; the old package must already be installed. No automatic fallback occurs.
-Bookdown render_book, legacy DESCRIPTION authority, arbitrary renderer objects, dev bump/
-cache deletion, implicit path creation and caller-state hooks are outside the
-supported CLI-wrapper subset.
+Bookdown render_book, legacy DESCRIPTION authority, renderer options outside the CLI's
+args_engine subset, dev cache deletion, implicit path creation and caller-state hooks
+are outside the supported CLI-wrapper subset.
 
 Plain analysis R processes are isolated by default. config.r.session: shared
 reuses a child for plain scripts in a build, not your interactive process. Hooks
