@@ -299,6 +299,10 @@ ul.task-list li input[type="checkbox"] {
     <a class="nav-link active" href="./r-frontend.html" aria-current="page"> 
 <span class="menu-text">R package</span></a>
   </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./python.html"> 
+<span class="menu-text">Python package</span></a>
+  </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
   <li class="nav-item compact">
@@ -448,9 +452,23 @@ ul.task-list li input[type="checkbox"] {
         <li class="sidebar-item sidebar-item-section">
       <div class="sidebar-item-container"> 
             <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="true">
- <span class="menu-text" id="quarto-sidebar-section-3-label">Storage guides</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+ <span class="menu-text" id="quarto-sidebar-section-3-label">Python package</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
       </div>
       <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="./python.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Use proj from Python</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Storage guides</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./xet-storage.html" class="sidebar-item-text sidebar-link">
@@ -467,10 +485,10 @@ ul.task-list li input[type="checkbox"] {
   </li>
         <li class="sidebar-item sidebar-item-section">
       <div class="sidebar-item-container"> 
-            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
- <span class="menu-text" id="quarto-sidebar-section-4-label">Design and progress</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">Design and progress</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
       </div>
-      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth1 show">  
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./behavior.html" class="sidebar-item-text sidebar-link active">
@@ -576,7 +594,8 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#github-directory-metadata-development-source" id="toc-github-directory-metadata-development-source" class="nav-link" data-scroll-target="#github-directory-metadata-development-source">GitHub directory metadata (development source)</a></li>
   <li><a href="#integrated-m3-acceptance-scope" id="toc-integrated-m3-acceptance-scope" class="nav-link" data-scroll-target="#integrated-m3-acceptance-scope">Integrated M3 acceptance scope</a></li>
   <li><a href="#legacy-cas-publication-safety" id="toc-legacy-cas-publication-safety" class="nav-link" data-scroll-target="#legacy-cas-publication-safety">Legacy CAS publication safety</a></li>
-  <li><a href="#m4-initial-r-transport-candidate" id="toc-m4-initial-r-transport-candidate" class="nav-link" data-scroll-target="#m4-initial-r-transport-candidate">M4 initial R transport candidate</a>
+  <li><a href="#m4-initial-r-transport-candidate" id="toc-m4-initial-r-transport-candidate" class="nav-link" data-scroll-target="#m4-initial-r-transport-candidate">M4 initial R transport candidate</a></li>
+  <li><a href="#python-subprocess-frontend-user-decision-29-november-2026" id="toc-python-subprocess-frontend-user-decision-29-november-2026" class="nav-link" data-scroll-target="#python-subprocess-frontend-user-decision-29-november-2026">Python subprocess frontend (user decision, 29 November 2026)</a>
   <ul class="collapse">
   <li><a href="#m4-explicit-data-query-boundary" id="toc-m4-explicit-data-query-boundary" class="nav-link" data-scroll-target="#m4-explicit-data-query-boundary">M4 explicit data-query boundary</a></li>
   <li><a href="#m4-project-helper-subset" id="toc-m4-project-helper-subset" class="nav-link" data-scroll-target="#m4-project-helper-subset">M4 project helper subset</a></li>
@@ -899,6 +918,11 @@ ul.task-list li input[type="checkbox"] {
 <section id="m4-initial-r-transport-candidate" class="level2">
 <h2 class="anchored" data-anchor-id="m4-initial-r-transport-candidate">M4 initial R transport candidate</h2>
 <p>The explicitly approved R frontend is a separate subprocess package under frontends/r/projcli, not an embedded engine or an edit to SATVILab/projr. Initial transport checks protocol/capabilities per call, passes argv directly, forwards active libraries and deliberate environment additions, and withholds raw errors and diagnostics. Noninteractive mode prevents implicit package installation. This does not change Rust hook/renderer ordering or supported lifecycle. M4 API mapping, backend escape-hatch routing, explicit dependency restoration and the representative reanalysis gate remain separate work. See <a href="./r-frontend.html">R guide</a>.</p>
+</section>
+<section id="python-subprocess-frontend-user-decision-29-november-2026" class="level2">
+<h2 class="anchored" data-anchor-id="python-subprocess-frontend-user-decision-29-november-2026">Python subprocess frontend (user decision, 29 November 2026)</h2>
+<p><strong>Approved and implemented in source (draft PR):</strong> frontends/python/projcli is a pure-Python package that runs a separately installed proj with argument lists, the same protocol-1/capability-1 negotiation as the R adapter and an explicit environment allowlist: PATH/HOME/LANG/LC_CTYPE, the managed PROJ_PROJECT_ROOT/PROJ_RUN_CONTEXT, the Windows control variables, the selected executable as PROJCLI_BIN, explicit additions and, as the counterpart of R_LIBS, the active virtual environment (VIRTUAL_ENV with its scripts directory first on PATH, because proj runs <code>.py</code> scripts with the <code>python3</code>/<code>python</code> found on PATH). Calls are noninteractive and never download or install proj.</p>
+<p><strong>CLI behaviour (all users):</strong> <code>.py</code> scripts and hooks run with the interpreter of the run environment’s absolute <code>VIRTUAL_ENV</code> when it contains one (<code>Scripts/python.exe</code> on Windows, otherwise <code>bin/python3</code> then <code>bin/python</code>) and answers <code>--version</code>; otherwise the existing <code>python3</code>-then-<code>python</code> PATH probe applies unchanged. The startup runner evidence records only the runner name and reported version, never the interpreter path. Function names follow the R helpers in snake_case without <code>projr_</code>. No workflow logic, compiled extension, clean-room or sandbox claim, and no PyPI release. See <a href="./python.html">Use proj from Python</a>.</p>
 <section id="m4-explicit-data-query-boundary" class="level3">
 <h3 class="anchored" data-anchor-id="m4-explicit-data-query-boundary">M4 explicit data-query boundary</h3>
 <p>New yml get/parameter operations explicitly return selected data; existing yml read and unrelated machine replies remain secret-free validation/query responses. Errors never echo configuration/selector values. Reuse core per-layer aliases, merging, runtime validation and literal selectors; no R eval(parse) or separate YAML engine. Default query profiles preserve managed context, while configuration contents remain current observations. R configuration helpers support merged active views; legacy isolated-layer semantics require explicit existing-function callbacks. Callback execution is deliberately in the caller’s R session, not a promised clean child.</p>
