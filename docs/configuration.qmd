@@ -278,6 +278,15 @@ expanded.
 `@version`, `@uuid` and `@branch` archive is found again; see
 [restore and get](cli/get.qmd).
 
+A single production build can also send to the title `archive` without listing
+it under `build.dest`: `proj build --archive-local` or `--archive-github`
+(projr's `archive_local`/`archive_github`, with `--always-archive`; see
+[`proj build`](cli/build.qmd)). The build then registers
+`remotes.local.archive: {path: _archive}` or `remotes.github.archive: {}` in the
+base configuration file if the title is not registered there, but never selects
+it, so later builds send nothing to it unless asked again. A `build.dest` that
+already selects that type's `archive` makes the flag a no-op.
+
 The detailed examples below explain `content`, comparison/upload controls, and
 manifest options.
 See [shared-file GitHub backups](cas-github.qmd) and [experimental Xet](xet-storage.qmd)

@@ -233,8 +233,8 @@ impl Canonical {
 }
 impl Fingerprint {
     /// Fingerprint alias-normalized merged parameters, directories, ordered scripts/hooks,
-    /// the production pipeline selection and definitions, and directory and pipeline
-    /// declaration order. Omit provider/auth/metadata/dev-only config. Redact sensitive
+    /// the production pipeline selection and definitions, `build.source` with the
+    /// remotes' own `get` settings, and directory and pipeline declaration order. Omit provider/auth/metadata/dev-only config. Redact sensitive
     /// parameter subtrees and credential-bearing/uncertain URLs before hashing. No raw value,
     /// key, path or URL is retained. This recognizer is not universal secret detection.
     pub(crate) fn capture(combined: &Value) -> Self {
@@ -257,6 +257,7 @@ impl Fingerprint {
                 "/build/hooks/post",
                 "/build/pipeline",
                 "/pipelines",
+                "/build/source",
                 "/config/r/session",
                 "/config/r/rscript",
                 "/build/r",
@@ -294,7 +295,22 @@ impl Fingerprint {
                     writer.write_all(b";")?;
                 }
             }
-            writer.write_all(b"]")
+            writer.write_all(b"]")?;
+            // build.source falls back to each remote's own `get` settings.
+            // Hashed as one canonical (key-sorted) object: declaration order is irrelevant.
+            let mut gets = serde_json::Map::new();
+            for provider in ["local", "github"] {
+                let titles = combined.pointer(&format!("/remotes/{provider}"));
+                let mut found = serde_json::Map::new();
+                for (title, definition) in titles.and_then(Value::as_object).into_iter().flatten() {
+                    if let Some(get) = definition.get("get") {
+                        found.insert(title.clone(), get.clone());
+                    }
+                }
+                gets.insert(provider.into(), Value::Object(found));
+            }
+            writer.write_all(b"source_get")?;
+            writer.value(&Value::Object(gets), 0, false)
         })();
         Self {
             scope: "merged_analysis_and_effective_policy_v1".into(),
@@ -360,6 +376,35 @@ mod tests {
         for changed in [body, selection, reordered] {
             assert_ne!(hash(&base), hash(&changed));
         }
+    }
+
+    #[test]
+    fn build_source_and_remote_get_settings_are_bound() {
+        let base = serde_json::json!({
+            "build": {"source": {"arch": {"version": "1.2.4"}}},
+            "remotes": {"local": {"arch": {"path": "store", "get": {"cue": "if-change"}}}}
+        });
+        let mut version = base.clone();
+        version["build"]["source"]["arch"]["version"] = Value::String("1".into());
+        let mut get = base.clone();
+        get["remotes"]["local"]["arch"]["get"]["cue"] = Value::String("always".into());
+        let mut path = base.clone();
+        path["remotes"]["local"]["arch"]["path"] = Value::String("elsewhere".into());
+        let mut none = base.clone();
+        none["build"].as_object_mut().unwrap().remove("source");
+        assert_ne!(hash(&base), hash(&version));
+        assert_ne!(hash(&base), hash(&get));
+        assert_ne!(hash(&base), hash(&none));
+        assert_eq!(hash(&base), hash(&path), "remote locations stay out");
+        let a: Value = serde_json::from_str(
+            r#"{"remotes":{"local":{"x":{"get":{"cue":"always"}},"y":{"get":{"cue":"never"}}}}}"#,
+        )
+        .unwrap();
+        let b: Value = serde_json::from_str(
+            r#"{"remotes":{"local":{"y":{"get":{"cue":"never"}},"x":{"get":{"cue":"always"}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(hash(&a), hash(&b), "remote declaration order is irrelevant");
     }
 
     #[test]

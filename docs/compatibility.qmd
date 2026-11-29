@@ -4697,10 +4697,12 @@ and `--position` are replaced without migration.
   file list differs from the checkout's, even when the remote's snapshot has files
   (`R/get-install.R:129-165`); a metadata source with a recorded empty directory
   is found with no payload (`:166-169,202-203`); staging is per label beside the
-  destination, every label staged before the first rename-swap, earlier labels
-  moved back on a later failure and an original kept (and reported) when it cannot
+  destination, every label staged before the first change, earlier changes
+  undone on a later failure and an original kept (and reported) when it cannot
   be moved back (`:1-96,241-256`). Without `--clear`, local differences including
-  extra files are an error (`:180-195`).
+  extra files are an error (`:180-195`). Different since the per-file follow-up
+  below: projr rename-swaps whole directories; projcli now updates only changed
+  files.
 - **Same: recovery bookkeeping.** A snapshot found only at the remote is written to
   the checkout's store through the existing codec, with the snapshot's first
   version when absent (`R/restore-build.R:131-160`); a missing `VERSION` is written.
@@ -4826,9 +4828,10 @@ main on 28 November, checked with the commits API), static source:
 - **Different (decision D5):** discovery propagates listing and parse errors as
   "Cannot list <remote>"; projr swallows them as unpublished
   (`R/source.R:204-209`). A missing Release or local archive is still unpublished.
-- **Different (projcli-stronger, kept):** installation stages each changed label
-  beside its directory (copy of the current files plus the planned writes and
-  deletions, hash-checked) and swaps all labels with the restore rename-swap;
+- **Different (projcli-stronger, kept):** installation stages each changed
+  label's planned writes beside its directory (hash-checked) and applies all
+  labels' writes and deletions file by file with set-aside originals and
+  rollback (per-file follow-up below; originally a whole-directory rename-swap);
   projr writes and deletes in place (`R/source.R:607-672`). A directory that
   changes after planning stops the fetch. Links and special files are rejected;
   GitHub tokens never appear in errors or redirects. `proj source` holds
@@ -4840,9 +4843,9 @@ main on 28 November, checked with the commits API), static source:
   returning `FALSE`; CAS/Xet stores are rejected as sources.
 - **Gaps:** the BUILDLOG "Raw-input sources" section (`R/source.R:721-739`,
   slice 10); projr's exemption of a `LICENSE` it wrote into a licensed folder
-  (`R/source.R:674-684`; projcli writes no folder licences); `build.source` is
-  not in the analysis-configuration fingerprint (fetched files are recorded as
-  build inputs); the interactive prompt is not exercised by tests.
+  (`R/source.R:674-684`; projcli writes no folder licences); the interactive
+  prompt is not exercised by tests. (`build.source` entered the
+  analysis-configuration fingerprint in the follow-up below.)
 - **Tests:** `tests/test_source.rs`: real producer builds feeding consumers
   (fetch before hooks and record contents, `if-empty` offline, conflict stopping a
   build before hooks, inputs kept after a failing hook; D3 with and without
@@ -4875,6 +4878,169 @@ main on 28 November, checked with the commits API), static source:
   parser became `remote_registry::role_parse` for both keys; `remotes.*.get`
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
+
+## Per-file installation and build.source fingerprint (29 November 2026)
+
+Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).
+Reference: SATVILab/projr main is still `5f915ef` (checked 29 November).
+
+- **Different (user decision, projcli-stronger):** the shared installer behind
+  `proj restore`, `proj get local|github`, `proj source` and `build.source`
+  (`get::install`/`get::commit`) no longer rename-swaps a whole changed label.
+  Downloads are unchanged (a GitHub label is still one ZIP; a label whose files
+  all match is still skipped without a download), and every label is still
+  MD5-verified in private staging beside its destination before any local change.
+  Then only new or changed files move in by rename and only files the snapshot
+  lacks are removed (restore/get: with `--clear`/`--overwrite`; source: as the
+  strategy and conflict policy plan). Unchanged files keep their inode,
+  modification time and hard links (DVC hard-link caches stay intact); a replaced
+  file is a new inode, so other links keep the old bytes. Deletions run before
+  writes, and folders emptied by deletions are removed. projr's `.get_install`
+  rename-swaps whole directories (`R/get-install.R:1-96,241-256`) and
+  `.source_install` writes in place without rollback (`R/source.R:607-672`).
+- **Same guarantees, new mechanism:** each overwritten or deleted local file is
+  first moved into the stage's private `aside/` folder (same parent filesystem).
+  A failure part-way undoes every change across all labels in reverse order (new
+  files removed, created folders removed, originals moved back); an original that
+  cannot be moved back keeps its stage and the `aside/` path is reported. A
+  destination that changed since staging still stops everything before any
+  change. Link, special-file and path guards are unchanged (`resolve_path` checks
+  each target), as is the no-size-cap decision. `proj source` no longer copies the
+  whole local directory into its stage; only the planned writes are staged.
+- **Limits (documented):** not crash-atomic: a killed process can leave a label
+  partly updated with originals in a `.projr-get-*` folder. A destination that is
+  itself a mount point cannot move files aside into its parent's stage and fails
+  with a rollback. Empty folders the snapshot does not record are left alone, and
+  a cache label's framework `projr/` folder is no longer removed by a restore.
+- **Same idea as pipelines (#253): fingerprint.** The analysis-configuration
+  fingerprint now hashes `/build/source` and, for each `local`/`github`
+  remote with a `get` mapping, its provider, title and `get` settings (which
+  `build.source` falls back to). Remote paths, repositories and tags stay out.
+  The `get` settings are hashed as one key-sorted object, so remote declaration
+  order does not matter, and every local/GitHub remote's `get` counts (including
+  CAS/Xet definitions and remotes `build.source` does not name). The fingerprint
+  value is a string, so earlier pending receipts still decode; every
+  configuration's fingerprint value changes, as with the pipelines addition.
+  `dev.source` is dev-only and stays out, like `dev.pipeline`.
+- **Docs fixed:** `docs/cli/get.qmd` no longer calls `build.source` a later slice
+  or says restore skips `.projr/build.lock` (it has held it since #255);
+  `docs/cli/source.qmd` and `docs/behavior.qmd` describe the per-file contract.
+- **Tests:** `tests/test_restore_get.rs`
+  `restore_updates_only_changed_files_and_keeps_hard_links` (local restore:
+  missing file only without `--clear`; with `--clear` changed replaced without
+  writing through its hard link, missing restored, nested extra deleted with its
+  folders; the unchanged file keeps mtime, inode on Unix, and an external hard
+  link checked portably by appending), `a_failure_part_way_undoes_earlier_files_and_labels`
+  (Unix, unprivileged: a read-only second label fails after the first was
+  updated; the first file's original inode and mtime return, no stage is left,
+  and a retry succeeds), `github_restore_updates_only_changed_files` (loopback
+  GitHub: local-change refusal changes nothing, then `--clear` replaces only the
+  changed file and removes the extra). `tests/test_source.rs`
+  `source_updates_change_only_the_changed_files` (`proj source` following a new
+  build: the unchanged file keeps mtime/inode/hard link, the replaced file's
+  external link keeps the old bytes). The existing corrupt-archive case still
+  shows verification failure changes nothing. Unit test
+  `build_source_and_remote_get_settings_are_bound` in `src/config_evidence.rs`.
+- **Review (independent, 29 November):** fixed:
+  - the `get` fingerprint followed remote declaration order (now one sorted
+    object, with a reordering test);
+  - rollback ignored failures to remove installed files or created folders and
+    still said every change was undone (now reported);
+  - a local directory being replaced by a file failed when it held an empty
+    subfolder, because its set-aside path collided with its children's (now a
+    fresh `aside-<n>` root; the reported path is the whole stage folder;
+    regression test `restore_replaces_a_local_directory_where_the_build_has_a_file`);
+  - a stage that could not be removed after success was silent (now a warning);
+  - the stale "staged and swapped" row in `docs/remote-compatibility.qmd`.
+
+  Documented rather than changed:
+  - folders emptied by removals are recreated, not restored, on rollback;
+  - a file edited between the changed-destination check and the update is set
+    aside and discarded (as before);
+  - `Stage::beside` may create the destination's parent.
+
+  The permission rollback test proves rollback; the inode, mtime and hard-link
+  tests prove per-file behaviour.
+- **Ponytail (full):** no new module or type beyond a three-variant undo journal
+  (`get::Change`); `Stage` gained `write`/`delete` lists so both callers share one
+  `commit`; `prune_empty` moved from `source.rs` into `get.rs` (one copy); the
+  fingerprint reuses the existing canonical writer with one extra path and one
+  ordered section.
+
+## projr 0.9 one-off archives (29 November 2026)
+
+Slice 3b of MiguelRodo/issues#910, against SATVILab/projr@5f915ef (0.9.0),
+static source: `R/build.R:50-75,545-600`, `R/build-pre.R:374-376,558-595`,
+`R/dest-send.R:142-215,272-520`, `R/yml-dest.R:180-240`,
+`R/build-remote-versions.R:1-133`, `R/ignore-auto.R:304-335`, `R/yml-dir.R:80-104`,
+`R/dir.R:162-165`, `R/misc.R:748-750`.
+
+- **Same: request values.** `archive_local`/`archive_github` off, all (`TRUE`) or
+  labels; `TRUE` means output, raw and docs class labels in that class order
+  (`.dest_send_title_get_content_auto`, class names compared without `-`/`_`,
+  case-insensitively); GitHub drops an undeclared `code` (`:430-438`). Only output
+  (production) builds act.
+- **Same: precedence.** A type whose `build.dest` selects `archive` ignores the
+  argument and `always_archive` (`.dest_send_check_is_archive_param_*`,
+  `.dest_send_get_always_archive`; an empty-content selection still counts, as
+  `names(selections)` does). Otherwise `archive` is added to the type's titles;
+  a registered `remotes.<type>.archive` keeps its definition with the argument's
+  content and its own `send.cue`, else the generated cue (`always`/`if-change`);
+  unregistered, local `path: _archive` and GitHub the default `archive` tag
+  (`.yml_dest_get_title_init`, `_complete_param*`).
+- **Same: ordering and registration.** The one-off title joins the archive
+  version check, including named `not_behind_remote` titles
+  (`.build_restriction_titles` adds it), before hooks; Release preparation then
+  registration of `remotes.<type>.archive` in the base file when absent there
+  (local `{path: _archive}`, GitHub `{}`), never in `build.dest`, with the message
+  "Registered one-off archive(s) under remotes: local:archive, ...". Destinations
+  are recorded (projr BUILDLOG; projcli attempt `destinations`).
+- **Same: ignore.** With `archive_local`, the local archive path inside the
+  project is added to the managed `.gitignore` (and `.Rbuildignore`) block.
+- **Different (projcli-stronger):** registration runs inside the build's
+  pre-distribution recovery scope, so a failure restores the base file's exact
+  bytes (projr leaves it registered). The edit inserts lines into block-style
+  YAML and verifies that the parsed result equals the intended mapping; other
+  layouts (flow style, JSON, document markers, tabs) fall back to a re-serialised
+  file, which is what projr's `.yml_set` always does. Labels are validated before
+  hooks (projr fails later, in the send). The frozen build plan and the
+  configuration fingerprint come from the configuration read before the edit.
+- **Different (CLI shape):** `--archive-local`/`--archive-github` take no value
+  for all or comma-separated/repeated labels; `--always-archive true|false`.
+  Only `proj build` accepts them (`proj build-dev` rejects them as unknown
+  arguments; the library rejects them for development builds). A registered
+  CAS/Xet `archive` is rejected for one-off use.
+- **Gaps:** no matching arguments in `frontends/r/projcli` (out of scope for this
+  slice); projr also ignores every selected local `build.dest` folder inside the
+  project and honours a remote `ignore` field, neither of which projcli does yet.
+- **Tests:** unit tests in `src/one_off_archive.rs` (class order, selection and
+  precedence, registered definitions, label and store rejection, text-preserving
+  registration including CRLF and fallback layouts); `tests/test_one_off_archive.rs`
+  (all and selected labels end to end with `_archive/<label>/v<version>`, exact
+  registered bytes, no `build.dest`, `.gitignore`, attempt destinations;
+  `build.dest` selection wins; registered-but-unselected definition and cue;
+  `--always-archive false`; unknown labels before hooks with no changes; exact
+  CRLF bytes restored after a failing hook that sees the registration; archive
+  version check by default and by name; `.projr/config/default.yml` as the base,
+  committed with a real Git build while `_archive` stays untracked; dev-build and
+  library rejection and `--help`; a loopback GitHub mock creating the `archive`
+  Release, dropping undeclared `code` and registering `{}`). Local runs used the
+  `projcli-dev` container (no R/Quarto); CI on the exact head covers the rest.
+- **Review (independent, 29 November):** fixed: the registration edit was read
+  and computed only after Release creation, so a missing or linked base file
+  could fail after a Release existed; it is now prepared read-only during
+  preflight and only written (after checking the file is unchanged) before
+  hooks. Fixed: `_archive` was ignored only when the one-off sent something; it
+  is now ignored from the one-off definition itself, as projr does. No text-edit,
+  recovery-scope or downstream-validation defects were found.
+- **Ponytail (full):** one new module, `src/one_off_archive.rs`; the one-off
+  title is injected into the existing `remote_registry::Selected` maps so all
+  provider engines, placeholder, version-check, Release and evidence code run
+  unchanged. `remote_registry` gained only `selects` and a public-in-crate
+  `validate_definition`; the ignore writer gained a destination list reusing its
+  directory rules. No new provider code, persistence format or YAML library; the
+  text edit is verified by parsing rather than trusted (`ponytail:` note on the
+  re-serialising fallback).
 
 ## projr 0.9 build engines (29 November 2026)
 

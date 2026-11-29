@@ -151,7 +151,7 @@ pub fn build_project(
     )
 }
 
-/// Command-line script and pipeline choices for one build.
+/// Command-line script, pipeline and one-off archive choices for one build.
 ///
 /// `pipeline` (`--pipeline`) replaces `build.pipeline`/`dev.pipeline`, and
 /// `scripts` (`--scripts`) replaces the inline scripts while still combining with
@@ -167,6 +167,9 @@ pub struct BuildSelection {
     pub pipeline: Option<crate::pipeline::Selection>,
     /// Script entries in place of the configured inline scripts.
     pub scripts: Option<Vec<String>>,
+    /// One-off archives (`--archive-local`, `--archive-github`, `--always-archive`);
+    /// production builds only.
+    pub archive: crate::one_off_archive::OneOffArchives,
     /// Per-engine renderer options (`--args-engine`, projr's `args_engine`);
     /// see [`crate::engines::EngineArgs::resolve`].
     pub args_engine: Option<serde_json::Value>,
@@ -281,7 +284,7 @@ pub fn build_project_with_policies(
             .context("Failed to deserialize combined configuration")?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
         environment.set_rscript(project_config.config.r.executable(project_root)?);
-        let destinations = crate::remote_registry::selected(&project_config)?;
+        let mut destinations = crate::remote_registry::selected(&project_config)?;
         // build.source: production builds fetch raw inputs before hooks; development
         // builds only with dev.source: true (decision D3, unlike projr).
         let source_targets = if !is_dev || project_config.dev.source == Some(true) {
@@ -289,8 +292,33 @@ pub fn build_project_with_policies(
         } else {
             Vec::new()
         };
+        // projr's one-off archives join the selected destinations before any plan
+        // is frozen; they act only in production builds that publish.
+        let one_off = if !is_dev && config.output_run.unwrap_or(true) {
+            crate::one_off_archive::selected(&project_config, &directory_order, &selection.archive)?
+        } else {
+            anyhow::ensure!(
+                !is_dev || !selection.archive.is_requested(),
+                "One-off archives (--archive-local, --archive-github) apply to production builds only"
+            );
+            Vec::new()
+        };
+        for (provider, value) in &one_off {
+            let selected = if *provider == "local" {
+                &mut destinations.local
+            } else {
+                &mut destinations.github
+            };
+            selected
+                .get_or_insert_default()
+                .insert(crate::one_off_archive::TITLE.into(), value.clone());
+        }
         // Remote titles stay available to the pre-render archive version check.
-        let remote_config = project_config.clone();
+        let mut remote_config = project_config.clone();
+        crate::one_off_archive::register_in(&mut remote_config, &one_off);
+        // The registered title must satisfy the same name rules later builds apply.
+        crate::remote_registry::validate_names(&remote_config)
+            .context("A one-off archive would register a conflicting remote name")?;
         let execution = execution_override
             .or(config.settings.execution_directory)
             .unwrap_or(ExecutionDirectory::Native);
@@ -670,6 +698,20 @@ pub fn build_project_with_policies(
             &config,
             &templates,
         )?;
+        // projr Git-ignores the one-off local archive (`.ignore_auto_dest_local`).
+        // Even when it sends nothing this build (empty content).
+        let archive_ignores = one_off
+            .iter()
+            .filter(|(provider, _)| *provider == "local")
+            .map(|(_, value)| {
+                crate::publication::local_base(
+                    project_root,
+                    value.get("path").and_then(serde_json::Value::as_str),
+                    &templates,
+                )
+                .map(|(_, base)| base)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let github_specs = crate::github_publication::validate(
             project_root,
             destinations.github.as_ref(),
@@ -1080,6 +1122,14 @@ pub fn build_project_with_policies(
             }
             Ok(())
         };
+        // Prepare the one-off archive registration before any remote effect.
+        let registration = crate::one_off_archive::prepare(
+            project_root,
+            &one_off
+                .iter()
+                .map(|(provider, _)| *provider)
+                .collect::<Vec<_>>(),
+        )?;
         // Every read-only preflight check and the recovery capture have passed; create
         // missing GitHub Releases before any hook, as projr does. A later failure
         // leaves them in place (possibly empty) and is reported with their tags.
@@ -1094,6 +1144,10 @@ pub fn build_project_with_policies(
         let mut project_embedding = None;
         let local_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
+                // After every read-only check, Release preparation and the recovery
+                // capture, register one-off archives in the base configuration
+                // (projr `.build_pre_register_archives`); the frozen plan is not reread.
+                crate::one_off_archive::register(registration.as_ref())?;
                 // Original projr snapshots before start hooks; capture recovery first.
                 crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
                 // Fetched raw inputs stay installed if the build later fails (projr
@@ -1151,6 +1205,7 @@ pub fn build_project_with_policies(
                         project_root,
                         &config,
                         &native_artifacts,
+                        &archive_ignores,
                     )?;
                 }
                 if has_document_analysis {

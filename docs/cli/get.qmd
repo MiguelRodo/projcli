@@ -96,26 +96,38 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
 
 ## Guarantees and limits
 
-- Every selected label is staged in a hidden `.projr-get-*` folder beside its
-  destination and verified before the first destination is replaced. Replacement
-  renames the old directory aside and the new one into place. If a later label
-  fails, earlier labels are moved back; an original that cannot be moved back is
-  kept and its path reported.
+- Every selected label is downloaded in full (a GitHub label is one ZIP), staged
+  in a hidden `.projr-get-*` folder beside its destination and verified before
+  any destination changes.
+- A changed destination is then updated file by file: only new or changed files
+  are moved in, and only files the build lacks are removed (with `--clear` or
+  `--overwrite`). Unchanged files are not touched, so they keep their
+  modification times and hard links. A replaced file is a new file: other hard
+  links to the old one keep the old bytes.
+- Each file to be overwritten or removed is first moved aside into the staging
+  folder. If a later step fails, every change is undone; an original that cannot
+  be moved back is kept and its staging folder reported. Folders emptied by
+  removals are removed (and recreated, with default settings, by a rollback). A
+  file edited in the moment between the final check and its update is replaced
+  without notice.
 - A destination that changed while restoring stops the restore before anything
-  is replaced.
+  changes.
 - Links and special files are rejected in sources and destinations. GitHub
   transfers are bounded, extracted privately and checked for unsafe ZIP members.
   Tokens never appear in errors and are not sent on download redirects.
-- Restore and get only read remotes. They do not lock the output directory
-  against other writers, and they are not crash-atomic. Restore does not take the
-  project's `.projr/build.lock` claim, so it should not run during a build.
+- Restore and get only read remotes. Restore holds the project's
+  `.projr/build.lock` claim; `proj get` does not, and neither locks its output
+  directory against other writers. Neither is crash-atomic: a process that is
+  killed mid-update can leave a label partly updated, with set-aside originals
+  in a `.projr-get-*` folder beside it.
 - Recorded destinations are read from the 100 newest attempt records; an older
   build falls back to its destination template, where `@uuid` cannot resolve.
 - A local remote using `structure: latest` with `path-append-label: false` is not
   read. projcli producers' attempt records are not read over the GitHub API, so
   `--repo` without `--tag` resolves recorded destinations only from a projr
   BUILDLOG.
-- `build.source` fetching (`proj source`) is a later slice.
+- Raw inputs are fetched before a build by `build.source`, or on demand by
+  [`proj source`](source.qmd), which share this installation path.
 
 Explicit CAS and Xet snapshots use `proj remote restore --title T --snapshot ID`
 ([remote](remote.qmd)).
