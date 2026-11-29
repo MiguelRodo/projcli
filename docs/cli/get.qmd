@@ -106,8 +106,10 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   links to the old one keep the old bytes.
 - Each file to be overwritten or removed is first moved aside into the staging
   folder. If a later step fails, every change is undone; an original that cannot
-  be moved back is kept and its path reported. Folders emptied by removals are
-  removed.
+  be moved back is kept and its staging folder reported. Folders emptied by
+  removals are removed (and recreated, with default settings, by a rollback). A
+  file edited in the moment between the final check and its update is replaced
+  without notice.
 - A destination that changed while restoring stops the restore before anything
   changes.
 - Links and special files are rejected in sources and destinations. GitHub

@@ -4913,11 +4913,14 @@ Reference: SATVILab/projr main is still `5f915ef` (checked 29 November).
   with a rollback. Empty folders the snapshot does not record are left alone, and
   a cache label's framework `projr/` folder is no longer removed by a restore.
 - **Same idea as pipelines (#253): fingerprint.** The analysis-configuration
-  fingerprint now hashes `/build/source` and, for each ordinary `local`/`github`
+  fingerprint now hashes `/build/source` and, for each `local`/`github`
   remote with a `get` mapping, its provider, title and `get` settings (which
   `build.source` falls back to). Remote paths, repositories and tags stay out.
-  The fingerprint value is a string, so earlier pending receipts still decode;
-  fingerprints of every configuration change, as with the pipelines addition.
+  The `get` settings are hashed as one key-sorted object, so remote declaration
+  order does not matter, and every local/GitHub remote's `get` counts (including
+  CAS/Xet definitions and remotes `build.source` does not name). The fingerprint
+  value is a string, so earlier pending receipts still decode; every
+  configuration's fingerprint value changes, as with the pipelines addition.
   `dev.source` is dev-only and stays out, like `dev.pipeline`.
 - **Docs fixed:** `docs/cli/get.qmd` no longer calls `build.source` a later slice
   or says restore skips `.projr/build.lock` (it has held it since #255);
@@ -4938,3 +4941,28 @@ Reference: SATVILab/projr main is still `5f915ef` (checked 29 November).
   external link keeps the old bytes). The existing corrupt-archive case still
   shows verification failure changes nothing. Unit test
   `build_source_and_remote_get_settings_are_bound` in `src/config_evidence.rs`.
+- **Review (independent, 29 November):** fixed:
+  - the `get` fingerprint followed remote declaration order (now one sorted
+    object, with a reordering test);
+  - rollback ignored failures to remove installed files or created folders and
+    still said every change was undone (now reported);
+  - a local directory being replaced by a file failed when it held an empty
+    subfolder, because its set-aside path collided with its children's (now a
+    fresh `aside-<n>` root; the reported path is the whole stage folder;
+    regression test `restore_replaces_a_local_directory_where_the_build_has_a_file`);
+  - a stage that could not be removed after success was silent (now a warning);
+  - the stale "staged and swapped" row in `docs/remote-compatibility.qmd`.
+
+  Documented rather than changed:
+  - folders emptied by removals are recreated, not restored, on rollback;
+  - a file edited between the changed-destination check and the update is set
+    aside and discarded (as before);
+  - `Stage::beside` may create the destination's parent.
+
+  The permission rollback test proves rollback; the inode, mtime and hard-link
+  tests prove per-file behaviour.
+- **Ponytail (full):** no new module or type beyond a three-variant undo journal
+  (`get::Change`); `Stage` gained `write`/`delete` lists so both callers share one
+  `commit`; `prune_empty` moved from `source.rs` into `get.rs` (one copy); the
+  fingerprint reuses the existing canonical writer with one extra path and one
+  ordered section.

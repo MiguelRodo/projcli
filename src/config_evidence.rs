@@ -297,19 +297,20 @@ impl Fingerprint {
             }
             writer.write_all(b"]")?;
             // build.source falls back to each remote's own `get` settings.
-            writer.write_all(b"source_get[")?;
+            // Hashed as one canonical (key-sorted) object: declaration order is irrelevant.
+            let mut gets = serde_json::Map::new();
             for provider in ["local", "github"] {
                 let titles = combined.pointer(&format!("/remotes/{provider}"));
+                let mut found = serde_json::Map::new();
                 for (title, definition) in titles.and_then(Value::as_object).into_iter().flatten() {
                     if let Some(get) = definition.get("get") {
-                        writer.node(1)?;
-                        writer.string(provider)?;
-                        writer.string(title)?;
-                        writer.value(get, 1, false)?;
+                        found.insert(title.clone(), get.clone());
                     }
                 }
+                gets.insert(provider.into(), Value::Object(found));
             }
-            writer.write_all(b"]")
+            writer.write_all(b"source_get")?;
+            writer.value(&Value::Object(gets), 0, false)
         })();
         Self {
             scope: "merged_analysis_and_effective_policy_v1".into(),
@@ -395,6 +396,15 @@ mod tests {
         assert_ne!(hash(&base), hash(&get));
         assert_ne!(hash(&base), hash(&none));
         assert_eq!(hash(&base), hash(&path), "remote locations stay out");
+        let a: Value = serde_json::from_str(
+            r#"{"remotes":{"local":{"x":{"get":{"cue":"always"}},"y":{"get":{"cue":"never"}}}}}"#,
+        )
+        .unwrap();
+        let b: Value = serde_json::from_str(
+            r#"{"remotes":{"local":{"y":{"get":{"cue":"never"}},"x":{"get":{"cue":"always"}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(hash(&a), hash(&b), "remote declaration order is irrelevant");
     }
 
     #[test]

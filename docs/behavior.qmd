@@ -698,7 +698,7 @@ depth 64 before serialization/hashing. Limits produce explicit limit status
 with no partial digest, without failing an otherwise supported build.
 Publication/provider/auth configuration, dev-only choices and unrelated metadata
 are outside this analysis fingerprint, except that production pipelines,
-`build.source` and ordinary remotes' `get` fetch settings are inside it (remote
+`build.source` and every local or GitHub remote's `get` settings are inside it (remote
 locations are not). Native renderer metadata and installed
 environment state are not a merged framework configuration snapshot.
 
@@ -1266,6 +1266,6 @@ rather than returning `FALSE`; CAS/Xet stores cannot be sources.
 Known gaps: projr's BUILDLOG "Raw-input sources" section (slice 10); projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `sync-purge` behaves as `sync-diff`, as in projr.
-`build.source` and every ordinary remote's `get` settings are part of the
+`build.source` and every local or GitHub remote's `get` settings (used or not) are part of the
 analysis-configuration fingerprint (remote locations are not); the fetched files
 are recorded as build inputs.

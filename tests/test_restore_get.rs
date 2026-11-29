@@ -977,3 +977,19 @@ fn github_restore_updates_only_changed_files() {
     assert_eq!(identity(data.as_std_path()), kept);
     assert!(no_staging_left(root.as_std_path()));
 }
+
+#[test]
+fn restore_replaces_a_local_directory_where_the_build_has_a_file() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let notes = root.join("input/sub/notes.txt");
+    fs::remove_file(&notes).unwrap();
+    fs::create_dir_all(notes.join("empty")).unwrap();
+    fs::write(notes.join("inner"), "local").unwrap();
+    success(proj(
+        &root,
+        &["restore", "--destination", "local:arch", "--clear"],
+    ));
+    assert_eq!(fs::read(&notes).unwrap(), b"nested");
+    assert!(no_staging_left(&root));
+}

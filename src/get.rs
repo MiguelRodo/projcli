@@ -763,7 +763,12 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
     let base = Utf8Path::from_path(stage.directory.path()).context("Staging path must be UTF-8")?;
     let set_aside = |name: &str, changes: &mut Vec<Change>| -> Result<()> {
         let target = path.join(name);
-        let aside = base.join("aside").join(name);
+        let mut aside = base.join("aside").join(name);
+        // A directory replaced by a file can collide with its own children
+        // already set aside; give it a fresh private root.
+        if !missing(&aside)? {
+            aside = base.join(format!("aside-{}", changes.len())).join(name);
+        }
         fs::create_dir_all(aside.parent().context("Invalid file path")?)?;
         fs::rename(&target, &aside).with_context(|| format!("Cannot move {target} aside"))?;
         changes.push(Change::Aside {
@@ -812,18 +817,28 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         apply(position, stage, &paths[stage.index], &mut changes)
     });
     let Err(failure) = result else {
-        // Dropping the stages removes the set-aside originals.
-        drop(stages);
+        // Removing the stages discards the set-aside originals.
+        for stage in stages {
+            let directory = stage.directory.path().display().to_string();
+            if stage.directory.close().is_err() {
+                eprintln!("Could not remove the private staging folder {directory}.");
+            }
+        }
         return Ok(());
     };
     let mut kept = std::collections::BTreeSet::new();
+    let mut left = Vec::new();
     for change in changes.into_iter().rev() {
         match change {
             Change::Placed(path) => {
-                let _ = fs::remove_file(&path);
+                if fs::remove_file(&path).is_err() {
+                    left.push(path);
+                }
             }
             Change::Created(directory) => {
-                let _ = fs::remove_dir(&directory);
+                if fs::remove_dir(&directory).is_err() {
+                    left.push(directory);
+                }
             }
             Change::Aside { stage, path, aside } => {
                 let restored = path
@@ -836,14 +851,23 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
             }
         }
     }
+    let mut failure = failure;
+    if !left.is_empty() {
+        let left: Vec<String> = left.iter().map(ToString::to_string).collect();
+        failure = failure.context(format!("Could not remove installed {}", left.join(", ")));
+    }
     if kept.is_empty() {
-        return Err(failure.context("Every local change was undone"));
+        return Err(if left.is_empty() {
+            failure.context("Every local change was undone")
+        } else {
+            failure
+        });
     }
     let kept: Vec<String> = stages
         .into_iter()
         .enumerate()
         .filter(|(position, _)| kept.contains(position))
-        .map(|(_, stage)| format!("{}", stage.directory.keep().join("aside").display()))
+        .map(|(_, stage)| format!("{}", stage.directory.keep().display()))
         .collect();
     Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
 }

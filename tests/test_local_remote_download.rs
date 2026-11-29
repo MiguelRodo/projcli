@@ -524,8 +524,8 @@ fn restore_rolls_back_earlier_labels_and_keeps_originals_when_rollback_fails() {
                 assert!(snapshot(&root.join(label).join("data")).is_empty());
                 let kept: Vec<_> = fs::read_dir(root.join(label))
                     .unwrap()
-                    .map(|entry| entry.unwrap().path().join("aside"))
-                    .filter(|path| path.join("original").is_file())
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| path.join("aside/original").is_file())
                     .collect();
                 assert_eq!(kept.len(), 1, "{label}");
                 assert!(
@@ -533,7 +533,7 @@ fn restore_rolls_back_earlier_labels_and_keeps_originals_when_rollback_fails() {
                     "{diagnostic}"
                 );
                 assert_eq!(
-                    fs::read(kept[0].join("original")).unwrap(),
+                    fs::read(kept[0].join("aside/original")).unwrap(),
                     b"original bytes"
                 );
             }
