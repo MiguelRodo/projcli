@@ -80,6 +80,17 @@
 }
 # Argument adapters for options added after preview.6. Values are passed
 # through; the CLI validates labels, pipelines and renderer options.
+# jsonlite writes an empty list as [], but the CLI expects option objects.
+.proj_json_objects <- function(x) {
+  if (!is.list(x)) {
+    return(x)
+  }
+  if (!length(x)) {
+    return(structure(list(), names = character()))
+  }
+  x[] <- lapply(x, .proj_json_objects)
+  x
+}
 .proj_engine_arg <- function(args_engine) {
   if (is.null(args_engine) || (is.list(args_engine) && !length(args_engine))) {
     return(character())
@@ -102,7 +113,7 @@
   }
   json <- tryCatch(
     jsonlite::toJSON(
-      args_engine,
+      .proj_json_objects(args_engine),
       auto_unbox = TRUE,
       null = "null",
       na = "null",
@@ -149,10 +160,24 @@
   }
   paste0(flag, "=", .proj_names_arg(value, paste0(name, " (or TRUE/FALSE)")))
 }
-.proj_newer_options <- function(reply, argv) {
+# An old CLI rejects the newer build options as unknown arguments. It also
+# lacks the restore command, which distinguishes it from a value the current
+# CLI rejected.
+.proj_old_cli <- function(binary, env) {
+  commands <- tryCatch(
+    unlist(proj_cli(binary = binary, env = env)$result$machine_commands),
+    error = function(e) "restore"
+  )
+  !"restore" %in% commands
+}
+.proj_newer_options <- function(reply, argv, binary, env) {
   newer <- "^--(scripts|pipeline|args-engine|archive-|always-archive)"
   tryCatch(reply, projcli_error = function(e) {
-    if (identical(e$code, "invalid_arguments") && any(grepl(newer, argv))) {
+    if (
+      identical(e$code, "invalid_arguments") &&
+        any(grepl(newer, argv)) &&
+        .proj_old_cli(binary, env)
+    ) {
       .proj_error(
         "invalid_arguments",
         paste0(
@@ -271,7 +296,9 @@
   .proj_build_root(project, binary, env, timeout)
   .proj_complete(.proj_newer_options(
     proj_cli("build", argv, project, binary, env, timeout),
-    argv
+    argv,
+    binary,
+    env
   ))
 }
 
@@ -484,7 +511,9 @@ projr_build_dev <- function(
   .proj_build_root(project, binary, env, timeout)
   .proj_complete(.proj_newer_options(
     proj_cli("build-dev", argv, project, binary, env, timeout),
-    argv
+    argv,
+    binary,
+    env
   ))
 }
 

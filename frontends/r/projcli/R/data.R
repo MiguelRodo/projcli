@@ -10,7 +10,9 @@
           paste0(
             "This proj CLI does not provide '",
             command,
-            "'. Install a proj CLI newer than 0.4.0-preview.6."
+            "'. Install a newer proj CLI",
+            if (command != "history") " (after 0.4.0-preview.6)",
+            "."
           )
         )
       }
@@ -69,7 +71,8 @@
 #' a projr BUILDLOG), verifies every file's MD5 against the recorded manifest
 #' and stages each label before replacing it.
 #'
-#' @param label Directory labels; NULL restores every declared raw directory.
+#' @param label Directory labels; NULL restores every declared raw directory,
+#'   and character() restores nothing (returning FALSE, as in projr).
 #' @param version Exact build version; NULL uses the checkout's build.
 #' @param destination A registered GitHub title, a concrete Release tag, or
 #'   the projcli extension `local:<title>` for a registered local remote.
@@ -111,6 +114,10 @@ projr_restore <- function(
     ))
   }
   .proj_cli_backend(backend)
+  if (is.character(label) && !length(label)) {
+    # projr: nothing selected, nothing restored.
+    return(invisible(FALSE))
+  }
   args <- c(
     .proj_labels(label),
     .proj_option(version, "version"),
@@ -444,6 +451,7 @@ projr_restore_repo_wd <- function(
       timeout
     ))
   }
+  .proj_cli_backend(backend)
   projr_restore_repo(
     repo,
     path = ".",
@@ -465,7 +473,8 @@ projr_restore_repo_wd <- function(
 #'   its final observed files.
 #' @param limit Number of summaries, 1 to 100.
 #' @param project,binary,env,timeout See proj_cli.
-#' @return The history result as a list; summaries are in `entries`.
+#' @return The history result as a list; summaries are in `entries`, and an
+#'   attempt query adds `final_files` to its entry.
 #' @export
 proj_history <- function(
   attempt = NULL,
@@ -480,9 +489,10 @@ proj_history <- function(
       length(limit) != 1L ||
       is.na(limit) ||
       limit != round(limit) ||
-      limit < 1
+      limit < 1 ||
+      limit > 100
   ) {
-    .proj_error("invalid_arguments", "limit must be one positive whole number.")
+    .proj_error("invalid_arguments", "limit must be a whole number, 1 to 100.")
   }
   args <- c(
     .proj_option(attempt, "attempt"),

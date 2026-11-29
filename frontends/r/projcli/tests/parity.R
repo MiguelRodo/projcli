@@ -86,6 +86,12 @@ stopifnot(identical(
   last("build"),
   c("--major", "--pipeline=false", '--args-engine={"quiet":true}')
 ))
+# Empty lists are JSON objects, as the CLI expects for option groups.
+projr_build_patch(args_engine = list(rmd = list(params = list())))
+stopifnot(identical(
+  last("build"),
+  c("--patch", '--args-engine={"rmd":{"params":{}}}')
+))
 code(projr_build_patch(args_engine = list(TRUE)), "invalid_arguments")
 code(projr_build_patch(args_engine = "quiet"), "invalid_arguments")
 code(projr_build_patch(pipeline = TRUE), "invalid_arguments")
@@ -201,6 +207,11 @@ proj_history("attempt-1")
 stopifnot(identical(last("history"), c("--attempt=attempt-1", "--limit=20")))
 code(proj_history(limit = 0), "invalid_arguments")
 code(proj_history(limit = 1.5), "invalid_arguments")
+code(proj_history(limit = 101), "invalid_arguments")
+code(projr_restore_repo_wd("o/r", backend = "legacy"), "invalid_backend")
+before <- length(recorder$calls)
+stopifnot(identical(projr_restore(label = character()), FALSE))
+stopifnot(length(recorder$calls) == before)
 
 # Explicit callbacks receive only supplied projr arguments.
 stopifnot(
@@ -223,10 +234,14 @@ stopifnot(
 )
 
 # An old CLI: unadvertised commands and unknown build options name the
-# requirement.
+# requirement. A current CLI's own rejection keeps its message.
+advertised <- list("capabilities", "build")
 assign(
   "proj_cli",
-  function(command, ...) {
+  function(command = "capabilities", ...) {
+    if (command == "capabilities") {
+      return(list(result = list(machine_commands = advertised)))
+    }
     if (command %in% c("build", "build-dev")) {
       get(".proj_error", namespace)("invalid_arguments", "rejected", 2L)
     }
@@ -242,6 +257,9 @@ stopifnot(grepl("'restore'", old$message, fixed = TRUE))
 old <- code(projr_build_patch(archive_local = TRUE), "invalid_arguments")
 stopifnot(grepl("newer than 0.4.0-preview.6", old$message, fixed = TRUE))
 old <- code(projr_build_patch(), "invalid_arguments")
+stopifnot(identical(old$message, "rejected"))
+advertised <- list("capabilities", "build", "restore")
+old <- code(projr_build_patch(pipeline = " "), "invalid_arguments")
 stopifnot(identical(old$message, "rejected"))
 assign("proj_cli", original, namespace)
 lockBinding("proj_cli", namespace)
@@ -432,7 +450,7 @@ if (!nzchar(binary)) {
     clones <- file.path(base, "clones")
     dir.create(clones)
     old_wd <- setwd(clones)
-    on.exit(setwd(old_wd), add = TRUE)
+    on.exit(setwd(old_wd), add = TRUE, after = FALSE)
     stopifnot(isTRUE(projr_restore_repo(
       "owner/analysis",
       "copy",

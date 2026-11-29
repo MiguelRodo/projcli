@@ -5206,3 +5206,22 @@ transport; the CLI validates values and owns the workflow.
   covered by argument-vector tests only here; their CLI behaviour has its own mocked
   REST tests. No live GitHub evidence. The man pages remain hand-written Rd (no
   roxygen in this package), checked by R CMD check's code/documentation comparison.
+- **Review (independent, diff only, 29 November):** argument vectors, Rd usage and
+  return shapes were confirmed against the clap definitions and protocol results.
+  Fixed: empty R lists were serialised as JSON `[]`, which the CLI rejects for option
+  groups and `params`; they are now `{}`. Fixed: any `invalid_arguments` from a build
+  using a new option was blamed on an old CLI; the message is now rewritten only when
+  the CLI also lacks the `restore` command (preview.6 and earlier), so a current
+  CLI's own rejection keeps its message. Fixed: `projr_restore_repo_wd` ignored an
+  invalid `backend`; `proj_history` now rejects `limit` above 100 in R; the
+  unsupported-command message no longer claims `history` needs a newer CLI;
+  `projr_restore(label = character())` returns FALSE without calling the CLI, as in
+  projr; the native test restores the working directory before deleting its
+  temporary tree (Windows); the history Rd says where `final_files` appears.
+- **Ponytail (full):** one new R file (`R/data.R`) for the new wrappers and small
+  argument adapters in `R/project.R`; every value goes to the existing `proj_cli`
+  transport and the CLI validates it. No new dependencies (JSON via the existing
+  jsonlite import), no Rust changes, no new capability flags: the old-CLI check
+  reuses the advertised command list. Callback support reuses `.proj_callback`.
+  Skipped: `projr_ignore_*`, remote and further init wrappers, available through
+  `proj_cli`; add them when a comparison with projr's semantics is done.
