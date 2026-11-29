@@ -808,10 +808,9 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         );
     }
     let mut changes = Vec::new();
-    let result = stages
-        .iter()
-        .enumerate()
-        .try_for_each(|(position, stage)| apply(position, stage, &paths[stage.index], &mut changes));
+    let result = stages.iter().enumerate().try_for_each(|(position, stage)| {
+        apply(position, stage, &paths[stage.index], &mut changes)
+    });
     let Err(failure) = result else {
         // Dropping the stages removes the set-aside originals.
         drop(stages);
@@ -975,7 +974,11 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 .collect();
             stage.delete = existing
                 .iter()
-                .filter(|(name, _)| files.binary_search_by(|(other, _)| other.cmp(name)).is_err())
+                .filter(|(name, _)| {
+                    files
+                        .binary_search_by(|(other, _)| other.cmp(name))
+                        .is_err()
+                })
                 .map(|(name, _)| name.clone())
                 .collect();
             outcomes.push(Installed {

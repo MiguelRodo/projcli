@@ -4697,10 +4697,12 @@ and `--position` are replaced without migration.
   file list differs from the checkout's, even when the remote's snapshot has files
   (`R/get-install.R:129-165`); a metadata source with a recorded empty directory
   is found with no payload (`:166-169,202-203`); staging is per label beside the
-  destination, every label staged before the first rename-swap, earlier labels
-  moved back on a later failure and an original kept (and reported) when it cannot
+  destination, every label staged before the first change, earlier changes
+  undone on a later failure and an original kept (and reported) when it cannot
   be moved back (`:1-96,241-256`). Without `--clear`, local differences including
-  extra files are an error (`:180-195`).
+  extra files are an error (`:180-195`). Different since the per-file follow-up
+  below: projr rename-swaps whole directories; projcli now updates only changed
+  files.
 - **Same: recovery bookkeeping.** A snapshot found only at the remote is written to
   the checkout's store through the existing codec, with the snapshot's first
   version when absent (`R/restore-build.R:131-160`); a missing `VERSION` is written.
@@ -4826,9 +4828,10 @@ main on 28 November, checked with the commits API), static source:
 - **Different (decision D5):** discovery propagates listing and parse errors as
   "Cannot list <remote>"; projr swallows them as unpublished
   (`R/source.R:204-209`). A missing Release or local archive is still unpublished.
-- **Different (projcli-stronger, kept):** installation stages each changed label
-  beside its directory (copy of the current files plus the planned writes and
-  deletions, hash-checked) and swaps all labels with the restore rename-swap;
+- **Different (projcli-stronger, kept):** installation stages each changed
+  label's planned writes beside its directory (hash-checked) and applies all
+  labels' writes and deletions file by file with set-aside originals and
+  rollback (per-file follow-up below; originally a whole-directory rename-swap);
   projr writes and deletes in place (`R/source.R:607-672`). A directory that
   changes after planning stops the fetch. Links and special files are rejected;
   GitHub tokens never appear in errors or redirects. `proj source` holds
@@ -4840,9 +4843,9 @@ main on 28 November, checked with the commits API), static source:
   returning `FALSE`; CAS/Xet stores are rejected as sources.
 - **Gaps:** the BUILDLOG "Raw-input sources" section (`R/source.R:721-739`,
   slice 10); projr's exemption of a `LICENSE` it wrote into a licensed folder
-  (`R/source.R:674-684`; projcli writes no folder licences); `build.source` is
-  not in the analysis-configuration fingerprint (fetched files are recorded as
-  build inputs); the interactive prompt is not exercised by tests.
+  (`R/source.R:674-684`; projcli writes no folder licences); the interactive
+  prompt is not exercised by tests. (`build.source` entered the
+  analysis-configuration fingerprint in the follow-up below.)
 - **Tests:** `tests/test_source.rs`: real producer builds feeding consumers
   (fetch before hooks and record contents, `if-empty` offline, conflict stopping a
   build before hooks, inputs kept after a failing hook; D3 with and without
@@ -4875,3 +4878,63 @@ main on 28 November, checked with the commits API), static source:
   parser became `remote_registry::role_parse` for both keys; `remotes.*.get`
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
+
+## Per-file installation and build.source fingerprint (29 November 2026)
+
+Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).
+Reference: SATVILab/projr main is still `5f915ef` (checked 29 November).
+
+- **Different (user decision, projcli-stronger):** the shared installer behind
+  `proj restore`, `proj get local|github`, `proj source` and `build.source`
+  (`get::install`/`get::commit`) no longer rename-swaps a whole changed label.
+  Downloads are unchanged (a GitHub label is still one ZIP; a label whose files
+  all match is still skipped without a download), and every label is still
+  MD5-verified in private staging beside its destination before any local change.
+  Then only new or changed files move in by rename and only files the snapshot
+  lacks are removed (restore/get: with `--clear`/`--overwrite`; source: as the
+  strategy and conflict policy plan). Unchanged files keep their inode,
+  modification time and hard links (DVC hard-link caches stay intact); a replaced
+  file is a new inode, so other links keep the old bytes. Deletions run before
+  writes, and folders emptied by deletions are removed. projr's `.get_install`
+  rename-swaps whole directories (`R/get-install.R:1-96,241-256`) and
+  `.source_install` writes in place without rollback (`R/source.R:607-672`).
+- **Same guarantees, new mechanism:** each overwritten or deleted local file is
+  first moved into the stage's private `aside/` folder (same parent filesystem).
+  A failure part-way undoes every change across all labels in reverse order (new
+  files removed, created folders removed, originals moved back); an original that
+  cannot be moved back keeps its stage and the `aside/` path is reported. A
+  destination that changed since staging still stops everything before any
+  change. Link, special-file and path guards are unchanged (`resolve_path` checks
+  each target), as is the no-size-cap decision. `proj source` no longer copies the
+  whole local directory into its stage; only the planned writes are staged.
+- **Limits (documented):** not crash-atomic: a killed process can leave a label
+  partly updated with originals in a `.projr-get-*` folder. A destination that is
+  itself a mount point cannot move files aside into its parent's stage and fails
+  with a rollback. Empty folders the snapshot does not record are left alone, and
+  a cache label's framework `projr/` folder is no longer removed by a restore.
+- **Same idea as pipelines (#253): fingerprint.** The analysis-configuration
+  fingerprint now hashes `/build/source` and, for each ordinary `local`/`github`
+  remote with a `get` mapping, its provider, title and `get` settings (which
+  `build.source` falls back to). Remote paths, repositories and tags stay out.
+  The fingerprint value is a string, so earlier pending receipts still decode;
+  fingerprints of every configuration change, as with the pipelines addition.
+  `dev.source` is dev-only and stays out, like `dev.pipeline`.
+- **Docs fixed:** `docs/cli/get.qmd` no longer calls `build.source` a later slice
+  or says restore skips `.projr/build.lock` (it has held it since #255);
+  `docs/cli/source.qmd` and `docs/behavior.qmd` describe the per-file contract.
+- **Tests:** `tests/test_restore_get.rs`
+  `restore_updates_only_changed_files_and_keeps_hard_links` (local restore:
+  missing file only without `--clear`; with `--clear` changed replaced without
+  writing through its hard link, missing restored, nested extra deleted with its
+  folders; the unchanged file keeps mtime, inode on Unix, and an external hard
+  link checked portably by appending), `a_failure_part_way_undoes_earlier_files_and_labels`
+  (Unix, unprivileged: a read-only second label fails after the first was
+  updated; the first file's original inode and mtime return, no stage is left,
+  and a retry succeeds), `github_restore_updates_only_changed_files` (loopback
+  GitHub: local-change refusal changes nothing, then `--clear` replaces only the
+  changed file and removes the extra). `tests/test_source.rs`
+  `source_updates_change_only_the_changed_files` (`proj source` following a new
+  build: the unchanged file keeps mtime/inode/hard link, the replaced file's
+  external link keeps the old bytes). The existing corrupt-archive case still
+  shows verification failure changes nothing. Unit test
+  `build_source_and_remote_get_settings_are_bound` in `src/config_evidence.rs`.

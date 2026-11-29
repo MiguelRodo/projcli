@@ -320,9 +320,11 @@ Mock fixtures only; no existing user assets are test targets.
 against `.projr/manifests` (or a projr legacy manifest.csv), identical-snapshot
 fallback, several labels (default raw), GitHub `archive`/registered title at its
 recorded destination/concrete tag, plus the documented projcli `local:<title>`
-superset. `proj get local|github` share the backend in src/get.rs. Stage every label
-beside its destination before the first rename-swap; roll back earlier labels and
-keep (and report) originals when rollback fails; never clear before staging.
+superset. `proj get local|github` share the backend in src/get.rs. Stage and verify every
+label beside its destination before the first local change, then move in only
+new/changed files and delete only flag-permitted extras, leaving unchanged files
+untouched; set originals aside first, undo every change on failure and keep (and
+report) originals when rollback fails; never clear before staging. Not crash-atomic.
 Matching directories need no remote; sources that disagree fail. Keep link/special
 guards and token redaction. Restore/get downloaded data has no projcli size cap
 (user decision, 28 November 2026); only in-memory manifest metadata stays bounded.
