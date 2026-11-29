@@ -165,29 +165,57 @@ pub(crate) fn register_in(config: &mut ProjConfig, added: &[(&'static str, Value
     }
 }
 
-/// Register `remotes.<type>.archive` in the base configuration file for each
+/// A base-file registration prepared during preflight and written before hooks.
+pub(crate) struct Registration {
+    path: camino::Utf8PathBuf,
+    original: String,
+    updated: String,
+    added: Vec<String>,
+}
+
+/// Prepare `remotes.<type>.archive` for the base configuration file for each
 /// type lacking it there (`.build_pre_register_archives`), without touching
 /// `build.dest`. Existing bytes and comments are kept where a block-style edit
 /// verifiably yields the intended mapping; otherwise the file is re-serialised,
-/// as projr's `.yml_set` does. Returns the registered `type:archive` names.
-pub(crate) fn register(root: &Utf8Path, providers: &[&str]) -> Result<Vec<String>> {
+/// as projr's `.yml_set` does. Read-only, so it can fail before any remote effect.
+pub(crate) fn prepare(root: &Utf8Path, providers: &[&str]) -> Result<Option<Registration>> {
     if providers.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let path = crate::yml::base_configuration_path(root)?
         .context("A one-off archive needs a base _projr.yml to register it in")?;
-    let text = crate::fs_utils::read_managed_text(&path)?;
-    let (updated, added) = register_text(&text, providers)
+    let original = crate::fs_utils::read_managed_text(&path)?;
+    let (updated, added) = register_text(&original, providers)
         .with_context(|| format!("Cannot register one-off archives in {path}"))?;
-    if !added.is_empty() {
-        crate::fs_utils::write_managed_file(&path, updated)?;
-        eprintln!(
-            "Registered one-off archive{} under remotes: {}",
-            if added.len() == 1 { "" } else { "s" },
-            added.join(", ")
-        );
-    }
-    Ok(added)
+    Ok((!added.is_empty()).then_some(Registration {
+        path,
+        original,
+        updated,
+        added,
+    }))
+}
+
+/// Write a prepared registration, refusing a base file changed since preflight.
+pub(crate) fn register(registration: Option<&Registration>) -> Result<()> {
+    let Some(registration) = registration else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        crate::fs_utils::read_managed_text(&registration.path)? == registration.original,
+        "{} changed during the build before one-off archives were registered",
+        registration.path
+    );
+    crate::fs_utils::write_managed_file(&registration.path, &registration.updated)?;
+    eprintln!(
+        "Registered one-off archive{} under remotes: {}",
+        if registration.added.len() == 1 {
+            ""
+        } else {
+            "s"
+        },
+        registration.added.join(", ")
+    );
+    Ok(())
 }
 
 /// The configuration text with `remotes.<type>.archive` added where absent.

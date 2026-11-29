@@ -4935,6 +4935,13 @@ static source: `R/build.R:50-75,545-600`, `R/build-pre.R:374-376,558-595`,
   library rejection and `--help`; a loopback GitHub mock creating the `archive`
   Release, dropping undeclared `code` and registering `{}`). Local runs used the
   `projcli-dev` container (no R/Quarto); CI on the exact head covers the rest.
+- **Review (independent, 29 November):** fixed: the registration edit was read
+  and computed only after Release creation, so a missing or linked base file
+  could fail after a Release existed; it is now prepared read-only during
+  preflight and only written (after checking the file is unchanged) before
+  hooks. Fixed: `_archive` was ignored only when the one-off sent something; it
+  is now ignored from the one-off definition itself, as projr does. No text-edit,
+  recovery-scope or downstream-validation defects were found.
 - **Ponytail (full):** one new module, `src/one_off_archive.rs`; the one-off
   title is injected into the existing `remote_registry::Selected` maps so all
   provider engines, placeholder, version-check, Release and evidence code run

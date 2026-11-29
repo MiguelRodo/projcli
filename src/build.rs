@@ -658,12 +658,19 @@ pub fn build_project_with_policies(
             &templates,
         )?;
         // projr Git-ignores the one-off local archive (`.ignore_auto_dest_local`).
-        let local_one_off = one_off.iter().any(|(provider, _)| *provider == "local");
-        let archive_ignores: Vec<camino::Utf8PathBuf> = ordinary
+        // Even when it sends nothing this build (empty content).
+        let archive_ignores = one_off
             .iter()
-            .filter(|target| local_one_off && target.title == crate::one_off_archive::TITLE)
-            .map(|target| target.base.clone())
-            .collect();
+            .filter(|(provider, _)| *provider == "local")
+            .map(|(_, value)| {
+                crate::publication::local_base(
+                    project_root,
+                    value.get("path").and_then(serde_json::Value::as_str),
+                    &templates,
+                )
+                .map(|(_, base)| base)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let github_specs = crate::github_publication::validate(
             project_root,
             destinations.github.as_ref(),
@@ -1073,6 +1080,14 @@ pub fn build_project_with_policies(
             }
             Ok(())
         };
+        // Prepare the one-off archive registration before any remote effect.
+        let registration = crate::one_off_archive::prepare(
+            project_root,
+            &one_off
+                .iter()
+                .map(|(provider, _)| *provider)
+                .collect::<Vec<_>>(),
+        )?;
         // Every read-only preflight check and the recovery capture have passed; create
         // missing GitHub Releases before any hook, as projr does. A later failure
         // leaves them in place (possibly empty) and is reported with their tags.
@@ -1090,13 +1105,7 @@ pub fn build_project_with_policies(
                 // After every read-only check, Release preparation and the recovery
                 // capture, register one-off archives in the base configuration
                 // (projr `.build_pre_register_archives`); the frozen plan is not reread.
-                crate::one_off_archive::register(
-                    project_root,
-                    &one_off
-                        .iter()
-                        .map(|(provider, _)| *provider)
-                        .collect::<Vec<_>>(),
-                )?;
+                crate::one_off_archive::register(registration.as_ref())?;
                 // Original projr snapshots before start hooks; capture recovery first.
                 crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
                 // Fetched raw inputs stay installed if the build later fails (projr
