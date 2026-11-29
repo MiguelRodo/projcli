@@ -21,6 +21,9 @@ projr compatibility and broader initialisation remain separate work. A new R pac
 is available from source; see [R installation and quick start](docs/r-frontend.qmd)
 and the [function reference](docs/r-reference.qmd). It is not on CRAN, and full M4
 CLI support is included in preview.5; the R package is installed separately.
+A Python subprocess package is also available from source in this repository; see
+[Use proj from Python](docs/python.qmd). It is not on PyPI and needs a separately
+installed proj.
 See [what works](docs/features.qmd) for supported workflows and limits.
 
 [Website](https://miguelrodo.github.io/projcli/) ·
@@ -133,7 +136,7 @@ selects no analysis scripts.
 The existing projr R package is unchanged. The separate source package projcli
 provides a documented R interface to the CLI, with explicit legacy callbacks where
 semantics differ. Matching every CLI, RStudio and GUI renderer behavior is not
-claimed; Python/Julia frontends and broader legacy parity remain separate work.
+claimed; a Julia frontend and broader legacy parity remain separate work.
 M2, complete input/code/dependency provenance and analysis-free publication
 retry remain unfinished. Preview recovery is bounded and does not isolate every
 write or undo arbitrary external effects.

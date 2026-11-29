@@ -1,0 +1,80 @@
+name: Python subprocess frontend
+on:
+  pull_request:
+    paths:
+      - 'frontends/python/**'
+      - 'src/**'
+      - 'Cargo.*'
+      - '.github/workflows/python-frontend.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: python-frontend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Pinned Ruff format and lint of the Python frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/ruff"
+          mkdir -p "$tools"
+          archive="$tools/ruff.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/astral-sh/ruff/releases/download/0.8.4/ruff-x86_64-unknown-linux-gnu.tar.gz
+          echo "c4e6591ae1bb4f15c09c9022b7bfc57e1c3a567acdc9cd76021cd1304b5868c3  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools"
+          ruff="$tools/ruff-x86_64-unknown-linux-gnu/ruff"
+          "$ruff" --version
+          # Every file under frontends/python is new maintained source.
+          "$ruff" format --check frontends/python
+          "$ruff" check frontends/python
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: ubuntu-latest
+            python: '3.14'
+          - os: windows-latest
+            python: '3.12'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Create a virtual environment and install the package
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          echo "VENV_PYTHON=$py" >> "$GITHUB_ENV"
+          "$py" -m pip install --disable-pip-version-check ./frontends/python
+          "$py" -c "import projcli, sys; print(projcli.__version__, sys.prefix)"
+      - name: Unconditional unit tests with a fake CLI
+        run: |
+          unset PROJCLI_PY_TEST_BINARY
+          "$VENV_PYTHON" -m unittest discover -s frontends/python/tests -p 'test_unit.py' -v
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Build the CLI from this source
+        run: cargo build --release --locked --bin proj
+      - name: Required native integration
+        run: |
+          suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=".exe"
+          export PROJCLI_PY_TEST_BINARY="$GITHUB_WORKSPACE/target/release/proj$suffix"
+          "$VENV_PYTHON" -m unittest discover -s frontends/python/tests -p 'test_integration.py' -v

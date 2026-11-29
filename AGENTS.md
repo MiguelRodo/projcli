@@ -746,6 +746,15 @@ restore is useful core evidence but does not prove the R transport recovery path
 Keep the full restored-byte and fresh rerun assertions; never substitute counts
 alone for full CSV equality.
 
+## Python subprocess frontend
+
+User decision (29 November 2026), superseding the R-only frontend rule for Python:
+frontends/python/projcli is a thin pure-Python subprocess adapter (no PyO3 or
+compiled extension, no workflow logic) with the R adapter's argv, protocol/
+capability and environment-forwarding philosophy; the active virtual environment
+is the R_LIBS analogue. Module functions mirror the R helpers in snake_case
+without `projr_`. Never download/install proj or publish to PyPI without approval.
+
 ## Optional R maintenance candidate (26 October)
 
 User request: independent WHAT flags belong in build.r (document/readme/renv-snapshot),

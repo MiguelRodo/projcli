@@ -1,0 +1,224 @@
+---
+title: "Use proj from Python"
+subtitle: "Preview an analysis, find its files and build its outputs from Python."
+---
+
+The projcli Python package calls the standalone proj command. It is a thin
+subprocess adapter, like the [R package](r-frontend.qmd): every function runs
+the native CLI with an argument list and returns values parsed from the CLI's
+JSON reply. Workflow, paths, rendering and recovery stay in the CLI.
+
+## Availability
+
+| Component | Status |
+|---|---|
+| Python package projcli 0.0.0.dev0 | Source in frontends/python in this repository; not on PyPI. |
+| Required command | A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off archives, `args_engine`, per-file restore/get/source) need a matching newer source command. |
+
+The package has no runtime dependencies beyond the Python standard library, has
+no compiled extension and needs Python 3.10 or newer. It never downloads or
+installs proj.
+
+## Installation
+
+Install the [proj command](install.qmd) first. Then, from a checkout of this
+repository, install the Python package into the environment that runs your
+analysis:
+
+~~~bash
+python -m pip install ./frontends/python
+~~~
+
+The package finds proj from, in order: the `binary=` argument, the `PROJCLI_BIN`
+environment variable, then `proj` on PATH. `/usr/bin/proj` can be an unrelated
+geographical-coordinate tool, so you may need to choose the command explicitly:
+
+~~~bash
+export PROJCLI_BIN="$HOME/.local/bin/proj"
+~~~
+
+On Windows, select the native `proj.exe`; batch or shell launchers are rejected
+because cmd.exe would re-parse the arguments.
+
+## Quick start
+
+This example creates and removes its own temporary project. It assumes proj
+was found as described above.
+
+~~~python
+import json, pathlib, shutil, tempfile
+import projcli
+
+project = pathlib.Path(tempfile.mkdtemp(prefix="proj-py-example-"))
+(project / "_projr.yml").write_text(
+    "directories:\n"
+    "  cache: {path: _tmp}\n"
+    "  output: {path: _output}\n"
+    "build:\n"
+    "  scripts: [analysis.py]\n"
+    "  git: false\n"
+)
+(project / "analysis.py").write_text(
+    "import json, os, projcli\n"
+    "out = projcli.path_get('output', 'results.json', format='absolute')\n"
+    "os.makedirs(os.path.dirname(out), exist_ok=True)\n"
+    "json.dump({'value': 42}, open(out, 'w'))\n"
+)
+projcli.version_set("0.1.0", only_if_exists=False, project=project)
+
+projcli.build_dev(project=project, execution_dir="project")
+projcli.build_patch(msg="Example build", project=project, execution_dir="project")
+final = projcli.path_get("output", "results.json", project=project,
+                         safe=False, format="absolute")
+print(json.load(open(final)))  # {'value': 42}
+
+shutil.rmtree(project)
+~~~
+
+The preview keeps the project version and writes into the cache. The patch build
+promotes successful output. The analysis script imports projcli in its own
+process: the adapter passes the active virtual environment as `VIRTUAL_ENV`, and
+proj runs `.py` scripts with that environment's interpreter (see
+[Environment](#environment)).
+Inside a build, `path_get()` with no `project` uses the build's captured root,
+profile and version.
+
+## Environment {#environment}
+
+The child process receives only these variables:
+
+| Variable | Source |
+|---|---|
+| PATH, HOME, LANG, LC_CTYPE | Inherited when set. |
+| PROJ_PROJECT_ROOT, PROJ_RUN_CONTEXT | Inherited when set: a build's managed root and run context, validated by proj. |
+| HOMEDRIVE, HOMEPATH, LOGONSERVER, SYSTEMDRIVE, SYSTEMROOT, TEMP, USERDOMAIN, USERNAME, USERPROFILE, WINDIR | Inherited on Windows only, when set (as processx adds them for R). |
+| VIRTUAL_ENV, and the environment's scripts directory first on PATH | Set from the running interpreter when it is in a virtual environment (`sys.prefix != sys.base_prefix`), even if it was not activated. |
+| PROJCLI_BIN | The selected proj executable, so projcli calls inside analysis scripts reach the same command. |
+| Anything in `env=` | Explicit additions, such as `GITHUB_TOKEN`. |
+
+The virtual-environment rule is the Python counterpart of the R package's
+`R_LIBS`. proj itself (a CLI behaviour that also applies to plain CLI users with
+an activated environment) runs `.py` scripts and hooks with the interpreter of an
+absolute `VIRTUAL_ENV` when it has one (`Scripts/python.exe` on Windows,
+otherwise `bin/python3` then `bin/python`), before falling back to the first of
+`python3` and `python` on PATH. Analysis scripts therefore use the caller's
+interpreter and packages. Outside a virtual environment, including an
+unactivated conda environment, PATH is passed unchanged, and an inherited
+`VIRTUAL_ENV` is dropped. `env=` cannot replace any of the forwarded variables.
+
+Other variables, such as `PYTHONPATH`, `R_LIBS` or credentials, are not passed
+unless you add them to `env=`. This is a deliberate environment, not a clean
+room or sandbox: startup files, the analysis code and the tools it calls still
+have their normal effects.
+
+## Errors and logs
+
+Every error is a `projcli.ProjcliError` subclass with `code`, `message` and,
+when known, the exit `status`. Messages are fixed text; they never contain
+command arguments, environment values, credentials or child diagnostics.
+
+| Class | Raised when |
+|---|---|
+| InvalidArgumentError (also a ValueError) | A Python argument is rejected before any subprocess starts. |
+| CliNotFoundError | No proj executable was found. Nothing was downloaded. |
+| ProtocolError | The reply is malformed, oversized (over 8 MiB) or another protocol/capability version; the command is not advertised; or the CLI version changed during the call. |
+| CommandError | proj reported a failure (`invalid_arguments`, `project_selection_failed`, `query_failed`, `command_failed`, `worker_unavailable`). |
+| TransportError | The process could not start, timed out (`timeout`) or ended without a machine response (`terminated`, with its exit status). |
+
+proj writes its logs to standard error, which the child inherits, so they appear
+in your terminal or CI log rather than in exceptions. In Jupyter they go to the
+kernel's log. A failure or timeout can follow partial effects, including partial
+distribution; inspect before retrying. On timeout or Ctrl-C the child's process
+group (POSIX) or process tree (Windows) is killed without letting proj recover,
+which can leave partial managed state and a held `.projr/build.lock`; proj never
+steals that claim, so inspect and remove it only once no build is running.
+On POSIX, processes still in proj's session after it exits normally are also
+killed, as processx `cleanup_tree` does for the R frontend; a script that needs a
+lasting background process must detach it into its own session. Descendants
+that start their own session are not reached.
+
+Calls are always noninteractive: the adapter passes `--machine
+--non-interactive`, closes standard input and never prompts.
+
+## API reference {#reference}
+
+Every function accepts the keyword-only transport options `project`, `binary`,
+`env` and `timeout` (seconds; `None` means no limit), except `restore_repo`,
+which takes no `project`. `project=None` lets proj discover the project (the
+nearest configured ancestor, or a running build's managed root); the working
+directory is never changed. The init helpers default `project` to the current
+working directory instead, so that a configured parent folder is never initialized
+by accident.
+
+| Python | CLI command | R equivalent |
+|---|---|---|
+| `cli(command="capabilities", args=())` | any advertised machine command | `proj_cli()` |
+| `yml_get(profile=None, check=False)` | `yml get` | `projr_yml_get()` |
+| `yml_check(profile=None)` | `yml get --check` | `projr_yml_check()` |
+| `param_get(*keys, profile=None)`, alias `par_get` | `yml parameter` | `projr_par_get()`, `projr_param_get()` |
+| `build(bump, *, msg, profile, pipeline, archive_local, archive_github, always_archive, args_engine, clear_output, execution_dir)` | `build --major/--minor/--patch` | `projr_build()` |
+| `build_major(**options)`, `build_minor(**options)`, `build_patch(**options)` | `build --major` and so on | `projr_build_major()` and so on |
+| `build_dev(*, profile, pipeline, scripts, args_engine, clear_output, execution_dir)` | `build-dev` | `projr_build_dev()` |
+| `path_get(label, *parts, safe=True, format=None, relative_to=None)` | `path get` | `projr_path_get()` |
+| `version_get()` | `version get --no-v` | `projr_version_get()` |
+| `version_set(version, only_if_exists=True)` | `version set` | `projr_version_set()` |
+| `restore(labels=None, *, version, destination, clear, profile)` | `restore` | `projr_restore()` |
+| `get_local(path=None, *, remote, labels, version, out, overwrite, profile)` | `get local` | `projr_get_local()` |
+| `get_github(repo=None, *, remote, tag, labels, version, out, overwrite, profile)` | `get github` | `projr_get_github()` |
+| `source(labels=None, *, remote, version, cue, strategy, inspect, conflict, profile)` | `source` | `projr_source()` |
+| `restore_repo(repo, path=None, *, labels, remote)` | `restore-repo` | `projr_restore_repo()`, `projr_restore_repo_wd()` |
+| `history(attempt=None, limit=20)` | `history` | `proj_history()` |
+| `init(*, description_file, readme_rmd, renv, citation, title, purpose, contact_name, contact_email, code_license, copyright_holder, author_family, author_given, author_name, git, github)` | `init` | `projr_init()` |
+| `init_plan()` | `init plan` | `projr_init_plan()` |
+| `init_readme(readme_rmd=False, title=None, purpose=None)` | `init readme` | `projr_init_readme()` |
+| `init_license(license, label=None, first_name=None, last_name=None)` | `init license` | `projr_init_license()` |
+| `init_renv()` | `init renv` | `projr_init_renv()` |
+
+Return values: `cli()` returns the protocol envelope (a dict with `result`);
+build, version-set and init helpers return `True` once proj confirms completion;
+`yml_get()` returns a dict, `param_get()` the JSON value (or `None` when absent),
+`path_get()` and `version_get()` strings, `init_plan()` a dict of booleans, and
+`restore()`, `get_local()`, `get_github()`, `source()`, `restore_repo()` and
+`history()` the CLI's result dict for that command (R returns TRUE/FALSE or named
+paths for some of these).
+
+Argument notes:
+
+- `msg`: any description text (multi-line allowed); it becomes the commit message.
+- `pipeline`: a name or glob, a nonempty list of them, or `False` for none.
+- `archive_local`, `archive_github`: `None` or `False` is off; `True` sends every output, raw and docs label,
+  or a label or list of labels. `always_archive` sets the one-off cue.
+- `args_engine`: a dict sent as `--args-engine` JSON. proj validates it against
+  the selected engines (see [build](cli/build.qmd)); a rejection is a
+  `CommandError` whose reason is in the logs.
+- `labels`: `None` selects the CLI default (for `restore`, every raw label); an
+  empty list is an error, as in projr.
+- `scripts`: a list replacing the configured preview scripts; `[]` runs none.
+- `clear_output`: `"none"` (or `"never"`), `"pre"` or `"post"`.
+- Labels, profiles and other values are passed as `--option=value`, so values
+  that start with `-` stay literal; labels cannot contain commas.
+- `cli()` rejects transport and help arguments (`--machine`, `--non-interactive`,
+  `--project`, `--help`, `-h` clusters and a bare `help`) before `--`, before any
+  subprocess starts, and rejects a help reply in place of a command result.
+
+Command details are in the [CLI reference](cli/build.qmd),
+[restore and get](cli/get.qmd) and [source](cli/source.qmd).
+
+## Differences from the R package
+
+- No `backend=` callbacks: there is no legacy Python engine to delegate to, so
+  R arguments that exist only for projr compatibility (`create`, `file`, `bump`,
+  `old_dev_remove`) are absent, and the R checks for legacy Bookdown builds and
+  `code`/`data` labels are left to proj.
+- `yml_get()` passes `profile` to the CLI rather than rejecting it.
+- Standard error is inherited instead of discarded.
+- `PROJCLI_BIN` is forwarded to the child; R does not forward its option.
+- There is no counterpart to `proj_renv_restore()`, which runs R, or to the
+  `projr_get(type, ...)` dispatcher.
+- restore, get, source and restore-repo return the CLI's result dict rather than
+  R's TRUE/FALSE or named path vector.
+
+## Limits
+
+- Unactivated conda environments are not detected.
+- Not on PyPI; there is no automatic CLI installation and no compiled binding.

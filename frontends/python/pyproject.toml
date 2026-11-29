@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "projcli"
+version = "0.0.0.dev0"
+description = "Call a separately installed proj build command from Python."
+license = { file = "LICENSE" }
+authors = [{ name = "Miguel Rodo", email = "miguel.rodo@uct.ac.za" }]
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/MiguelRodo/projcli"
+Documentation = "https://miguelrodo.github.io/projcli/python.html"
+
+[tool.hatch.build.targets.wheel]
+packages = ["projcli"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]

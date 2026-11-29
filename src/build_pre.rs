@@ -243,9 +243,38 @@ pub fn find_python_command() -> Option<String> {
     find_python_command_in(&RunEnvironment::inherited()).map(|(command, _)| command)
 }
 
+/// The interpreter of the run environment's absolute `VIRTUAL_ENV`, if present:
+/// `Scripts/python.exe` on Windows, otherwise `bin/python3` then `bin/python`.
+/// Returns the absolute command and the runner name recorded as evidence (no path).
+fn virtual_env_python(environment: &RunEnvironment) -> Option<(String, &'static str)> {
+    let root = std::path::Path::new(environment.value("VIRTUAL_ENV")?);
+    if !root.is_absolute() {
+        return None;
+    }
+    let candidates: &[(&str, &str, &'static str)] = if cfg!(windows) {
+        &[("Scripts", "python.exe", "python")]
+    } else {
+        &[("bin", "python3", "python3"), ("bin", "python", "python")]
+    };
+    candidates.iter().find_map(|(dir, file, name)| {
+        let path = root.join(dir).join(file);
+        let text = path.to_str()?.to_owned();
+        path.is_file().then_some((text, *name))
+    })
+}
+
 fn find_python_command_in(
     environment: &RunEnvironment,
 ) -> Option<(String, crate::provenance::RunnerEvidence)> {
+    // An activated (or projcli-forwarded) virtual environment wins over PATH order,
+    // so `.py` scripts and hooks run with that environment's interpreter.
+    if let Some((command, name)) = virtual_env_python(environment)
+        && let Ok(output) = environment.command(&command).arg("--version").output()
+        && output.status.success()
+    {
+        let evidence = crate::provenance::RunnerEvidence::from_probe(name, &output);
+        return Some((command, evidence));
+    }
     let variants = ["python3", "python"];
     for cmd in variants {
         if let Ok(output) = environment.command(cmd).arg("--version").output() {
