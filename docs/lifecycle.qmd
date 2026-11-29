@@ -204,8 +204,12 @@ separate. Inputs retain their declared meaning; no undeclared `docs` or cache
 mapping is invented. Ordinary scripts can still write elsewhere: path helpers and
 staging are **not automatic isolation of every write**.
 
-The selected execution order must follow the supported plan. Do not infer
-arbitrary mixed-renderer ordering or RStudio/Quarto R API parity from this figure.
+The selected execution order must follow the supported plan. Within the execute
+step, a selected Quarto or Bookdown project renders once, at the position of its
+last selected document; other documents render standalone where listed, and an
+automatic project build runs the top-level scripts after the project (projr 0.9
+`R/engines.R`). Do not infer other mixed-renderer ordering or RStudio/Quarto R API
+parity from this figure.
 
 :::
 

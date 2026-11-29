@@ -81,7 +81,10 @@ fn controlled_metadata_writes_reject_hook_links_without_touching_external_bytes(
         let document = metadata.starts_with("_quarto") || metadata.starts_with("_bookdown");
         setup(
             &root,
-            if document {
+            // A Bookdown book renders only its .Rmd chapters (projr R/engines.R).
+            if metadata == "_bookdown.yml" {
+                "[report.Rmd]"
+            } else if document {
                 "[report.qmd]"
             } else {
                 "[analysis.py]"
@@ -89,6 +92,7 @@ fn controlled_metadata_writes_reject_hook_links_without_touching_external_bytes(
             "  hooks:\n    pre: [start.py]\n  dest: [archive]\nremotes:\n  local:\n    archive:\n      path: archive\n      structure: cas\n      inspect: manifest\n      content: [output]\n",
         );
         fs::write(root.join("report.qmd"), "Report\n").unwrap();
+        fs::write(root.join("report.Rmd"), "Report\n").unwrap();
         fs::write(root.join("analysis.py"), "pass\n").unwrap();
         if metadata == "_quarto.yml" {
             fs::write(root.join(metadata), "project:\n  type: default\n").unwrap();
@@ -146,15 +150,18 @@ fn frozen_layout_and_immediate_native_freshness_survive_ordered_scripts() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
+        // A Bookdown book renders only its .Rmd chapters (projr R/engines.R).
         let scripts = if case == "after-layout" {
             "[report.qmd, mutate.py]"
+        } else if case.starts_with("book") {
+            "[mutate.py, report.Rmd]"
         } else {
             "[mutate.py, report.qmd]"
         };
         setup(
             &root,
             if case == "book-hook" {
-                "[report.qmd]"
+                "[report.Rmd]"
             } else {
                 scripts
             },
@@ -167,6 +174,7 @@ fn frozen_layout_and_immediate_native_freshness_survive_ordered_scripts() {
         fake_renderer(&root);
         let original = "---\nformat: html\n---\nReport\n";
         fs::write(root.join("report.qmd"), original).unwrap();
+        fs::write(root.join("report.Rmd"), "Report\n").unwrap();
         fs::write(root.join("other.html"), "unrelated sibling").unwrap();
         fs::write(root.join("report.html"), "original native").unwrap();
         fs::create_dir(root.join("_main_files")).unwrap();
@@ -334,7 +342,10 @@ fn substituted_fifo_metadata_fails_within_a_bounded_child_wait() {
         let document = metadata.starts_with("_quarto") || metadata.starts_with("_bookdown");
         setup(
             &root,
-            if document {
+            // A Bookdown book renders only its .Rmd chapters (projr R/engines.R).
+            if metadata == "_bookdown.yml" {
+                "[report.Rmd]"
+            } else if document {
                 "[report.qmd]"
             } else {
                 "[analysis.py]"
@@ -342,6 +353,7 @@ fn substituted_fifo_metadata_fails_within_a_bounded_child_wait() {
             "  hooks:\n    pre: [start.py]\n  dest: [archive]\nremotes:\n  local:\n    archive:\n      path: archive\n      structure: cas\n      inspect: manifest\n      content: [output]\n",
         );
         fs::write(root.join("report.qmd"), "Report\n").unwrap();
+        fs::write(root.join("report.Rmd"), "Report\n").unwrap();
         fs::write(root.join("analysis.py"), "pass\n").unwrap();
         if metadata == "_quarto.yml" {
             fs::write(root.join(metadata), "project:\n  type: default\n").unwrap();

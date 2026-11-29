@@ -53,8 +53,13 @@ local file that sets only `quarto` keeps the base file's projr profiles.
 files cannot contain the key. `QUARTO_PROFILE` no longer selects projr profiles (it,
 or `profile.quarto`, still selects `_environment-<profile>` files, as in projr);
 Quarto reads it itself. When it is unset, a build records the configured Quarto
-profiles in its frozen run context before hooks. **Gap:** renderers do not apply
-them yet (planned for the engines slice); set `QUARTO_PROFILE` meanwhile.
+profiles in its frozen run context before hooks and passes them to every Quarto
+command it runs (render and inspection), as projr passes them to
+`quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given
+with `proj build --args-engine` wins over both, as projr's `args_engine` does. While a Quarto
+profile applies, a project render also receives `--output-dir`, so a profile's
+own `project.output-dir` cannot move output out of the build's staging directory
+(a profile activated only by `_quarto.yml`'s `profile: default:` group is not covered).
 
 ### Starter configuration
 
@@ -1247,7 +1252,7 @@ The pattern lessons/l1/* selects immediate supported sources only.
 The docs role remains the single final document destination; independent documents
 in this group use docs/l1 and keep paths below lessons/l1.
 
-Preview shows resolved source include order. Existing project renderer grouping still applies: Quarto/Bookdown documents render together as one coherent project.
+Preview shows resolved source include order. A Quarto project's `.qmd` documents (or a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other selected documents render standalone where they are listed.
 
 For separate documents, proj copies the rendered file and its generated
 `<document>_files` folder. HTML embeds its resources by default when the document

@@ -170,6 +170,9 @@ pub struct BuildSelection {
     /// One-off archives (`--archive-local`, `--archive-github`, `--always-archive`);
     /// production builds only.
     pub archive: crate::one_off_archive::OneOffArchives,
+    /// Per-engine renderer options (`--args-engine`, projr's `args_engine`);
+    /// see [`crate::engines::EngineArgs::resolve`].
+    pub args_engine: Option<serde_json::Value>,
 }
 
 /// Runs a build with an explicit execution-directory policy.
@@ -259,6 +262,7 @@ pub fn build_project_with_policies(
             environment.text("QUARTO_PROFILE"),
             project_root,
         )?;
+        environment.set_quarto_profiles(&quarto_profiles);
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
@@ -409,8 +413,7 @@ pub fn build_project_with_policies(
         }
 
         // Pre-flight Environment Verification
-        let mut resolved_files = Vec::new();
-        if let Some(scripts) = &build_scripts {
+        let mut resolved_files = if let Some(scripts) = &build_scripts {
             // An exclusion-only list means automatic discovery minus the exclusions.
             if (quarto_exists || bookdown_exists)
                 && !scripts.is_empty()
@@ -420,13 +423,19 @@ pub fn build_project_with_policies(
                     "Exclusion-only script lists are not yet supported with a Quarto or Bookdown project; list the selected scripts and documents explicitly"
                 );
             }
-            resolved_files =
-                crate::script_selection::resolve(project_root, scripts, &config, || {
-                    resolve_fallback_scripts(project_root, &all_hooks)
-                })?;
+            crate::script_selection::resolve(project_root, scripts, &config, || {
+                resolve_fallback_scripts(project_root, &all_hooks)
+            })?
         } else if !quarto_exists && !bookdown_exists {
-            resolved_files = resolve_fallback_scripts(project_root, &all_hooks)?;
-        }
+            resolve_fallback_scripts(project_root, &all_hooks)?
+        } else {
+            // An automatic project build renders the project, then runs the
+            // top-level scripts (projr `R/engines.R:17-27,44-45`).
+            resolve_fallback_scripts(project_root, &all_hooks)?
+                .into_iter()
+                .filter(|file| !crate::engines::is_document(file))
+                .collect()
+        };
         // The root README.Rmd is never analysis, even when selected (projr).
         resolved_files.retain(|file| {
             !file
@@ -436,7 +445,7 @@ pub fn build_project_with_policies(
 
         if is_dev {
             eprintln!(
-                "Selected analysis scripts (include order; project documents render together):"
+                "Selected analysis scripts (include order; project documents render together at the last one):"
             );
             for file in &resolved_files {
                 eprintln!("  {}", file.strip_prefix(project_root).unwrap_or(file));
@@ -494,12 +503,51 @@ pub fn build_project_with_policies(
         let run_analysis = build_scripts
             .as_ref()
             .is_none_or(|_| !resolved_files.is_empty());
-        let selected_documents = build_scripts.is_none()
-            || resolved_files
-                .iter()
-                .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")));
-        let quarto_exists = quarto_exists && run_analysis && selected_documents;
-        let bookdown_exists = bookdown_exists && run_analysis && selected_documents;
+        if quarto_exists
+            && bookdown_exists
+            && run_analysis
+            && (build_scripts.is_none()
+                || resolved_files
+                    .iter()
+                    .any(|file| crate::engines::is_document(file)))
+        {
+            anyhow::bail!(
+                "Mutual Exclusion Error: Both _quarto.yml and _bookdown.yml exist in the workspace, and the build.scripts key in _projr.yml is omitted or includes .qmd or .Rmd files. Aborting build."
+            );
+        }
+        // A project renders when the build is automatic or selects one of its
+        // documents (.qmd for Quarto, .Rmd for Bookdown). Other selected documents
+        // render standalone, as in projr (`R/engines.R:57-85`).
+        let present_project = match (quarto_exists, bookdown_exists) {
+            (true, false) => Some(crate::engines::ProjectEngine::Quarto),
+            (false, true) => Some(crate::engines::ProjectEngine::Bookdown),
+            _ => None,
+        };
+        let project_engine = present_project.filter(|project| {
+            run_analysis
+                && (build_scripts.is_none() || resolved_files.iter().any(|file| project.owns(file)))
+        });
+        let chapters: Vec<camino::Utf8PathBuf> = resolved_files
+            .iter()
+            .filter(|file| project_engine.is_some_and(|project| project.owns(file)))
+            .cloned()
+            .collect();
+        let standalone_documents: Vec<camino::Utf8PathBuf> = resolved_files
+            .iter()
+            .filter(|file| crate::engines::is_document(file) && !chapters.contains(file))
+            .cloned()
+            .collect();
+        let quarto_exists = project_engine == Some(crate::engines::ProjectEngine::Quarto);
+        let bookdown_exists = project_engine == Some(crate::engines::ProjectEngine::Bookdown);
+        let steps = crate::engines::plan(&resolved_files, build_scripts.is_some(), project_engine);
+        let engine_args = match &selection.args_engine {
+            Some(value) => crate::engines::EngineArgs::resolve(value, &steps, project_engine)?,
+            None => crate::engines::EngineArgs::default(),
+        };
+        // projr: an args_engine profile wins over QUARTO_PROFILE and profile.quarto.
+        if let Some(profiles) = engine_args.quarto_profile() {
+            environment.set_quarto_profiles(profiles);
+        }
         if bookdown_exists && execution == ExecutionDirectory::Project {
             anyhow::bail!(
                 "Project-root execution override is not supported for project-wide Bookdown; use native execution"
@@ -510,11 +558,8 @@ pub fn build_project_with_policies(
             .as_deref()
             .map(|label| config.get_path(project_root, label))
             .transpose()?;
-        let has_document_analysis = quarto_exists
-            || bookdown_exists
-            || resolved_files
-                .iter()
-                .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")));
+        let has_document_analysis =
+            quarto_exists || bookdown_exists || !standalone_documents.is_empty();
         if has_document_analysis {
             config
                 .get_path(project_root, "docs")
@@ -542,40 +587,33 @@ pub fn build_project_with_policies(
         }
 
         for file in &validation_files {
-            if file.extension() == Some("qmd")
-                || (quarto_exists && matches!(file.extension(), Some("Rmd" | "rmd")))
-            {
+            if file.extension() == Some("qmd") {
                 validate_quarto_input(project_root, file)?;
             }
         }
         if quarto_exists && build_scripts.is_none() {
             validate_implicit_quarto_roots(project_root, &config)?;
         }
-        if has_document_analysis && !quarto_exists && !bookdown_exists {
+        if !standalone_documents.is_empty() {
             let docs = config.get_path(project_root, "docs")?;
-            for file in &validation_files {
-                if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
-                    document_output_paths(
-                        file,
-                        &crate::script_selection::document_directory(
-                            project_root,
-                            file,
-                            &docs,
-                            &config,
-                        )?,
+            for file in &standalone_documents {
+                document_output_paths(
+                    file,
+                    &crate::script_selection::document_directory(
                         project_root,
-                    )?;
-                }
+                        file,
+                        &docs,
+                        &config,
+                    )?,
+                    project_root,
+                )?;
             }
         }
 
         // Distinct inputs must not silently overwrite a shared final file or asset tree.
-        if has_document_analysis && !quarto_exists && !bookdown_exists {
+        if !standalone_documents.is_empty() {
             let mut destinations: Vec<camino::Utf8PathBuf> = Vec::new();
-            for file in &resolved_files {
-                if !matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
-                    continue;
-                }
+            for file in &standalone_documents {
                 let docs = crate::script_selection::document_directory(
                     project_root,
                     file,
@@ -804,9 +842,10 @@ pub fn build_project_with_policies(
             {
                 if quarto_exists || bookdown_exists {
                     crate::path_safety::validate_project_source_overlap(project_root, &config)?;
-                } else {
-                    for file in &resolved_files {
-                        if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
+                }
+                {
+                    for file in &standalone_documents {
+                        {
                             let outputs = document_output_paths(
                                 file,
                                 &crate::script_selection::document_directory(
@@ -960,10 +999,10 @@ pub fn build_project_with_policies(
             managed.push(assets.into_std_path_buf());
             managed.push(destination.into_std_path_buf());
         }
-        if has_document_analysis && !quarto_exists && !bookdown_exists {
+        if !standalone_documents.is_empty() {
             let docs = config.get_path(project_root, "docs")?;
-            for file in &resolved_files {
-                if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
+            for file in &standalone_documents {
+                {
                     let paths = document_output_paths(
                         file,
                         &crate::script_selection::document_directory(
@@ -1115,18 +1154,20 @@ pub fn build_project_with_policies(
                 // `R/build.R:597`); raw directories are not managed build state.
                 crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hooks in [&hooks_config.pre, &hooks_config.both] {
-                    if let Some(hooks) = hooks {
-                        for hook in resolve_explicit_scripts(project_root, hooks)? {
-                            execute_script(
-                                project_root,
-                                &hook,
-                                profile.as_deref(),
-                                resolved_python_cmd.as_deref(),
-                                &environment,
-                                execution,
-                            )?;
-                        }
+                for hooks in [&hooks_config.pre, &hooks_config.both]
+                    .into_iter()
+                    .flatten()
+                {
+                    for hook in resolve_explicit_scripts(project_root, hooks)? {
+                        execute_script(
+                            project_root,
+                            &hook,
+                            profile.as_deref(),
+                            resolved_python_cmd.as_deref(),
+                            &environment,
+                            execution,
+                            None,
+                        )?;
                     }
                 }
                 for (file, expected_target, expected_assets, expected_intermediate) in
@@ -1209,16 +1250,11 @@ pub fn build_project_with_policies(
                         )?;
                     }
                 }
-                let selected_documents: Vec<_> = resolved_files
-                    .iter()
-                    .filter(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")))
-                    .cloned()
-                    .collect();
-                if build_scripts.is_some() && !selected_documents.is_empty() {
+                if build_scripts.is_some() && !chapters.is_empty() {
                     if quarto_exists {
-                        rewrite_quarto_yml(project_root.as_std_path(), &selected_documents)?;
+                        rewrite_quarto_yml(project_root.as_std_path(), &chapters)?;
                     } else if bookdown_exists {
-                        rewrite_bookdown_yml(project_root.as_std_path(), &selected_documents)?;
+                        rewrite_bookdown_yml(project_root.as_std_path(), &chapters)?;
                     }
                 }
                 if quarto_exists && has_document_analysis {
@@ -1278,7 +1314,7 @@ pub fn build_project_with_policies(
                             if build_scripts.is_none() {
                                 validate_implicit_quarto_roots(project_root, &config)?;
                             }
-                            for file in &selected_documents {
+                            for file in &chapters {
                                 validate_quarto_input(project_root, file)?;
                             }
                         }
@@ -1333,11 +1369,11 @@ pub fn build_project_with_policies(
                 }
                 execute_build_pipeline(
                     project_root,
-                    &resolved_files,
-                    build_scripts.is_some(),
+                    &steps,
+                    &engine_args,
+                    project_engine,
+                    document_stage.as_ref().map(|stage| stage.path()),
                     profile.clone(),
-                    quarto_exists,
-                    bookdown_exists,
                     resolved_python_cmd.as_deref(),
                     &environment,
                     execution,
@@ -1359,24 +1395,9 @@ pub fn build_project_with_policies(
                     let staging =
                         camino::Utf8Path::from_path(document_stage.as_ref().unwrap().path())
                             .context("Render staging path must be UTF-8")?;
-                    if !quarto_exists && !bookdown_exists {
-                        for file in &resolved_files {
-                            if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
-                                let (_, target, assets, _) = native_layouts
-                                    .iter()
-                                    .find(|(input, _, _, _)| input == file)
-                                    .context("Missing frozen document collection layout")?;
-                                let destination = crate::script_selection::document_directory(
-                                    project_root,
-                                    file,
-                                    staging,
-                                    &config,
-                                )?;
-                                fs::create_dir_all(&destination)?;
-                                stage_frozen_document(target, assets, &destination)?;
-                            }
-                        }
-                    } else if bookdown_exists {
+                    // Project output first, then standalone documents beside it
+                    // (projr `R/build-post-copy-docs.R:1-19`).
+                    if bookdown_exists {
                         let assets = frozen_book_assets
                             .as_ref()
                             .context("Missing frozen Bookdown assets")?;
@@ -1385,6 +1406,20 @@ pub fn build_project_with_policies(
                         if assets.exists() {
                             crate::fs_utils::copy_dir_recursive(assets, &destination)?;
                         }
+                    }
+                    for file in &standalone_documents {
+                        let (_, target, assets, _) = native_layouts
+                            .iter()
+                            .find(|(input, _, _, _)| input == file)
+                            .context("Missing frozen document collection layout")?;
+                        let destination = crate::script_selection::document_directory(
+                            project_root,
+                            file,
+                            staging,
+                            &config,
+                        )?;
+                        fs::create_dir_all(&destination)?;
+                        stage_frozen_document(target, assets, &destination)?;
                     }
                     validate_project_artifacts(staging)?;
                     let docs_label = config
@@ -1475,18 +1510,20 @@ pub fn build_project_with_policies(
         }
         diagnostic_stage = "finalization";
         let end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
-            for hooks in [&hooks_config.post, &hooks_config.both] {
-                if let Some(hooks) = hooks {
-                    for hook in resolve_explicit_scripts(project_root, hooks)? {
-                        execute_script(
-                            project_root,
-                            &hook,
-                            profile.as_deref(),
-                            resolved_python_cmd.as_deref(),
-                            &environment,
-                            execution,
-                        )?;
-                    }
+            for hooks in [&hooks_config.post, &hooks_config.both]
+                .into_iter()
+                .flatten()
+            {
+                for hook in resolve_explicit_scripts(project_root, hooks)? {
+                    execute_script(
+                        project_root,
+                        &hook,
+                        profile.as_deref(),
+                        resolved_python_cmd.as_deref(),
+                        &environment,
+                        execution,
+                        None,
+                    )?;
                 }
             }
             // End hooks are immediately before the next development-version bump.
@@ -1840,13 +1877,15 @@ pub fn build_project_with_policies(
     result
 }
 
+// One argument per independent build input; grouping them would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn execute_build_pipeline(
     project_root: &camino::Utf8Path,
-    resolved_files: &[camino::Utf8PathBuf],
-    explicit: bool,
+    steps: &[crate::engines::Step],
+    engine_args: &crate::engines::EngineArgs,
+    project_engine: Option<crate::engines::ProjectEngine>,
+    render_stage: Option<&std::path::Path>,
     profile: Option<String>,
-    quarto_exists: bool,
-    bookdown_exists: bool,
     resolved_python_cmd: Option<&str>,
     environment: &RunEnvironment,
     execution: ExecutionDirectory,
@@ -1855,7 +1894,8 @@ fn execute_build_pipeline(
 ) -> anyhow::Result<()> {
     let mut worker: Option<crate::r_session::Worker> = None;
     let mut analysis = |file: &camino::Utf8Path,
-                        selected_profile: Option<&str>|
+                        selected_profile: Option<&str>,
+                        options: Option<&crate::engines::EngineOptions>|
      -> anyhow::Result<()> {
         if r_session == crate::yml::RSession::Shared && matches!(file.extension(), Some("R" | "r"))
         {
@@ -1875,122 +1915,34 @@ fn execute_build_pipeline(
                 resolved_python_cmd,
                 environment,
                 execution,
+                options,
             )
         }
     };
-    if explicit {
-        // Path A: Explicit Configuration via build.scripts
-
-        // Mutual Exclusion Error (Rule 1 & 2)
-        if quarto_exists && bookdown_exists {
-            let has_docs = resolved_files.iter().any(|f| {
-                let ext = f.extension().unwrap_or("");
-                ext == "qmd" || ext == "Rmd" || ext == "rmd"
-            });
-            if has_docs {
-                anyhow::bail!(
-                    "Mutual Exclusion Error: Both _quarto.yml and _bookdown.yml exist in the workspace, and the build.scripts key in _projr.yml is omitted or includes .qmd or .Rmd files. Aborting build."
-                );
-            }
-        }
-
-        if resolved_files.is_empty() {
-            // The Explicit Empty Exception ("Don't Run Anything")
-            return Ok(());
-        }
-
-        let mut doc_files = Vec::new();
-        for file in resolved_files {
-            let ext = file.extension().unwrap_or("");
-            if ext == "qmd" || ext == "Rmd" || ext == "rmd" {
-                doc_files.push(file.clone());
-            }
-        }
-
-        // Reordering constraint
-        if quarto_exists || bookdown_exists {
-            let mut pre_scripts = Vec::new();
-            let mut post_scripts = Vec::new();
-            let mut seen_doc = false;
-
-            for file in resolved_files {
-                let ext = file.extension().unwrap_or("");
-                if ext == "qmd" || ext == "Rmd" || ext == "rmd" {
-                    seen_doc = true;
-                } else if ext == "R" || ext == "r" || ext == "py" {
-                    if seen_doc {
-                        post_scripts.push(file);
-                    } else {
-                        pre_scripts.push(file);
-                    }
-                }
-            }
-
-            // Execute pre-scripts
-            for script in pre_scripts {
-                let p = profile.clone();
-                analysis(&script, p.as_deref())?;
-            }
-
-            // Execute doc clusters
-            if quarto_exists && !doc_files.is_empty() {
-                let p = profile.clone();
+    // Steps follow projr's engine order: see `crate::engines::plan`.
+    for step in steps {
+        match step {
+            crate::engines::Step::Project => {
                 before_render(None)?;
-                execute_project_render(project_root, true, p.as_deref(), environment, execution)?;
-            } else if bookdown_exists && !doc_files.is_empty() {
-                let p = profile.clone();
-                before_render(None)?;
-                execute_project_render(project_root, false, p.as_deref(), environment, execution)?;
+                execute_project_render(
+                    project_root,
+                    project_engine == Some(crate::engines::ProjectEngine::Quarto),
+                    render_stage,
+                    profile.as_deref(),
+                    environment,
+                    execution,
+                    engine_args.for_step(step, project_engine),
+                )?;
             }
-
-            // Execute post-scripts
-            for script in post_scripts {
-                let p = profile.clone();
-                analysis(&script, p.as_deref())?;
-            }
-        } else {
-            // No project files, just execute in exact relative order
-            for file in resolved_files {
-                let p = profile.clone();
-                if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
+            crate::engines::Step::Run(file) => {
+                if crate::engines::is_document(file) {
                     before_render(Some(file))?;
                 }
-                analysis(&file, p.as_deref())?;
-            }
-        }
-    } else {
-        // Mutual Exclusion Error (Rule 1 & 2)
-        if quarto_exists && bookdown_exists {
-            anyhow::bail!(
-                "Mutual Exclusion Error: Both _quarto.yml and _bookdown.yml exist in the workspace, and the build.scripts key in _projr.yml is omitted or includes .qmd or .Rmd files. Aborting build."
-            );
-        }
-
-        // Path B: Fallback Automated Auto-Discovery
-        if quarto_exists {
-            before_render(None)?;
-            execute_project_render(
-                project_root,
-                true,
-                profile.as_deref(),
-                environment,
-                execution,
-            )?;
-        } else if bookdown_exists {
-            before_render(None)?;
-            execute_project_render(
-                project_root,
-                false,
-                profile.as_deref(),
-                environment,
-                execution,
-            )?;
-        } else {
-            for file in resolved_files {
-                if matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")) {
-                    before_render(Some(file))?;
-                }
-                analysis(&file, profile.as_deref())?;
+                analysis(
+                    file,
+                    profile.as_deref(),
+                    engine_args.for_step(step, project_engine),
+                )?;
             }
         }
     }
@@ -2827,9 +2779,11 @@ fn execute_script(
     resolved_python_cmd: Option<&str>,
     environment: &RunEnvironment,
     execution: ExecutionDirectory,
+    options: Option<&crate::engines::EngineOptions>,
 ) -> anyhow::Result<()> {
     let ext = script_path.extension().unwrap_or("");
     let mut render_context = None;
+    let params = engine_params_file(options)?;
     let mut cmd = match ext {
         "R" | "r" => {
             let mut c = environment.command("Rscript");
@@ -2859,6 +2813,7 @@ fn execute_script(
             if execution == ExecutionDirectory::Project {
                 c.arg("--execute-dir").arg(project_root.as_std_path());
             }
+            quarto_engine_args(&mut c, options, params.as_ref());
             c
         }
         "Rmd" | "rmd" => {
@@ -2888,8 +2843,19 @@ fn execute_script(
             // into its intermediates directory. Pin that directory to the source
             // parent and the expected output leaf, retaining native document cwd
             // even when the driver was launched elsewhere. All filenames are data.
-            c.arg("-e").arg("args <- commandArgs(trailingOnly = TRUE); rmarkdown::render(input = args[[1]], output_file = args[[4]], output_dir = dirname(args[[1]]), intermediates_dir = dirname(args[[1]]), knit_root_dir = if (args[[2]] == 'project') args[[3]] else NULL, output_options = if (args[[5]] == 'embed') list(self_contained = TRUE) else NULL)")
+            c.arg("-e").arg("args <- commandArgs(trailingOnly = TRUE); rmarkdown::render(input = args[[1]], output_file = args[[4]], output_dir = dirname(args[[1]]), intermediates_dir = dirname(args[[1]]), knit_root_dir = if (args[[2]] == 'project') args[[3]] else NULL, output_options = if (args[[5]] == 'embed') list(self_contained = TRUE) else NULL, quiet = args[[6]] == 'quiet', params = if (args[[7]] != 'none') yaml::read_yaml(args[[7]]) else NULL)")
                 .arg(script_path.as_std_path()).arg(if execution == ExecutionDirectory::Project { "project" } else { "native" }).arg(project_root.as_std_path()).arg(output_name).arg(if crate::embedding::individual_fallback(&content, true)? { "embed" } else { "native" });
+            // --args-engine rmd options; parameters travel as a YAML data file.
+            c.arg(if options.is_some_and(|options| options.quiet) {
+                "quiet"
+            } else {
+                "default"
+            })
+            .arg(
+                params
+                    .as_ref()
+                    .map_or(std::ffi::OsStr::new("none"), |file| file.path().as_os_str()),
+            );
             c
         }
         _ => {
@@ -2925,10 +2891,13 @@ fn execute_script(
 fn execute_project_render(
     project_root: &camino::Utf8Path,
     is_quarto: bool,
+    render_stage: Option<&std::path::Path>,
     profile: Option<&str>,
     environment: &RunEnvironment,
     execution: ExecutionDirectory,
+    options: Option<&crate::engines::EngineOptions>,
 ) -> anyhow::Result<()> {
+    let params = engine_params_file(options)?;
     let render_context = crate::run_context::ContextFile::for_render(
         environment
             .value(crate::RUN_CONTEXT_ENV)
@@ -2943,13 +2912,26 @@ fn execute_project_render(
     let mut cmd = if is_quarto {
         let mut c = environment.command("quarto");
         c.arg("render");
+        // A Quarto profile can set its own project.output-dir over the staging
+        // directory written to _quarto.yml; projr passes --output-dir likewise
+        // (SATVILab/projr@5f915ef `R/build-engine.R:83-93`).
+        if environment.quarto_profile_active() {
+            c.arg("--output-dir")
+                .arg(render_stage.context("Missing project render staging")?);
+        }
         if execution == ExecutionDirectory::Project {
             c.arg("--execute-dir").arg(project_root.as_std_path());
         }
+        quarto_engine_args(&mut c, options, params.as_ref());
         c
     } else {
         let mut c = environment.command("Rscript");
-        c.arg("-e").arg("rmarkdown::render_site()");
+        c.arg("-e")
+            .arg(if options.is_some_and(|options| options.quiet) {
+                "rmarkdown::render_site(quiet = TRUE)"
+            } else {
+                "rmarkdown::render_site()"
+            });
         c
     };
 
@@ -2970,6 +2952,41 @@ fn execute_project_render(
     }
 
     Ok(())
+}
+
+/// Writes `--args-engine` document parameters to a private YAML data file that
+/// lives until the renderer exits; renderers read it as data, never as code.
+fn engine_params_file(
+    options: Option<&crate::engines::EngineOptions>,
+) -> anyhow::Result<Option<tempfile::NamedTempFile>> {
+    let Some(params) = options.and_then(|options| options.params.as_ref()) else {
+        return Ok(None);
+    };
+    let mut file = tempfile::Builder::new()
+        .prefix(".proj-params-")
+        .suffix(".yml")
+        .tempfile()
+        .context("Cannot create the renderer parameter file")?;
+    // JSON is YAML that keeps every string quoted: R's YAML 1.1 reader would
+    // otherwise turn unquoted words such as `no` or `on` into booleans.
+    std::io::Write::write_all(&mut file, serde_json::to_string(params)?.as_bytes())
+        .context("Cannot write the renderer parameter file")?;
+    Ok(Some(file))
+}
+
+/// Adds `--args-engine` Quarto options; profiles are applied through the run
+/// environment so `quarto inspect` sees them too.
+fn quarto_engine_args(
+    command: &mut std::process::Command,
+    options: Option<&crate::engines::EngineOptions>,
+    params: Option<&tempfile::NamedTempFile>,
+) {
+    if options.is_some_and(|options| options.quiet) {
+        command.arg("--quiet");
+    }
+    if let Some(file) = params {
+        command.arg("--execute-params").arg(file.path());
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -3066,13 +3083,24 @@ fn stage_frozen_document(
         "Expected rendered output is missing or empty: {target}"
     );
     let destination = staging.join(target.file_name().context("Missing document output leaf")?);
-    crate::path_safety::resolve_path(destination.as_std_path(), true)?;
+    let destination_assets =
+        staging.join(assets.file_name().context("Missing document asset leaf")?);
+    // A project renders into the same staging tree; never overwrite its output.
+    for path in [&destination, &destination_assets] {
+        crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        let absent = match fs::symlink_metadata(path) {
+            Ok(_) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error).with_context(|| format!("Cannot inspect {path}")),
+        };
+        anyhow::ensure!(
+            absent,
+            "Standalone document output collides with project output in docs: {path}; give the document a distinct output filename"
+        );
+    }
     fs::copy(target, destination)?;
     if assets.exists() {
-        crate::fs_utils::copy_dir_recursive(
-            assets,
-            &staging.join(assets.file_name().context("Missing document asset leaf")?),
-        )?;
+        crate::fs_utils::copy_dir_recursive(assets, &destination_assets)?;
     }
     Ok(())
 }

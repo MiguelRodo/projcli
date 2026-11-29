@@ -14,6 +14,8 @@ pub(crate) struct RunEnvironment {
     values: BTreeMap<OsString, OsString>,
     working_directory: Option<std::path::PathBuf>,
     rscript: Option<std::path::PathBuf>,
+    /// Configured `profile.quarto` names, given only to Quarto commands.
+    quarto_profiles: Option<String>,
 }
 
 impl RunEnvironment {
@@ -24,6 +26,7 @@ impl RunEnvironment {
                 .collect(),
             working_directory: None,
             rscript: None,
+            quarto_profiles: None,
         }
     }
 
@@ -111,6 +114,23 @@ impl RunEnvironment {
         self.rscript = path;
     }
 
+    /// Applies configured `profile.quarto` names to every `quarto` command, as
+    /// projr passes them to `quarto::quarto_render(profile =)`
+    /// (SATVILab/projr@5f915ef `R/build-engines.R:29-51`). The caller selects them
+    /// only when the run environment sets no `QUARTO_PROFILE`; other programs,
+    /// such as scripts and hooks, are unaffected.
+    pub(crate) fn set_quarto_profiles(&mut self, profiles: &[String]) {
+        self.quarto_profiles = (!profiles.is_empty()).then(|| profiles.join(","));
+    }
+
+    /// Whether Quarto commands run with a profile (`QUARTO_PROFILE` or `profile.quarto`).
+    pub(crate) fn quarto_profile_active(&self) -> bool {
+        self.quarto_profiles.is_some()
+            || self
+                .text("QUARTO_PROFILE")
+                .is_some_and(|value| !value.trim().is_empty())
+    }
+
     pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let program = program.as_ref();
         let selected = if program == OsStr::new("Rscript") {
@@ -123,6 +143,11 @@ impl RunEnvironment {
         };
         let mut command = Command::new(selected);
         command.env_clear().envs(&self.values);
+        if let Some(profiles) = &self.quarto_profiles
+            && program == OsStr::new("quarto")
+        {
+            command.env("QUARTO_PROFILE", profiles);
+        }
         if let Some(directory) = &self.working_directory {
             command.current_dir(directory);
         }

@@ -123,7 +123,7 @@ assert Path.cwd() == root
 if sys.argv[1:2] == ['render']:
     assert sys.argv[sys.argv.index('--execute-dir') + 1] == str(root)
 else:
-    assert len(sys.argv) == 8, sys.argv
+    assert len(sys.argv) == 10, sys.argv
     assert sys.argv[4] == "project"
     assert sys.argv[5] == str(root)
 name = (root / 'expected-output').read_text()
@@ -245,12 +245,14 @@ target.write_text('fresh artifact')
 
     #[test]
     fn effective_quarto_root_must_match_explicit_proj_root_for_all_quarto_documents() {
-        for case in ["ancestor", "nested-rmd-yml", "nested-rmd-yaml"] {
+        // A selected .Rmd in a Quarto project renders standalone with R Markdown
+        // (projr R/engines.R), so only .qmd inputs select a Quarto root.
+        for case in ["ancestor", "nested-qmd-yml", "nested-qmd-yaml"] {
             let temp = tempfile::tempdir().unwrap();
             let outer = temp.path().canonicalize().unwrap();
             let root = outer.join("inner");
             fs::create_dir_all(root.join("nested")).unwrap();
-            let extension = if case == "ancestor" { "qmd" } else { "Rmd" };
+            let extension = "qmd";
             config(&root, &format!("nested/report.{extension}"), "");
             fs::write(
                 root.join(format!("nested/report.{extension}")),
