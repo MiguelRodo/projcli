@@ -461,9 +461,9 @@ fn install_failure_restores_original_and_rollback_failure_retains_original_with_
     }
 }
 
-// proj restore stages every label before replacing any; a failed later install
-// moves earlier labels back, and an original that cannot be moved back is kept
-// at a reported path (projr `.get_install`).
+// proj restore stages every label before changing any; a failed later install
+// undoes earlier files and labels, and an original that cannot be moved back is
+// kept at a reported path (projr `.get_install`; files are set aside one by one).
 #[cfg(target_os = "linux")]
 #[test]
 fn restore_rolls_back_earlier_labels_and_keeps_originals_when_rollback_fails() {
@@ -513,18 +513,19 @@ fn restore_rolls_back_earlier_labels_and_keeps_originals_when_rollback_fails() {
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(json["error"]["code"], "command_failed");
         let diagnostic = String::from_utf8_lossy(&output.stderr);
-        assert!(diagnostic.contains("Could not install"), "{diagnostic}");
+        assert!(diagnostic.contains("Cannot install"), "{diagnostic}");
         if fail_rollback {
             assert!(
                 diagnostic.contains("Original files retained in"),
                 "{diagnostic}"
             );
             for label in ["a", "b"] {
-                assert!(!root.join(label).join("data").exists());
+                // The installed file was removed; the original could not return.
+                assert!(snapshot(&root.join(label).join("data")).is_empty());
                 let kept: Vec<_> = fs::read_dir(root.join(label))
                     .unwrap()
-                    .map(|entry| entry.unwrap().path().join("original"))
-                    .filter(|path| path.is_dir())
+                    .map(|entry| entry.unwrap().path().join("aside"))
+                    .filter(|path| path.join("original").is_file())
                     .collect();
                 assert_eq!(kept.len(), 1, "{label}");
                 assert!(

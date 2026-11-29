@@ -340,7 +340,7 @@ before start hooks and never roll fetched inputs back. Dev builds fetch only wit
 dev.source: true (D3). Discovery propagates listing errors (D5). Local edits are
 judged against projr's .projr/source/<label>.json record; prompt only on a
 terminal, never hang otherwise. Reuse get.rs resolve/install and the shared
-Stage/commit swap; proj source takes .projr/build.lock, a build does not
+Stage/commit installer; proj source takes .projr/build.lock, a build does not
 re-acquire it. restore-repo clones with the installed git; tests use local bare
 repositories and loopback GitHub only.
 
