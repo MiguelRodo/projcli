@@ -4875,3 +4875,83 @@ main on 28 November, checked with the commits API), static source:
   parser became `remote_registry::role_parse` for both keys; `remotes.*.get`
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
+
+## projr 0.9 build engines (29 November 2026)
+
+Item 8 of MiguelRodo/issues#910, against SATVILab/projr@5f915ef (0.9.0), static
+source `R/engines.R`, `R/build-engines.R:1-91`, `R/build-engine.R:83-93`,
+`R/build.R:82-91,368-489`, `R/build-post-copy-docs.R:1-19`, `R/profile.R:240-270`
+and `tests/testthat/test-build-engines.R:1-36,612-650`.
+
+- **Same: last-document position.** An explicit selection renders a Quarto
+  project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) together once, in
+  place of the last one listed; scripts listed between project documents run
+  before the project (`R/engines.R:57-85`). **Different from earlier projcli (now
+  same as projr):** the project rendered at the first document and scripts after
+  it ran afterwards.
+- **Same: standalone documents in a project.** A `.Rmd` selected in a Quarto
+  project renders standalone with R Markdown, and a `.qmd` beside a Bookdown book
+  with Quarto, where listed; `project.render`/`rmd_files` list only the project's
+  own documents; a project with no selected document does not render (its YAML is
+  not read). Project output is staged first, then standalone outputs (`R/build-post-copy-docs.R:1-19`).
+  **Different:** a standalone output or `_files` folder whose name matches project
+  output fails the build ("collides with project output") with exact recovery;
+  projr moves the colliding document under its relative path and errors only if
+  that also collides (`R/build-post-copy-docs.R:24-70`).
+- **Same: automatic project build.** Without `build.scripts`, the project renders
+  first, then the top-level R scripts in alphabetical order, skipping `_*.R`,
+  `renv_repos.R` and hook files (`R/engines.R:17-27,44-45`; `R/scripts.R:81-102`).
+  **Different:** top-level `.py` scripts also run (projcli addition, as in the
+  no-project discovery). The mutual-exclusion check for both `_quarto.yml` and
+  `_bookdown.yml` now runs during preflight, before hooks.
+- **Same: `profile.quarto`.** When `QUARTO_PROFILE` is unset, the configured Quarto
+  profiles reach every Quarto command the build runs, so `quarto inspect` (embedding
+  preparation) sees the same profile as the render (`R/build-engines.R:29-51`).
+  They are passed as `QUARTO_PROFILE` on those commands only (scripts and hooks do
+  not get it), which Quarto treats like `--profile`. Project renders then also get
+  `--output-dir` with the staging directory (`R/build-engine.R:83-93`).
+  **Different:** projcli adds `--output-dir` whenever any Quarto profile applies,
+  including a user-set `QUARTO_PROFILE`; projr only for configured or
+  `args_engine` profiles.
+- **Bounded: `args_engine`.** projr exposes it only as a build function argument (no
+  YAML key), so projcli adds `proj build`/`proj build-dev --args-engine JSON`
+  with projr's grouping rules: ungrouped options for a single selected engine,
+  otherwise an object per engine name; unselected engines are ignored; unknown
+  names and ungrouped multi-engine options fail with projr's message
+  (`R/build-engines.R:1-27`). **Different (subset):** only Quarto
+  `profile`/`quiet`/`execute_params`, `rmd` `quiet`/`params` and `bookdown` `quiet`
+  are accepted; anything else (formats, output files/directories, `execute_dir`,
+  `quarto_args`, `knit_root_dir`, `envir`) is rejected before hooks, because
+  projcli plans, freezes and stages those outputs and owns the execution
+  directory. Options become argument vectors, and parameters a private YAML file
+  read with `--execute-params` or `yaml::read_yaml`, never shell text. The options
+  are not recorded in the attempt record or the configuration fingerprint
+  (parameters are analysis data); the R frontend still rejects a nonempty
+  `args_engine`.
+- **Not adopted (needs a decision):** projr's exclusion-only selections beside a
+  project, which exclude project documents by rewriting `project.render`, book
+  chapters and `rmd_files` in every active Quarto file including profiles and
+  includes (`R/build-engines.R:136-331`). projcli still rejects exclusion-only
+  lists beside a project. Quarto books: projr also rewrites `book.chapters` and
+  drops appendices for an explicit selection (`R/build-engines.R:160-172`); projcli
+  sets only `project.render`. Bookdown renders still use `rmarkdown::render_site()`,
+  not `bookdown::render_book()`.
+- **Tests:** unit tests in `src/engines.rs` (projr's ordering fixture, automatic
+  order, `args_engine` grouping/validation); `tests/test_engine_order.rs` runs the
+  CLI with fake renderers: Quarto and Bookdown last-document order with standalone
+  documents promoted beside project output, a project with only standalone
+  documents left unrendered, automatic project then scripts, configured and
+  environment Quarto profiles with `--output-dir`, the collision failure with
+  exact `_quarto.yml`/VERSION recovery, and `--args-engine` argument vectors and
+  rejection before hooks. `tests/acceptance/engine_order.py` (pinned path
+  contract workflow) repeats the Quarto/R Markdown order, automatic order,
+  `profile.quarto` with a profile `output-dir`, and `--args-engine` parameters
+  with real renderers. Updated: lifecycle and root-renderer tests that selected a
+  `.qmd` in a Bookdown book or a nested `.Rmd` in a Quarto project. No real
+  Bookdown renderer is exercised.
+- **Ponytail (full):** one new module (`src/engines.rs`) holds the pure plan and
+  option validation; the build loop shrank to one match over steps and the
+  individual-document preflight, layout, overlap and collection code now iterates
+  the standalone documents instead of branching on "no project". Profiles reuse the
+  run environment's command builder (as `Rscript` selection does). No new
+  dependencies, persistence or configuration keys.

@@ -39,6 +39,9 @@ jobs:
       - name: Script groups and complete Quarto website output
         shell: bash
         run: runuser -u rstudio -- python3 tests/acceptance/script_groups.py target/debug/proj --evidence script-groups-evidence.json
+      - name: Engine order and Quarto profiles with real renderers
+        shell: bash
+        run: runuser -u rstudio -- python3 tests/acceptance/engine_order.py target/debug/proj --evidence engine-order-evidence.json
       - name: Actual CLI R Python and embedded HTML acceptance
         shell: bash
         run: runuser -u rstudio -- python3 tests/acceptance/path_contract.py target/debug/proj --evidence path-contract-evidence.json
@@ -114,4 +117,11 @@ jobs:
         with:
           name: script-groups-evidence
           path: script-groups-evidence.json
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-order-evidence
+          path: engine-order-evidence.json
           if-no-files-found: warn
