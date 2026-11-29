@@ -734,7 +734,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="even">
 <td>Archive function arguments</td>
 <td>archive_local/archive_github accept false/null, true or selected labels; create implicit archive destination only when YAML has no archive title. Existing archive title wins; always_archive controls generated cue. <a href="https://github.com/SATVILab/projr/blob/90be50132d16aee33e39c0f7f35ef906c35f5397/R/dest-send.R">Send dispatch</a>.</td>
-<td>Missing compatibility entrypoints. Do not override explicit YAML silently.</td>
+<td>Implemented on <code>proj build</code> as <code>--archive-local</code>/<code>--archive-github [LABEL,...]</code> and <code>--always-archive</code> (projr 0.9 semantics: a <code>build.dest</code> selection of <code>&lt;type&gt;:archive</code> wins; otherwise a registered <code>remotes.&lt;type&gt;.archive</code> keeps its fields and cue with the requested content, and the title is registered in the base <code>_projr.yml</code> before hooks). See the one-off archive section of the compatibility log.</td>
 </tr>
 <tr class="odd">
 <td>Named remote extension</td>
@@ -960,7 +960,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="even">
 <td>Medium: argument precedence surprise</td>
 <td>YAML build.local.archive: {content: [raw-a], path: backup} means archive_local=c(‘raw-b’) does not replace that archive definition. always_archive also defers to explicit archive YAML. <a href="https://github.com/SATVILab/projr/blob/90be50132d16aee33e39c0f7f35ef906c35f5397/R/dest-send.R">Dispatch</a>.</td>
-<td>Document this as YAML authority and display the resolved content; avoid presenting these arguments as ordinary overrides. Whether arguments should override is a design choice.</td>
+<td>projr 0.9 changed this: the YAML authority now applies only when <code>build.dest</code> selects <code>archive</code>. A registered but unselected <code>remotes.&lt;type&gt;.archive</code> takes its content from the argument and keeps its other fields and <code>send.cue</code>; projcli follows 0.9 and documents it on <code>proj build</code>.</td>
 </tr>
 <tr class="odd">
 <td>Medium: two cue locations</td>
