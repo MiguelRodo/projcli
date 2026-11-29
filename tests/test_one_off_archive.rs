@@ -17,6 +17,12 @@ use std::{
     time::Duration,
 };
 
+/// Path text without the Windows verbatim prefix, which Git cannot read.
+fn plain(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
 fn command(root: &Path, program: &str) -> Command {
     let mut command = Command::new(program);
     command.current_dir(root);
@@ -33,11 +39,11 @@ fn command(root: &Path, program: &str) -> Command {
     command
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
-        .env("HOME", root.join("home"))
-        .env("USERPROFILE", root.join("home"))
-        .env("XDG_CONFIG_HOME", root.join("home"))
+        .env("HOME", plain(&root.join("home")))
+        .env("USERPROFILE", plain(&root.join("home")))
+        .env("XDG_CONFIG_HOME", plain(&root.join("home")))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", root.join("home/gitconfig"))
+        .env("GIT_CONFIG_GLOBAL", plain(&root.join("home/gitconfig")))
         .env("GIT_TERMINAL_PROMPT", "0");
     command
 }
