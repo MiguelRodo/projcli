@@ -31,6 +31,13 @@ def _text(value: Any, name: str) -> str:
     return value
 
 
+def _message(value: Any, name: str) -> str:
+    # A build description becomes the commit message: any text but NUL.
+    if not isinstance(value, str) or "\0" in value:
+        raise _invalid(f"{name} must be a string without NUL characters.")
+    return value
+
+
 def _option(flag: str, value: Any, name: str) -> list:
     # Equals syntax keeps values that start with '-' literal, without quoting.
     return [] if value is None else [f"--{flag}={_text(value, name)}"]
@@ -115,7 +122,10 @@ def _common(
         elif pipeline is True:
             raise _invalid("pipeline must be names, globs or False.")
         else:
-            args.append("--pipeline=" + ",".join(_names(pipeline, "pipeline")))
+            names = _names(pipeline, "pipeline")
+            if not names:
+                raise _invalid("pipeline must be False or a nonempty list of names or globs.")
+            args.append("--pipeline=" + ",".join(names))
     if args_engine is not None:
         if not isinstance(args_engine, Mapping):
             raise _invalid("args_engine must be a dict; proj validates its options.")
@@ -243,7 +253,7 @@ def build(
     if bump not in ("major", "minor", "patch"):
         raise _invalid("bump must be 'major', 'minor' or 'patch'.", "unsupported_bump")
     args = (
-        [f"--{bump}"] + _option("description", msg, "msg") + _option("profile", profile, "profile")
+        [f"--{bump}"] + ([] if msg is None else [f"--description={_message(msg, 'msg')}"]) + _option("profile", profile, "profile")
     )
     args += _common(execution_dir, clear_output, pipeline, args_engine)
     args += _archive("archive-local", archive_local, "archive_local")

@@ -98,6 +98,10 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "incompatible_protocol")
         with self.assertRaises(projcli.ProtocolError):
             _transport.decode(envelope(protocol=True), 0)
+        # Deep nesting is a protocol error, not a RecursionError.
+        with self.assertRaises(projcli.ProtocolError) as caught:
+            _transport.decode("[" * 200000, 0)
+        self.assertEqual(caught.exception.code, "invalid_protocol")
 
     def test_failure_codes_map_to_fixed_messages(self):
         error = {"code": "command_failed", "message": "secret-canary"}
@@ -313,7 +317,7 @@ class FakeCliTests(Base):
             (
                 lambda **k: projcli.build(
                     "patch",
-                    msg="-starts with dash",
+                    msg="-starts with dash\n\nbody",
                     profile="a,b",
                     pipeline=["p1", "p*"],
                     archive_local=True,
@@ -327,7 +331,7 @@ class FakeCliTests(Base):
                 [
                     "build",
                     "--patch",
-                    "--description=-starts with dash",
+                    "--description=-starts with dash\n\nbody",
                     "--profile=a,b",
                     "--execution-dir=project",
                     "--output-clear-stage=none",
@@ -453,6 +457,8 @@ class FakeCliTests(Base):
             (projcli.build, ("weekly",), {}),
             (projcli.build, ("patch",), {"archive_local": []}),
             (projcli.build, ("patch",), {"pipeline": True}),
+            (projcli.build, ("patch",), {"pipeline": []}),
+            (projcli.build, ("patch",), {"msg": "a\0b"}),
             (projcli.build, ("patch",), {"args_engine": '{"quiet": true}'}),
             (projcli.build, ("patch",), {"args_engine": {"x": float("nan")}}),
             (projcli.build, ("patch",), {"execution_dir": "elsewhere"}),
@@ -521,6 +527,20 @@ class FakeCliTests(Base):
                 time.sleep(0.1)
             else:
                 self.fail("the grandchild survived the timeout")
+
+    @unittest.skipIf(WINDOWS, "processx-style tree cleanup after exit is POSIX only")
+    def test_descendants_are_cleaned_up_after_a_normal_exit(self):
+        pid_file = self.dir / "linger.pid"
+        self.call(projcli.build_dev, mode="linger", extra={"FAKE_PID": str(pid_file)})
+        pid = int(pid_file.read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("a descendant outlived a successful call")
 
     def test_crash_and_help_replies(self):
         with self.assertRaises(projcli.TransportError) as caught:

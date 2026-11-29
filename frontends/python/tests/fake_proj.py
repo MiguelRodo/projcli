@@ -82,6 +82,16 @@ def main():
         with open(os.environ["FAKE_PID"], "w") as handle:
             handle.write(str(grandchild.pid))
         time.sleep(60)
+    if mode == "linger":
+        import subprocess
+
+        # A stray background process, then a normal successful reply.
+        grandchild = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], stderr=subprocess.DEVNULL
+        )
+        with open(os.environ["FAKE_PID"], "w") as handle:
+            handle.write(str(grandchild.pid))
+        reply({"completed": True})
     if mode == "crash":
         sys.exit(3)
     if mode == "help":

@@ -132,7 +132,10 @@ distribution; inspect before retrying. On timeout or Ctrl-C the child's process
 group (POSIX) or process tree (Windows) is killed without letting proj recover,
 which can leave partial managed state and a held `.projr/build.lock`; proj never
 steals that claim, so inspect and remove it only once no build is running.
-Descendants that start their own session are not reached.
+On POSIX, processes still in proj's session after it exits normally are also
+killed, as processx `cleanup_tree` does for the R frontend; a script that needs a
+lasting background process must detach it into its own session. Descendants
+that start their own session are not reached.
 
 Calls are always noninteractive: the adapter passes `--machine
 --non-interactive`, closes standard input and never prompts.
@@ -181,7 +184,8 @@ paths for some of these).
 
 Argument notes:
 
-- `pipeline`: a name or glob, a list of them, or `False` for none.
+- `msg`: any description text (multi-line allowed); it becomes the commit message.
+- `pipeline`: a name or glob, a nonempty list of them, or `False` for none.
 - `archive_local`, `archive_github`: `None` or `False` is off; `True` sends every output, raw and docs label,
   or a label or list of labels. `always_archive` sets the one-off cue.
 - `args_engine`: a dict sent as `--args-engine` JSON. proj validates it against

@@ -5226,6 +5226,17 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   Documented: a kill gives proj no recovery and can leave `.projr/build.lock`
   held, and session-detached descendants are not reached. The CI minimum moved to
   Python 3.10 because runners no longer provide 3.9.
+- **Merge review (independent, 29 November):** `msg` accepted only single-line
+  text, but R passes any description (it becomes the commit message); it now
+  accepts any text without NUL. `pipeline=[]` reached the CLI as `--pipeline=`
+  and failed late with a generic error; it is now rejected locally like R's
+  `empty = FALSE`. Deeply nested JSON raised `RecursionError` instead of
+  `ProtocolError`. Descendants left in proj's session after a normal exit are now
+  killed on POSIX, matching processx `cleanup_tree = TRUE` in the R adapter
+  (Windows cannot locate an exited tree, so this stays a gap there). Not changed:
+  bare `--version`/`-V` are not reserved (the CLI rejects them after a subcommand),
+  and the VIRTUAL_ENV fallback lacks a test for a venv interpreter that fails
+  `--version`.
 - **Ponytail (full):** standard library only (`subprocess`, `json`, `tempfile`,
   `shutil`); three small modules (errors, transport, named helpers) with no
   workflow logic; the named helpers only build argument lists and pick the result

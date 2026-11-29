@@ -266,7 +266,7 @@ def decode(text: Union[str, bytes], status: int) -> Dict[str, Any]:
     value = _INVALID
     try:
         value = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     if value is _INVALID and status != 0 and not text.strip():
         raise _terminated(status)
@@ -387,7 +387,9 @@ def capture(
     file (bounded to :data:`MAX_RESPONSE_BYTES`) and standard error is
     inherited, so CLI logs stay visible without entering Python exceptions.
     On timeout or interrupt the child's process group (POSIX) or process tree
-    (Windows taskkill) is killed without giving proj a chance to recover.
+    (Windows taskkill) is killed without giving proj a chance to recover. On
+    POSIX, processes left in proj's session after it exits are also killed,
+    as processx ``cleanup_tree`` does for the R frontend.
 
     Raises:
         TransportError: The process could not start or timed out.
@@ -433,6 +435,13 @@ def capture(
                 "The proj subprocess timed out. Changes or partial distribution "
                 "may already have occurred; inspect before retrying.",
             )
+        if not _WINDOWS:
+            # Like processx cleanup_tree: stop descendants left in proj's
+            # session after it exits (Windows cannot find an exited tree).
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
         size = os.fstat(output.fileno()).st_size
         if size > MAX_RESPONSE_BYTES:
             raise ProtocolError("invalid_protocol", "The CLI response exceeds the supported size.")
