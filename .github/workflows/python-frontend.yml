@@ -76,5 +76,5 @@ jobs:
       - name: Required native integration
         run: |
           suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=".exe"
-          export PROJCLI_PY_TEST_BINARY="$PWD/target/release/proj$suffix"
+          export PROJCLI_PY_TEST_BINARY="$GITHUB_WORKSPACE/target/release/proj$suffix"
           "$VENV_PYTHON" -m unittest discover -s frontends/python/tests -p 'test_integration.py' -v

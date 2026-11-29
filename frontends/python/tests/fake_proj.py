@@ -75,7 +75,16 @@ def main():
         sys.stdout.write("secret-canary not JSON")
         sys.exit(0)
     if mode == "sleep":
-        time.sleep(30)
+        import subprocess
+
+        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        with open(os.environ["FAKE_PID"], "w") as handle:
+            handle.write(str(grandchild.pid))
+        time.sleep(60)
+    if mode == "crash":
+        sys.exit(3)
+    if mode == "help":
+        reply({"capability_version": 1, "non_interactive": True, "machine_commands": COMMANDS})
     if mode.startswith("fail:"):
         reply(error={"code": mode[5:], "message": "secret-canary raw"}, status=1)
     if mode == "version_change":

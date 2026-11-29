@@ -5198,6 +5198,19 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   elsewhere on PATH still wins; unactivated conda environments are not detected;
   no `proj_renv_restore()` counterpart; no PyPI release; GitHub get/source and
   restore-repo are covered by argv tests only (no live provider).
+- **Review (independent, 29 November):** fixed: exceptions kept raw stdout,
+  argv and file names in `__context__` (now raised outside `except` blocks and
+  asserted in every safe-error test); project, reserved-flag and capabilities
+  argument errors ran after the capabilities subprocess (now validated first); a
+  generator `args` was consumed by validation and sent empty; a clap help request
+  (`help`, `-hh`) returned the capabilities envelope as a success (now rejected
+  both in argv and in the reply); a crashed CLI with no output was reported as an
+  incompatible protocol (now `TransportError` `terminated` with its status);
+  `path_get` passed `--label` as a separate value; Windows CI passed an MSYS path;
+  the timeout test now proves the grandchild is killed; a LICENSE file was added.
+  Documented: a kill gives proj no recovery and can leave `.projr/build.lock`
+  held, and session-detached descendants are not reached. The CI minimum moved to
+  Python 3.10 because runners no longer provide 3.9.
 - **Ponytail (full):** standard library only (`subprocess`, `json`, `tempfile`,
   `shutil`); three small modules (errors, transport, named helpers) with no
   workflow logic; the named helpers only build argument lists and pick the result

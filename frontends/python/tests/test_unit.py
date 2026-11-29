@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -72,6 +73,7 @@ class Base(unittest.TestCase):
         text = repr(error) + str(error) + repr(vars(error))
         self.assertNotIn("secret-canary", text)
         self.assertIsNone(error.__cause__)
+        self.assertIsNone(error.__context__)
 
 
 class DecodeTests(unittest.TestCase):
@@ -300,8 +302,7 @@ class FakeCliTests(Base):
             [
                 "path",
                 "get",
-                "--label",
-                "output",
+                "--label=output",
                 "--target=final",
                 "--format=absolute",
                 "--",
@@ -497,10 +498,50 @@ class FakeCliTests(Base):
         self.assert_safe(caught.exception, "unsupported_command")
         self.assertEqual(self.calls(), [])
 
-    def test_timeout_kills_child(self):
+    def test_timeout_kills_child_tree(self):
+        pid_file = self.dir / "grandchild.pid"
         with self.assertRaises(projcli.TransportError) as caught:
-            self.call(projcli.build_dev, mode="sleep", timeout=1)
+            self.call(projcli.build_dev, mode="sleep", timeout=8, extra={"FAKE_PID": str(pid_file)})
         self.assert_safe(caught.exception, "timeout")
+        self.assertTrue(pid_file.exists(), "the command itself must have started")
+        if not WINDOWS:
+            pid = int(pid_file.read_text())
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("the grandchild survived the timeout")
+
+    def test_crash_and_help_replies(self):
+        with self.assertRaises(projcli.TransportError) as caught:
+            self.call(projcli.build_dev, mode="crash")
+        self.assert_safe(caught.exception, "terminated")
+        self.assertEqual(caught.exception.status, 3)
+        with self.assertRaises(projcli.ProtocolError) as caught:
+            self.call(projcli.cli, "build-dev", mode="help")
+        self.assert_safe(caught.exception, "invalid_protocol")
+        for args in (["help"], ["-hh"], ["-xh"]):
+            with self.assertRaises(projcli.InvalidArgumentError):
+                self.call(projcli.cli, "init", args)
+
+    def test_generator_arguments_are_kept(self):
+        self.call(projcli.cli, "build-dev", (a for a in ["--profile=p"]))
+        self.assertEqual(self.last_argv()[2:], ["build-dev", "--profile=p"])
+
+    def test_argument_errors_start_no_subprocess(self):
+        with mock.patch.object(_transport, "process") as process:
+            for kwargs in (
+                {"project": self.dir / "missing"},
+                {"args": ["--project=x"]},
+            ):
+                with self.assertRaises(projcli.InvalidArgumentError):
+                    projcli.cli("path get", binary=self.binary, **kwargs)
+            with self.assertRaises(projcli.InvalidArgumentError):
+                projcli.cli("capabilities", ["x"], binary=self.binary)
+        process.assert_not_called()
 
 
 if __name__ == "__main__":

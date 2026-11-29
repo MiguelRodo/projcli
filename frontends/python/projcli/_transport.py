@@ -63,7 +63,9 @@ _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _CLI_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$")
 # Global transport flags and help (which prints non-JSON text). Subcommand
 # options such as restore's --version are not the top-level --version flag.
-_TRANSPORT_FLAG = re.compile(r"^(--(machine|non-interactive|project|help)(=|$)|-h$)")
+_TRANSPORT_FLAG = re.compile(
+    r"^(--(machine|non-interactive|project|help)(=|$)|-[A-Za-z]*h[A-Za-z]*$|help$)"
+)
 _REMOTE_MESSAGES = {
     "invalid_arguments": "proj rejected the command arguments.",
     "project_selection_failed": "proj could not select the project directory.",
@@ -209,6 +211,18 @@ def child_environment(
     return values
 
 
+_INVALID = object()
+
+
+def _terminated(status: int) -> TransportError:
+    return TransportError(
+        "terminated",
+        "The proj subprocess ended without a machine response. Changes or partial "
+        "distribution may already have occurred; inspect before retrying.",
+        status,
+    )
+
+
 def _no_duplicates(pairs: List[Any]) -> Dict[str, Any]:
     keys = [key for key, _ in pairs]
     if len(set(keys)) != len(keys):
@@ -241,16 +255,21 @@ def decode(text: Union[str, bytes], status: int) -> Dict[str, Any]:
     if isinstance(text, bytes):
         if len(text) > MAX_RESPONSE_BYTES:
             raise bad()
+        # Exceptions are raised outside except blocks so that neither
+        # __cause__ nor __context__ keeps raw output, argv or file names.
         try:
             text = text.decode("utf-8")
         except UnicodeDecodeError:
-            raise bad() from None
+            text = None
     if not _is_text(text) or not _is_int(status):
         raise bad()
+    value = _INVALID
     try:
         value = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
     except ValueError:
-        raise bad() from None
+        pass
+    if value is _INVALID and status != 0 and not text.strip():
+        raise _terminated(status)
     required = ("protocol_version", "cli_version", "ok", "result", "error")
     if not isinstance(value, dict) or not all(k in value for k in required):
         raise bad()
@@ -367,7 +386,8 @@ def capture(
     Standard input is closed, standard output goes to a private temporary
     file (bounded to :data:`MAX_RESPONSE_BYTES`) and standard error is
     inherited, so CLI logs stay visible without entering Python exceptions.
-    On timeout or interrupt the whole child process tree is killed.
+    On timeout or interrupt the child's process group (POSIX) or process tree
+    (Windows taskkill) is killed without giving proj a chance to recover.
 
     Raises:
         TransportError: The process could not start or timed out.
@@ -379,6 +399,7 @@ def capture(
     else:
         options["start_new_session"] = True
     with tempfile.TemporaryFile(prefix="projcli-response-") as output:
+        process = None
         try:
             process = subprocess.Popen(
                 list(command),
@@ -390,23 +411,28 @@ def capture(
                 **options,
             )
         except (OSError, ValueError):
+            pass
+        if process is None:
             raise TransportError(
                 "transport_failed",
                 "Could not start the proj subprocess. Raw diagnostics were withheld.",
-            ) from None
+            )
+        status = None
         try:
             status = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            pass
+        except BaseException:
+            # KeyboardInterrupt and friends: stop the child tree, then re-raise.
+            _kill_tree(process)
+            raise
+        if status is None:
             _kill_tree(process)
             raise TransportError(
                 "timeout",
                 "The proj subprocess timed out. Changes or partial distribution "
                 "may already have occurred; inspect before retrying.",
-            ) from None
-        except BaseException:
-            # KeyboardInterrupt and friends: stop the child tree, then re-raise.
-            _kill_tree(process)
-            raise
+            )
         size = os.fstat(output.fileno()).st_size
         if size > MAX_RESPONSE_BYTES:
             raise ProtocolError("invalid_protocol", "The CLI response exceeds the supported size.")
@@ -466,9 +492,16 @@ def cli(
         >>> projcli.cli("capabilities")["result"]["capability_version"]  # doctest: +SKIP
         1
     """
+    if isinstance(args, (str, bytes)):
+        args = None
+    else:
+        try:
+            args = list(args)
+        except TypeError:
+            args = None
     if (
         not _is_text(command, empty=False)
-        or isinstance(args, (str, bytes))
+        or args is None
         or not all(_is_text(a) for a in args)
         or (
             timeout is not None
@@ -483,7 +516,14 @@ def cli(
             "invalid_arguments",
             "Supply one command, a sequence of string arguments and a positive timeout.",
         )
-    args = list(args)
+    if command == "capabilities" and args:
+        raise InvalidArgumentError("invalid_arguments", "capabilities takes no command arguments.")
+    selected: Optional[str] = None
+    if project is not None:
+        if not isinstance(project, (str, os.PathLike)) or not os.path.isdir(project):
+            raise InvalidArgumentError("invalid_project", "Choose one existing project directory.")
+        selected = os.path.abspath(os.fspath(project))
+    command_args = argv(command, args, selected)
     prefix = command_prefix(binary)
     child_env = child_environment(env, python=python_environment(), binary=prefix[0])
     cap_timeout = 15.0 if timeout is None else min(float(timeout), 15.0)
@@ -499,17 +539,16 @@ def cli(
             "This CLI does not advertise the requested machine command.",
         )
     if command == "capabilities":
-        if args:
-            raise InvalidArgumentError(
-                "invalid_arguments", "capabilities takes no command arguments."
-            )
         return capabilities
-    selected: Optional[str] = None
-    if project is not None:
-        if not isinstance(project, (str, os.PathLike)) or not os.path.isdir(project):
-            raise InvalidArgumentError("invalid_project", "Choose one existing project directory.")
-        selected = os.path.abspath(os.fspath(project))
-    reply = process(prefix + argv(command, args, selected), child_env, timeout)
+    reply = process(prefix + command_args, child_env, timeout)
+    result = reply.get("result")
+    if isinstance(result, dict) and "capability_version" in result:
+        # In machine mode clap help requests answer with the capabilities
+        # envelope; never mistake that for a completed command.
+        raise ProtocolError(
+            "invalid_protocol",
+            "proj answered with help instead of running the command; remove help arguments.",
+        )
     if reply["cli_version"] != capabilities["cli_version"]:
         raise ProtocolError(
             "cli_changed",

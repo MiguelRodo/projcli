@@ -119,13 +119,16 @@ command arguments, environment values, credentials or child diagnostics.
 | CliNotFoundError | No proj executable was found. Nothing was downloaded. |
 | ProtocolError | The reply is malformed, oversized (over 8 MiB) or another protocol/capability version; the command is not advertised; or the CLI version changed during the call. |
 | CommandError | proj reported a failure (`invalid_arguments`, `project_selection_failed`, `query_failed`, `command_failed`, `worker_unavailable`). |
-| TransportError | The process could not start or timed out. |
+| TransportError | The process could not start, timed out (`timeout`) or ended without a machine response (`terminated`, with its exit status). |
 
 proj writes its logs to standard error, which the child inherits, so they appear
 in your terminal or CI log rather than in exceptions. In Jupyter they go to the
 kernel's log. A failure or timeout can follow partial effects, including partial
-distribution; inspect before retrying. On timeout or Ctrl-C the whole child
-process tree is stopped.
+distribution; inspect before retrying. On timeout or Ctrl-C the child's process
+group (POSIX) or process tree (Windows) is killed without letting proj recover,
+which can leave partial managed state and a held `.projr/build.lock`; proj never
+steals that claim, so inspect and remove it only once no build is running.
+Descendants that start their own session are not reached.
 
 Calls are always noninteractive: the adapter passes `--machine
 --non-interactive`, closes standard input and never prompts.
@@ -182,6 +185,9 @@ Argument notes:
 - `clear_output`: `"none"` (or `"never"`), `"pre"` or `"post"`.
 - Labels, profiles and other values are passed as `--option=value`, so values
   that start with `-` stay literal; labels cannot contain commas.
+- `cli()` rejects transport and help arguments (`--machine`, `--non-interactive`,
+  `--project`, `--help`, `-h` clusters and a bare `help`) before `--`, before any
+  subprocess starts, and rejects a help reply in place of a command result.
 
 Command details are in the [CLI reference](cli/build.qmd),
 [restore and get](cli/get.qmd) and [source](cli/source.qmd).

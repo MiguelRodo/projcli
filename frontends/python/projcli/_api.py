@@ -331,7 +331,7 @@ def path_get(
     for part in parts:
         if not isinstance(part, str) or "\0" in part:
             raise _invalid("Path fragments must be strings.")
-    args = ["--label", label, f"--target={'safe' if _flag(safe, 'safe') else 'final'}"]
+    args = [f"--label={label}", f"--target={'safe' if _flag(safe, 'safe') else 'final'}"]
     if format is not None:
         if format not in ("auto", "relative", "absolute"):
             raise _invalid("format must be None, 'auto', 'relative' or 'absolute'.")

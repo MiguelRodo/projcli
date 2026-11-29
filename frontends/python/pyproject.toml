@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "projcli"
 version = "0.0.0.dev0"
 description = "Call a separately installed proj build command from Python."
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 authors = [{ name = "Miguel Rodo", email = "miguel.rodo@uct.ac.za" }]
 requires-python = ">=3.10"
 dependencies = []
