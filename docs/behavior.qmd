@@ -697,7 +697,9 @@ Traversal is bounded to 4 MiB of canonical tokens, 100,000 processed values and
 depth 64 before serialization/hashing. Limits produce explicit limit status
 with no partial digest, without failing an otherwise supported build.
 Publication/provider/auth configuration, dev-only choices and unrelated metadata
-are outside this analysis fingerprint. Native renderer metadata and installed
+are outside this analysis fingerprint, except that production pipelines,
+`build.source` and every local or GitHub remote's `get` settings are inside it (remote
+locations are not). Native renderer metadata and installed
 environment state are not a merged framework configuration snapshot.
 
 The remote integrated M2 gate now computes real bytes, changes input and analysis
@@ -1179,10 +1181,16 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   ("Sources disagree").
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
-- Every label is staged beside its destination and verified before the first
-  destination is renamed aside. A failed later swap moves earlier labels back; an
-  original that cannot be moved back is kept and its path reported. A destination
-  that changes during staging stops the restore before any swap.
+- Every label is downloaded in full, staged beside its destination and verified
+  before any destination changes. A changed destination is then updated file by
+  file (user decision, 28 November 2026): only new or changed files move in and
+  only files the snapshot lacks are removed (under `--clear`/`--overwrite`);
+  unchanged files keep their inode, modification time and hard links. Each file
+  to be overwritten or removed is first moved aside beside the destination; a
+  failure part-way undoes every change across labels, and an original that cannot
+  be moved back is kept and its path reported. A destination that changes during
+  staging stops the restore before any change. Not crash-atomic: a killed process
+  can leave a label partly updated.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
@@ -1247,15 +1255,17 @@ projcli differences: development builds fetch only with `dev.source: true`
 (decision D3; projr also fetches in dev builds); discovery propagates a remote
 that cannot be listed as an error rather than treating it as "not published"
 (decision D5; a missing Release or local archive is still "not published");
-installation stages each changed label beside its directory (a copy of the local
-files with the planned changes, verified) and replaces all labels by the shared
-rename-swap, where projr writes and deletes files in place; `version: current`
+installation stages only each changed label's planned writes beside its
+directory, verifies them, and applies every label's writes and deletions file by
+file with set-aside originals, so a failure part-way undoes every change (projr
+writes and deletes files in place without rollback); `version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.
 
 Known gaps: projr's BUILDLOG "Raw-input sources" section (slice 10); projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
-licence writer); `build.source` is not part of the analysis-configuration
-fingerprint (the fetched files are recorded as build inputs); `sync-purge`
-behaves as `sync-diff`, as in projr.
+licence writer); `sync-purge` behaves as `sync-diff`, as in projr.
+`build.source` and every local or GitHub remote's `get` settings (used or not) are part of the
+analysis-configuration fingerprint (remote locations are not); the fetched files
+are recorded as build inputs.

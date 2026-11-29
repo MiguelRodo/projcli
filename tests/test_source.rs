@@ -734,3 +734,47 @@ fn github_sources_are_verified_and_listing_failures_propagate() {
     assert!(!error.contains("fixture-token"), "{error}");
     assert!(!root.join("input").exists());
 }
+
+#[test]
+fn source_updates_change_only_the_changed_files() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_producer, store) = producer(&base, &["abc", "xyz"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source:\n    arch: {version: \"1.2.4\", cue: if-change}\n",
+    );
+    success(proj(&root, &["build"]));
+    let notes = root.join("input/sub/notes.txt");
+    let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    fs::hard_link(&notes, base.join("notes-link")).unwrap();
+    fs::hard_link(root.join("input/data.csv"), base.join("data-link")).unwrap();
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&notes).unwrap());
+
+    success(proj(&root, &["source", "--version", "1"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"xyz");
+    // The replaced file's other link keeps the earlier bytes.
+    assert_eq!(fs::read(base.join("data-link")).unwrap(), b"abc");
+    // The unchanged file is the same file, untouched.
+    assert_eq!(fs::metadata(&notes).unwrap().modified().unwrap(), old);
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&fs::metadata(&notes).unwrap()),
+        inode
+    );
+    fs::File::options()
+        .append(true)
+        .open(base.join("notes-link"))
+        .unwrap()
+        .write_all(b"+")
+        .unwrap();
+    assert_eq!(fs::read(&notes).unwrap(), b"nested+");
+}

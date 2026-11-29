@@ -59,11 +59,15 @@ raw-data (local:archive): local changes would be overwritten or deleted: data.cs
 Run proj source to choose, or set conflict: local to keep these files or conflict: remote to replace them.
 ```
 
-`--non-interactive` and `--machine` never ask. Changed labels are staged beside
-their directories (a copy of the current files with the planned changes,
-checked) and then replaced together; a directory that changes during the fetch
-stops it before anything is replaced. Staging needs room for a second copy of
-each changed directory, and unchanged files get new modification times. `--version current` delegates to
+`--non-interactive` and `--machine` never ask. Each changed label's new or
+changed files are copied from the verified download into a hidden folder beside
+its directory and checked again; then every label's writes and deletions are
+applied file by file. Unchanged files are not touched (they keep their
+modification times and hard links). A file about to be overwritten or deleted is
+first moved aside, so a failure part-way undoes every change; an original that
+cannot be moved back is kept and its path reported. A directory that changes
+during the fetch stops it before anything changes. This is not crash-atomic: a
+killed process can leave a label partly updated. `--version current` delegates to
 [`proj restore`](get.qmd): `--conflict remote` maps to `--clear`, `local` is an
 error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`).

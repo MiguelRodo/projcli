@@ -3,10 +3,14 @@
 //! Follows SATVILab/projr@5f915ef `R/get.R`, `R/get-install.R`,
 //! `R/get-project.R` and `R/restore-build.R`. Every selected label's files are
 //! checked against a build's `.projr/manifests` snapshot (MD5 per file) before
-//! any destination changes. Each label is staged beside its destination, all
-//! labels are staged before the first is replaced, and replacement is a
-//! rename-swap that restores earlier labels if a later swap fails; an original
-//! that cannot be moved back is kept and its path reported.
+//! any destination changes. Each label is staged beside its destination and all
+//! labels are staged before the first changes. A changed destination is then
+//! updated file by file: only new or changed files move in and only files the
+//! snapshot lacks are removed (when allowed), so unchanged files keep their
+//! inode, timestamps and hard links. Each overwritten or deleted file is first
+//! moved aside; if a later step fails every change is undone, and an original
+//! that cannot be moved back is kept and its path reported. This is not crash
+//! atomic: an interrupted process can leave a label partly updated.
 //!
 //! projcli keeps its stronger guards: link and special-file rejection on both
 //! sides, bounded GitHub transfers and ZIP extraction, no credentials in errors,
@@ -665,17 +669,23 @@ pub(crate) struct Install<'a> {
     pub(crate) option: &'a str,
 }
 
-/// One destination staged beside itself: `<directory>/new` holds the
-/// replacement; `existing` records the destination's files when staging began.
+/// One destination's per-file update, staged beside the destination:
+/// `<directory>/new` holds the verified files named in `write`, and
+/// `<directory>/aside` receives local files before they are overwritten or
+/// deleted. `existing` records the destination's files when staging began.
 pub(crate) struct Stage {
     pub(crate) index: usize,
     pub(crate) directory: tempfile::TempDir,
     pub(crate) existing: Files,
+    /// New or changed files to move in from `<directory>/new`.
+    pub(crate) write: Vec<String>,
+    /// Local files to remove.
+    pub(crate) delete: Vec<String>,
 }
 
 impl Stage {
-    /// A private staging directory beside `path`, on the same filesystem so the
-    /// replacement is a rename.
+    /// A private staging directory beside `path`, on the same filesystem as the
+    /// destination's parent so files move in and aside by rename.
     pub(crate) fn beside(path: &Utf8Path, index: usize, existing: Files) -> Result<Self> {
         let parent = path.parent().context("Destination has no parent")?;
         fs::create_dir_all(parent).with_context(|| format!("Cannot create {parent}"))?;
@@ -686,20 +696,114 @@ impl Stage {
                 .prefix(".projr-get-")
                 .tempdir_in(parent)?,
             existing,
+            write: Vec::new(),
+            delete: Vec::new(),
         })
     }
 
-    /// The staged replacement directory (`<directory>/new`).
+    /// The staged files directory (`<directory>/new`).
     pub(crate) fn new_dir(&self) -> Result<Utf8PathBuf> {
         Utf8PathBuf::try_from(self.directory.path().join("new"))
             .context("Staging path must be UTF-8")
     }
 }
 
-/// Replaces every staged destination after checking that none changed since it
-/// was staged. Replacement is a rename-swap; if a later swap fails, earlier
-/// labels are restored and any original that cannot be moved back is kept and
-/// its path reported.
+/// Removes the empty directories left above `relative` inside `root`, never
+/// `root` itself.
+fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
+    let mut current = Utf8Path::new(relative).parent();
+    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
+        let path = root.join(directory);
+        if fs::read_dir(&path)?.next().is_some() {
+            break;
+        }
+        fs::remove_dir(&path)?;
+        current = directory.parent();
+    }
+    Ok(())
+}
+
+/// One local change made by [`commit`], undone in reverse order on failure.
+enum Change {
+    /// A directory that did not exist.
+    Created(Utf8PathBuf),
+    /// A local file (or empty directory) moved from `path` to `aside` inside
+    /// stage number `stage`.
+    Aside {
+        stage: usize,
+        path: Utf8PathBuf,
+        aside: Utf8PathBuf,
+    },
+    /// A staged file moved to this path.
+    Placed(Utf8PathBuf),
+}
+
+/// Creates `path` and its missing ancestors, recording each one created.
+fn create_dirs(path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
+    let mut absent = Vec::new();
+    let mut current = Some(path);
+    while let Some(directory) = current {
+        if !missing(directory)? {
+            break;
+        }
+        absent.push(directory.to_owned());
+        current = directory.parent();
+    }
+    for directory in absent.into_iter().rev() {
+        fs::create_dir(&directory).with_context(|| format!("Cannot create {directory}"))?;
+        changes.push(Change::Created(directory));
+    }
+    Ok(())
+}
+
+/// Applies stage number `position` to `path`: deletions first, then writes. A
+/// local file is moved aside before it is overwritten or deleted.
+fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
+    create_dirs(path, changes)?;
+    let base = Utf8Path::from_path(stage.directory.path()).context("Staging path must be UTF-8")?;
+    let set_aside = |name: &str, changes: &mut Vec<Change>| -> Result<()> {
+        let target = path.join(name);
+        let mut aside = base.join("aside").join(name);
+        // A directory replaced by a file can collide with its own children
+        // already set aside; give it a fresh private root.
+        if !missing(&aside)? {
+            aside = base.join(format!("aside-{}", changes.len())).join(name);
+        }
+        fs::create_dir_all(aside.parent().context("Invalid file path")?)?;
+        fs::rename(&target, &aside).with_context(|| format!("Cannot move {target} aside"))?;
+        changes.push(Change::Aside {
+            stage: position,
+            path: target,
+            aside,
+        });
+        Ok(())
+    };
+    for name in &stage.delete {
+        set_aside(name, changes)?;
+        prune_empty(path, name)?;
+    }
+    let new = base.join("new");
+    for name in &stage.write {
+        let target = path.join(name);
+        create_dirs(target.parent().context("Invalid file path")?, changes)?;
+        crate::path_safety::resolve_path(target.as_std_path(), true)?;
+        if !missing(&target)? {
+            set_aside(name, changes)?;
+        }
+        fs::rename(new.join(name), &target).with_context(|| format!("Cannot install {target}"))?;
+        changes.push(Change::Placed(target));
+    }
+    Ok(())
+}
+
+/// Updates every staged destination file by file, after checking that none
+/// changed since it was staged. Only the stages' new or changed files move in
+/// and only their deletions are removed; unchanged files are not touched. Each
+/// overwritten or deleted local file is first moved aside beside its
+/// destination. If a later step fails, every change is undone in reverse order;
+/// an original that cannot be moved back is kept and its location reported. An
+/// interrupted process (as opposed to an error) can leave a destination partly
+/// updated.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
@@ -708,55 +812,69 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
             "{path} changed while restoring; nothing was replaced"
         );
     }
-    let mut moved: Vec<usize> = Vec::new();
-    let mut installed: Vec<usize> = Vec::new();
-    let mut failure = None;
-    for (position, stage) in stages.iter().enumerate() {
-        let path = &paths[stage.index];
-        if !missing(path)? {
-            if let Err(error) = fs::rename(path, stage.directory.path().join("original")) {
-                failure = Some(
-                    anyhow::Error::from(error).context(format!("Could not move existing {path}")),
-                );
-                break;
+    let mut changes = Vec::new();
+    let result = stages.iter().enumerate().try_for_each(|(position, stage)| {
+        apply(position, stage, &paths[stage.index], &mut changes)
+    });
+    let Err(failure) = result else {
+        // Removing the stages discards the set-aside originals.
+        for stage in stages {
+            let directory = stage.directory.path().display().to_string();
+            if stage.directory.close().is_err() {
+                eprintln!("Could not remove the private staging folder {directory}.");
             }
-            moved.push(position);
         }
-        if let Err(error) = fs::rename(stage.directory.path().join("new"), path) {
-            failure = Some(anyhow::Error::from(error).context(format!("Could not install {path}")));
-            break;
-        }
-        installed.push(position);
-    }
-    let Some(failure) = failure else {
-        // Every destination is replaced; a leftover stage is not a failure.
-        drop(stages);
         return Ok(());
     };
-    let mut kept = Vec::new();
-    for position in installed {
-        let _ = fs::remove_dir_all(&paths[stages[position].index]);
-    }
-    for (position, stage) in stages.into_iter().enumerate() {
-        let path = &paths[stage.index];
-        if moved.contains(&position)
-            && fs::rename(stage.directory.path().join("original"), path).is_err()
-        {
-            kept.push(format!(
-                "{}",
-                stage.directory.keep().join("original").display()
-            ));
+    let mut kept = std::collections::BTreeSet::new();
+    let mut left = Vec::new();
+    for change in changes.into_iter().rev() {
+        match change {
+            Change::Placed(path) => {
+                if fs::remove_file(&path).is_err() {
+                    left.push(path);
+                }
+            }
+            Change::Created(directory) => {
+                if fs::remove_dir(&directory).is_err() {
+                    left.push(directory);
+                }
+            }
+            Change::Aside { stage, path, aside } => {
+                let restored = path
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::rename(&aside, &path));
+                if restored.is_err() {
+                    kept.insert(stage);
+                }
+            }
         }
     }
-    if kept.is_empty() {
-        Err(failure)
-    } else {
-        Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
+    let mut failure = failure;
+    if !left.is_empty() {
+        let left: Vec<String> = left.iter().map(ToString::to_string).collect();
+        failure = failure.context(format!("Could not remove installed {}", left.join(", ")));
     }
+    if kept.is_empty() {
+        return Err(if left.is_empty() {
+            failure.context("Every local change was undone")
+        } else {
+            failure
+        });
+    }
+    let kept: Vec<String> = stages
+        .into_iter()
+        .enumerate()
+        .filter(|(position, _)| kept.contains(position))
+        .map(|(_, stage)| format!("{}", stage.directory.keep().display()))
+        .collect();
+    Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
 }
 
 /// Stages every label beside its destination, verifying each file's MD5 against
-/// the snapshot, before replacing any destination (projr `.get_install`).
+/// the snapshot, before changing any destination (projr `.get_install`), then
+/// updates each changed destination file by file with [`commit`].
 /// Matching directories are left untouched. Without `overwrite`, local files that
 /// differ from the snapshot (including extra files) are an error; files that match
 /// are kept. Sources are tried in order, metadata first. Two sources with
@@ -869,6 +987,24 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 status: "verified",
             });
         } else {
+            // Move in only new or changed files; remove local files the snapshot
+            // lacks (only possible with `overwrite`, checked above).
+            let files = expected.unwrap_or_default();
+            let stage = stages.last_mut().context("Missing stage")?;
+            stage.write = files
+                .iter()
+                .filter(|file| existing.binary_search(file).is_err())
+                .map(|(name, _)| name.clone())
+                .collect();
+            stage.delete = existing
+                .iter()
+                .filter(|(name, _)| {
+                    files
+                        .binary_search_by(|(other, _)| other.cmp(name))
+                        .is_err()
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
             outcomes.push(Installed {
                 label: label.clone(),
                 path: path.clone(),
@@ -876,7 +1012,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
             });
         }
     }
-    // Every label is staged; nothing has changed yet.
+    // Every label is staged and verified; nothing local has changed yet.
     commit(stages, request.labels, request.paths)?;
     Ok(outcomes)
 }
