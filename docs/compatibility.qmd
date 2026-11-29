@@ -5194,8 +5194,19 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   `local:archive`, a failing build preserving the version, discovery with
   `project=None`, and init plan/readme. Pinned Ruff 0.8.4 format/lint checks the
   new Python files.
-- **Gaps:** Windows virtual environments have only `python.exe`, so a `python3`
-  elsewhere on PATH still wins; unactivated conda environments are not detected;
+- **New CLI behaviour (no projr equivalent):** `src/build_pre.rs`
+  `find_python_command_in` first uses the interpreter of the run environment's
+  absolute `VIRTUAL_ENV` (`Scripts/python.exe` on Windows, else `bin/python3`
+  then `bin/python`) if it answers `--version`, then the unchanged
+  `python3`/`python` PATH probe. It reads the build's `RunEnvironment`, not global
+  state; scripts and hooks run with that absolute path, and runner evidence keeps
+  only the runner name and version. Found because the Windows CI job ran another
+  `python3` before the venv's `python.exe`. Tested by
+  `tests/test_virtual_env_python.rs` (Unix fake interpreter: preview and
+  production use it, evidence has no path; unset, relative or interpreter-less
+  `VIRTUAL_ENV` keep PATH resolution) and on Windows by the Python frontend's
+  native integration job.
+- **Gaps:** unactivated conda environments are not detected;
   no `proj_renv_restore()` counterpart; no PyPI release; GitHub get/source and
   restore-repo are covered by argv tests only (no live provider).
 - **Review (independent, 29 November):** fixed: exceptions kept raw stdout,

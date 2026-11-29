@@ -77,8 +77,9 @@ shutil.rmtree(project)
 
 The preview keeps the project version and writes into the cache. The patch build
 promotes successful output. The analysis script imports projcli in its own
-process: proj runs the `python3` or `python` it finds on PATH, and the adapter
-puts the active virtual environment first (see [Environment](#environment)).
+process: the adapter passes the active virtual environment as `VIRTUAL_ENV`, and
+proj runs `.py` scripts with that environment's interpreter (see
+[Environment](#environment)).
 Inside a build, `path_get()` with no `project` uses the build's captured root,
 profile and version.
 
@@ -96,9 +97,12 @@ The child process receives only these variables:
 | Anything in `env=` | Explicit additions, such as `GITHUB_TOKEN`. |
 
 The virtual-environment rule is the Python counterpart of the R package's
-`R_LIBS`: proj runs `.py` scripts with the first of `python3` and `python` that
-answers on PATH, so putting the environment first makes analysis scripts use the
-caller's interpreter and packages. Outside a virtual environment, including an
+`R_LIBS`. proj itself (a CLI behaviour that also applies to plain CLI users with
+an activated environment) runs `.py` scripts and hooks with the interpreter of an
+absolute `VIRTUAL_ENV` when it has one (`Scripts/python.exe` on Windows,
+otherwise `bin/python3` then `bin/python`), before falling back to the first of
+`python3` and `python` on PATH. Analysis scripts therefore use the caller's
+interpreter and packages. Outside a virtual environment, including an
 unactivated conda environment, PATH is passed unchanged, and an inherited
 `VIRTUAL_ENV` is dropped. `env=` cannot replace any of the forwarded variables.
 
@@ -205,8 +209,5 @@ Command details are in the [CLI reference](cli/build.qmd),
 
 ## Limits
 
-- The Windows virtual-environment rule helps only when `python3` is not found
-  first: proj tries `python3` before `python`, and a Windows virtual environment
-  has only `python.exe`.
 - Unactivated conda environments are not detected.
 - Not on PyPI; there is no automatic CLI installation and no compiled binding.

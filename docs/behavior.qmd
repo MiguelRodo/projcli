@@ -1004,7 +1004,14 @@ PROJ_PROJECT_ROOT/PROJ_RUN_CONTEXT, the Windows control variables, the selected
 executable as PROJCLI_BIN, explicit additions and, as the counterpart of R_LIBS,
 the active virtual environment (VIRTUAL_ENV with its scripts directory first on
 PATH, because proj runs `.py` scripts with the `python3`/`python` found on PATH).
-Calls are noninteractive and never download or install proj. Function names
+Calls are noninteractive and never download or install proj.
+
+**CLI behaviour (all users):** `.py` scripts and hooks run with the interpreter of
+the run environment's absolute `VIRTUAL_ENV` when it contains one
+(`Scripts/python.exe` on Windows, otherwise `bin/python3` then `bin/python`) and
+answers `--version`; otherwise the existing `python3`-then-`python` PATH probe
+applies unchanged. The startup runner evidence records only the runner name and
+reported version, never the interpreter path. Function names
 follow the R helpers in snake_case without `projr_`. No workflow logic, compiled
 extension, clean-room or sandbox claim, and no PyPI release. See
 [Use proj from Python](python.qmd).
