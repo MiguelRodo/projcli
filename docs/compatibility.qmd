@@ -5138,7 +5138,7 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
-  package (Python 3.9+, standard library only, hatchling build) that calls a
+  package (Python 3.10+, standard library only, hatchling build) that calls a
   separately installed proj. projr has no Python API, so there is no projr
   source to pin; the reference is this repository's R adapter
   (`frontends/r/projcli/R/transport.R`, `configuration.R`, `project.R`,

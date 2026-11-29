@@ -8,7 +8,7 @@ version = "0.0.0.dev0"
 description = "Call a separately installed proj build command from Python."
 license = { text = "MIT" }
 authors = [{ name = "Miguel Rodo", email = "miguel.rodo@uct.ac.za" }]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
 classifiers = [
   "Programming Language :: Python :: 3",
@@ -25,7 +25,7 @@ packages = ["projcli"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]

@@ -16,7 +16,7 @@ JSON reply. Workflow, paths, rendering and recovery stay in the CLI.
 | Required command | A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off archives, `args_engine`, per-file restore/get/source) need a matching newer source command. |
 
 The package has no runtime dependencies beyond the Python standard library, has
-no compiled extension and needs Python 3.9 or newer. It never downloads or
+no compiled extension and needs Python 3.10 or newer. It never downloads or
 installs proj.
 
 ## Installation
