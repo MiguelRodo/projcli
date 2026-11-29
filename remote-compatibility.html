@@ -877,7 +877,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="odd">
 <td>Restore target</td>
 <td>projr 0.9: final declared path; per-label staging beside the destination; rename-swap; original kept when rollback fails; no clear before fetching.</td>
-<td>Same, plus link/special-file guards and a changed-destination check before the first swap.</td>
+<td>Per-label verified staging and kept originals, but a changed label is updated file by file (only new/changed files move in, unchanged files untouched, originals set aside and restored on failure) instead of a whole-directory swap; plus link/special-file guards and a changed-destination check before the first change.</td>
 </tr>
 <tr class="even">
 <td>Restore result</td>
@@ -892,7 +892,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="even">
 <td>Raw-input fetch</td>
 <td>projr 0.9 <code>build.source</code>/<code>projr_source()</code>: version pinning or following, MD5-verified staging, local-change records and conflict policy; discovery treats listing errors as unpublished.</td>
-<td>Same, staged and swapped per label; discovery propagates listing errors (decision D5); dev builds opt in with <code>dev.source</code>. Local fixtures and loopback GitHub only.</td>
+<td>Same, verified in staging and then updated file by file; discovery propagates listing errors (decision D5); dev builds opt in with <code>dev.source</code>. Local fixtures and loopback GitHub only.</td>
 </tr>
 <tr class="odd">
 <td>Most recently modified</td>
