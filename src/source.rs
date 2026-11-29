@@ -8,9 +8,10 @@
 //! remote metadata and downloads into a private workspace, verifying every file
 //! against the remote's build snapshot, and changes nothing locally; local edits
 //! since the last fetch (recorded in projr's Git-ignored `.projr/source/<label>.json`)
-//! are conflicts. Installation then stages each changed label beside its
-//! directory and replaces all of them with the shared rename-swap from
-//! [`crate::get`], so a failure part-way restores the earlier labels.
+//! are conflicts. Installation then stages each changed label's new or changed
+//! files beside its directory and applies every label's writes and deletions
+//! file by file with the shared [`crate::get`] commit, so a failure part-way
+//! undoes the earlier changes and unchanged files are never touched.
 use crate::get::{self, Files, Provider};
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
@@ -800,25 +801,13 @@ pub struct LabelOutcome {
     pub kept: usize,
 }
 
-fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
-    let mut current = Utf8Path::new(relative).parent();
-    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
-        let path = root.join(directory);
-        if fs::read_dir(&path)?.next().is_some() {
-            break;
-        }
-        fs::remove_dir(&path)?;
-        current = directory.parent();
-    }
-    Ok(())
-}
-
-/// Applies a checked plan (projr `.source_install`): every changed label is
-/// staged beside its directory (a copy of the local files with the plan's
-/// deletions and verified writes) and checked against the expected result, then
-/// all are replaced together; a directory that changed since planning stops the
-/// fetch before anything is replaced. Fetch records are written for current and
-/// updated labels.
+/// Applies a checked plan (projr `.source_install`): every changed label's new
+/// or changed files are copied from the verified download to a stage beside its
+/// directory and checked again, then every label's writes and deletions are
+/// applied file by file; unchanged files are not touched. A directory that
+/// changed since planning stops the fetch before anything changes, and a failure
+/// part-way undoes the earlier changes. Fetch records are written for current
+/// and updated labels.
 pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>> {
     let mut stages = Vec::new();
     let labels: Vec<String> = plan.labels.iter().map(|p| p.label.clone()).collect();
@@ -827,25 +816,16 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
         if label.status != Status::Update {
             continue;
         }
-        let stage = get::Stage::beside(&label.path, index, label.local.clone())?;
+        let mut stage = get::Stage::beside(&label.path, index, label.local.clone())?;
         let new = stage.new_dir()?;
-        if label.path.is_dir() {
-            crate::fs_utils::copy_dir_recursive(&label.path, &new)?;
-        } else {
-            fs::create_dir(&new)?;
-        }
-        let mut expected: BTreeMap<String, String> = label.local.iter().cloned().collect();
-        for name in &label.delete {
-            fs::remove_file(new.join(name)).with_context(|| format!("Cannot stage {name}"))?;
-            prune_empty(&new, name)?;
-            expected.remove(name);
-        }
+        fs::create_dir(&new)?;
         let remote: BTreeMap<&str, &str> = label
             .files
             .iter()
             .flatten()
             .map(|(name, hash)| (name.as_str(), hash.as_str()))
             .collect();
+        let mut expected = Files::new();
         for name in &label.write {
             let staging = label
                 .staging
@@ -853,17 +833,18 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
                 .context("Missing verified download")?;
             let target = new.join(name);
             fs::create_dir_all(target.parent().context("Invalid file path")?)?;
-            crate::path_safety::resolve_path(target.as_std_path(), true)?;
             fs::copy(staging.join(name), &target)
                 .with_context(|| format!("Cannot stage {name}"))?;
-            expected.insert(name.clone(), remote[name.as_str()].to_owned());
+            expected.push((name.clone(), remote[name.as_str()].to_owned()));
         }
-        let expected: Files = expected.into_iter().collect();
+        expected.sort();
         anyhow::ensure!(
             get::hash_dir(&new, &label.label)? == expected,
             "Staged {} does not match the planned files; nothing was replaced",
             label.label
         );
+        stage.write = label.write.clone();
+        stage.delete = label.delete.clone();
         stages.push(stage);
     }
     get::commit(stages, &labels, &paths)?;
