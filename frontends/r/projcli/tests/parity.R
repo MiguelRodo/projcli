@@ -263,6 +263,14 @@ old <- code(projr_build_patch(pipeline = " "), "invalid_arguments")
 stopifnot(identical(old$message, "rejected"))
 assign("proj_cli", original, namespace)
 lockBinding("proj_cli", namespace)
+# A subcommand's --version=<value> passes the transport; the bare flag does not.
+argv <- get(".proj_argv", namespace)
+stopifnot(identical(
+  tail(argv("restore", "--version=1.2.3", NULL), 1L),
+  "--version=1.2.3"
+))
+code(argv("restore", "--version", NULL), "invalid_arguments")
+code(argv("restore", "-V", NULL), "invalid_arguments")
 cat("PASS projr 0.9 build, restore, get, source and history argument vectors\n")
 
 binary <- Sys.getenv("PROJCLI_R_API_TEST_BINARY", unset = "")
