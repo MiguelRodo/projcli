@@ -179,6 +179,12 @@ pub enum Commands {
         /// `false` for none; replaces build.pipeline for this build.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
+        /// Renderer options per engine as a JSON object, like projr's args_engine:
+        /// `{"quiet": true}` for a single engine, or grouped by engine name
+        /// (quarto_project, quarto_document, bookdown, rmd). Supported options:
+        /// Quarto profile/quiet/execute_params, rmd quiet/params, bookdown quiet.
+        #[arg(long, value_name = "JSON", value_parser = parse_args_engine)]
+        args_engine: Option<serde_json::Value>,
     },
     /// Dev Build operations
     BuildDev {
@@ -200,6 +206,12 @@ pub enum Commands {
         /// with no value runs no scripts.
         #[arg(long, num_args = 0.., value_name = "SCRIPT")]
         scripts: Option<Vec<String>>,
+        /// Renderer options per engine as a JSON object, like projr's args_engine:
+        /// `{"quiet": true}` for a single engine, or grouped by engine name
+        /// (quarto_project, quarto_document, bookdown, rmd). Supported options:
+        /// Quarto profile/quiet/execute_params, rmd quiet/params, bookdown quiet.
+        #[arg(long, value_name = "JSON", value_parser = parse_args_engine)]
+        args_engine: Option<serde_json::Value>,
     },
 }
 
@@ -251,6 +263,16 @@ pub struct GetCommon {
     /// Profiles for this project's configuration (--remote).
     #[arg(long)]
     profile: Option<String>,
+}
+
+fn parse_args_engine(text: &str) -> Result<serde_json::Value, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err("expected a JSON object".to_owned())
+    }
 }
 
 fn parse_pipeline(text: &str) -> Result<proj::pipeline::Selection, String> {
@@ -877,6 +899,7 @@ fn main() {
             execution_dir,
             output_clear_stage,
             pipeline,
+            args_engine,
         } => {
             if let Some(root) = proj::root() {
                 let mode = if *major {
@@ -922,6 +945,7 @@ fn main() {
                     &proj::BuildSelection {
                         pipeline: pipeline.clone(),
                         scripts: None,
+                        args_engine: args_engine.clone(),
                     },
                 ) {
                     fail(format_args!("Build failed: {:#}", e));
@@ -938,6 +962,7 @@ fn main() {
             output_clear_stage,
             pipeline,
             scripts,
+            args_engine,
         } => {
             if let Some(root) = proj::root() {
                 if let Err(e) = proj::build_project_with_policies(
@@ -961,6 +986,7 @@ fn main() {
                                 .filter(|script| !script.is_empty())
                                 .collect()
                         }),
+                        args_engine: args_engine.clone(),
                     },
                 ) {
                     fail(format_args!("Build failed: {:#}", e));
