@@ -145,7 +145,9 @@
 
 .proj_argv <- function(command, args, project) {
   before_literal <- if ("--" %in% args) args[seq_len(match("--", args) - 1L)] else args
-  if (any(grepl("^(--(machine|non-interactive|project|help|version)(=|$)|-h$|-V$)", before_literal))) {
+  # A subcommand's own --version=<value> (restore/get/source) stays allowed; the
+  # bare top-level version flag is not.
+  if (any(grepl("^(--(machine|non-interactive|project|help)(=|$)|--version$|-h$|-V$)", before_literal))) {
     .proj_error("invalid_arguments", "Use the adapter's project argument; transport and help flags cannot be overridden.")
   }
   c("--machine", "--non-interactive",

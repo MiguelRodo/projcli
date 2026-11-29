@@ -357,7 +357,12 @@ if (!nzchar(binary)) {
 
     # Restore a deleted input from the recorded local remote.
     unlink(file.path(producer, "input", "data.csv"))
-    stopifnot(isTRUE(call(projr_restore, destination = "local:arch")))
+    # An explicit version exercises the transport's --version=<value> path.
+    stopifnot(isTRUE(call(
+      projr_restore,
+      version = "1.2.4",
+      destination = "local:arch"
+    )))
     stopifnot(readLines(file.path(producer, "input", "data.csv")) == "abc")
 
     # A consumer fetches from the same store and copies from the producer.
@@ -376,6 +381,7 @@ if (!nzchar(binary)) {
     )
     stopifnot(isTRUE(projr_source(
       remote = "local:arch",
+      version = "1.2.4",
       project = consumer,
       binary = binary
     )))

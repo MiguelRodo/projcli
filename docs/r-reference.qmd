@@ -168,7 +168,7 @@ as in projr.
 
 Differences from projr: profile is a projcli addition, and the R session's
 PROJR_PROFILE is not forwarded (pass profile or env). destination also accepts
-local:<title>. projr_source never asks about conflicting local files, even in an
+`local:<title>`. projr_source never asks about conflicting local files, even in an
 interactive session; without conflict, the configured policy applies. A failed
 clone or fetch in projr_restore_repo signals projcli_error instead of returning
 FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the CLI

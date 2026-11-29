@@ -69,6 +69,9 @@ stopifnot(identical(tail(argv, 1L), "a;$(echo literal)&.csv"),
           identical(argv[4L], "project space"))
 error_code(inside(".proj_argv")("build", "--project=other", "p"), "invalid_arguments")
 stopifnot(identical(tail(inside(".proj_argv")("path get", c("--", "--project"), "p"), 1L), "--project"))
+stopifnot(identical(tail(inside(".proj_argv")("restore", "--version=1.2.3", NULL), 1L), "--version=1.2.3"))
+error_code(inside(".proj_argv")("restore", "--version", NULL), "invalid_arguments")
+error_code(inside(".proj_argv")("restore", "-V", NULL), "invalid_arguments")
 cat("PASS unconditional R validation, malformed protocol, environment and argv checks\n")
 
 binary <- Sys.getenv("PROJCLI_R_TEST_BINARY", unset = "")
