@@ -789,3 +789,191 @@ fn labels_must_be_distinct_directory_names() {
         assert!(!out.join(".git").exists());
     }
 }
+
+/// Gives `path` an old modification time, so a rewrite would be visible.
+fn age(path: &Path) {
+    let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+}
+/// A file's modification time and, on Unix, its inode.
+fn identity(path: &Path) -> (std::time::SystemTime, u64) {
+    let metadata = fs::metadata(path).unwrap();
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+    #[cfg(not(unix))]
+    let inode = 0;
+    (metadata.modified().unwrap(), inode)
+}
+/// Whether `a` and `b` are still one file: appending through one shows in the
+/// other (a portable hard-link check).
+#[track_caller]
+fn assert_linked(a: &Path, b: &Path) {
+    let before = fs::read(b).unwrap();
+    fs::File::options()
+        .append(true)
+        .open(a)
+        .unwrap()
+        .write_all(b"+")
+        .unwrap();
+    assert_eq!(fs::read(b).unwrap(), [before, b"+".to_vec()].concat());
+}
+fn no_staging_left(root: &Path) -> bool {
+    root.parent()
+        .unwrap()
+        .read_dir()
+        .unwrap()
+        .chain(root.read_dir().unwrap())
+        .all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".projr-get-")
+        })
+}
+
+#[test]
+fn restore_updates_only_changed_files_and_keeps_hard_links() {
+    let (temporary, root) = project("store");
+    fs::write(root.join("input/keep.txt"), "unchanged").unwrap();
+    build(&root);
+    let outside = temporary.path().canonicalize().unwrap();
+    let keep = root.join("input/keep.txt");
+    age(&keep);
+    fs::hard_link(&keep, outside.join("keep-link")).unwrap();
+    let kept = identity(&keep);
+
+    // Without --clear only the missing file is written.
+    fs::remove_file(root.join("input/sub/notes.txt")).unwrap();
+    success(proj(&root, &["restore", "--destination", "local:arch"]));
+    assert_eq!(
+        fs::read(root.join("input/sub/notes.txt")).unwrap(),
+        b"nested"
+    );
+    assert_eq!(identity(&keep), kept, "an unchanged file is not rewritten");
+
+    // With --clear a changed file is replaced (not written through its hard
+    // link), a missing one restored and an extra one deleted.
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    fs::hard_link(root.join("input/data.csv"), outside.join("data-link")).unwrap();
+    fs::remove_dir_all(root.join("input/sub")).unwrap();
+    fs::create_dir_all(root.join("input/extra/deeper")).unwrap();
+    fs::write(root.join("input/extra/deeper/file.txt"), "extra").unwrap();
+    success(proj(
+        &root,
+        &["restore", "--destination", "local:arch", "--clear"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    assert_eq!(fs::read(outside.join("data-link")).unwrap(), b"edited");
+    assert_eq!(
+        fs::read(root.join("input/sub/notes.txt")).unwrap(),
+        b"nested"
+    );
+    assert!(
+        !root.join("input/extra").exists(),
+        "deleted files leave no empty directories"
+    );
+    assert_eq!(identity(&keep), kept);
+    assert_linked(&outside.join("keep-link"), &keep);
+    assert!(no_staging_left(&root));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_part_way_undoes_earlier_files_and_labels() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    build(&root);
+    let data = root.join("input/data.csv");
+    fs::write(&data, "edited").unwrap();
+    age(&data);
+    let before = identity(&data);
+    fs::write(root.join("results/result.txt"), "changed").unwrap();
+    // The output directory cannot be written, so its update fails after
+    // raw-data has already been updated.
+    let results = root.join("results");
+    fs::set_permissions(&results, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(results.join("probe"), "").is_ok() {
+        // Privileged runs ignore directory modes; nothing to check.
+        fs::remove_file(results.join("probe")).unwrap();
+        fs::set_permissions(&results, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let output = proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--label",
+            "raw-data,output",
+            "--clear",
+        ],
+    );
+    fs::set_permissions(&results, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = failure(output);
+    assert!(error.contains("Every local change was undone"), "{error}");
+    assert_eq!(fs::read(&data).unwrap(), b"edited");
+    assert_eq!(identity(&data), before, "the original file is moved back");
+    assert_eq!(
+        fs::read(root.join("results/result.txt")).unwrap(),
+        b"changed"
+    );
+    assert!(no_staging_left(&root));
+    success(proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--label",
+            "raw-data,output",
+            "--clear",
+        ],
+    ));
+    assert_eq!(fs::read(&data).unwrap(), b"abc");
+    assert_eq!(fs::read(root.join("results/result.txt")).unwrap(), b"first");
+}
+
+#[test]
+fn github_restore_updates_only_changed_files() {
+    let wanted = [("data.csv", "abc"), ("sub/notes.txt", "nested")];
+    let payload = tempfile::tempdir().unwrap();
+    fs::create_dir_all(payload.path().join("sub")).unwrap();
+    fs::write(payload.path().join("data.csv"), "abc").unwrap();
+    fs::write(payload.path().join("sub/notes.txt"), "nested").unwrap();
+    let payload_zip = zip_of(&payload.path().canonicalize().unwrap());
+    let (_temporary, root) = github_project(&wanted);
+    fs::create_dir_all(root.join("input/sub")).unwrap();
+    let data = root.join("input/data.csv");
+    fs::write(&data, "abc").unwrap();
+    age(data.as_std_path());
+    let kept = identity(data.as_std_path());
+    fs::write(root.join("input/sub/notes.txt"), "old").unwrap();
+    fs::write(root.join("input/extra.txt"), "extra").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("manifest.zip", manifest_zip(&wanted)),
+            ("raw-data-v1.2.4.zip", payload_zip),
+        ],
+    ));
+    // Local changes without --clear stop before anything changes.
+    let error = failure(github(&server, root.as_std_path(), &["restore"]));
+    assert!(error.contains("--clear"), "{error}");
+    assert_eq!(fs::read(root.join("input/sub/notes.txt")).unwrap(), b"old");
+    success(github(&server, root.as_std_path(), &["restore", "--clear"]));
+    server.finish();
+    assert_eq!(
+        fs::read(root.join("input/sub/notes.txt")).unwrap(),
+        b"nested"
+    );
+    assert!(!root.join("input/extra.txt").exists());
+    assert_eq!(identity(data.as_std_path()), kept);
+    assert!(no_staging_left(root.as_std_path()));
+}
