@@ -71,8 +71,9 @@
 #' a projr BUILDLOG), verifies every file's MD5 against the recorded manifest
 #' and stages each label before replacing it.
 #'
-#' @param label Directory labels; NULL restores every declared raw directory,
-#'   and character() restores nothing (returning FALSE, as in projr).
+#' @param label Directory labels; NULL restores every declared raw directory
+#'   (returning FALSE when none is declared, as in projr). An empty vector is
+#'   an error, as in projr.
 #' @param version Exact build version; NULL uses the checkout's build.
 #' @param destination A registered GitHub title, a concrete Release tag, or
 #'   the projcli extension `local:<title>` for a registered local remote.
@@ -114,10 +115,6 @@ projr_restore <- function(
     ))
   }
   .proj_cli_backend(backend)
-  if (is.character(label) && !length(label)) {
-    # projr: nothing selected, nothing restored.
-    return(invisible(FALSE))
-  }
   args <- c(
     .proj_labels(label),
     .proj_option(version, "version"),

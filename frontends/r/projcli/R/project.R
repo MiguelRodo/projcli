@@ -151,7 +151,8 @@
   paste0("--pipeline=", paste(values, collapse = ","))
 }
 .proj_archive_arg <- function(value, name) {
-  if (identical(value, FALSE)) {
+  # projr treats NULL like FALSE.
+  if (is.null(value) || identical(value, FALSE)) {
     return(character())
   }
   flag <- paste0("--", chartr("_", "-", name))
@@ -438,7 +439,9 @@ projr_build_patch <- function(
 #' @param scripts NULL for configured scripts, paths/globs/exclusions to run
 #'   instead, or `character()`/`""` to run no scripts.
 #' @param bump TRUE warns and runs an ordinary development build (projr 0.9).
-#' @param old_dev_remove FALSE; TRUE requires an existing R callback.
+#' @param old_dev_remove FALSE (projr's default is TRUE); TRUE requires an
+#'   existing R callback because CLI previews never delete earlier
+#'   development caches.
 #' @param args_engine Named list of renderer options; see projr_build.
 #' @param profile,pipeline,clear_output As for projr_build; clear_output
 #'   defaults to never.

@@ -98,6 +98,9 @@ code(projr_build_patch(pipeline = TRUE), "invalid_arguments")
 code(projr_build_patch(pipeline = "a,b"), "invalid_arguments")
 code(projr_build_patch(archive_local = NA), "invalid_arguments")
 code(projr_build_patch(archive_github = character()), "invalid_arguments")
+# projr treats NULL like FALSE: no archive flag is sent.
+projr_build_patch(archive_github = NULL, archive_local = NULL)
+stopifnot(!any(grepl("^--archive-", last("build"))))
 code(projr_build_patch(always_archive = "yes"), "invalid_arguments")
 # Archive arguments are production-only, as in projr.
 dev_archive <- tryCatch(projr_build_dev(archive_local = TRUE), error = identity)
@@ -210,7 +213,7 @@ code(proj_history(limit = 1.5), "invalid_arguments")
 code(proj_history(limit = 101), "invalid_arguments")
 code(projr_restore_repo_wd("o/r", backend = "legacy"), "invalid_backend")
 before <- length(recorder$calls)
-stopifnot(identical(projr_restore(label = character()), FALSE))
+code(projr_restore(label = character()), "invalid_arguments")
 stopifnot(length(recorder$calls) == before)
 
 # Explicit callbacks receive only supplied projr arguments.

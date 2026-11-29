@@ -5215,9 +5215,15 @@ transport; the CLI validates values and owns the workflow.
   CLI's own rejection keeps its message. Fixed: `projr_restore_repo_wd` ignored an
   invalid `backend`; `proj_history` now rejects `limit` above 100 in R; the
   unsupported-command message no longer claims `history` needs a newer CLI;
-  `projr_restore(label = character())` returns FALSE without calling the CLI, as in
-  projr; the native test restores the working directory before deleting its
+  the native test restores the working directory before deleting its
   temporary tree (Windows); the history Rd says where `final_files` appears.
+- **Second review (merge review, 29 November):** the transport rejected every
+  subcommand `--version=<value>` (restore/get/source with a version always failed
+  through the real CLI; now allowed, bare `--version`/`-V` still rejected);
+  `projr_restore(label = character())` is an error, as projr's `.assert_chr`
+  requires (the earlier FALSE return was wrong); `archive_github`/`archive_local`
+  = NULL means FALSE, as in projr; the `old_dev_remove` help states projr's TRUE
+  default; an unquoted `local:<title>` broke the R reference page.
 - **Ponytail (full):** one new R file (`R/data.R`) for the new wrappers and small
   argument adapters in `R/project.R`; every value goes to the existing `proj_cli`
   transport and the CLI validates it. No new dependencies (JSON via the existing

@@ -7,8 +7,9 @@ projr_restore(label = NULL, version = NULL, destination = "archive",
   binary = NULL, env = character(), timeout = Inf)
 }
 \arguments{
-\item{label}{Directory labels; NULL restores every declared raw directory, and
-character() restores nothing (returning FALSE, as in projr).}
+\item{label}{Directory labels; NULL restores every declared raw directory
+(returning FALSE when none is declared, as in projr). An empty vector is an
+error, as in projr.}
 \item{version}{Exact build version; NULL uses the checkout's completed build.}
 \item{destination}{A registered GitHub title, a concrete Release tag, or the projcli
 extension local:<title> for a registered local remote.}
