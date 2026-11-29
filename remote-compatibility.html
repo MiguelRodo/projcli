@@ -383,6 +383,12 @@ ul.task-list li input[type="checkbox"] {
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/source.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">source and restore-repo</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./lifecycle.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Build lifecycle</span></a>
   </div>
@@ -562,6 +568,7 @@ ul.task-list li input[type="checkbox"] {
 <p>Source audit, 23 October 2026. Pinned R source: <a href="https://github.com/SATVILab/projr/tree/90be50132d16aee33e39c0f7f35ef906c35f5397">SATVILab/projr 90be50132d16aee33e39c0f7f35ef906c35f5397</a>. Rust audit baseline: <a href="https://github.com/MiguelRodo/projcli/tree/41cd7b2f59345fa8c545eedcecd16f4636602770">41cd7b2f</a>; current delivery is listed below, including the separate <a href="https://github.com/MiguelRodo/projcli/pull/175">CSV slice PR175</a>. This inventory was checked against dispatch, config parsing/defaults, store/restore code, shipped template, documentation and test sources. R tests and live provider operations were not executed for this audit. A test file is evidence of coverage intent, not proof of a passing integration run.</p>
 <p><strong>Released in preview.3:</strong> explicit local latest/archive listing and staged download, file-inspected store strategies, native GitHub Release asset/ZIP transfer and explicit replacement, and configured single-label local/GitHub restore are implemented. Automatic ordinary publication and metadata-history/cue integration are implemented for latest/archive; default multi-label restore and complete credential-helper parity remain gaps. The published and installed preview.3 packages these features. CSV capture does not complete remote parity or M2. CAS is an additional third structure, not the replacement manifest format or the only archive layout.</p>
 <p><strong>Update, 28 November 2026 (projr 0.9, SATVILab/projr@5f915ef):</strong> ordinary restore now follows <code>projr_restore()</code> (<code>R/restore-build.R</code>), and <code>proj get local|github</code> follow <code>projr_get_local/github()</code> (<code>R/get.R</code>, <code>R/get-install.R</code>, <code>R/get-project.R</code>); see <a href="./cli/get.html">restore and get</a>. Restore targets the checkout’s exact build version, verifies every file’s MD5 against <code>.projr/manifests</code>, falls back to an identical earlier snapshot, restores several labels (default: every raw label) and reads the destinations each build recorded. <code>directories.&lt;label&gt;.source</code>, remote <code>source:</code> preferences and <code>--position</code> were removed. The rows below that describe per-directory sources, newest-version selection and single-label restore are superseded by that note.</p>
+<p><strong>Update, 28 November 2026 (raw-input sources, SATVILab/projr@5f915ef <code>R/source.R</code>, <code>R/restore-repo.R</code>):</strong> <code>build.source</code> and <code>remotes.&lt;type&gt;.&lt;title&gt;.get</code> (version <code>latest</code>/<code>x</code>/<code>x.y</code>/<code>x.y.z</code>, cue, inspect, strategy, conflict) now act. Production builds fetch before start hooks (development builds only with <code>dev.source: true</code>), <code>proj source</code> mirrors <code>projr_source()</code> with projr’s <code>.projr/source/&lt;label&gt;.json</code> local-change records, and <code>proj restore-repo</code> clones then fetches. Both read local and GitHub remotes through the same verified download path as restore; see <a href="./cli/source.html">source and restore-repo</a>.</p>
 <p>Verified delivery: <a href="https://github.com/MiguelRodo/projcli/pull/179">PR179</a>, <a href="https://github.com/MiguelRodo/projcli/pull/180">PR180</a>, <a href="https://github.com/MiguelRodo/projcli/pull/181">PR181</a>, <a href="https://github.com/MiguelRodo/projcli/pull/182">PR182</a> and <a href="https://github.com/MiguelRodo/projcli/pull/183">PR183</a>. PR183’s independently reviewed head44478558d0ef41660d513a3f7d74fe399684b245 passed all12checks and the <a href="https://github.com/MiguelRodo/projcli/actions/runs/39944545740">pinned gate</a>: 26renderer,8combined-build and2mixed-recovery cases, plus Rust/API and configured-restore fixtures. GitHub transport tests use mocked HTTP and actual CLI commands. Those fixtures used mocked REST; the later bounded live GitHub verification is recorded below.</p>
 <section id="providers-layouts-and-transports" class="level2">
 <h2 class="anchored" data-anchor-id="providers-layouts-and-transports">Providers, layouts and transports</h2>
@@ -879,10 +886,15 @@ ul.task-list li input[type="checkbox"] {
 </tr>
 <tr class="odd">
 <td>Clone wrapper</td>
-<td>Clone repo, select/change working directory, invoke content update.</td>
-<td>Existing Git-backed init is not a restore clone wrapper.</td>
+<td>projr 0.9 <code>projr_restore_repo(repo, path, label, remote)</code>: clone with Git, then <code>projr_source(cue = "always", conflict = "error")</code>; FALSE on failure.</td>
+<td><code>proj restore-repo</code> with the installed <code>git</code>; failures exit non-zero. Tested against a local bare repository only.</td>
 </tr>
 <tr class="even">
+<td>Raw-input fetch</td>
+<td>projr 0.9 <code>build.source</code>/<code>projr_source()</code>: version pinning or following, MD5-verified staging, local-change records and conflict policy; discovery treats listing errors as unpublished.</td>
+<td>Same, staged and swapped per label; discovery propagates listing errors (decision D5); dev builds opt in with <code>dev.source</code>. Local fixtures and loopback GitHub only.</td>
+</tr>
+<tr class="odd">
 <td>Most recently modified</td>
 <td>Explicit unimplemented helpers; OSF variants explicitly unsupported.</td>
 <td>Do not advertise working modification-time source selection.</td>
