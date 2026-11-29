@@ -312,6 +312,9 @@ pub fn build_project_with_policies(
         // Remote titles stay available to the pre-render archive version check.
         let mut remote_config = project_config.clone();
         crate::one_off_archive::register_in(&mut remote_config, &one_off);
+        // The registered title must satisfy the same name rules later builds apply.
+        crate::remote_registry::validate_names(&remote_config)
+            .context("A one-off archive would register a conflicting remote name")?;
         let execution = execution_override
             .or(config.settings.execution_directory)
             .unwrap_or(ExecutionDirectory::Native);
