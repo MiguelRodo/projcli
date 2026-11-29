@@ -48,9 +48,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -789,7 +789,7 @@ Figure&nbsp;3: Released clearing adjacency. The diamond checks select a branch; 
 </div>
 <p>Preview skips both final-output clear operations, even if an output setting asks for them. With <code>scripts: []</code>, hooks can still run and an output build may export existing artifacts; that is not proof of complete analysis-free retry identity.</p>
 <p>The target routes eligible safe output/data roles and rendered docs through an explicitly selected versioned cache, keeping configured final destinations separate. Inputs retain their declared meaning; no undeclared <code>docs</code> or cache mapping is invented. Ordinary scripts can still write elsewhere: path helpers and staging are <strong>not automatic isolation of every write</strong>.</p>
-<p>The selected execution order must follow the supported plan. Do not infer arbitrary mixed-renderer ordering or RStudio/Quarto R API parity from this figure.</p>
+<p>The selected execution order must follow the supported plan. Within the execute step, a selected Quarto or Bookdown project renders once, at the position of its last selected document; other documents render standalone where listed, and an automatic project build runs the top-level scripts after the project (projr 0.9 <code>R/engines.R</code>). Do not infer other mixed-renderer ordering or RStudio/Quarto R API parity from this figure.</p>
 </div>
 </div>
 </div>
