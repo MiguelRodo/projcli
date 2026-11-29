@@ -21,7 +21,7 @@ Document renderers and hooks keep their own execution rules.
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
 - `--args-engine JSON`: Renderer options for this build, like projr's `args_engine`.
-  With one renderer, give options directly, for example
+  With one engine (plain R scripts count as the `r` engine, as in projr), give options directly, for example
   `--args-engine '{"quiet": true}'` for standalone R Markdown documents. With
   several, group them by engine name:
   `--args-engine '{"quarto_project": {"profile": "print"}, "rmd": {"quiet": true}}'`.
@@ -49,13 +49,13 @@ Document renderers and hooks keep their own execution rules.
   - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. A list of only exclusions means automatic discovery minus the matches (not yet supported beside a Quarto or Bookdown project).
   - The root `README.Rmd` is never run as analysis, even when listed.
   - Entries run in the listed order. A Quarto project's `.qmd` documents (or a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one listed, as in projr; the CLI temporarily restricts `_quarto.yml` `project.render` (or `_bookdown.yml` `rmd_files`) to them and restores the exact original bytes afterwards.
-  - Other documents render standalone where they are listed, even inside the project: an `.Rmd` in a Quarto project uses R Markdown, and a `.qmd` beside a Bookdown book uses Quarto. Their outputs go into `docs` beside the project output; a standalone output with the same name as a project output fails the build rather than overwriting it.
+  - Other documents render standalone where they are listed, even inside the project: an `.Rmd` in a Quarto project uses R Markdown, and a `.qmd` beside a Bookdown book uses Quarto. Their outputs go into `docs` beside the project output; a standalone output with the same name as a project output fails the build rather than overwriting it (detected after rendering, with full recovery).
   - If no project document is selected, the project does not render.
 - **Fallback Execution (Path B):**
   - If no `build.scripts` is provided, the engine auto-discovers build targets.
   - Will execute a Quarto project if `_quarto.yml` exists, or a Bookdown project if `_bookdown.yml` exists, and then run the top-level `.R`/`.r` scripts (and `.py`, a projcli addition) in alphabetical order, with the same exclusions as below. Top-level documents beside a project are not rendered separately.
-- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile cannot redirect output away from the build's staging directory.
   - Otherwise, it falls back to a shallow workspace sweep and runs `.qmd`, `.Rmd`/`.rmd`, `.R`/`.r` and `.py` files together in alphabetical order, as projr does (`.py` is a projcli addition). Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose names start with `_`, and files configured as build or dev hooks.
+- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation

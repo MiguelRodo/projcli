@@ -2784,7 +2784,7 @@ fn execute_script(
             // into its intermediates directory. Pin that directory to the source
             // parent and the expected output leaf, retaining native document cwd
             // even when the driver was launched elsewhere. All filenames are data.
-            c.arg("-e").arg("args <- commandArgs(trailingOnly = TRUE); rmarkdown::render(input = args[[1]], output_file = args[[4]], output_dir = dirname(args[[1]]), intermediates_dir = dirname(args[[1]]), knit_root_dir = if (args[[2]] == 'project') args[[3]] else NULL, output_options = if (args[[5]] == 'embed') list(self_contained = TRUE) else NULL, quiet = args[[6]] == 'quiet', params = if (nzchar(args[[7]])) yaml::read_yaml(args[[7]]) else NULL)")
+            c.arg("-e").arg("args <- commandArgs(trailingOnly = TRUE); rmarkdown::render(input = args[[1]], output_file = args[[4]], output_dir = dirname(args[[1]]), intermediates_dir = dirname(args[[1]]), knit_root_dir = if (args[[2]] == 'project') args[[3]] else NULL, output_options = if (args[[5]] == 'embed') list(self_contained = TRUE) else NULL, quiet = args[[6]] == 'quiet', params = if (args[[7]] != 'none') yaml::read_yaml(args[[7]]) else NULL)")
                 .arg(script_path.as_std_path()).arg(if execution == ExecutionDirectory::Project { "project" } else { "native" }).arg(project_root.as_std_path()).arg(output_name).arg(if crate::embedding::individual_fallback(&content, true)? { "embed" } else { "native" });
             // --args-engine rmd options; parameters travel as a YAML data file.
             c.arg(if options.is_some_and(|options| options.quiet) {
@@ -2795,7 +2795,7 @@ fn execute_script(
             .arg(
                 params
                     .as_ref()
-                    .map_or(std::ffi::OsStr::new(""), |file| file.path().as_os_str()),
+                    .map_or(std::ffi::OsStr::new("none"), |file| file.path().as_os_str()),
             );
             c
         }

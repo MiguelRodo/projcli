@@ -4949,6 +4949,19 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   with real renderers. Updated: lifecycle and root-renderer tests that selected a
   `.qmd` in a Bookdown book or a nested `.Rmd` in a Quarto project. No real
   Bookdown renderer is exercised.
+- **Review (independent, 29 November):** fixed: the R Markdown driver received an
+  empty argument when no parameters were given, which Windows `Rscript` can drop;
+  it now gets a `none` sentinel. Docs: the Quarto profiles bullet was misplaced, the
+  single-engine rule now says plain R scripts count, and the `--output-dir` claim
+  is narrowed (a profile activated only by `_quarto.yml`'s `profile: default:` group
+  is not guarded, and a profile can still merge its own `project.render`; both
+  predate this slice). Kept and documented: a standalone/project output collision
+  is detected after rendering, not before hooks (project outputs cannot be predicted
+  then; recovery is exact); a standalone `.qmd` whose `<stem>_files` equals the
+  Bookdown asset folder is not checked in preflight. **Different (unchanged):**
+  both `_quarto.yml` and `_bookdown.yml` with an explicit R/Python-only selection
+  still builds (projr always fails), and document extensions match case-sensitively
+  (`.qmd`, `.Rmd`, `.rmd`; projr lower-cases).
 - **Ponytail (full):** one new module (`src/engines.rs`) holds the pure plan and
   option validation; the build loop shrank to one match over steps and the
   individual-document preflight, layout, overlap and collection code now iterates

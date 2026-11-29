@@ -58,7 +58,8 @@ command it runs (render and inspection), as projr passes them to
 `quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given
 with `proj build --args-engine` wins over both, as projr's `args_engine` does. While a Quarto
 profile applies, a project render also receives `--output-dir`, so a profile's
-own `project.output-dir` cannot move output out of the build's staging directory.
+own `project.output-dir` cannot move output out of the build's staging directory
+(a profile activated only by `_quarto.yml`'s `profile: default:` group is not covered).
 
 ### Starter configuration
 

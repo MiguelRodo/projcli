@@ -57,7 +57,7 @@ if args[:1] == ['-e']:
         (staging / 'index.html').write_text('book')
     elif 'rmarkdown::render(' in args[1]:
         source = Path(args[2])
-        detail('rmd ' + args[7] + ' params=' + (Path(args[8]).read_text().strip().replace('\n', ';') if args[8] else ''))
+        detail('rmd ' + args[7] + ' params=' + (Path(args[8]).read_text().strip().replace('\n', ';') if args[8] != 'none' else ''))
         log('rmd:' + source.name)
         (source.parent / args[5]).write_text('standalone ' + source.name)
     raise SystemExit(0)
