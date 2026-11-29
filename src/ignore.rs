@@ -77,21 +77,36 @@ pub fn update_ignores_for(
     project_root: &camino::Utf8Path,
     validated: &ValidatedConfig,
 ) -> anyhow::Result<()> {
-    update_ignores_for_generated(project_root, validated, &[])
+    update_ignores_for_generated(project_root, validated, &[], &[])
 }
 
 pub(crate) fn update_ignores_for_generated(
     project_root: &camino::Utf8Path,
     validated: &ValidatedConfig,
     generated: &[std::path::PathBuf],
+    destinations: &[camino::Utf8PathBuf],
 ) -> anyhow::Result<()> {
     let mut git_dirs = Vec::new();
     let mut rbuild_dirs = Vec::new();
 
-    for (label, dir) in &validated.directories {
-        crate::yml::validate_ignore(&dir.ignore)?;
+    // Local archive destinations inside the project are ignored by both surfaces
+    // (projr `.ignore_auto_dest_local`, no remote `ignore` field).
+    let destinations = destinations.iter().map(|path| {
+        (
+            path.clone(),
+            IgnoreConfig::Single("all".to_owned()),
+            String::new(),
+        )
+    });
+    let directories = validated
+        .directories
+        .iter()
+        .map(|(label, dir)| (dir.path.clone(), dir.ignore.clone(), label.clone()));
+    for (path, ignore, label) in directories.chain(destinations) {
+        let label = &label;
+        crate::yml::validate_ignore(&ignore)?;
         // Collect ignores based on the ignore config
-        let (should_git, should_rbuild) = match &dir.ignore {
+        let (should_git, should_rbuild) = match &ignore {
             IgnoreConfig::Unspecified => {
                 let scripts = crate::script_selection::is_scripts(label);
                 let path = validated.get_path(project_root, label)?;
@@ -122,15 +137,15 @@ pub(crate) fn update_ignores_for_generated(
         };
 
         if should_git || should_rbuild {
-            let path_str_opt = if dir.path.is_absolute() {
+            let path_str_opt = if path.is_absolute() {
                 // Only process if it is within the project root
-                if let Ok(rel_path) = dir.path.strip_prefix(project_root) {
+                if let Ok(rel_path) = path.strip_prefix(project_root) {
                     Some(rel_path.as_str().to_string())
                 } else {
                     None
                 }
             } else {
-                Some(dir.path.as_str().to_string())
+                Some(path.as_str().to_string())
             };
 
             if let Some(path_str) = path_str_opt {

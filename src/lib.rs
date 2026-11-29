@@ -91,6 +91,9 @@ pub mod catalogue;
 
 pub mod remote_registry;
 
+/// projr's one-off `--archive-local`/`--archive-github` build archives.
+pub mod one_off_archive;
+
 mod cas_remote;
 
 /// Explicit named local CAS verification and guarded snapshot recovery.

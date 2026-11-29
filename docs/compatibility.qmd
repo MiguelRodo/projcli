@@ -4966,3 +4966,78 @@ Reference: SATVILab/projr main is still `5f915ef` (checked 29 November).
   `commit`; `prune_empty` moved from `source.rs` into `get.rs` (one copy); the
   fingerprint reuses the existing canonical writer with one extra path and one
   ordered section.
+
+## projr 0.9 one-off archives (29 November 2026)
+
+Slice 3b of MiguelRodo/issues#910, against SATVILab/projr@5f915ef (0.9.0),
+static source: `R/build.R:50-75,545-600`, `R/build-pre.R:374-376,558-595`,
+`R/dest-send.R:142-215,272-520`, `R/yml-dest.R:180-240`,
+`R/build-remote-versions.R:1-133`, `R/ignore-auto.R:304-335`, `R/yml-dir.R:80-104`,
+`R/dir.R:162-165`, `R/misc.R:748-750`.
+
+- **Same: request values.** `archive_local`/`archive_github` off, all (`TRUE`) or
+  labels; `TRUE` means output, raw and docs class labels in that class order
+  (`.dest_send_title_get_content_auto`, class names compared without `-`/`_`,
+  case-insensitively); GitHub drops an undeclared `code` (`:430-438`). Only output
+  (production) builds act.
+- **Same: precedence.** A type whose `build.dest` selects `archive` ignores the
+  argument and `always_archive` (`.dest_send_check_is_archive_param_*`,
+  `.dest_send_get_always_archive`; an empty-content selection still counts, as
+  `names(selections)` does). Otherwise `archive` is added to the type's titles;
+  a registered `remotes.<type>.archive` keeps its definition with the argument's
+  content and its own `send.cue`, else the generated cue (`always`/`if-change`);
+  unregistered, local `path: _archive` and GitHub the default `archive` tag
+  (`.yml_dest_get_title_init`, `_complete_param*`).
+- **Same: ordering and registration.** The one-off title joins the archive
+  version check, including named `not_behind_remote` titles
+  (`.build_restriction_titles` adds it), before hooks; Release preparation then
+  registration of `remotes.<type>.archive` in the base file when absent there
+  (local `{path: _archive}`, GitHub `{}`), never in `build.dest`, with the message
+  "Registered one-off archive(s) under remotes: local:archive, ...". Destinations
+  are recorded (projr BUILDLOG; projcli attempt `destinations`).
+- **Same: ignore.** With `archive_local`, the local archive path inside the
+  project is added to the managed `.gitignore` (and `.Rbuildignore`) block.
+- **Different (projcli-stronger):** registration runs inside the build's
+  pre-distribution recovery scope, so a failure restores the base file's exact
+  bytes (projr leaves it registered). The edit inserts lines into block-style
+  YAML and verifies that the parsed result equals the intended mapping; other
+  layouts (flow style, JSON, document markers, tabs) fall back to a re-serialised
+  file, which is what projr's `.yml_set` always does. Labels are validated before
+  hooks (projr fails later, in the send). The frozen build plan and the
+  configuration fingerprint come from the configuration read before the edit.
+- **Different (CLI shape):** `--archive-local`/`--archive-github` take no value
+  for all or comma-separated/repeated labels; `--always-archive true|false`.
+  Only `proj build` accepts them (`proj build-dev` rejects them as unknown
+  arguments; the library rejects them for development builds). A registered
+  CAS/Xet `archive` is rejected for one-off use.
+- **Gaps:** no matching arguments in `frontends/r/projcli` (out of scope for this
+  slice); projr also ignores every selected local `build.dest` folder inside the
+  project and honours a remote `ignore` field, neither of which projcli does yet.
+- **Tests:** unit tests in `src/one_off_archive.rs` (class order, selection and
+  precedence, registered definitions, label and store rejection, text-preserving
+  registration including CRLF and fallback layouts); `tests/test_one_off_archive.rs`
+  (all and selected labels end to end with `_archive/<label>/v<version>`, exact
+  registered bytes, no `build.dest`, `.gitignore`, attempt destinations;
+  `build.dest` selection wins; registered-but-unselected definition and cue;
+  `--always-archive false`; unknown labels before hooks with no changes; exact
+  CRLF bytes restored after a failing hook that sees the registration; archive
+  version check by default and by name; `.projr/config/default.yml` as the base,
+  committed with a real Git build while `_archive` stays untracked; dev-build and
+  library rejection and `--help`; a loopback GitHub mock creating the `archive`
+  Release, dropping undeclared `code` and registering `{}`). Local runs used the
+  `projcli-dev` container (no R/Quarto); CI on the exact head covers the rest.
+- **Review (independent, 29 November):** fixed: the registration edit was read
+  and computed only after Release creation, so a missing or linked base file
+  could fail after a Release existed; it is now prepared read-only during
+  preflight and only written (after checking the file is unchanged) before
+  hooks. Fixed: `_archive` was ignored only when the one-off sent something; it
+  is now ignored from the one-off definition itself, as projr does. No text-edit,
+  recovery-scope or downstream-validation defects were found.
+- **Ponytail (full):** one new module, `src/one_off_archive.rs`; the one-off
+  title is injected into the existing `remote_registry::Selected` maps so all
+  provider engines, placeholder, version-check, Release and evidence code run
+  unchanged. `remote_registry` gained only `selects` and a public-in-crate
+  `validate_definition`; the ignore writer gained a destination list reusing its
+  directory rules. No new provider code, persistence format or YAML library; the
+  text edit is verified by parsing rather than trusted (`ponytail:` note on the
+  re-serialising fallback).

@@ -340,7 +340,7 @@ pub(crate) fn role_parse(value: &Value, key: &str, options: &[&str]) -> Result<R
     Ok((global, result))
 }
 
-fn validate_definition(value: &Value) -> Result<()> {
+pub(crate) fn validate_definition(value: &Value) -> Result<()> {
     if value.get("structure").and_then(Value::as_str) == Some("xet") {
         if value.get("path").is_some() {
             crate::xet_remote::definition(value)?;
@@ -424,6 +424,12 @@ pub(crate) fn definition_of<'a>(
             .or_else(|| registry.xet.get(title)),
         _ => registry.github.get(title),
     }
+}
+/// Whether `build.dest` selects `provider:title` (an empty `content` still selects it).
+pub(crate) fn selects(config: &ProjConfig, provider: &str, title: &str) -> Result<bool> {
+    Ok(choices(config)?
+        .iter()
+        .any(|choice| choice.provider == provider && choice.title == title))
 }
 /// Reject projr 0.9's removed inline archives (restore projection); upload
 /// selection itself never limits restore sources.

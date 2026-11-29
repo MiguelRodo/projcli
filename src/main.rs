@@ -179,6 +179,21 @@ pub enum Commands {
         /// `false` for none; replaces build.pipeline for this build.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
+        /// Also send directories to the GitHub Release `archive` without selecting
+        /// it under build.dest: the listed labels (comma-separated or repeated), or
+        /// with no value every output, raw and docs label. Registers
+        /// remotes.github.archive in the base _projr.yml if absent. Ignored when
+        /// build.dest already selects github:archive.
+        #[arg(long, num_args = 0.., value_delimiter = ',', value_name = "LABEL")]
+        archive_github: Option<Vec<String>>,
+        /// Like --archive-github for the local archive `archive` (registered as
+        /// remotes.local.archive with path _archive if absent, and Git-ignored).
+        #[arg(long, num_args = 0.., value_delimiter = ',', value_name = "LABEL")]
+        archive_local: Option<Vec<String>>,
+        /// Cue for one-off archives: true sends every build (always), false only
+        /// when content changed (if-change). A registered send.cue wins.
+        #[arg(long, value_name = "true|false", default_value_t = true, action = clap::ArgAction::Set)]
+        always_archive: bool,
     },
     /// Dev Build operations
     BuildDev {
@@ -877,8 +892,20 @@ fn main() {
             execution_dir,
             output_clear_stage,
             pipeline,
+            archive_github,
+            archive_local,
+            always_archive,
         } => {
             if let Some(root) = proj::root() {
+                let archive = |labels: &Option<Vec<String>>| {
+                    labels.as_ref().map(|labels| {
+                        if labels.is_empty() {
+                            proj::one_off_archive::ArchiveContent::All
+                        } else {
+                            proj::one_off_archive::ArchiveContent::Labels(labels.clone())
+                        }
+                    })
+                };
                 let mode = if *major {
                     proj::BuildMode::ProdMajor
                 } else if *minor {
@@ -922,6 +949,11 @@ fn main() {
                     &proj::BuildSelection {
                         pipeline: pipeline.clone(),
                         scripts: None,
+                        archive: proj::one_off_archive::OneOffArchives {
+                            local: archive(archive_local),
+                            github: archive(archive_github),
+                            always: *always_archive,
+                        },
                     },
                 ) {
                     fail(format_args!("Build failed: {:#}", e));
@@ -961,6 +993,7 @@ fn main() {
                                 .filter(|script| !script.is_empty())
                                 .collect()
                         }),
+                        ..Default::default()
                     },
                 ) {
                     fail(format_args!("Build failed: {:#}", e));
