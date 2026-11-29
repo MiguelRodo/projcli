@@ -19,6 +19,8 @@ website:
         text: What works
       - href: r-frontend.qmd
         text: R package
+      - href: python.qmd
+        text: Python package
     right:
       - icon: github
         href: https://github.com/MiguelRodo/projcli
@@ -46,6 +48,9 @@ website:
         contents:
           - r-frontend.qmd
           - r-reference.qmd
+      - section: Python package
+        contents:
+          - python.qmd
       - section: Storage guides
         contents:
           - xet-storage.qmd

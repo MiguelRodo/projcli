@@ -57,8 +57,9 @@ the current implementation and the [behavior contract](behavior.qmd) for limits.
 The existing projr R package is unchanged. The new source package projcli is
 available in this repository: see its [installation and quick start](r-frontend.qmd)
 and [function reference](r-reference.qmd). It is not on CRAN; preview.6 includes
-the supported M4 CLI subset and optional R maintenance. Python/Julia frontends and complete R/IDE parity remain
-separate work.
+the supported M4 CLI subset and optional R maintenance. A source-only Python
+subprocess package is described in [Use proj from Python](python.qmd). A Julia
+frontend and complete R/IDE parity remain separate work.
 
 ## Added in preview.5
 
