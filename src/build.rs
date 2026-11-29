@@ -1100,19 +1100,20 @@ pub fn build_project_with_policies(
                 // `R/build.R:597`); raw directories are not managed build state.
                 crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hooks in [&hooks_config.pre, &hooks_config.both] {
-                    if let Some(hooks) = hooks {
-                        for hook in resolve_explicit_scripts(project_root, hooks)? {
-                            execute_script(
-                                project_root,
-                                &hook,
-                                profile.as_deref(),
-                                resolved_python_cmd.as_deref(),
-                                &environment,
-                                execution,
-                                None,
-                            )?;
-                        }
+                for hooks in [&hooks_config.pre, &hooks_config.both]
+                    .into_iter()
+                    .flatten()
+                {
+                    for hook in resolve_explicit_scripts(project_root, hooks)? {
+                        execute_script(
+                            project_root,
+                            &hook,
+                            profile.as_deref(),
+                            resolved_python_cmd.as_deref(),
+                            &environment,
+                            execution,
+                            None,
+                        )?;
                     }
                 }
                 for (file, expected_target, expected_assets, expected_intermediate) in
@@ -1454,19 +1455,20 @@ pub fn build_project_with_policies(
         }
         diagnostic_stage = "finalization";
         let end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
-            for hooks in [&hooks_config.post, &hooks_config.both] {
-                if let Some(hooks) = hooks {
-                    for hook in resolve_explicit_scripts(project_root, hooks)? {
-                        execute_script(
-                            project_root,
-                            &hook,
-                            profile.as_deref(),
-                            resolved_python_cmd.as_deref(),
-                            &environment,
-                            execution,
-                            None,
-                        )?;
-                    }
+            for hooks in [&hooks_config.post, &hooks_config.both]
+                .into_iter()
+                .flatten()
+            {
+                for hook in resolve_explicit_scripts(project_root, hooks)? {
+                    execute_script(
+                        project_root,
+                        &hook,
+                        profile.as_deref(),
+                        resolved_python_cmd.as_deref(),
+                        &environment,
+                        execution,
+                        None,
+                    )?;
                 }
             }
             // End hooks are immediately before the next development-version bump.
@@ -1820,6 +1822,8 @@ pub fn build_project_with_policies(
     result
 }
 
+// One argument per independent build input; grouping them would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn execute_build_pipeline(
     project_root: &camino::Utf8Path,
     steps: &[crate::engines::Step],
