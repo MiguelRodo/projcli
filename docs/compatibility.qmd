@@ -1692,7 +1692,9 @@ scope clarification; no new binary release or local heavy testing is needed.
   `test_discovery_read_errors` includes a mixed-case extension and an excluded
   underscore helper. Independent review added a successful non-Python probe
   and a mixed-case hook glob exercised in production and development. Hook
-  membership uses the same glob resolver as execution. Windows selection of an explicit interpreter path still
+  membership uses the same glob resolver as execution. Windows CI exposed
+  two different native spellings of the same file; comparison now resolves both
+  to the canonical path. Windows selection of an explicit interpreter path still
   needs a native fixture.
 - **Ponytail (full).** Reused the captured environment, existing startup
   evidence and probe for every candidate. No new Python launcher or dependency.

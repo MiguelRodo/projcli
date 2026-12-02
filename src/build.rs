@@ -2377,7 +2377,12 @@ pub(crate) fn resolve_fallback_scripts(
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        hook_files.extend(resolve_hook_patterns(project_root, group, false)?);
+        for hook in resolve_hook_patterns(project_root, group, false)? {
+            hook_files.insert(
+                fs::canonicalize(&hook)
+                    .with_context(|| format!("Cannot identify hook file {hook}"))?,
+            );
+        }
     }
     let mut files = Vec::new();
 
@@ -2404,7 +2409,13 @@ pub(crate) fn resolve_fallback_scripts(
             Some("R" | "r") => !name.starts_with('_') && name != "renv_repos.R",
             _ => false,
         };
-        if included && !hook_files.contains(&path) {
+        if included
+            && (hook_files.is_empty()
+                || !hook_files.contains(
+                    &fs::canonicalize(&path)
+                        .with_context(|| format!("Cannot identify discovered script {path}"))?,
+                ))
+        {
             files.push(path);
         }
     }
