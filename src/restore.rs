@@ -174,6 +174,18 @@ pub(crate) fn projected_config(
     config.validate_and_resolve(root, false)
 }
 
+/// An ordinary local repository may have no GitHub origin.
+#[derive(Debug)]
+pub(crate) struct NoGithubOrigin(&'static str);
+
+impl std::fmt::Display for NoGithubOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NoGithubOrigin {}
+
 /// Resolve Git origin using an already captured environment and API host.
 pub(crate) fn repository_in(
     root: &Utf8Path,
@@ -192,6 +204,12 @@ pub(crate) fn repository_in(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()?;
+    // git-remote reports a missing named remote with status 2.
+    if output.status.code() == Some(2) {
+        return Err(
+            NoGithubOrigin("Cannot resolve Git origin; set the remote's repo field").into(),
+        );
+    }
     anyhow::ensure!(
         output.status.success(),
         "Cannot resolve Git origin; set the remote's repo field"
@@ -206,7 +224,7 @@ pub(crate) fn repository_in(
         url.split_once(':')
             .context("Git origin is not an SSH repository URL")?
     } else {
-        anyhow::bail!("Unsupported Git origin; set the remote's repo field");
+        return Err(NoGithubOrigin("Unsupported Git origin; set the remote's repo field").into());
     };
     let api: ureq::http::Uri = api.parse().context("Invalid API base")?;
     let expected = if api
@@ -219,7 +237,7 @@ pub(crate) fn repository_in(
     };
     anyhow::ensure!(
         host.eq_ignore_ascii_case(expected),
-        "Git origin does not match the API host; set the remote's repo field"
+        NoGithubOrigin("Git origin does not match the API host; set the remote's repo field")
     );
     Ok(path.strip_suffix(".git").unwrap_or(path).into())
 }

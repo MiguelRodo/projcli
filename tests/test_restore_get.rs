@@ -1256,3 +1256,109 @@ fn reproduce_checks_the_remote_manifest_for_raw_already_available_locally() {
     assert!(!dest.join("input").exists());
     assert!(!dest.join("second").exists());
 }
+
+#[test]
+fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
+    let (_tmp, root) = github_project(&[("tracked", "input")]);
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/tracked"), "input").unwrap();
+    fs::write(root.join(".projr/BUILDLOG.md"), "#### v1.2.4: release\n").unwrap();
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("  output:", "  docs: {path: site}\n  output:")
+            .replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+    fs::write(root.join("analysis.py"), "from pathlib import Path\nPath('ran').touch()\nPath('results/out.txt').write_bytes(b'original')\n").unwrap();
+    let row = |label: &str, v: &str, data: &str| proj::manifest::ManifestRow {
+        label: label.into(),
+        r#fn: "out.txt".into(),
+        version: v.into(),
+        hash: format!("{:x}", md5::compute(data)),
+    };
+    let store = root.join(".projr/manifests");
+    proj::manifest_store::write(&store, &[row("output", "v1.2.4", "original")], None, false)
+        .unwrap();
+    let index = proj::manifest_store::read_index(&store, Some("output")).unwrap();
+    let missing = store.join(proj::manifest_store::snapshot_path(&index[0]));
+    fs::remove_file(&missing).unwrap();
+    commit_replay_release(&root);
+    let run = |name: &str, sources, options: &[&str]| {
+        let dest = root.parent().unwrap().join(name);
+        let server = Server::start(sources);
+        let mut args = vec!["--machine", "reproduce", "--path", dest.as_str()];
+        args.extend(options);
+        let result = github(&server, root.as_std_path(), &args);
+        (result, server.finish(), dest)
+    };
+    let archive = tempfile::tempdir().unwrap();
+    let archive = Utf8Path::from_path(archive.path()).unwrap();
+    let archive_store = archive.join("manifests");
+    // A later version recorded exactly the missing output snapshot. The archive
+    // also advertises docs; Git never recorded an identity for that directory.
+    proj::manifest_store::write(
+        &archive_store,
+        &[
+            row("output", "v2.0.0", "original"),
+            row("docs", "v1.2.4", "unanchored"),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let asset = || {
+        fs::read(
+            proj::github_zip::metadata_zip(archive, proj::github_zip::MetadataKind::Manifest)
+                .unwrap()
+                .path(),
+        )
+        .unwrap()
+    };
+    let (output, paths, _) = run(
+        "remote",
+        release("chosen", &[("manifest.zip", asset())]),
+        &["--destination", "chosen"],
+    );
+    let result = success(output);
+    assert!(paths.iter().any(|p| p.ends_with("/assets/1")), "{paths:?}");
+    let dirs = result["result"]["replay"]["comparison"]["directories"]
+        .as_array()
+        .unwrap();
+    assert_eq!(dirs[0]["status"], "unrecorded");
+    assert_eq!(dirs[1]["identical"], 1);
+    assert!(!missing.exists());
+    proj::manifest_store::write(
+        &archive_store,
+        &[row("output", "v1.2.4", "wrong")],
+        None,
+        false,
+    )
+    .unwrap();
+    let (output, _, dest) = run(
+        "contradiction",
+        release("chosen", &[("manifest.zip", asset())]),
+        &["--destination", "chosen"],
+    );
+    assert!(failure(output).contains("Project and archive disagree about output"));
+    assert!(!dest.join("ran").exists());
+    let local = root.join("_archive/manifests");
+    proj::manifest_store::write(&local, &[row("output", "v1.2.4", "original")], None, false)
+        .unwrap();
+    let (output, paths, _) = run("local", BTreeMap::new(), &[]);
+    assert_eq!(
+        success(output)["result"]["replay"]["comparison"]["directories"][1]["identical"],
+        1
+    );
+    assert!(paths.is_empty());
+    fixture_git(&root, &["remote", "remove", "origin"]);
+    fs::remove_dir_all(local).unwrap();
+    let (output, paths, _) = run("unavailable", BTreeMap::new(), &[]);
+    assert_eq!(
+        success(output)["result"]["replay"]["comparison"]["directories"][1]["status"],
+        "unrecorded"
+    );
+    assert!(paths.is_empty());
+}

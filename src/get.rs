@@ -223,7 +223,11 @@ pub(crate) fn snapshot(
 }
 
 /// Versions in a store's index sharing `id`; a later upload can repair an archive.
-fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
+pub(crate) fn matching_versions(
+    store: &Utf8Path,
+    label: &str,
+    id: Option<&str>,
+) -> Result<Vec<String>> {
     let Some(id) = id else {
         return Ok(Vec::new());
     };
