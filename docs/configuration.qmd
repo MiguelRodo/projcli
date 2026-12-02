@@ -133,6 +133,31 @@ Framework version/staging children are derived inside that declared cache; this
 is distinct from inventing undeclared resource labels. Storage `content` labels
 must be declared and relative storage paths use the captured project root.
 
+## Including directories in an output
+
+Use `include` on an output to collect complete copies of declared raw, docs or
+output directories. Each copy goes in a subdirectory named for its source label.
+
+```yaml
+directories:
+  raw: {path: inputs}
+  output-tables: {path: tables, include: raw}
+  output-bundle: {path: bundle, include: [docs, output-tables]}
+  docs: {path: reports}
+```
+
+Here `bundle/output-tables/raw/` receives the raw files, including hidden files
+and empty directories. A missing source yields an empty subdirectory. Rebuilding
+replaces the entire included subdirectory while preserving unrelated output
+under the normal clear policy. Use `include: []` to disable inherited includes.
+
+Output builds read and write final directories after promotion. Previews and
+`output_run: false` read and write generated directories in the selected safe
+staging area. Raw sources always use their configured path. Reserve each
+included subdirectory for the build. A file, link or script change there fails
+the build. Cycles, undeclared sources, cache sources and the package data role
+are invalid. An explicit include also runs with `build.scripts: []`.
+
 ## Selecting the safe cache
 
 Each cache-class directory may include boolean `safe`. One explicit `safe: true`
