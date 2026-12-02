@@ -86,6 +86,9 @@ run(c("build", "--patch"))
 stopifnot(!dir.exists(file.path(root, "renv/library")))
 # The following mixed-task fixture uses the provisioned renderer library.
 unlink(file.path(root, ".Rprofile"))
+# This fixture renders the checkout from a temporary package library.
+# Exclude it from the separate dependency snapshot across renv versions.
+renv::settings$ignored.packages("housekeepingfixture", project = root)
 dir.create(file.path(root, "R"))
 writeLines(
   c(
