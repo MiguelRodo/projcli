@@ -156,9 +156,10 @@ source tree before release; a passing stacked preparation is not M1 completion.
 R-package data lookup is built in as output-r-data with fixed final project/data;
 safe lookup still requires a declared selected cache and version. Lookup never
 activates writes. Only explicit canonical or per-layer normalized legacy data
-declarations enter ordinary output clearing/recovery/promotion/publication.
-Reject redirection and alias conflicts before merge; no special preservation
-policy, new language roles or edits to the existing R package.
+declarations enter recovery, promotion and configured publication.
+Keep curated project/data files across every clear policy and include this role
+in Git and R packages by default. Respect explicit ignore overrides and reject
+redirection and alias conflicts before merge.
 
 Embedding header defaults must retain every effective format choice and native
 order. Use guarded same-directory source replacement, preserving permissions and

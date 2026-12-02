@@ -1,6 +1,6 @@
-use std::fs;
-use camino::Utf8Path;
 use anyhow::Context;
+use camino::Utf8Path;
+use std::fs;
 
 /// Replaces a disjoint destination directory with an existing source directory.
 /// Preserves existing README, CHANGELOG and ignore files during destination cleanup.
@@ -15,19 +15,26 @@ pub fn dir_move_exact(source: &Utf8Path, dest: &Utf8Path) -> anyhow::Result<()> 
         // Clear destination except protected files
         if dest.is_dir() {
             {
-                for entry in fs::read_dir(dest.as_std_path()).context("Failed to read promotion destination")? {
+                for entry in fs::read_dir(dest.as_std_path())
+                    .context("Failed to read promotion destination")?
+                {
                     let entry = entry.context("Failed to read promotion destination entry")?;
                     let entry_path_utf8 = camino::Utf8PathBuf::try_from(entry.path())
                         .context("Encountered non-UTF-8 path during directory iteration")?;
 
-                    let name_str = entry_path_utf8.file_name()
+                    let name_str = entry_path_utf8
+                        .file_name()
                         .context("Failed to get file name from path")?;
 
                     // Protected File Exclusion Guard
-                    if name_str == "CHANGELOG.md" || name_str == ".gitignore" || name_str == "README.md" {
+                    if name_str == "CHANGELOG.md"
+                        || name_str == ".gitignore"
+                        || name_str == "README.md"
+                    {
                         continue;
                     }
-                    let is_dir = entry.file_type()
+                    let is_dir = entry
+                        .file_type()
                         .context("Failed to read file type")?
                         .is_dir();
 
@@ -73,7 +80,9 @@ fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
         let entry_path_utf8 = camino::Utf8PathBuf::try_from(entry.path())
             .context("Encountered non-UTF-8 path during directory copy iteration")?;
 
-        let file_name = entry_path_utf8.file_name().context("Failed to get file name from path")?;
+        let file_name = entry_path_utf8
+            .file_name()
+            .context("Failed to get file name from path")?;
         let dest_path = dst.join(file_name);
 
         if ty.is_dir() {
@@ -81,20 +90,49 @@ fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
         } else if ty.is_file() {
             crate::path_safety::resolve_path(entry_path_utf8.as_std_path(), true)?;
             crate::path_safety::resolve_path(dest_path.as_std_path(), true)?;
-            fs::copy(entry_path_utf8.as_std_path(), dest_path.as_std_path())
-                .context("Failed to copy file")?;
-        } else { anyhow::bail!("Promotion source must contain only real files/directories: {entry_path_utf8}"); }
+            // A retained curated file can have other names (hard links). Install the
+            // new bytes under this name without writing through its old inode.
+            if dest_path.try_exists()? {
+                anyhow::ensure!(
+                    fs::symlink_metadata(&dest_path)?.is_file(),
+                    "Promotion destination must be a regular file: {dest_path}"
+                );
+                let stage = tempfile::NamedTempFile::new_in(dst)?;
+                fs::copy(&entry_path_utf8, stage.path())
+                    .context("Failed to stage promoted file")?;
+                stage
+                    .persist(&dest_path)
+                    .map_err(|error| error.error)
+                    .with_context(|| format!("Failed to replace promoted file: {dest_path}"))?;
+                // tempfile clears the Windows read-only attribute when persisting.
+                #[cfg(windows)]
+                fs::set_permissions(&dest_path, fs::metadata(&entry_path_utf8)?.permissions())?;
+            } else {
+                fs::copy(&entry_path_utf8, &dest_path).context("Failed to copy file")?;
+            }
+        } else {
+            anyhow::bail!(
+                "Promotion source must contain only real files/directories: {entry_path_utf8}"
+            );
+        }
     }
     Ok(())
 }
 
 /// Revalidates every existing component immediately before a controlled write.
-pub(crate) fn write_managed_file(path: impl AsRef<std::path::Path>, bytes: impl AsRef<[u8]>) -> anyhow::Result<()> {
+pub(crate) fn write_managed_file(
+    path: impl AsRef<std::path::Path>,
+    bytes: impl AsRef<[u8]>,
+) -> anyhow::Result<()> {
     let path = path.as_ref();
     crate::path_safety::resolve_path(path, true)?;
     match fs::symlink_metadata(path) {
-        Ok(metadata) => anyhow::ensure!(metadata.is_file(), "Managed write requires a regular file or absent target: {}", path.display()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+        Ok(metadata) => anyhow::ensure!(
+            metadata.is_file(),
+            "Managed write requires a regular file or absent target: {}",
+            path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
     fs::write(path, bytes).with_context(|| format!("Cannot write managed file {}", path.display()))
@@ -107,23 +145,38 @@ pub(crate) fn replace_managed_file(path: &Utf8Path, bytes: impl AsRef<[u8]>) -> 
     use std::io::Write;
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     let metadata = fs::symlink_metadata(path)?;
-    anyhow::ensure!(metadata.is_file(), "Managed replacement requires a regular file: {path}");
+    anyhow::ensure!(
+        metadata.is_file(),
+        "Managed replacement requires a regular file: {path}"
+    );
     let parent = path.parent().context("Managed replacement has no parent")?;
     crate::path_safety::resolve_path(parent.as_std_path(), true)?;
-    let mut staged = tempfile::Builder::new().prefix(".proj-write-").tempfile_in(parent)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".proj-write-")
+        .tempfile_in(parent)?;
     staged.write_all(bytes.as_ref())?;
     fs::set_permissions(staged.path(), metadata.permissions())?;
     staged.flush()?;
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
-    anyhow::ensure!(fs::symlink_metadata(path)?.is_file(), "Managed replacement target changed: {path}");
-    staged.persist(path).map_err(|error| error.error).context("Cannot replace prepared source file")?;
+    anyhow::ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "Managed replacement target changed: {path}"
+    );
+    staged
+        .persist(path)
+        .map_err(|error| error.error)
+        .context("Cannot replace prepared source file")?;
     Ok(())
 }
 
 pub(crate) fn read_managed_text(path: impl AsRef<std::path::Path>) -> anyhow::Result<String> {
     let path = path.as_ref();
     crate::path_safety::resolve_path(path, true)?;
-    anyhow::ensure!(fs::symlink_metadata(path)?.is_file(), "Managed read requires a regular file: {}", path.display());
+    anyhow::ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "Managed read requires a regular file: {}",
+        path.display()
+    );
     fs::read_to_string(path).with_context(|| format!("Cannot read managed file {}", path.display()))
 }
 
@@ -133,57 +186,85 @@ fn validate_copy_source_tree(source: &Utf8Path) -> anyhow::Result<()> {
         let entry = entry?;
         let kind = entry.file_type()?;
         let path = camino::Utf8PathBuf::try_from(entry.path())?;
-        if kind.is_dir() { validate_copy_source_tree(&path)?; }
-        else if !kind.is_file() { anyhow::bail!("Promotion source must contain only real files/directories: {path}"); }
+        if kind.is_dir() {
+            validate_copy_source_tree(&path)?;
+        } else if !kind.is_file() {
+            anyhow::bail!("Promotion source must contain only real files/directories: {path}");
+        }
     }
     Ok(())
 }
 
 /// Make a private copied tree removable, without following links. Never use on
 /// installed data or retained originals: Windows file flags may affect aliases.
-pub(crate) fn prepare_owned_cleanup(path:&std::path::Path)->anyhow::Result<()> {
-    let metadata=fs::symlink_metadata(path)?;
-    anyhow::ensure!(!metadata.file_type().is_symlink(),"Linked private staging cleanup entry");
+pub(crate) fn prepare_owned_cleanup(path: &std::path::Path) -> anyhow::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    anyhow::ensure!(
+        !metadata.file_type().is_symlink(),
+        "Linked private staging cleanup entry"
+    );
     if metadata.is_dir() {
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path,fs::Permissions::from_mode(metadata.permissions().mode()|0o700))?;
+            fs::set_permissions(
+                path,
+                fs::Permissions::from_mode(metadata.permissions().mode() | 0o700),
+            )?;
         }
-        #[cfg(windows)] {
-            let mut mode=metadata.permissions();mode.set_readonly(false);fs::set_permissions(path,mode)?;
+        #[cfg(windows)]
+        {
+            let mut mode = metadata.permissions();
+            mode.set_readonly(false);
+            fs::set_permissions(path, mode)?;
         }
-        for entry in fs::read_dir(path)? {prepare_owned_cleanup(&entry?.path())?;}
+        for entry in fs::read_dir(path)? {
+            prepare_owned_cleanup(&entry?.path())?;
+        }
     } else {
-        anyhow::ensure!(metadata.is_file(),"Special private staging cleanup entry");
-        #[cfg(windows)] {
-            let mut mode=metadata.permissions();mode.set_readonly(false);fs::set_permissions(path,mode)?;
+        anyhow::ensure!(metadata.is_file(), "Special private staging cleanup entry");
+        #[cfg(windows)]
+        {
+            let mut mode = metadata.permissions();
+            mode.set_readonly(false);
+            fs::set_permissions(path, mode)?;
         }
     }
     Ok(())
 }
 
 /// Read bounded regular bytes, rejecting linked path components and special files before open.
-pub(crate) fn read_managed_bounded(path:&Utf8Path,limit:u64)->anyhow::Result<Vec<u8>> {
+pub(crate) fn read_managed_bounded(path: &Utf8Path, limit: u64) -> anyhow::Result<Vec<u8>> {
     use std::io::Read;
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     let metadata = fs::symlink_metadata(path)?;
-    anyhow::ensure!(metadata.is_file() && metadata.len() <= limit, "Managed input must be a bounded regular file");
-    let mut bytes=Vec::new();
-    fs::File::open(path).with_context(||format!("Cannot read bounded managed file at {path}"))?.take(limit+1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        metadata.is_file() && metadata.len() <= limit,
+        "Managed input must be a bounded regular file"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .with_context(|| format!("Cannot read bounded managed file at {path}"))?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
     anyhow::ensure!(bytes.len() as u64 <= limit, "Managed input is too large");
     Ok(bytes)
 }
 
-
 /// Close a wholly owned copied staging tree, never installed data or retained originals.
 /// Failures retain/report the path instead of hiding cleanup errors in TempDir::drop.
-pub(crate) fn close_owned_staging(staging:tempfile::TempDir)->anyhow::Result<()> {
-    let path=staging.path().to_owned();
+pub(crate) fn close_owned_staging(staging: tempfile::TempDir) -> anyhow::Result<()> {
+    let path = staging.path().to_owned();
     match prepare_owned_cleanup(&path) {
-        Ok(())=>staging.close().with_context(||format!("Owned staging cleanup failed at {}; private files may remain",path.display())),
-        Err(error)=>{
-            let retained=staging.keep();
-            Err(error.context(format!("Owned staging retained at {}",retained.display())))
-        },
+        Ok(()) => staging.close().with_context(|| {
+            format!(
+                "Owned staging cleanup failed at {}; private files may remain",
+                path.display()
+            )
+        }),
+        Err(error) => {
+            let retained = staging.keep();
+            Err(error.context(format!("Owned staging retained at {}", retained.display())))
+        }
     }
 }
