@@ -64,10 +64,12 @@ while its later finalisation outcome remains unknown.
 
 For projr builds, the full dated header identifies the original build record,
 including after the log moves from `BUILDLOG.md` to `.projr/BUILDLOG.md` or is
-removed. Some older projects committed the previous build's record at the
+removed. Dropping the newest entry while retaining older entries still selects
+the newest recorded build. A copied or edited native entry retains its original
+attempt identity. Some older projects committed the previous build's record at the
 next pre-build snapshot. Replay selects the earlier pre-build code whose
 VERSION matches that release. If its code snapshot is missing, supply both
-`--version` and `--commit`. Replay uses the entry's recorded profiles and the
+`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section and uses the
 code checkout's production pipeline, following projr.
 
 This operation prepares the source tree. It leaves the source repository's

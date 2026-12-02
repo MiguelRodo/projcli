@@ -5279,11 +5279,15 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   production pipeline.
   [projr 0.12.0 checkout](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-checkout.R)
 - **Different.** Mixed histories select by Git's topological order. A native
-  Markdown entry citing a projcli attempt still needs its tracked attempt evidence.
+  Markdown entry citing a projcli attempt still needs its tracked attempt evidence,
+  even when a later edit strips the marker or reintroduces the header. Default
+  selection includes builds whose entry was removed while older entries survived.
 - **Evidence.** `test_real_git_publication` executes a Python pipeline selected
   by a projr profile in a release logged one build late. It checks the exact
-  output MD5, moved and deleted log locations, both selectors and a missing
-  historical code snapshot. This fixture uses a disposable local Git repository.
+  output MD5, moved and deleted log locations, partial entry removal, marker
+  stripping and reinsertion, and both selectors. A matching pre-build subject
+  identifies code, and profile names come from the Metadata section, including
+  names beginning with a hyphen. This fixture uses a disposable local Git repository.
 - **Unverified.** GitHub shorthand, renderer projects and environment restoration.
 - **Ponytail review (full).** Shared the existing reader's header grammar and
   entry boundaries with the Git selection. Git supplies the original commit
