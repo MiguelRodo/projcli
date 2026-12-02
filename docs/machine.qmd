@@ -67,3 +67,11 @@ contains plan with source, destination, strategy, uploads, overwrites, removals,
 same_bytes and applied=false. Normal remote store uses the existing worker route
 and returns completed:true only after success. This file-policy command does not
 publish remote metadata or load configured source/destination policy.
+
+## Local build comparison
+
+`reproduce compare` returns a `comparison` object with the requested version,
+an overall `exact` flag, and per-directory and per-file results. A comparison
+that finds differences returns `ok: true` and `exact: false`. An unreadable or
+invalid inventory produces `query_failed`. See the
+[comparison command](cli/reproduce.qmd).

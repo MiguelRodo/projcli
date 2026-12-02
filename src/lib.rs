@@ -71,6 +71,8 @@ pub mod get;
 /// Raw-input sources: `build.source`, `proj source` and `proj restore-repo`.
 pub mod source;
 
+/// Compare an executed checkout to a recorded build.
+pub mod reproduce;
 pub mod restore;
 
 /// Configured ordinary publication, separate from CAS storage.

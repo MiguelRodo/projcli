@@ -66,6 +66,7 @@ The existing R package remains outside this effort's edit scope.
     - `docs/cli/yml.qmd` – Reference documentation for evaluating configuration properties.
     - `docs/cli/path.qmd` – Reference documentation for path resolution and temporary build cache locations.
     - `docs/cli/ignore.qmd` – Reference documentation for `proj ignore` logic, protected lists, and boundaries.
+    - `docs/cli/reproduce.qmd` – Compare executed checkout outputs with an exact recorded release.
     - *Add new `docs/cli` qmds as needed, and update their functional descriptions here.*
 - Keep command reference pages aligned with implemented behavior and `--help`. Separately label approved target behavior, proposals and known gaps in the behavior contract. Do not rewrite approved behavior to match a defective implementation. Avoid blank pages or placeholders.
 
@@ -155,9 +156,10 @@ source tree before release; a passing stacked preparation is not M1 completion.
 R-package data lookup is built in as output-r-data with fixed final project/data;
 safe lookup still requires a declared selected cache and version. Lookup never
 activates writes. Only explicit canonical or per-layer normalized legacy data
-declarations enter ordinary output clearing/recovery/promotion/publication.
-Reject redirection and alias conflicts before merge; no special preservation
-policy, new language roles or edits to the existing R package.
+declarations enter recovery, promotion and configured publication.
+Keep curated project/data files across every clear policy and include this role
+in Git and R packages by default. Respect explicit ignore overrides and reject
+redirection and alias conflicts before merge.
 
 Embedding header defaults must retain every effective format choice and native
 order. Use guarded same-directory source replacement, preserving permissions and

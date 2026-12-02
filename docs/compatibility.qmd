@@ -1165,6 +1165,25 @@ before merging as well as typed validation. Added null-over-true/false profile
 and local regressions requiring precise early errors and no analysis/mutation.
 
 
+## Standalone Quarto embedding policy (projr 0.12.0)
+
+- **Same.** With `settings.self-contained-html: false`, a standalone Quarto
+  render gets its embedding policy from the document and renderer. Omitted
+  or true enables the existing HTML fallback. The value is a boolean in each
+  active file and is selected before hooks. See [projr's renderer policy](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-engine.R#L249-L265).
+- **Different.** projcli’s existing project-render embedding defaults are
+  independent of this standalone setting. Linked resource relocation is outside
+  the portability guarantee.
+- **Verification.** The pinned `tests/acceptance/path_contract.py` driver checks
+  an unspecified document with the setting false and a document explicitly
+  requesting embedding under the same setting. The fixture inspects the image
+  bytes in the rendered HTML.
+- **Ponytail (full).** Reused the existing render flag and captured run policy.
+  No new renderer process, source rewriting or dependency is required.
+
+Independent review added a fingerprint regression for omitted, true and false.
+The default retains its prior effective-policy digest.
+
 ## Path representation and bounded renderer descriptor
 
 - **Same/intended:** R helpers resolve target from config/root and then relativize
@@ -1540,6 +1559,33 @@ and a mixed project containing both a legacy-false and unspecified document.
 Integration regressions cover exact CRLF source/config restoration after success,
 renderer exit17 and rejected prepared-source mutation. Existing project fakes now
 model native inspection. No literal resource rewriting or R package edits.
+
+## Preserve curated R package data (2 December 2026)
+
+Independent review distinguished development source from the released behavior
+in both clearing branches. A Windows regression checks the read-only attribute
+when a staged file replaces an existing writable dataset.
+
+- **Same.** Production builds overlay staged datasets into `data/` and retain
+  final-only files for every clear setting. The data role defaults to visible
+  in Git and R package builds, including when declared with projr's `data`
+  spelling. Explicit ignore settings take precedence.
+  [projr 0.12.0 pre-clear](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre-clear.R),
+  [promotion](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post-copy.R)
+  and [ignore defaults](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/dir-ignore.R).
+- **Different.** This source retains the existing explicit declaration required
+  for promotion and the canonical `output-r-data` inventory and publication
+  identity. Built-in lookup alone creates nothing. Implicit package data
+  collection and promotion of internal `R/sysdata.rda` remain open.
+- **Tests.** `tests/test_r_package_data.rs` checks canonical, legacy and
+  undeclared roles, pre/post/none, preview, failure, retained curated bytes,
+  replacement of a staged name with a hard-linked alias and the generated
+  ignore rules across policy changes. `tests/test_path_safety.rs` retains the
+  ordinary cleanup and destination checks.
+- **Ponytail (full).** Changed the existing clear and ignore decisions. The
+  shared promotion helper replaces existing files by name to preserve the
+  contents of their other hard links. Staging and remote label selection
+  continue to use the existing role.
 
 ## R-package data role normalization and explicit activation
 
@@ -5198,6 +5244,36 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   the standalone documents instead of branching on "no project". Profiles reuse the
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
+
+## Local output comparison against projr 0.12.0
+
+- **Same.** Compare the union of baseline and current output/docs labels and
+  the union of relative filenames within each label. Compare per-file MD5s.
+  An unavailable baseline is unrecorded, an absent current directory differs
+  from a recorded empty directory, and zero labels cannot give an exact result.
+  A recorded BUILDLOG configuration supplies baseline labels. Older records
+  use checkout declarations plus exact-version inventory labels.
+  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
+- **New CLI, deliberate differences.** `proj reproduce compare` takes an
+  already executed checkout and a local baseline. It reads release inventory
+  from the store or legacy CSV and returns sorted JSON, with unavailable counts
+  omitted. It can compare files without a Git repository, an R installation or
+  a remote. Unrecorded labels leave the result inexact.
+- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
+  a real production build, then changes, removes and adds files and labels.
+  It checks machine results, missing and corrupt snapshots, persisted version
+  bytes, a legacy CSV with recorded declarations, external-path rejection and
+  the zero-label case.
+- **Remaining work.** The command does not clone, choose a build commit, stage
+  inputs or run an analysis. Remote reconstruction of a missing baseline,
+  historical environment setup and full replay comparisons remain unverified.
+- **Ponytail review (full).** The comparator uses the same snapshot checksum,
+  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
+  same library entry point. No new dependencies or persistence format.
+- **Independent review.** Preserve the original inventory spelling for legacy
+  package data and reject ambiguous aliases. Read directory declarations without
+  resolving a build runner. A managed child uses its frozen final mappings.
+  The comparison integration tests cover all three cases.
 
 ## Python subprocess frontend (29 November 2026)
 
