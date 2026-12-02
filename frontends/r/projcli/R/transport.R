@@ -219,6 +219,54 @@
   }
 }
 
+.proj_run <- function(binary, args, env, timeout, output) {
+  started <- proc.time()[["elapsed"]]
+  child <- processx::process$new(
+    binary,
+    args,
+    env = env,
+    stdin = NULL,
+    stdout = output,
+    stderr = "|",
+    windows_hide_window = TRUE,
+    cleanup_tree = TRUE
+  )
+  on.exit(child$kill_tree(), add = TRUE)
+  buffer <- new.env(parent = emptyenv())
+  buffer$tail <- raw()
+  buffer$omitted <- FALSE
+  drain <- function() {
+    chunk <- charToRaw(child$read_error(16384L))
+    data <- c(buffer$tail, chunk)
+    if (length(data) > 16384L) {
+      buffer$omitted <- TRUE
+      data <- utils::tail(data, 16384L)
+    }
+    buffer$tail <- data
+  }
+  while (child$is_alive()) {
+    remaining <- timeout - (proc.time()[["elapsed"]] - started)
+    if (remaining <= 0) {
+      return(list(timeout = TRUE))
+    }
+    polled <- child$poll_io(as.integer(min(200, ceiling(1000 * remaining))))
+    if (polled[["error"]] == "ready") drain()
+  }
+  child$wait()
+  # Close inherited writers before draining any bytes left by the worker.
+  child$kill_tree(close_connections = FALSE)
+  while (
+    child$is_incomplete_error() && child$poll_io(0)[["error"]] == "ready"
+  ) {
+    drain()
+  }
+  list(
+    status = child$get_exit_status(),
+    diagnostics = buffer$tail,
+    omitted = buffer$omitted
+  )
+}
+
 .proj_capture <- function(binary, args, env, timeout) {
   workspace <- tempfile("projcli-response-")
   if (!dir.create(workspace, mode = "0700")) {
@@ -229,23 +277,8 @@
   }
   on.exit(unlink(workspace, recursive = TRUE), add = TRUE)
   output <- file.path(workspace, "stdout")
-  diagnostics <- file.path(workspace, "stderr")
   result <- tryCatch(
-    suppressWarnings(processx::run(
-      binary,
-      args,
-      env = env,
-      timeout = timeout,
-      stdin = NULL,
-      stdout = output,
-      stderr = diagnostics,
-      error_on_status = FALSE,
-      echo = FALSE,
-      echo_cmd = FALSE,
-      windows_hide_window = TRUE,
-      windows_verbatim_args = FALSE,
-      cleanup_tree = TRUE
-    )),
+    suppressWarnings(.proj_run(binary, args, env, timeout, output)),
     error = function(e) {
       .proj_error(
         "transport_failed",
@@ -267,27 +300,23 @@
       )
     }
   )
-  # The parent may be an R GUI with no native stderr handle. Route the tail
-  # through R and keep arbitrary child text out of the condition.
-  if (!identical(result$status, 0L) && file.exists(diagnostics)) {
-    size <- file.info(diagnostics)$size
-    if (!is.na(size) && size > 0) {
-      stream <- file(diagnostics, open = "rb")
-      on.exit(close(stream), add = TRUE, after = FALSE)
-      count <- min(size, 16384L)
-      seek(stream, size - count)
-      bytes <- readBin(stream, "raw", n = count)
-      bytes[bytes == as.raw(0L)] <- as.raw(32L)
-      text <- rawToChar(bytes)
-      text <- iconv(text, from = "UTF-8", to = "", sub = "byte")
-      if (size > count) {
-        cat("[earlier proj diagnostics omitted]\n", file = stderr())
-      }
-      cat(text, file = stderr())
-      if (!endsWith(text, "\n")) cat("\n", file = stderr())
-    }
-  }
   .proj_status(result)
+  if (result$status != 0L && length(result$diagnostics)) {
+    # A closed console must not replace the CLI error condition.
+    tryCatch(
+      {
+        bytes <- result$diagnostics
+        bytes[bytes == as.raw(0L)] <- as.raw(32L)
+        text <- iconv(rawToChar(bytes), from = "UTF-8", to = "", sub = "byte")
+        if (result$omitted) {
+          cat("[earlier proj diagnostics omitted]\n", file = stderr())
+        }
+        cat(text, file = stderr())
+        if (!endsWith(text, "\n")) cat("\n", file = stderr())
+      },
+      error = function(e) NULL
+    )
+  }
   size <- file.info(output)$size
   if (is.na(size) || size > 8 * 1024^2) {
     .proj_error(

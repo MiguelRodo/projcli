@@ -17,7 +17,7 @@ messages <- utils::capture.output(
   result <- capture(
     file.path(R.home("bin"), "Rscript"),
     c("--vanilla", script),
-    Sys.getenv(),
+    getFromNamespace(".proj_environment", "projcli")(character()),
     15000
   ),
   type = "message"
