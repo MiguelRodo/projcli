@@ -247,6 +247,12 @@ persistent credentials. Local build success remains distinct from publication fa
 
 ## Bounded preview managed-state recovery
 
+When an existing release VERSION matches the most recent completed BUILDLOG
+heading, development source restores its development successor before capturing
+the preview baseline. Hooks and analysis see that version. DESCRIPTION follows
+the configured synchronization policy. Other preview starts retain their on-disk
+version bytes or absence.
+
 Preview captures managed root files/config/VERSION, selected inputs, declared
 output/docs trees, configured local publication stores and ordinary VCS metadata.
 Restore exact captured bytes/presence on both success and failure; restoration

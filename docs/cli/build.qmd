@@ -113,7 +113,11 @@ proj build-dev
 ```
 
 Development runs execute the existing script selection with development Git
-settings disabled. The CLI does not create or update VERSION, update ignore
+settings disabled. When an existing release VERSION matches the newest completed
+release in the project BUILDLOG, development source writes its dev successor
+before hooks and updates DESCRIPTION if synchronization is enabled. For example,
+`v4.0.1` becomes `v4.0.1-1`. This repair survives a later preview failure.
+Other previews retain the previous VERSION bytes or absence. The CLI does not update ignore
 files, clear released output or previous caches, promote rendered documents into
 `docs`, or export to configured local archives. These rules apply on success and
 failure, even when production configuration enables cleanup, commits or export.
