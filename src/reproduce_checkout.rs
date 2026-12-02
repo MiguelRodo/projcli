@@ -24,6 +24,9 @@ pub struct Checkout {
     /// Older projr logs use the selected code's configured production pipeline.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
+    /// Optional recorded startup checks for native same-revision replay.
+    #[serde(skip)]
+    pub(crate) startup: Option<crate::provenance::Snapshot>,
 }
 
 /// A projcli attempt records resolved names and placement. Projr replay
@@ -432,7 +435,7 @@ pub fn checkout(
         _ => false,
     };
     let explicit = code.filter(|_| version.is_some());
-    let (build_commit, code_commit, version, profiles, pipeline) =
+    let (build_commit, code_commit, version, profiles, pipeline, startup) =
         if let Some((build, record)) = native.filter(|_| use_native) {
             let code = explicit.unwrap_or_else(|| build.clone());
             (
@@ -441,6 +444,7 @@ pub fn checkout(
                 record.release_version,
                 record.profiles,
                 PipelineRecord::Projcli(record.pipelines),
+                record.startup_provenance,
             )
         } else {
             let (build, header) =
@@ -461,6 +465,7 @@ pub fn checkout(
                 entry.version.to_owned(),
                 profiles,
                 PipelineRecord::Projr,
+                None,
             )
         };
     git(
@@ -478,6 +483,7 @@ pub fn checkout(
         version,
         profiles,
         pipeline,
+        startup,
         build_commit,
         code_commit,
     })

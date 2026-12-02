@@ -107,11 +107,7 @@ fn preview_preserves_mismatch_and_production_synchronizes_next_dev() {
         fs::read_to_string(r.join("DESCRIPTION")).unwrap(),
         "Package: fixture\nVersion: 1.2.4.1\nTitle: keep\n"
     );
-    assert!(
-        fs::read_to_string(r.join("VERSION"))
-            .unwrap()
-            .contains("1.2.4.1")
-    );
+    assert_eq!(fs::read(r.join("VERSION")).unwrap(), b"v1.2.4-1\n");
 }
 #[test]
 fn post_hook_failure_restores_exact_counter_and_description() {

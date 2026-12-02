@@ -14,8 +14,11 @@ This command accepts local repositories with a tracked projcli build commit or a
 and plain Python or R analysis scripts and hooks. It uses the recorded
 profiles and pipeline selection, makes a detached clone, checks the release's
 tracked raw input files against their recorded MD5s and copies them into the
-clone. It runs start hooks, clears the clone's output, docs and cache
-directories, runs the scripts from the clone's root, promotes staged outputs
+clone. A same-commit replay checks the original startup evidence for a changed
+script, hook or effective configuration before invoking any hook. Every raw label in
+the release inventory must have a mapping, including for a different code commit.
+It runs start hooks, checks the raw hashes again before analysis, then clears the clone's output, docs and cache
+directories, runs the scripts from the clone's root, copies staged output trees including empty subdirectories
 and runs end hooks. Child path and version queries use the selected build.
 A separately checked out copy of the release commit supplies the comparison
 baseline even when `--commit` selects different code. The result gives the
