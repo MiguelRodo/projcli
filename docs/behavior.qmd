@@ -1059,6 +1059,12 @@ Configured complete-store GitHub CAS candidate follows the same verified immutab
 
 ## VERSION-authoritative DESCRIPTION synchronization (source candidate)
 
+Project VERSION writes use the projr single-line form, including the leading
+`v`, a hyphen before a development counter, and a terminating newline.
+Existing accepted inputs remain readable and pre-distribution failure restores
+their original bytes.
+
+
 VERSION remains authoritative. settings.sync-description-version defaults true:
 update an existing DESCRIPTION Version on release/dev/set writes, never create it.
 Preserve other bytes and exact pre-distribution recovery. Previews do not synchronize.
