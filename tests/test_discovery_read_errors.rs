@@ -130,7 +130,7 @@ fn readable_fallback_keeps_hidden_ignored_and_alphabetical_shallow_selection() {
     .unwrap();
     fs::write(root.join(".gitignore"), "01-first.py\n").unwrap();
     for (name, label) in [
-        ("02-second.py", "second"),
+        ("02-second.Py", "second"),
         (".hidden.py", "hidden"),
         ("01-first.py", "first"),
     ] {
@@ -143,6 +143,7 @@ fn readable_fallback_keeps_hidden_ignored_and_alphabetical_shallow_selection() {
     )
     .unwrap();
     fs::write(root.join("ignored.pyc"), b"unsupported sidecar").unwrap();
+    fs::write(root.join("_helper.PY"), "raise SystemExit(19)\n").unwrap();
     #[cfg(unix)]
     {
         let external = parent.join("external.py");

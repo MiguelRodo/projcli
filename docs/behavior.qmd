@@ -1006,7 +1006,9 @@ the active virtual environment (VIRTUAL_ENV with its scripts directory first on
 PATH, because proj runs `.py` scripts with the `python3`/`python` found on PATH).
 Calls are noninteractive and never download or install proj.
 
-**CLI behaviour (all users):** `.py` scripts and hooks run with the interpreter of
+**CLI behaviour (all users):** A nonempty `PROJR_PYTHON` selects the interpreter
+for Python scripts and hooks. A failed probe aborts before hooks. Without that
+override, Python scripts and hooks run with the interpreter of
 the run environment's absolute `VIRTUAL_ENV` when it contains one
 (`Scripts/python.exe` on Windows, otherwise `bin/python3` then `bin/python`) and
 answers `--version`; otherwise the existing `python3`-then-`python` PATH probe

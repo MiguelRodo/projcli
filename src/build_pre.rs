@@ -239,6 +239,7 @@ pub(crate) fn individual_output_options(
     Ok((format, output))
 }
 
+/// Find the first usable Python interpreter under the inherited build policy.
 pub fn find_python_command() -> Option<String> {
     find_python_command_in(&RunEnvironment::inherited()).map(|(command, _)| command)
 }
@@ -266,27 +267,32 @@ fn virtual_env_python(environment: &RunEnvironment) -> Option<(String, &'static 
 fn find_python_command_in(
     environment: &RunEnvironment,
 ) -> Option<(String, crate::provenance::RunnerEvidence)> {
-    // An activated (or projcli-forwarded) virtual environment wins over PATH order,
-    // so `.py` scripts and hooks run with that environment's interpreter.
-    if let Some((command, name)) = virtual_env_python(environment)
-        && let Ok(output) = environment.command(&command).arg("--version").output()
-        && output.status.success()
+    let probe = |command: String, name: &str| {
+        let output = environment
+            .command(&command)
+            .arg("--version")
+            .output()
+            .ok()?;
+        output.status.success().then(|| {
+            (
+                command,
+                crate::provenance::RunnerEvidence::from_probe(name, &output),
+            )
+        })
+    };
+    if let Some(configured) = environment
+        .value("PROJR_PYTHON")
+        .filter(|value| !value.is_empty())
     {
-        let evidence = crate::provenance::RunnerEvidence::from_probe(name, &output);
-        return Some((command, evidence));
+        return probe(configured.to_str()?.to_owned(), "python");
     }
-    let variants = ["python3", "python"];
-    for cmd in variants {
-        if let Ok(output) = environment.command(cmd).arg("--version").output() {
-            if output.status.success() {
-                return Some((
-                    cmd.to_string(),
-                    crate::provenance::RunnerEvidence::from_probe(cmd, &output),
-                ));
-            }
-        }
-    }
-    None
+    virtual_env_python(environment)
+        .and_then(|(command, name)| probe(command, name))
+        .or_else(|| {
+            ["python3", "python"]
+                .into_iter()
+                .find_map(|name| probe(name.into(), name))
+        })
 }
 
 use crate::yml::ValidatedConfig;
@@ -431,7 +437,7 @@ pub(crate) fn run_pre_flight_checks_in(
             "R" | "r" => {
                 r_needed = true;
             }
-            "py" => {
+            ext if ext.eq_ignore_ascii_case("py") => {
                 python_needed = true;
             }
             _ => {}
@@ -559,6 +565,14 @@ pub(crate) fn run_pre_flight_checks_in(
             Some((cmd, evidence)) => {
                 runners.push(evidence);
                 resolved_python_cmd = Some(cmd);
+            }
+            None if environment
+                .value("PROJR_PYTHON")
+                .is_some_and(|value| !value.is_empty()) =>
+            {
+                anyhow::bail!(
+                    "PROJR_PYTHON must name a working Python executable for scripts and hooks"
+                );
             }
             None => {
                 anyhow::bail!(

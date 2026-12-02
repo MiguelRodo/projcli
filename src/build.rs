@@ -568,10 +568,7 @@ pub fn build_project_with_policies(
         let mut validation_files = resolved_files.clone();
         validation_files.extend(resolved_hooks.clone());
         for file in &validation_files {
-            if !matches!(
-                file.extension(),
-                Some("R" | "r" | "py" | "qmd" | "Rmd" | "rmd")
-            ) {
+            if !crate::script_selection::supported(file) {
                 anyhow::bail!(
                     "Unsupported selected script extension; select R, Python, QMD or R Markdown inputs"
                 );
@@ -2352,8 +2349,7 @@ fn rewrite_bookdown_yml(
 /// Evaluates Path B: Fallback Automated Auto-Discovery.
 ///
 /// Sweeps the project root for regular .qmd, .Rmd/.rmd, .R/.r and .py files
-/// and sorts them together alphabetically, as projr does (`.py` is a projcli
-/// addition). Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
+/// and sorts them together alphabetically, as projr 0.12 does. Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
 /// names start with `_`, and root files named as hooks in `hooks`. The sweep is
 /// shallow and does not follow links. Directory/entry read errors and non-UTF-8
 /// paths return errors rather than becoming an empty or incomplete selection.
@@ -2394,7 +2390,8 @@ pub(crate) fn resolve_fallback_scripts(
             camino::Utf8PathBuf::try_from(entry.path()).context("Non-UTF-8 path encountered")?;
         let name = path.file_name().unwrap_or_default();
         let included = match path.extension() {
-            Some("qmd" | "py") => true,
+            Some("qmd") => true,
+            Some(ext) if ext.eq_ignore_ascii_case("py") => !name.starts_with('_'),
             Some("Rmd" | "rmd") => name != "README.Rmd",
             Some("R" | "r") => !name.starts_with('_') && name != "renv_repos.R",
             _ => false,
@@ -2790,7 +2787,7 @@ fn execute_script(
             c.arg(script_path.as_std_path());
             c
         }
-        "py" => {
+        ext if ext.eq_ignore_ascii_case("py") => {
             let python_exe = resolved_python_cmd.unwrap_or("python");
             let mut c = environment.command(python_exe);
             c.arg(script_path.as_std_path());
