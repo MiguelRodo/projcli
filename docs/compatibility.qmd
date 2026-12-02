@@ -1502,6 +1502,29 @@ Integration regressions cover exact CRLF source/config restoration after success
 renderer exit17 and rejected prepared-source mutation. Existing project fakes now
 model native inspection. No literal resource rewriting or R package edits.
 
+## Preserve curated R package data (2 December 2026)
+
+- **Same.** Production builds overlay staged datasets into `data/` and retain
+  final-only files for every clear setting. The data role defaults to visible
+  in Git and R package builds, including when declared with projr's `data`
+  spelling. Explicit ignore settings take precedence.
+  [projr 0.12.0 pre-clear](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre-clear.R),
+  [promotion](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post-copy.R)
+  and [ignore defaults](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/dir-ignore.R).
+- **Different.** This source retains the existing explicit declaration required
+  for promotion and the canonical `output-r-data` inventory and publication
+  identity. Built-in lookup alone creates nothing. Implicit package data
+  collection and promotion of internal `R/sysdata.rda` remain open.
+- **Tests.** `tests/test_r_package_data.rs` checks canonical, legacy and
+  undeclared roles, pre/post/none, preview, failure, retained curated bytes,
+  replacement of a staged name with a hard-linked alias and the generated
+  ignore rules across policy changes. `tests/test_path_safety.rs` retains the
+  ordinary cleanup and destination checks.
+- **Ponytail (full).** Changed the existing clear and ignore decisions. The
+  shared promotion helper replaces existing files by name to preserve the
+  contents of their other hard links. Staging and remote label selection
+  continue to use the existing role.
+
 ## R-package data role normalization and explicit activation
 
 - **Same intended R convention:** pinned projr
