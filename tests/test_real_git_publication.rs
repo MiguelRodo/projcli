@@ -1773,10 +1773,10 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         .unwrap()
         .replace("  cache:", "  raw: {path: raw, ignore: [git]}\n  cache:")
         .replace("  scripts:", "  dest: [saved]\n  scripts:");
-    fs::write(config,format!("{yaml}\nremotes:\n  local:\n    saved:\n      path: archived/@uuid\n      content: [raw]\n      send: {{inspect: file}}\n")).unwrap();
+    fs::write(config,format!("{yaml}\nremotes:\n  local:\n    saved:\n      path: ~/saved/@uuid\n      content: [raw]\n      send: {{inspect: file}}\n")).unwrap();
     fs::create_dir_all(f.root.join("raw")).unwrap();
     fs::write(f.root.join("raw/in"), b"saved input").unwrap();
-    fs::write(f.root.join(".gitignore"), "/raw/\n/cache/\n/archived/\n").unwrap();
+    fs::write(f.root.join(".gitignore"), "/raw/\n/cache/\n/~/\n").unwrap();
     fs::write(f.root.join("analysis.py"),"from pathlib import Path\nPath('released').mkdir(exist_ok=True)\nPath('released/result').write_bytes(Path('raw/in').read_bytes())\n").unwrap();
     fs::remove_file(f.root.join("released/previous.csv")).unwrap();
     f.git(&["add", "-A"]);
@@ -1788,7 +1788,7 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         String::from_utf8_lossy(&built.stderr)
     );
     assert!(f.git(&["ls-tree", "HEAD", "--", "raw"]).is_empty());
-    let store = fs::read_dir(f.root.join("archived"))
+    let store = fs::read_dir(f.root.join("~/saved"))
         .unwrap()
         .next()
         .unwrap()
@@ -1815,10 +1815,10 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         );
     }
     fs::write(&payload, "corrupt").unwrap();
-    let out = f.replay("bad-input", &["--destination", "local:saved"]);
+    let out = f.replay("bad-input", &[]);
     assert!(!out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("No matching files for raw"),
+        String::from_utf8_lossy(&out.stderr).contains("exact archive payload contradicts"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

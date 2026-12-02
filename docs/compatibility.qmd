@@ -5305,6 +5305,11 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   recorded `@uuid` archive, while preserving later edits to the source checkout.
   A projr-only Git fixture retrieves the missing hash list and payload from a
   read-only loopback GitHub service. A corrupted payload fails before execution.
+- **Independent review.** Added an offline ID-only fixture for tracked and empty
+  raw directories. A loopback fixture rejects a conflicting Release manifest
+  even for input that another provider can supply. The local publication
+  fixture checks a literal `~/saved/@uuid` path and rejects a corrupt exact
+  archive before contacting another provider.
 - **Remaining gaps.** Output comparison still needs local output inventories.
   Renderer projects and environment reconstruction remain separate.
 - **Ponytail review (full).** Replay uses restore's archive selection, manifest

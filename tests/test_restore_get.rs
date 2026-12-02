@@ -1057,6 +1057,23 @@ fn restore_replaces_a_local_directory_where_the_build_has_a_file() {
     assert!(no_staging_left(&root));
 }
 
+fn commit_replay_release(root: &Utf8Path) {
+    fixture_git(root, &["add", "-A"]);
+    fixture_git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "Build v1.2.4",
+        ],
+    );
+}
+
 #[test]
 fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer() {
     let wanted = [("data.csv", "recorded")];
@@ -1092,20 +1109,7 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
     let manifests = root.join(".projr/manifests");
     let index = proj::manifest_store::read_index(&manifests, Some("raw-data")).unwrap();
     fs::remove_file(manifests.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
-    fixture_git(&root, &["add", "-A"]);
-    fixture_git(
-        &root,
-        &[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "--quiet",
-            "-m",
-            "Build v1.2.4",
-        ],
-    );
+    commit_replay_release(&root);
     let payload = tempfile::tempdir().unwrap();
     let raw = payload.path().join("data.csv");
     fs::write(&raw, "recorded").unwrap();
@@ -1152,4 +1156,103 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
             .join("corrupt/input/data.csv")
             .exists()
     );
+}
+
+#[test]
+fn reproduce_verifies_id_only_tracked_and_empty_raw_directories_offline() {
+    let (_tmp, root) = github_project(&[("data.csv", "tracked")]);
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("  output:", "  raw-empty: {path: empty}\n  output:"),
+    )
+    .unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), "tracked").unwrap();
+    let store = root.join(".projr/manifests");
+    proj::manifest_store::write(
+        &store,
+        &[proj::manifest::ManifestRow {
+            label: "raw-empty".into(),
+            r#fn: String::new(),
+            version: "v1.2.4".into(),
+            hash: String::new(),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    for row in proj::manifest_store::read_index(&store, None).unwrap() {
+        fs::remove_file(store.join(proj::manifest_store::snapshot_path(&row))).unwrap();
+    }
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        "#### v1.2.4: original release\n",
+    )
+    .unwrap();
+    commit_replay_release(&root);
+    let server = Server::start(BTreeMap::new());
+    let dest = root.parent().unwrap().join("offline");
+    success(github(
+        &server,
+        root.as_std_path(),
+        &["--machine", "reproduce", "--path", dest.as_str()],
+    ));
+    assert!(server.finish().is_empty());
+    assert_eq!(fs::read(dest.join("input/data.csv")).unwrap(), b"tracked");
+    assert!(dest.join("empty").is_dir());
+}
+
+#[test]
+fn reproduce_checks_the_remote_manifest_for_raw_already_available_locally() {
+    let (_tmp, root) = github_project(&[("data.csv", "local")]);
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("  output:", "  raw-other: {path: second}\n  output:"),
+    )
+    .unwrap();
+    let store = root.join(".projr/manifests");
+    proj::manifest_store::write(
+        &store,
+        &[proj::manifest::ManifestRow {
+            label: "raw-other".into(),
+            r#fn: "second.csv".into(),
+            version: "v1.2.4".into(),
+            hash: format!("{:x}", md5::compute("second")),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        "#### v1.2.4: original release\n",
+    )
+    .unwrap();
+    commit_replay_release(&root);
+    let archive = root.join("_archive/raw-data/v1.2.4");
+    fs::create_dir_all(&archive).unwrap();
+    fs::write(archive.join("data.csv"), "local").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[(
+            "manifest.zip",
+            manifest_zip(&[("data.csv", "conflicting bytes")]),
+        )],
+    ));
+    let dest = root.parent().unwrap().join("mixed");
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["--machine", "reproduce", "--path", dest.as_str()],
+    ));
+    assert!(error.contains("Sources disagree about raw-data"), "{error}");
+    assert!(server.finish().iter().any(|p| p.ends_with("/assets/1")));
+    assert!(!dest.join("input").exists());
+    assert!(!dest.join("second").exists());
 }

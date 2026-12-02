@@ -40,11 +40,12 @@ streams to stderr in human and machine modes.
 ## Recover archived raw inputs
 
 The release commit supplies the raw file hashes or a snapshot identity.
-Tracked files that match need no transfer. For missing inputs, replay tries the
+Tracked files that match need no transfer, including when Git has only the
+snapshot ID. The command can calculate that ID from the local paths and MD5s. For missing inputs, replay tries the
 configured local sources and `_archive`, then the original repository's
 GitHub `archive` Release if those sources lack matching files. Relative local
 archive paths start at the original repository. Build-time recorded destinations
-take precedence over templates, including `@uuid`. With `--destination` you
+take precedence over templates, including `@uuid`. A recorded relative path keeps a literal leading `~`. With `--destination` you
 can choose a registered local or GitHub title or a concrete Release tag.
 
 ```bash

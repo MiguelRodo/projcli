@@ -198,11 +198,7 @@ pub(crate) fn snapshot(
             return Ok(None);
         }
         let files = files_of(&rows)?;
-        let pairs: Vec<_> = files
-            .iter()
-            .map(|(name, hash)| (name.as_str(), hash.as_str()))
-            .collect();
-        let id = manifest_store::sha256_hex(&manifest_store::encode_files(&pairs));
+        let id = snapshot_id(&files);
         let mut groups: BTreeMap<&str, Vec<ManifestRow>> = BTreeMap::new();
         for row in &history {
             groups.entry(&row.version).or_default().push(row.clone());
@@ -472,6 +468,15 @@ fn copy_verified(
     Ok(false)
 }
 
+/// SHA-256 of the canonical sorted file list, including an empty snapshot.
+pub(crate) fn snapshot_id(files: &Files) -> String {
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+}
+
 fn same_names(left: &Files, right: &Files) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a.0 == b.0)
 }
@@ -505,11 +510,13 @@ fn fetch_directories(
     Ok(false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch(
     source: &Source,
     label: &str,
     version: &str,
     snapshot: &Snapshot,
+    source_has_record: bool,
     expected: &Files,
     dest: &Utf8Path,
     transfer: &Transfer<'_>,
@@ -553,6 +560,13 @@ fn fetch(
                 }
                 if expected.is_empty() {
                     path = Utf8PathBuf::from(format!("{path}-empty"));
+                }
+                if *archive && source_has_record && candidates.is_empty() && !missing(&path)? {
+                    anyhow::ensure!(
+                        fetch_directories(std::slice::from_ref(&path), dest, label, expected)?,
+                        "No matching files for {label}: the exact archive payload contradicts its recorded manifest"
+                    );
+                    return Ok(true);
                 }
                 if !candidates.contains(&path) {
                     candidates.push(path);
@@ -950,19 +964,35 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        for source in request.sources {
-            let mut snap =
-                snapshot(&source.store, &source.csv, label, request.version)?.unwrap_or_default();
+        let snapshots = request
+            .sources
+            .iter()
+            .map(|source| snapshot(&source.store, &source.csv, label, request.version))
+            .collect::<Result<Vec<_>>>()?;
+        let mut ids = snapshots
+            .iter()
+            .flatten()
+            .filter_map(|snap| snap.id.as_deref());
+        if let Some(id) = ids.next() {
+            anyhow::ensure!(
+                ids.all(|other| other == id),
+                "Sources disagree about {label} at {}.",
+                request.version
+            );
+        }
+        for (source, snapshot) in request.sources.iter().zip(snapshots) {
+            let source_has_record = snapshot.is_some();
+            let mut snap = snapshot.unwrap_or_default();
             if source.metadata_like() {
+                if snap.files.is_none()
+                    && snap
+                        .id
+                        .as_ref()
+                        .is_some_and(|id| *id == snapshot_id(&existing))
+                {
+                    snap.files = Some(existing.clone());
+                }
                 project = Some(snap.clone());
-            }
-            let project_id = project.as_ref().and_then(|p| p.id.as_deref());
-            if let (Some(id), Some(project_id)) = (snap.id.as_deref(), project_id) {
-                anyhow::ensure!(
-                    id == project_id,
-                    "Sources disagree about {label} at {}.",
-                    request.version
-                );
             }
             match (&snap.files, project.as_ref().and_then(|p| p.files.as_ref())) {
                 (None, None) => continue,
@@ -983,6 +1013,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 );
             }
             expected = Some(files.clone());
+            if present && existing == files {
+                found = true;
+                break;
+            }
             // A recorded empty directory needs no payload from any source.
             if matches!(source.kind, Kind::Metadata) && !files.is_empty() {
                 continue;
@@ -991,10 +1025,6 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 snap.versions
                     .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
-            }
-            if present && existing == files {
-                found = true;
-                break;
             }
             if !request.overwrite
                 && existing.iter().any(|(name, hash)| {
@@ -1020,6 +1050,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 label,
                 request.version,
                 &snap,
+                source_has_record,
                 &files,
                 &dest,
                 transfer,
@@ -1805,7 +1836,12 @@ pub(crate) fn replay_local_archives(
         else {
             continue;
         };
-        let path = producer_root.join(expand_home(&target));
+        // Build-time locations are concrete, including a literal leading "~".
+        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
+            producer_root.join(target)
+        } else {
+            producer_root.join(expand_home(&target))
+        };
         sources.push(local_source(
             format!("local:{title}"),
             path,
