@@ -103,12 +103,7 @@ fn baseline_labels(
     version: &str,
     profile: Option<&str>,
 ) -> Result<BTreeMap<String, String>> {
-    let log = baseline.join(".projr/BUILDLOG.md");
-    let record = if crate::yml::configuration_entry_exists(&log)? {
-        get::buildlog_record(&crate::fs_utils::read_managed_text(&log)?, Some(version))?
-    } else {
-        None
-    };
+    let record = get::local_buildlog_record(baseline, Some(version))?;
     let saved = record
         .as_ref()
         .and_then(|r| r.yml.as_ref())

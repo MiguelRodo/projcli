@@ -121,8 +121,7 @@ fn two_checkouts_compare_release_file_bytes_and_label_presence() {
 fn legacy_file_rows_and_recorded_directories_take_precedence_over_edited_baseline_config() {
     let baseline = tempfile::tempdir().unwrap();
     let current = tempfile::tempdir().unwrap();
-    fs::create_dir(baseline.path().join(".projr")).unwrap();
-    fs::write(baseline.path().join(".projr/BUILDLOG.md"),"## v1.2.4: release\n\n**`projr` config**\n\n```yaml\ndirectories:\n  docs: {path: site}\n  output-disabled: {path: data, hash: false}\n```\n").unwrap();
+    fs::write(baseline.path().join("BUILDLOG.md"),"## v1.2.4: release\n\n**`projr` config**\n\n```yaml\ndirectories:\n  docs: {path: site}\n  output-disabled: {path: data, hash: false}\n```\n").unwrap();
     fs::write(
         baseline.path().join("_projr.yml"),
         "directories: {output-incorrect: {path: old}}\n",
