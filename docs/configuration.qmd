@@ -437,21 +437,20 @@ The built-in output-r-data lookup has fixed final destination project/data, even
 without YAML. Querying never activates build management or creates directories.
 Safe lookup needs the selected declared cache and active version.
 
-To opt into ordinary output clearing and success-only promotion:
+To collect staged package datasets on successful production builds:
 
 ~~~yaml
 directories:
   cache:
     path: _tmp
-  output-r-data:
-    ignore: []
+  output-r-data: {}
 ~~~
 
-An empty output-r-data mapping also activates the role, with ordinary default ignore
-rules. Explicit ignore: [] includes package data in Git and R builds. The path may
-be omitted; if present it must resolve to project/data. Redirection is forbidden.
-settings.output-clear-stage applies normally: pre/post clears old package data;
-the default none preserves other final files. Preview never promotes final data.
+A staged dataset replaces the matching name in `data/`. Production builds preserve
+other datasets, including files maintained by hand, even with pre- or post-clear.
+Package data is visible to Git and R source packages by default. Configure
+`ignore` explicitly to exclude it. If a path is supplied, it must resolve to
+project/data. Preview builds leave final data in place.
 
 Every layer accepts projr's data label as an alias and normalizes it before
 merging, including remote content labels. Defining both aliases in one layer is an
