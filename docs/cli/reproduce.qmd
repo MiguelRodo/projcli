@@ -10,7 +10,7 @@ proj --project ./study reproduce --version 1.2.4 --path ./replayed
 proj --machine --project ./study reproduce --path ./latest-replay
 ```
 
-This command accepts local repositories with a tracked projcli build commit
+This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
 and plain Python or R analysis scripts and hooks. It uses the recorded
 profiles and pipeline selection, makes a detached clone, checks the release's
 tracked raw input files against their recorded MD5s and copies them into the
@@ -36,7 +36,7 @@ streams to stderr in human and machine modes.
 
 ## Prepare a local checkout
 
-Prepare a new detached clone from a local projcli Git project. The source may
+Prepare a new detached clone from a local projcli or projr Git project. The source may
 also be its local bare repository. Supply a new directory outside that repository
 with an existing parent.
 
@@ -54,16 +54,23 @@ latest recorded build on the branch.
 
 The JSON result identifies `path`, `branch`, `version`, `build_commit` and
 `code_commit`. The selected commit must belong to the selected branch.
-Selection uses a tracked pre-Git attempt snapshot and its committed release
+For projcli builds, selection uses a tracked pre-Git attempt snapshot and its committed release
 VERSION. A receipt in the selected history must match the snapshot. A recorded
 failed outcome is skipped. A snapshot alone identifies the local build commit
 while its later finalisation outcome remains unknown.
 
+For projr builds, the full dated header identifies the original build record,
+including after the log moves from `BUILDLOG.md` to `.projr/BUILDLOG.md` or is
+removed. Some older projects committed the previous build's record at the
+next pre-build snapshot. Replay selects the earlier pre-build code whose
+VERSION matches that release. If its code snapshot is missing, supply both
+`--version` and `--commit`. Replay uses the entry's recorded profiles and the
+code checkout's production pipeline, following projr.
+
 This operation prepares the source tree. It leaves the source repository's
 worktree, refs and index in place. It uses the installed Git with local file
 transport, creates a clone without sharing local object files and uses a private
-directory during selection. Use the top-level replay command to verify tracked inputs and run supported scripts. Checkout selection from legacy projr
-BUILDLOG-only histories and GitHub repository shorthands remain open.
+directory during selection. Use the top-level replay command to verify tracked inputs and run supported scripts. GitHub repository shorthands remain open.
 
 ## Compare final outputs
 

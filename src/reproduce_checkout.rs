@@ -1,4 +1,4 @@
-//! Select a tracked projcli build in a fresh local Git clone.
+//! Select a tracked projr or projcli build in a fresh local Git clone.
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -17,9 +17,20 @@ pub struct Checkout {
     pub build_commit: String,
     /// Commit checked out for execution.
     pub code_commit: String,
-    /// Snapshot whose release and profile selection were verified in the build commit.
+    /// Active profiles recorded in the original build.
     #[serde(skip)]
-    pub(crate) record: crate::attempt_log::Record,
+    pub(crate) profiles: Vec<String>,
+    /// A projcli record freezes a pipeline selection, including an empty selection.
+    /// Older projr logs use the selected code's configured production pipeline.
+    #[serde(skip)]
+    pub(crate) pipeline: PipelineRecord,
+}
+
+/// A projcli attempt records resolved names and placement. Projr replay
+/// resolves the production pipeline from the selected code and logged profiles.
+pub(crate) enum PipelineRecord {
+    Projr,
+    Projcli(Option<crate::attempt_log::PipelineEvidence>),
 }
 
 /// Run local Git with the resolved executable and no repository/credential overrides.
@@ -68,7 +79,7 @@ fn hex_commit(value: &str) -> bool {
     (4..=64).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn regular_blob(dir: &Utf8Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
+fn regular_blob(dir: &Utf8Path, rev: &str, path: &str, limit: u64) -> Result<Option<Vec<u8>>> {
     let tree = git_text(dir, &["ls-tree", rev, "--", path])?;
     if tree.is_empty() {
         return Ok(None);
@@ -81,18 +92,15 @@ fn regular_blob(dir: &Utf8Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>
     );
     let object = fields.next().context("Missing blob identity")?;
     let size: u64 = git_text(dir, &["cat-file", "-s", object])?.parse()?;
-    ensure!(
-        size <= crate::attempt_log::LIMIT,
-        "Build evidence exceeds its byte limit"
-    );
+    ensure!(size <= limit, "Build evidence exceeds its byte limit");
     Ok(Some(git(dir, &["cat-file", "blob", object])?))
 }
 
-fn select_build(
+fn native_build(
     dir: &Utf8Path,
     limit: &str,
     version: Option<&str>,
-) -> Result<(String, crate::attempt_log::Record)> {
+) -> Result<Option<(String, crate::attempt_log::Record)>> {
     // The original build commit adds the immutable snapshot. A later commit
     // usually adds a receipt and may contain many unrelated source changes.
     let log = git_text(
@@ -124,7 +132,8 @@ fn select_build(
         if !crate::history::valid_id(id) {
             continue;
         }
-        let bytes = regular_blob(dir, rev, line)?.context("Snapshot absent in its build commit")?;
+        let bytes = regular_blob(dir, rev, line, crate::attempt_log::LIMIT)?
+            .context("Snapshot absent in its build commit")?;
         let record: crate::attempt_log::Record =
             serde_json::from_slice(&bytes).context("Invalid tracked attempt record")?;
         ensure!(
@@ -141,8 +150,12 @@ fn select_build(
         }
         // A receipt can appear later on the selected history. Its hash binds
         // it to this exact snapshot. A known failed outcome is ineligible.
-        if let Some(receipt) = regular_blob(dir, limit, &format!(".projr/attempts/{id}.git.json"))?
-        {
+        if let Some(receipt) = regular_blob(
+            dir,
+            limit,
+            &format!(".projr/attempts/{id}.git.json"),
+            crate::attempt_log::LIMIT,
+        )? {
             let receipt: crate::attempt_log::Receipt = serde_json::from_slice(&receipt)?;
             ensure!(
                 receipt.schema_version == 1
@@ -159,22 +172,142 @@ fn select_build(
                 continue;
             }
         }
-        let release = regular_blob(dir, rev, "VERSION")?.context("Build commit has no VERSION")?;
+        let release = regular_blob(dir, rev, "VERSION", crate::attempt_log::LIMIT)?
+            .context("Build commit has no VERSION")?;
         let release = crate::version::ProjVersion::parse(std::str::from_utf8(&release)?)
             .context("Invalid VERSION in build commit")?;
         ensure!(
             release.dev == 0 && release.to_string(true) == record.release_version,
             "Build record disagrees with committed VERSION"
         );
-        return Ok((rev.to_owned(), record));
+        return Ok(Some((rev.to_owned(), record)));
     }
-    anyhow::bail!("No matching committed projcli release at or before the selected revision")
+    Ok(None)
+}
+
+const LOG_PATHS: [&str; 2] = [".projr/BUILDLOG.md", "BUILDLOG.md"];
+
+/// Find a projr header in the preferred log at a revision. A native Markdown
+/// entry cites an attempt and must pass the independent snapshot/receipt checks.
+fn log_at(dir: &Utf8Path, revision: &str) -> Result<String> {
+    for path in LOG_PATHS {
+        if let Some(bytes) = regular_blob(dir, revision, path, crate::get::METADATA_LIMIT)? {
+            return String::from_utf8(bytes).context("BUILDLOG is not UTF-8");
+        }
+    }
+    Ok(String::new())
+}
+
+fn projr_header(dir: &Utf8Path, revision: &str, version: Option<&str>) -> Result<Option<String>> {
+    let log = log_at(dir, revision)?;
+    Ok(crate::get::buildlog_entries(&log)
+        .find(|entry| {
+            version.is_none_or(|v| v == entry.version)
+                && !entry
+                    .body
+                    .iter()
+                    .any(|line| line.starts_with("- Attempt: attempt-"))
+        })
+        .map(|entry| entry.header.to_owned()))
+}
+
+/// Anchor the *whole dated header* to its original commit. Moving the log or
+/// committing unrelated changes must not silently substitute newer code.
+fn projr_build(
+    dir: &Utf8Path,
+    limit: &str,
+    version: Option<&str>,
+) -> Result<Option<(String, String)>> {
+    let history = |flags: &[&str]| {
+        let mut args = vec![
+            "log",
+            "--topo-order",
+            "-m",
+            "--format=%H",
+            "--no-renames",
+            "--diff-filter=AM",
+        ];
+        args.extend_from_slice(flags);
+        args.extend([limit, "--"]);
+        args.extend(LOG_PATHS);
+        git_text(dir, &args)
+    };
+    let mut header = projr_header(dir, limit, version)?;
+    if header.is_none() {
+        let pattern = match version {
+            Some(v) => format!("-G^#{{2,4}} {}:", v.replace('.', "[.]")),
+            None => "-G^#{2,4} v[0-9]+([.-][0-9]+)*:".into(),
+        };
+        for rev in history(&[&pattern])?.lines() {
+            header = projr_header(dir, rev, version)?;
+            if header.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(header) = header else {
+        return Ok(None);
+    };
+    for rev in history(&["--reverse", &format!("-S{header}")])?.lines() {
+        let log = log_at(dir, rev)?;
+        if crate::get::buildlog_entries(&log).any(|entry| entry.header == header) {
+            return Ok(Some((rev.to_owned(), header)));
+        }
+    }
+    anyhow::bail!("Cannot find the original commit for the recorded BUILDLOG entry")
+}
+
+fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
+    let mut profiles = Vec::new();
+    for (i, line) in entry.body.iter().enumerate() {
+        if let Some(value) = line.strip_prefix("- `projr` profile:") {
+            if !value.trim().is_empty() {
+                profiles.push(value.trim());
+            } else {
+                // projr 0.12's writer emits the values on the following lines.
+                profiles.extend(
+                    entry.body[i + 1..]
+                        .iter()
+                        .copied()
+                        .take_while(|line| !line.is_empty() && !line.starts_with(['-', '*', '`'])),
+                );
+            }
+        }
+    }
+    profiles.join(",")
+}
+
+fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
+    let subject = git_text(dir, &["show", "-s", "--format=%s", build])?;
+    if !(subject.starts_with("Snapshot pre-") && subject.ends_with("build")) {
+        return Ok(build.to_owned());
+    }
+    let commits = git_text(
+        dir,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%H",
+            "--grep=^Snapshot pre-.*build$",
+            build,
+        ],
+    )?;
+    for rev in commits.lines().filter(|rev| *rev != build) {
+        if let Some(bytes) = regular_blob(dir, rev, "VERSION", crate::attempt_log::LIMIT)?
+            && crate::get::v_add(std::str::from_utf8(&bytes)?.trim()) == version
+        {
+            return Ok(rev.to_owned());
+        }
+    }
+    anyhow::bail!(
+        "The build was logged later and its code snapshot is missing. Supply --commit and --version together."
+    )
 }
 
 /// Create a detached clone of a trusted local repository at a recorded build.
 /// `source` is the Git project (or bare repository) and `destination` is a new
 /// directory outside it; the destination's parent must exist. With neither
-/// selector, choose the newest tracked projcli build on the selected branch.
+/// selector, choose the newest tracked projr or projcli build on the selected branch.
 /// With only `commit`, select the last build at or before it. With both `commit`
 /// and `version`, stage that commit's code against the version's baseline.
 ///
@@ -275,12 +408,61 @@ pub fn checkout(
     } else {
         code.as_ref().unwrap_or(&tip)
     };
-    let (build_commit, record) = select_build(stage_path, limit, version.as_deref())?;
-    let code_commit = if version.is_some() {
-        code.unwrap_or_else(|| build_commit.clone())
-    } else {
-        build_commit.clone()
+    let native = native_build(stage_path, limit, version.as_deref())?;
+    let projr = projr_build(stage_path, limit, version.as_deref())?;
+    let use_native = match (&native, &projr) {
+        (Some((a, _)), Some((b, _))) if a != b => {
+            let changes = git_text(
+                stage_path,
+                &[
+                    "log",
+                    "--full-history",
+                    "--topo-order",
+                    "--format=%H",
+                    limit,
+                    "--",
+                    ".projr/attempts",
+                    LOG_PATHS[0],
+                    LOG_PATHS[1],
+                ],
+            )?;
+            changes.lines().find(|rev| rev == a || rev == b) == Some(a)
+        }
+        (Some(_), _) => true,
+        _ => false,
     };
+    let explicit = code.filter(|_| version.is_some());
+    let (build_commit, code_commit, version, profiles, pipeline) =
+        if let Some((build, record)) = native.filter(|_| use_native) {
+            let code = explicit.unwrap_or_else(|| build.clone());
+            (
+                build,
+                code,
+                record.release_version,
+                record.profiles,
+                PipelineRecord::Projcli(record.pipelines),
+            )
+        } else {
+            let (build, header) =
+                projr.context("No matching committed build at or before the selected revision")?;
+            let log = log_at(stage_path, &build)?;
+            let entry = crate::get::buildlog_entries(&log)
+                .find(|entry| entry.header == header)
+                .context("Original build entry is missing")?;
+            let profiles =
+                crate::run_context::select_profiles(Some(&projr_profiles(&entry)), stage_path)?;
+            let code = match explicit {
+                Some(code) => code,
+                None => delayed_code(stage_path, &build, entry.version)?,
+            };
+            (
+                build,
+                code,
+                entry.version.to_owned(),
+                profiles,
+                PipelineRecord::Projr,
+            )
+        };
     git(
         stage_path,
         &["checkout", "--quiet", "--detach", &code_commit],
@@ -293,8 +475,9 @@ pub fn checkout(
     Ok(Checkout {
         path,
         branch,
-        version: record.release_version.clone(),
-        record,
+        version,
+        profiles,
+        pipeline,
         build_commit,
         code_commit,
     })

@@ -1453,3 +1453,123 @@ print('analysis replay witness')
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
 }
+
+#[test]
+fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
+    let f = Fixture::new(false);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let record = |msg| {
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", msg]);
+        f.text(&["rev-parse", "HEAD"])
+    };
+    let replay = |name: &str, checkout: bool, args: &[&str]| {
+        let mut cmd = f.command(env!("CARGO_BIN_EXE_proj"));
+        cmd.args(["--machine", "--project"])
+            .arg(&f.root)
+            .arg("reproduce");
+        if checkout {
+            cmd.arg("checkout");
+        }
+        cmd.arg("--path")
+            .arg(parent.join(name))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories:\n  output: {path: released}\nbuild: {scripts: []}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("_projr-report.yml"),
+        "build: {pipeline: report}\npipelines:\n  report: {scripts: [analysis.py]}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        "from pathlib import Path\nPath('released/done').write_bytes(b'result')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v1.2.1\n").unwrap();
+    let earlier_code = record("Snapshot pre-build");
+    fs::write(f.root.join("VERSION"), "v1.2.2\n").unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        "raise Exception('wrong code')\n",
+    )
+    .unwrap();
+    let log = "#### v1.2.1: 2026-12-01\n\n**Metadata**\n\n- `projr` profile: \nreport\n\n";
+    fs::write(f.root.join("BUILDLOG.md"), log).unwrap();
+    fs::write(
+        f.root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,done,v1.2.1,b4a88417b3d0170d754c647c30b7216a\n",
+    )
+    .unwrap();
+    let first_record = record("Snapshot pre-build");
+    let first = replay("earlier-code", false, &[]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let result = &value["result"]["replay"];
+    assert_eq!(result["checkout"]["build_commit"], first_record);
+    assert_eq!(result["checkout"]["code_commit"], earlier_code);
+    assert_eq!(result["comparison"]["exact"], true, "{value}");
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::remove_file(f.root.join("BUILDLOG.md")).unwrap();
+    let newer = format!("### v1.2.2: 2026-12-02\n\n{log}");
+    fs::write(f.root.join(".projr/BUILDLOG.md"), &newer).unwrap();
+    let second = record("Build v1.2.2: move log to project metadata");
+    for (name, args, build, code) in [
+        ("new-release", vec![], &second, &second),
+        (
+            "moved-header",
+            vec!["--version", "1.2.1"],
+            &first_record,
+            &earlier_code,
+        ),
+        (
+            "two-selectors",
+            vec!["--version", "1.2.1", "--commit", &second],
+            &first_record,
+            &second,
+        ),
+    ] {
+        let out = replay(name, true, &args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["result"]["checkout"]["build_commit"], *build);
+        assert_eq!(value["result"]["checkout"]["code_commit"], *code);
+    }
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("## v3.0.0: imported\n\n{newer}"),
+    )
+    .unwrap();
+    let imported = record("Snapshot pre-build");
+    let out = replay("missing-code", true, &["--version", "3.0.0"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Supply --commit and --version"));
+    fs::remove_file(f.root.join(".projr/BUILDLOG.md")).unwrap();
+    record("Remove the log from current project");
+    let out = replay(
+        "deleted",
+        true,
+        &["--version", "3.0.0", "--commit", &second],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["result"]["checkout"]["build_commit"], imported);
+}
