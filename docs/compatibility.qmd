@@ -5352,7 +5352,10 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   Restrictions and embedding share each phase’s native project inspection. The
   acceptance fixture checks the recorded sources, original nested chapter bytes
   after a failing preview hook, and the file-backed part refusal. Root-identity
-  validation precedes ordinary explicit project inspection.
+  validation precedes ordinary explicit project inspection. Inherited metadata and
+  prepared document bytes are verified before the shared launch inspection.
+  The full native path-contract fixture passed for late local-overlay and
+  included-file edits with its original assertions.
 
 
 ## Local output comparison against projr 0.12.0

@@ -400,13 +400,8 @@ impl ProjectEmbedding {
         Ok(())
     }
 
-    /// Recheck inherited metadata bytes, input set and prepared headers at launch.
-    /// Changing a prepared document after preparation is unsupported.
-    pub(crate) fn verify(
-        &self,
-        root: &Utf8Path,
-        inspection: &serde_json::Value,
-    ) -> anyhow::Result<()> {
+    /// Check inherited bytes and prepared document sources before inspecting the project again.
+    pub(crate) fn verify_sources(&self, root: &Utf8Path) -> anyhow::Result<()> {
         if !self.edits.is_empty() {
             anyhow::ensure!(
                 profile_files(root)? == self.profiles,
@@ -419,16 +414,25 @@ impl ProjectEmbedding {
                 );
             }
         }
-        anyhow::ensure!(
-            project_inputs(root, inspection)? == self.inputs,
-            "Quarto inputs changed after embedding preparation"
-        );
         for (path, _, prepared) in &self.edits {
             anyhow::ensure!(
                 crate::fs_utils::read_managed_text(path)? == *prepared,
                 "Quarto source changed after embedding preparation"
             );
         }
+        Ok(())
+    }
+
+    /// Verify the effective native input set immediately before launching the renderer.
+    pub(crate) fn verify_inputs(
+        &self,
+        root: &Utf8Path,
+        inspection: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            project_inputs(root, inspection)? == self.inputs,
+            "Quarto inputs changed after embedding preparation"
+        );
         Ok(())
     }
 

@@ -1486,6 +1486,9 @@ pub fn build_project_with_policies(
                                 validate_quarto_input(project_root, file)?;
                             }
                         }
+                        if let Some(embedding) = &project_embedding {
+                            embedding.verify_sources(project_root)?;
+                        }
                         for (path, expected) in &prepared_engines {
                             anyhow::ensure!(
                                 crate::fs_utils::read_managed_text(path)? == *expected,
@@ -1498,7 +1501,7 @@ pub fn build_project_with_policies(
                                 project_root,
                                 &environment,
                             )?;
-                            embedding.verify(project_root, &inspection)?;
+                            embedding.verify_inputs(project_root, &inspection)?;
                             if let Some(plan) = &restricted {
                                 plan.verify(project_root, &inspection)?;
                             }
