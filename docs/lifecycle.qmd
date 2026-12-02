@@ -418,14 +418,14 @@ changing clear/analysis adjacency; preview skips CSV capture.
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
 %%| fig-cap: "Current source: production CSV capture within managed recovery."
-%%| fig-alt: "Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then capture outputs and replace CSV before publication and end hooks."
+%%| fig-alt: "Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   A["Validate existing CSV history"] --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]
-  E --> F["Capture output/docs<br/>Replace CSV: pre + post + history"]
+  E --> F["Capture output/docs and write manifest history<br/>Prepend BUILDLOG and CHANGELOG entries"]
   F --> G["Existing optional publication<br/>End hooks then next-dev"]
 ```
 
