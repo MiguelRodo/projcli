@@ -1048,8 +1048,12 @@ exposes the documented standalone CLI. This does not change renderer/hook orderi
 ### R-specific housekeeping in unreleased source
 
 New optional init readme --rmd and init renv; ordinary init/plain README is unchanged.
-Production-only build.r.document/readme/renv-snapshot are independent booleans,
-default false. config.r retains execution HOW, never action toggles. Snapshot is
+Production-only build.r.document and build.r.readme are independent booleans
+that default to false. In current source, build.renv defaults to auto and snapshots
+when the root lockfile or renv/activate.R exists. True and false explicitly
+select or disable snapshots. `build.output_run: false` disables both snapshots.
+The older build.r.renv-snapshot boolean normalises to build.renv in its
+configuration layer. config.r selects the R executable and session. Snapshot is
 before start hooks and after analysis; post snapshot/document/readme follows promotion, before
 output capture/distribution. Previews skip all three. Missing packages fail,
 never framework-installed. Preserve clear/analysis and end-hook/version adjacency

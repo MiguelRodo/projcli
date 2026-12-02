@@ -3826,6 +3826,41 @@ it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
 
+## Production renv snapshot selection (2 December 2026)
+
+- **Same.** `build.renv` accepts booleans and `auto` (the default). Production
+  output builds detect a root lockfile or activation script. An explicit true may
+  create the first lockfile. Before the pre/post snapshots, proj checks the
+  packages required by the project's snapshot mode against the R child's
+  libraries. Missing packages stop the build. See the [setting](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-renv.R)
+  and [projr 0.12.0 snapshot implementation](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre_and_post.R).
+- **Different.** The CLI keeps a fixed project-root lockfile so managed recovery
+  restores its bytes or absence. It accepts the previous explicit boolean spelling
+  in a separate layer and binds the effective `build.renv` setting in the
+  configuration fingerprint. Snapshots run in the configured Rscript with its
+  startup libraries. Redirected renv state and joint Python snapshots require
+  explicit management because their writes extend beyond the build's managed files.
+  renv 1.1.5 uses its runtime-only snapshot default. renv 1.2 reads snapshot.dev.
+  projr's analysis-library fallback and renderer-specific
+  checks remain separate. Preview.6 retains its original opt-in setting.
+- **Verified locally.** `test_r_housekeeping` covers lockfile-only and
+  activation-only detection, explicit true/false, skipped previews and
+  output-disabled builds, malformed layers and restoration of an absent
+  lockfile. The native Linux `tests/acceptance/r_housekeeping.R` fixture
+  passed on renv 1.1.5 and 1.2.2, covering automatic pre/post snapshots,
+  a missing dependency, rejected redirected state and rollback.
+  Windows native execution is checked by the R frontend workflow.
+- **Ponytail (full).** Reused the existing pre/post R children, recovery set and
+  configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
+  covers the fixed activation file and .Rbuildignore that renv can update.
+  Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
+
 ## Optional R housekeeping local candidate (26 October)
 
 Same intent: legacy SATVILab/projr@3ac29595d0e39552495d863661b99ea015d59d3d

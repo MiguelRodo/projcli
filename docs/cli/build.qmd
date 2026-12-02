@@ -61,6 +61,10 @@ Document renderers and hooks keep their own execution rules.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **R dependency snapshots** run before start hooks and again after promotion in
+  production output builds with `renv.lock` or `renv/activate.R`. Use
+  `build.renv: true` to request a first lockfile or `false` to skip snapshots.
+  Missing packages stop the build. [R build settings](../configuration.qmd#optional-r-project-setup-and-build-maintenance-local-candidate)
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).
