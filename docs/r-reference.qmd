@@ -19,8 +19,8 @@ proj_cli(command = "capabilities", args = character(), project = NULL,
 
 Pass each argument separately without shell quoting. Returns the validated command
 result envelope as a list; result contains the requested data. A failure raises
-projcli_error with a safe code and optional status. Raw child diagnostics are
-withheld. Timeout/failure can follow partial effects; inspect before retrying.
+projcli_error with a safe code and optional status. On failure the R error console shows the last 16 KiB of child stderr.
+The condition contains the stable code and safe message. Timeout/failure can follow partial effects; inspect before retrying.
 No binary is installed automatically. Use help("proj_cli", package="projcli")
 for the protocol, environment and response-size contract.
 

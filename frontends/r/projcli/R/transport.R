@@ -220,12 +220,16 @@
 }
 
 .proj_capture <- function(binary, args, env, timeout) {
-  output <- tempfile("projcli-response-", fileext = ".json")
-  if (!file.create(output)) {
-    .proj_error("transport_failed", "Cannot prepare the CLI response file.")
+  workspace <- tempfile("projcli-response-")
+  if (!dir.create(workspace, mode = "0700")) {
+    .proj_error(
+      "transport_failed",
+      "Cannot prepare the CLI response directory."
+    )
   }
-  on.exit(unlink(output), add = TRUE)
-  Sys.chmod(output, mode = "0600")
+  on.exit(unlink(workspace, recursive = TRUE), add = TRUE)
+  output <- file.path(workspace, "stdout")
+  diagnostics <- file.path(workspace, "stderr")
   result <- tryCatch(
     suppressWarnings(processx::run(
       binary,
@@ -234,7 +238,7 @@
       timeout = timeout,
       stdin = NULL,
       stdout = output,
-      stderr = NULL,
+      stderr = diagnostics,
       error_on_status = FALSE,
       echo = FALSE,
       echo_cmd = FALSE,
@@ -263,6 +267,26 @@
       )
     }
   )
+  # The parent may be an R GUI with no native stderr handle. Route the tail
+  # through R and keep arbitrary child text out of the condition.
+  if (!identical(result$status, 0L) && file.exists(diagnostics)) {
+    size <- file.info(diagnostics)$size
+    if (!is.na(size) && size > 0) {
+      stream <- file(diagnostics, open = "rb")
+      on.exit(close(stream), add = TRUE, after = FALSE)
+      count <- min(size, 16384L)
+      seek(stream, size - count)
+      bytes <- readBin(stream, "raw", n = count)
+      bytes[bytes == as.raw(0L)] <- as.raw(32L)
+      text <- rawToChar(bytes)
+      text <- iconv(text, from = "UTF-8", to = "", sub = "byte")
+      if (size > count) {
+        cat("[earlier proj diagnostics omitted]\n", file = stderr())
+      }
+      cat(text, file = stderr())
+      if (!endsWith(text, "\n")) cat("\n", file = stderr())
+    }
+  }
   .proj_status(result)
   size <- file.info(output)$size
   if (is.na(size) || size > 8 * 1024^2) {

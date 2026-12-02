@@ -31,8 +31,9 @@ Other extra variables must be explicit.
 processx also supplies its control variables and required Windows variables.
 This is not a sandbox and does not disable project or user startup files.
 Raw command output, stderr and machine error text are withheld from conditions:
-arbitrary child logs cannot be reliably secret-redacted. Use the CLI directly
-when private detailed logs are needed. Result data remains the requested data.
+arbitrary child logs cannot be reliably secret-redacted. On a failed command,
+the last 16 KiB of child stderr are printed to the R error console. Successful
+calls remain quiet. Result data remains the requested data.
 The response read is bounded to 8 MiB; subprocess output file size and execution
 side effects are not a resource or transaction guarantee.
 On timeout or interruption effects may already have occurred; never blindly
