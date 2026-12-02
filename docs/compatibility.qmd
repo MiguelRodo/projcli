@@ -4167,6 +4167,31 @@ dark transparent SVG canvas. Keep those thirteen existing diagrams on an explici
 light canvas in dark mode; do not change stage ordering or re-encode the diagrams.
 The browser checks the rendered canvas and retains light/dark screenshots.
 
+## Production README rendering (projr 0.12.0)
+
+Independent review added a preflight regression for a nonregular DESCRIPTION,
+and native fixtures for a multiline literal package call and a dotted dependency
+name. The lookup checks a whole R name across lines. Issue #952 supersedes
+the earlier README opt-in default for production output builds.
+
+- **Same.** Output-enabled production builds render the root README.Rmd as an
+  md_document after package documentation. Literal uses of the package named in
+  DESCRIPTION trigger a source build, private library installation and fresh
+  render. A plain README skips the package build.
+  [projr build-post.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L148-L232).
+- **Different.** `build.r.readme: false` opts out, and `true` requires an
+  existing README.Rmd. The CLI checks for installed render dependencies before
+  hooks and keeps README.md and README_files in managed recovery.
+- **Tests.** `test_r_housekeeping` covers option validation, independent
+  selection, previews, failures and recovery. `tests/acceptance/r_housekeeping.R`
+  exercises implicit rendering from a spaced directory, fresh package functions,
+  temporary library cleanup, and rollback after knitting fails.
+- **Ponytail (full).** Reuse the existing production action selection, path
+  guards and post-render recovery. The package case uses pkgbuild's existing
+  callr dependency to keep stale namespaces out of the render. Dynamically
+  constructed package references are outside projr's textual detection and
+  remain unverified.
+
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
 Approved user deviation from original projr: VERSION is the default authority, and

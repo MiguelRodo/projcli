@@ -870,7 +870,7 @@ pub fn build_project_with_policies(
                 );
             }
         }
-        if r_actions.readme {
+        if r_actions.readme == Some(true) {
             protected_inputs.push(project_root.join("README.Rmd"));
         }
         if r_actions.document {
