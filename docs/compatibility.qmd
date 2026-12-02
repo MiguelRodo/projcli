@@ -5136,6 +5136,62 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
 
+## Local output comparison against projr 0.12.0
+
+- **Same.** Compare the union of baseline and current output/docs labels and
+  the union of relative filenames within each label. Compare per-file MD5s.
+  An unavailable baseline is unrecorded, an absent current directory differs
+  from a recorded empty directory, and zero labels cannot give an exact result.
+  A recorded BUILDLOG configuration supplies baseline labels. Older records
+  use checkout declarations plus exact-version inventory labels.
+  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
+- **New CLI, deliberate differences.** `proj reproduce compare` takes an
+  already executed checkout and a local baseline. It reads release inventory
+  from the store or legacy CSV and returns sorted JSON, with unavailable counts
+  omitted. It can compare files without a Git repository, an R installation or
+  a remote. Unrecorded labels leave the result inexact.
+- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
+  a real production build, then changes, removes and adds files and labels.
+  It checks machine results, missing and corrupt snapshots, persisted version
+  bytes, a legacy CSV with recorded declarations, external-path rejection and
+  the zero-label case.
+- **Remaining work.** The command does not clone, choose a build commit, stage
+  inputs or run an analysis. Remote reconstruction of a missing baseline,
+  historical environment setup and full replay comparisons remain unverified.
+- **Ponytail review (full).** The comparator uses the same snapshot checksum,
+  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
+  same library entry point. No new dependencies or persistence format.
+- **Independent review.** Preserve the original inventory spelling for legacy
+  package data and reject ambiguous aliases. Read directory declarations without
+  resolving a build runner. A managed child uses its frozen final mappings.
+  The comparison integration tests cover all three cases.
+
+## Selecting a local build checkout for reproduction (projr 0.12.0)
+
+- **Same.** Clone first, pin a branch, check an optional commit belongs to it.
+  Without a version, select the most recent eligible build on that history at
+  or before the chosen commit. Given both selectors, use the explicit commit's
+  code and the version's build commit. Leave the clone detached.
+  [projr 0.12.0 checkout](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-checkout.R)
+- **New and different.** Local `reproduce checkout` locates the commit adding
+  projcli's immutable pre-Git snapshot and checks the release VERSION stored
+  in that commit. A later bound receipt can establish a recorded failure.
+  With no receipt, the command identifies the committed local build. The
+  destination must be new. The source may be a local worktree or bare repository.
+- **Evidence.** The real-Git publication fixture builds twice, then selects
+  the latest, exact historical version, abbreviated commit and independent
+  code/baseline commits. It checks clone HEAD, branch membership, source refs
+  and status, existing destinations, failure cleanup, inherited Git overrides
+  and a corrupted receipt. No hosting account is used.
+- **Remaining work.** GitHub shorthand, projr BUILDLOG-only history and
+  historical pre-build snapshot conventions, input/dependency preparation and
+  automatic execution. A detached checkout does not establish scientific
+  reproduction.
+- **Ponytail review (full).** Reused the existing Git executable resolver,
+  attempt/receipt schemas, limits, version parser and real-Git fixture.
+  Git performs revision selection, cloning and checkout without a second
+  object database or an added dependency.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
@@ -5244,6 +5300,18 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   a Python `renv` restore. The one test-only seam is the private
   `command_prefix`, needed because Windows cannot execute a `.py` fake directly.
 
+## Windows R acceptance dependencies (2 December 2026)
+
+- **Verification change.** The Windows job installs CRAN Windows binaries for the
+  R adapter's acceptance packages and checks that each namespace loads.
+  In [the failed run](https://github.com/MiguelRodo/projcli/actions/runs/46824522074/job/143266176686),
+  R attempted to install newer sources for roxygen2 and xfun, tried to load xfun
+  before it was installed, then continued after the roxygen2 installation failed.
+  The missing package surfaced later during the native documentation fixture.
+- **Ponytail (full).** The existing native housekeeping fixture exercises the
+  dependency. Only CI provisioning changes. The adapter’s package dependencies
+  and the separately pinned renv test version stay as documented.
+
 ## R frontend parity with the projr 0.9 CLI (29 November 2026)
 
 `frontends/r/projcli` against SATVILab/projr@5f915ef (0.9.0), static source
@@ -5339,55 +5407,3 @@ transport; the CLI validates values and owns the workflow.
   reuses the advertised command list. Callback support reuses `.proj_callback`.
   Skipped: `projr_ignore_*`, remote and further init wrappers, available through
   `proj_cli`; add them when a comparison with projr's semantics is done.
-
-## Local output comparison against projr 0.12.0
-
-- **Same.** Compare the union of baseline and current output/docs labels and
-  the union of relative filenames within each label. Compare per-file MD5s.
-  An unavailable baseline is unrecorded, an absent current directory differs
-  from a recorded empty directory, and zero labels cannot give an exact result.
-  A recorded BUILDLOG configuration supplies baseline labels. Older records
-  use checkout declarations plus exact-version inventory labels.
-  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
-- **New CLI, deliberate differences.** `proj reproduce compare` takes an
-  already executed checkout and a local baseline. It reads release inventory
-  from the store or legacy CSV and returns sorted JSON, with unavailable counts
-  omitted. It can compare files without a Git repository, an R installation or
-  a remote. Unrecorded labels leave the result inexact.
-- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
-  a real production build, then changes, removes and adds files and labels.
-  It checks machine results, missing and corrupt snapshots, persisted version
-  bytes, a legacy CSV with recorded declarations, external-path rejection and
-  the zero-label case.
-- **Remaining work.** The command does not clone, choose a build commit, stage
-  inputs or run an analysis. Remote reconstruction of a missing baseline,
-  historical environment setup and full replay comparisons remain unverified.
-- **Ponytail review (full).** The comparator uses the same snapshot checksum,
-  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
-  same library entry point. No new dependencies or persistence format.
-
-## Selecting a local build checkout for reproduction (projr 0.12.0)
-
-- **Same.** Clone first, pin a branch, check an optional commit belongs to it.
-  Without a version, select the most recent eligible build on that history at
-  or before the chosen commit. Given both selectors, use the explicit commit's
-  code and the version's build commit. Leave the clone detached.
-  [projr 0.12.0 checkout](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-checkout.R)
-- **New and different.** Local `reproduce checkout` locates the commit adding
-  projcli's immutable pre-Git snapshot and checks the release VERSION stored
-  in that commit. A later bound receipt can establish a recorded failure.
-  With no receipt, the command identifies the committed local build. The
-  destination must be new. The source may be a local worktree or bare repository.
-- **Evidence.** The real-Git publication fixture builds twice, then selects
-  the latest, exact historical version, abbreviated commit and independent
-  code/baseline commits. It checks clone HEAD, branch membership, source refs
-  and status, existing destinations, failure cleanup, inherited Git overrides
-  and a corrupted receipt. No hosting account is used.
-- **Remaining work.** GitHub shorthand, projr BUILDLOG-only history and
-  historical pre-build snapshot conventions, input/dependency preparation and
-  automatic execution. A detached checkout does not establish scientific
-  reproduction.
-- **Ponytail review (full).** Reused the existing Git executable resolver,
-  attempt/receipt schemas, limits, version parser and real-Git fixture.
-  Git performs revision selection, cloning and checkout without a second
-  object database or an added dependency.

@@ -63,14 +63,46 @@ fn configuration(root: &Utf8Path, profile: Option<&str>) -> Result<serde_json::V
     crate::yml::get_combined_yml(Some(&profiles.join(",")), root)
 }
 
-/// Read labels from the recorded configuration, or use current declarations
+/// Preserve the spelling needed for exact snapshot lookup, including legacy data rows.
+fn output_labels(labels: impl IntoIterator<Item = String>) -> Result<BTreeMap<String, String>> {
+    let mut result = BTreeMap::new();
+    for label in labels {
+        let logical =
+            if label.eq_ignore_ascii_case("data") || label.eq_ignore_ascii_case("output-r-data") {
+                "output-r-data".to_owned()
+            } else if is_managed_output(&label) {
+                label.clone()
+            } else {
+                continue;
+            };
+        anyhow::ensure!(
+            result.insert(logical, label).is_none(),
+            "Ambiguous output label in release inventory or declarations"
+        );
+    }
+    Ok(result)
+}
+
+fn declarations(raw: &serde_json::Value) -> Result<BTreeMap<String, String>> {
+    let Some(dirs) = raw.get("directories") else {
+        return Ok(BTreeMap::new());
+    };
+    output_labels(
+        dirs.as_object()
+            .context("Invalid baseline directories")?
+            .keys()
+            .cloned(),
+    )
+}
+
+/// Read labels from the recorded configuration, or use checkout declarations
 /// and the exact release's index for builds without a saved configuration.
 fn baseline_labels(
     baseline: &Utf8Path,
     source: &get::Source,
     version: &str,
     profile: Option<&str>,
-) -> Result<BTreeSet<String>> {
+) -> Result<BTreeMap<String, String>> {
     let log = baseline.join(".projr/BUILDLOG.md");
     let record = if crate::yml::configuration_entry_exists(&log)? {
         get::buildlog_record(&crate::fs_utils::read_managed_text(&log)?, Some(version))?
@@ -79,30 +111,45 @@ fn baseline_labels(
     };
     let saved = record
         .as_ref()
-        .and_then(|record| record.yml.as_ref())
-        .and_then(|yml| yml.get("directories"));
-    let mut labels = BTreeSet::new();
-    if let Some(dirs) = saved {
-        labels.extend(
-            dirs.as_object()
-                .context("Invalid recorded directories")?
-                .keys()
-                .cloned(),
-        );
-    } else {
-        let raw = configuration(baseline, profile)?;
-        if let Some(dirs) = raw.get("directories") {
-            labels.extend(
-                dirs.as_object()
-                    .context("Invalid baseline directories")?
-                    .keys()
-                    .cloned(),
-            );
+        .and_then(|r| r.yml.as_ref())
+        .filter(|yml| yml.get("directories").is_some());
+    let mut labels = match saved {
+        Some(yml) => declarations(yml)?,
+        None => declarations(&configuration(baseline, profile)?)?,
+    };
+    for (logical, spelling) in output_labels(get::labels_at(source, version)?)? {
+        if saved.is_none() || labels.contains_key(&logical) {
+            labels.insert(logical, spelling);
         }
-        labels.extend(get::labels_at(source, version)?);
     }
-    labels.retain(|label| is_managed_output(label));
     Ok(labels)
+}
+
+fn current_directories(
+    root: &Utf8Path,
+    profile: Option<&str>,
+) -> Result<BTreeMap<String, Utf8PathBuf>> {
+    if profile.is_none()
+        && let Some(captured) = crate::run_context::captured_directories(root)?
+    {
+        return Ok(captured);
+    }
+    let raw = configuration(root, profile)?;
+    let config = crate::yml::ProjConfig {
+        directories: match raw.get("directories") {
+            Some(dirs) => {
+                serde_json::from_value(dirs.clone()).context("Invalid directory declarations")?
+            }
+            None => Default::default(),
+        },
+        ..Default::default()
+    }
+    .validate_and_resolve(root, false)?;
+    config
+        .directories
+        .keys()
+        .map(|label| Ok((label.clone(), config.get_path(root, label)?)))
+        .collect()
 }
 
 /// Compare the current configured final output and docs directories under `root`
@@ -125,14 +172,11 @@ pub fn compare(
     let version = get::check_version(version)?;
     let source = get::metadata_source(&baseline);
     let recorded = baseline_labels(&baseline, &source, &version, profile)?;
-    let config = crate::restore::projected_config(&configuration(&root, profile)?, &root)?;
     let mut current = BTreeMap::new();
-    for label in config
-        .directories
-        .keys()
-        .filter(|label| is_managed_output(label))
+    for (label, path) in current_directories(&root, profile)?
+        .into_iter()
+        .filter(|(label, _)| is_managed_output(label))
     {
-        let path = config.get_path(&root, label)?;
         let path = crate::path_safety::resolve_path(path.as_std_path(), true)?;
         anyhow::ensure!(
             path.starts_with(&root),
@@ -145,12 +189,12 @@ pub fn compare(
         &current.values().cloned().collect::<Vec<_>>(),
         &[],
     )?;
-    let labels: BTreeSet<_> = recorded.iter().chain(current.keys()).collect();
+    let labels: BTreeSet<_> = recorded.keys().chain(current.keys()).collect();
     let mut directories = Vec::new();
     let mut files = Vec::new();
     for label in labels {
-        let expected = if recorded.contains(label) {
-            get::snapshot(&source.store, &source.csv, label, &version)?.and_then(|s| s.files)
+        let expected = if let Some(spelling) = recorded.get(label) {
+            get::snapshot(&source.store, &source.csv, spelling, &version)?.and_then(|s| s.files)
         } else {
             Some(Vec::new())
         };
@@ -172,7 +216,7 @@ pub fn compare(
             Some(path) if exists => get::hash_dir(path, label)?,
             _ => Vec::new(),
         };
-        let status = if !recorded.contains(label) {
+        let status = if !recorded.contains_key(label) {
             "extra_directory"
         } else if !exists {
             "missing_directory"
