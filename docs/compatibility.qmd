@@ -1719,6 +1719,32 @@ scope clarification; no new binary release or local heavy testing is needed.
   Keep current behavior, divergence history, release evidence and active tooling.
 
 
+## Python script selection (projr 0.12.0)
+
+- **Same.** A nonempty `PROJR_PYTHON` selects an executable. A failed
+  `--version` probe stops a build that needs Python before hooks.
+  Automatic discovery skips Python files beginning with an underscore
+  and accepts mixed-case Python extensions. Explicitly selected helpers
+  remain eligible. See [runner selection](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-script.R)
+  and [script discovery](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/scripts.R).
+- **Different.** With no explicit interpreter, proj still tries an absolute
+  `VIRTUAL_ENV` before PATH. The frontend only passes `PROJR_PYTHON` from the
+  caller when requested through `env=`. An explicit interpreter must report
+  a Python version before analysis can start. Native execution-directory policy
+  applies to scripts. Root discovery retains eligible hidden files.
+- **Evidence.** `test_virtual_env_python` exercises explicit selection from
+  project environment, paths containing spaces, failure before hooks, and
+  PATH fallback when the virtual environment fails its version probe on Unix.
+  `test_discovery_read_errors` includes a mixed-case extension and an excluded
+  underscore helper. Independent review added a successful non-Python probe
+  and a mixed-case hook glob exercised in production and development. Hook
+  membership uses the same glob resolver as execution. Windows CI exposed
+  two different native spellings of the same file; comparison now resolves both
+  to the canonical path. Windows selection of an explicit interpreter path still
+  needs a native fixture.
+- **Ponytail (full).** Reused the captured environment, existing startup
+  evidence and probe for every candidate. No new Python launcher or dependency.
+
 ## Fail closed on malformed script and hook exclusions
 
 - **Different/new vs released Rust:** installed preview.2, source
@@ -3799,6 +3825,41 @@ The fresh case now copies and hashes that project manifest, asserts restore leav
 it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
+
+## Production renv snapshot selection (2 December 2026)
+
+- **Same.** `build.renv` accepts booleans and `auto` (the default). Production
+  output builds detect a root lockfile or activation script. An explicit true may
+  create the first lockfile. Before the pre/post snapshots, proj checks the
+  packages required by the project's snapshot mode against the R child's
+  libraries. Missing packages stop the build. See the [setting](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-renv.R)
+  and [projr 0.12.0 snapshot implementation](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre_and_post.R).
+- **Different.** The CLI keeps a fixed project-root lockfile so managed recovery
+  restores its bytes or absence. It accepts the previous explicit boolean spelling
+  in a separate layer and binds the effective `build.renv` setting in the
+  configuration fingerprint. Snapshots run in the configured Rscript with its
+  startup libraries. Redirected renv state and joint Python snapshots require
+  explicit management because their writes extend beyond the build's managed files.
+  renv 1.1.5 uses its runtime-only snapshot default. renv 1.2 reads snapshot.dev.
+  projr's analysis-library fallback and renderer-specific
+  checks remain separate. Preview.6 retains its original opt-in setting.
+- **Verified locally.** `test_r_housekeeping` covers lockfile-only and
+  activation-only detection, explicit true/false, skipped previews and
+  output-disabled builds, malformed layers and restoration of an absent
+  lockfile. The native Linux `tests/acceptance/r_housekeeping.R` fixture
+  passed on renv 1.1.5 and 1.2.2, covering automatic pre/post snapshots,
+  a missing dependency, rejected redirected state and rollback.
+  Windows native execution is checked by the R frontend workflow.
+- **Ponytail (full).** Reused the existing pre/post R children, recovery set and
+  configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
+  covers the fixed activation file and .Rbuildignore that renv can update.
+  Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
 
 ## Optional R housekeeping local candidate (26 October)
 

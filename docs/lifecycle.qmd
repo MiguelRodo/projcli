@@ -94,7 +94,7 @@ flowchart TB
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["[R] Enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
-  R["Local candidate: optional R snapshot<br/>before start hooks"]
+  R["Source: production renv snapshot<br/>when enabled or auto-detected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
   A --> B --> S --> C --> D --> E --> Q --> F --> P --> O --> R --> I --> G --> H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
@@ -230,7 +230,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
-  H["Local candidate, production only:<br/>R snapshot, documentation, README;<br/>capture output inventory"]
+  H["Source, production only:<br/>selected renv snapshot, documentation, README;<br/>capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;<br/>close managed recovery boundary"]
   S["[R] Export configured local CAS<br/>destinations, if selected"]
@@ -253,10 +253,11 @@ flowchart TB
   class A,P,V,S,K,D,F,G target
 ```
 
-The local R-maintenance candidate inserts optional snapshot/document/README work
-at H only for production, before output inventory/publication. The installed
-preview does not contain this addition. Preflight/pre-snapshot children are
-separate from the one post batch; previews skip all R maintenance.
+Production builds run selected R maintenance at H before recording outputs.
+In source, `build.renv: auto` selects the pre- and post-build snapshots together
+when a project has a root lockfile or activation script and output is enabled.
+Missing snapshot dependencies stop the build before the corresponding write.
+Previews skip both snapshots. Preview.6 requires explicit snapshot selection.
 
 The end-hook/next-dev adjacency is approved. The released implementation places
 enabled CAS export and Git commit/push **before** end hooks and the next-dev
