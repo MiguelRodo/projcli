@@ -342,7 +342,7 @@ fn existing_description_seeds_version_without_normalizing_other_bytes() {
     fs::write(f.root.join("DESCRIPTION"), desc).unwrap();
     good(f.cli(&["init"]));
     assert_eq!(text(&f.root, "DESCRIPTION"), desc);
-    assert!(text(&f.root, "VERSION").contains("1.2.3.4"));
+    assert_eq!(text(&f.root, "VERSION"), "v1.2.3-4\n");
 }
 #[test]
 fn existing_description_mismatch_follows_version_unless_opted_out() {

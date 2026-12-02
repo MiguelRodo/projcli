@@ -20,6 +20,23 @@ and rationale, link executed tests, and distinguish approved, implemented and
 unverified behavior. Changing a reference baseline does not silently change the
 product contract.
 
+## Project VERSION file (projr 0.12.0)
+
+- **Same.** Writes use a single version with a leading `v`, the default hyphen
+  before a development counter, and a final newline. projr removes the leading
+  `v` when reading and splits the numeric components. See its
+  [VERSION writer and reader](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R)
+  and [default version format](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-version.R).
+- **Different.** Readers still accept older labelled and JSON versions.
+  DESCRIPTION and the CLI text query keep their dotted development form.
+  Custom `settings.version-format` is separate work.
+- **Evidence.** The setter rustdoc verifies the file bytes. Real Git tests check
+  the release in the commit and the development successor in the working tree.
+  Recovery fixtures keep their original labelled, dotted and CRLF inputs.
+  Candidate M1, M2, M3 and renderer acceptance drivers check the new bytes.
+- **Ponytail (full).** The shared writer reuses the existing version formatter
+  used by cache keys. The Git clean-state witness calls that same writer.
+
 ## PR123: development-preview mutation gates
 
 - **Relationship: unverified runtime parity; same documented intent.** The R
@@ -3765,6 +3782,12 @@ Completed per-case observations are retained even if a later phase fails.
   configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
   covers the fixed activation file and .Rbuildignore that renv can update.
   Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
 
 ## Optional R housekeeping local candidate (26 October)
 
@@ -4657,7 +4680,31 @@ aliases or migration.
   notes for the `profile` key, init docs and a publication-base `_projr` guard were
   fixed. **Gap (from #250):** the archive check's base reads only the newest 100
   history entries, so more than 100 newer local failures can hide the last
-  completed release and the base rule then passes without a base.
+  completed release. Correction (2 December): a populated archive fails the base
+  check without a base. The lookup fix is recorded below.
+
+## Archive version checks and historical destinations (projr 0.12.0)
+
+- **Same.** The archive check uses the last completed local release. An exact
+  version restore can recover the concrete destination recorded for that build.
+  Neither query truncates the history at the CLI’s 100-entry display limit.
+  See [projr version handling](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R)
+  and [recorded build lookup](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/get-project.R).
+- **Different.** projcli validates its attempt records and receipts and enforces
+  its directory and byte limits. `proj history --limit` remains bounded at 100.
+- **Evidence.** `tests/test_restore_get.rs` publishes to a local `@uuid` archive,
+  adds 100 newer diagnostics and checks the visible history page. It restores
+  the older release’s bytes by version and builds again against the populated
+  archive with the base check enabled. This fixture uses local storage.
+- **Independent review.** A projr-only checkout can have a development VERSION
+  and no attempt records. The base lookup now reads its BUILDLOG before
+  trying a release VERSION. `tests/test_remotes_schema.rs` publishes from
+  fixtures with the modern and legacy BUILDLOG locations. The archive check
+  reads only through the first release header, with the existing 16 MiB
+  metadata budget. A dev header cannot satisfy it and an unrelated historical
+  YAML block does not prevent the check.
+- **Ponytail (full).** Moved truncation to the display entry point. Both
+  consumers reuse the validated, sorted records and existing selection rules.
 
 ## projr 0.9 named pipelines (27 November 2026)
 
@@ -5190,6 +5237,36 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
 
+## Local output comparison against projr 0.12.0
+
+- **Same.** Compare the union of baseline and current output/docs labels and
+  the union of relative filenames within each label. Compare per-file MD5s.
+  An unavailable baseline is unrecorded, an absent current directory differs
+  from a recorded empty directory, and zero labels cannot give an exact result.
+  A recorded BUILDLOG configuration supplies baseline labels. Older records
+  use checkout declarations plus exact-version inventory labels.
+  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
+- **New CLI, deliberate differences.** `proj reproduce compare` takes an
+  already executed checkout and a local baseline. It reads release inventory
+  from the store or legacy CSV and returns sorted JSON, with unavailable counts
+  omitted. It can compare files without a Git repository, an R installation or
+  a remote. Unrecorded labels leave the result inexact.
+- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
+  a real production build, then changes, removes and adds files and labels.
+  It checks machine results, missing and corrupt snapshots, persisted version
+  bytes, a legacy CSV with recorded declarations, external-path rejection and
+  the zero-label case.
+- **Remaining work.** The command does not clone, choose a build commit, stage
+  inputs or run an analysis. Remote reconstruction of a missing baseline,
+  historical environment setup and full replay comparisons remain unverified.
+- **Ponytail review (full).** The comparator uses the same snapshot checksum,
+  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
+  same library entry point. No new dependencies or persistence format.
+- **Independent review.** Preserve the original inventory spelling for legacy
+  package data and reject ambiguous aliases. Read directory declarations without
+  resolving a build runner. A managed child uses its frozen final mappings.
+  The comparison integration tests cover all three cases.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
@@ -5298,6 +5375,18 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   a Python `renv` restore. The one test-only seam is the private
   `command_prefix`, needed because Windows cannot execute a `.py` fake directly.
 
+## Windows R acceptance dependencies (2 December 2026)
+
+- **Verification change.** The Windows job installs CRAN Windows binaries for the
+  R adapter's acceptance packages and checks that each namespace loads.
+  In [the failed run](https://github.com/MiguelRodo/projcli/actions/runs/46824522074/job/143266176686),
+  R attempted to install newer sources for roxygen2 and xfun, tried to load xfun
+  before it was installed, then continued after the roxygen2 installation failed.
+  The missing package surfaced later during the native documentation fixture.
+- **Ponytail (full).** The existing native housekeeping fixture exercises the
+  dependency. Only CI provisioning changes. The adapter’s package dependencies
+  and the separately pinned renv test version stay as documented.
+
 ## R frontend parity with the projr 0.9 CLI (29 November 2026)
 
 `frontends/r/projcli` against SATVILab/projr@5f915ef (0.9.0), static source
@@ -5393,3 +5482,26 @@ transport; the CLI validates values and owns the workflow.
   reuses the advertised command list. Callback support reuses `.proj_callback`.
   Skipped: `projr_ignore_*`, remote and further init wrappers, available through
   `proj_cli`; add them when a comparison with projr's semantics is done.
+
+## Final-output clearing in projr 0.12.0
+
+- **Same.** A production build accepts `build.clear-output` with `pre`, `post`
+  or `never`. A nonempty `PROJR_CLEAR_OUTPUT` overrides the build key. With
+  neither set, the build keeps existing output files. The upstream precedence
+  is defined in [R/build.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build.R#L557-L567).
+- **Different.** projcli also accepts the existing `settings.output-clear-stage`
+  above the environment and `--output-clear-stage` above both. The old
+  `build.clear_output` spelling shares the new key's precedence. Previews and
+  empty script selections keep their existing output-clearing rules.
+- **Evidence.** `tests/test_output_lifecycle.rs` exercises production output
+  bytes, CLI and environment overrides, an empty environment value and an alias
+  override across files. It rejects invalid or conflicting lower-layer values
+  even when local configuration would hide them. The existing lifecycle matrix
+  covers pre/post timing, previews and analysis failure.
+- **Independent review.** Kept invalid policy values inspectable through unchecked
+  YAML queries. Checked queries, parameter queries and builds validate each
+  active layer. Normalising the old spelling preserves the relative order of
+  scripts, hooks and pipelines.
+- **Ponytail (full).** Both spellings converge during the existing layer read.
+  The shared resolver remains the only place that selects a clearing stage.
+  Old dev-folder cleanup is a separate setting.

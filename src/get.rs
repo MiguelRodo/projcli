@@ -1108,23 +1108,13 @@ pub(crate) struct Record {
     pub(crate) yml: Option<Value>,
 }
 
-fn buildlog_versions(lines: &[&str]) -> Vec<(usize, String)> {
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let hashes = line.bytes().take_while(|b| *b == b'#').count();
-            if !(2..=4).contains(&hashes) {
-                return None;
-            }
-            let rest = line[hashes..].strip_prefix(' ')?;
-            let (version, _) = rest.split_once(':')?;
-            check_version(version)
-                .ok()
-                .filter(|_| version.starts_with('v'))
-                .map(|_| (index, version.to_owned()))
-        })
-        .collect()
+fn buildlog_version(line: &str) -> Option<&str> {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    if !(2..=4).contains(&hashes) {
+        return None;
+    }
+    let (version, _) = line[hashes..].strip_prefix(' ')?.split_once(':')?;
+    (version.starts_with('v') && check_version(version).is_ok()).then_some(version)
 }
 
 /// Reads a projr `.projr/BUILDLOG.md` entry: the newest one, or `version`'s
@@ -1132,7 +1122,11 @@ fn buildlog_versions(lines: &[&str]) -> Vec<(usize, String)> {
 /// build's configuration and the destinations resolved from placeholders.
 pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Option<Record>> {
     let lines: Vec<&str> = text.lines().collect();
-    let headers = buildlog_versions(&lines);
+    let headers: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| buildlog_version(line).map(|version| (i, version.to_owned())))
+        .collect();
     let position = match version {
         None => 0,
         Some(version) => match headers.iter().position(|(_, v)| v == version) {
@@ -1191,6 +1185,56 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
     Ok(Some(record))
 }
 
+fn local_buildlog_path(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    for path in [root.join(".projr/BUILDLOG.md"), root.join("BUILDLOG.md")] {
+        if crate::yml::configuration_entry_exists(&path)? {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+/// Read the selected projr build log entry. The legacy root file applies only
+/// when the project has no `.projr/BUILDLOG.md`.
+pub(crate) fn local_buildlog_record(
+    root: &Utf8Path,
+    version: Option<&str>,
+) -> Result<Option<Record>> {
+    let Some(path) = local_buildlog_path(root)? else {
+        return Ok(None);
+    };
+    buildlog_record(&crate::fs_utils::read_managed_text(&path)?, version)
+}
+
+/// Read the first completed release header without parsing the logged configuration.
+pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
+    use std::io::{BufRead, BufReader, Read};
+    let Some(path) = local_buildlog_path(root)? else {
+        return Ok(None);
+    };
+    crate::path_safety::resolve_path(path.as_std_path(), true)?;
+    anyhow::ensure!(
+        fs::symlink_metadata(&path)?.is_file(),
+        "BUILDLOG must be a regular file"
+    );
+    let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
+    let mut line = String::new();
+    while reader.read_line(&mut line)? != 0 {
+        anyhow::ensure!(
+            reader.limit() != 0,
+            "BUILDLOG release header search exceeds the metadata limit"
+        );
+        if let Some(version) = buildlog_version(&line)
+            && version.split('.').count() == 3
+            && !version.contains('-')
+        {
+            return Ok(Some(version.to_owned()));
+        }
+        line.clear();
+    }
+    Ok(None)
+}
+
 /// The newest completed production build's record in a project, or `version`'s:
 /// projcli attempt records first, then a projr `.projr/BUILDLOG.md`.
 pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
@@ -1219,12 +1263,8 @@ pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<R
         }
         return Ok(record);
     }
-    let log = root.join(".projr/BUILDLOG.md");
-    if crate::yml::configuration_entry_exists(&log)? {
-        let text = crate::fs_utils::read_managed_text(&log)?;
-        if let Some(record) = buildlog_record(&text, version.as_deref())? {
-            return Ok(record);
-        }
+    if let Some(record) = local_buildlog_record(root, version.as_deref())? {
+        return Ok(record);
     }
     Ok(Record {
         version,
@@ -1502,7 +1542,7 @@ fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<Str
     }
 }
 
-fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
+pub(crate) fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
     let mut labels: Vec<String> = Vec::new();
     let found: Vec<String> = if manifest_store::ready(&source.store)? {
         manifest_store::read_index(&source.store, None)?

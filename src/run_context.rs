@@ -248,6 +248,13 @@ fn inherited_for(root: &Utf8Path) -> anyhow::Result<Option<RunContext>> {
     Ok(if same { Some(context) } else { None })
 }
 
+/// Directory mappings frozen for this checkout's managed run, when present.
+pub(crate) fn captured_directories(
+    root: &Utf8Path,
+) -> anyhow::Result<Option<BTreeMap<String, Utf8PathBuf>>> {
+    Ok(inherited_for(root)?.map(|context| context.directories))
+}
+
 /// Reads a configured final directory from the active run snapshot or standalone config.
 /// This is not the logical safe-output resolver or a directory-creation operation.
 /// Errors include invalid context, unknown labels and invalid configuration.
