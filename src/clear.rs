@@ -27,9 +27,14 @@ pub fn clear_old(
         let entry_path = Utf8PathBuf::try_from(entry.path())
             .context("Non-UTF-8 path encountered during base clear iteration")?;
 
-        let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
+        let is_dir = entry
+            .metadata()
+            .context("Failed to read entry metadata")?
+            .is_dir();
         if is_dir {
-            let dir_name_str = entry_path.file_name().context("Failed to get file name from path")?;
+            let dir_name_str = entry_path
+                .file_name()
+                .context("Failed to get file name from path")?;
 
             if is_dev {
                 if dir_name_str != current_version {
@@ -58,24 +63,33 @@ pub fn clear_pre(
     crate::yml::validate_clear_output(clear_output)?;
     crate::path_safety::validate_cleanup_paths(project_root, config, current_version)?;
     // 1. Versioned cache path clearance
-    let versioned_cache_path = config.get_path(project_root, "cache")?.join("projr").join(current_version);
+    let versioned_cache_path = config
+        .get_path(project_root, "cache")?
+        .join("projr")
+        .join(current_version);
 
     if versioned_cache_path.exists() {
-        for entry in fs::read_dir(versioned_cache_path.as_std_path()).context("Failed to read versioned cache directory")? {
+        for entry in fs::read_dir(versioned_cache_path.as_std_path())
+            .context("Failed to read versioned cache directory")?
+        {
             let entry = entry.context("Failed to read versioned cache directory entry")?;
             let entry_path = Utf8PathBuf::try_from(entry.path())
                 .context("Non-UTF-8 path encountered during versioned cache clear")?;
-            let name_str = entry_path.file_name().context("Failed to get file name from path")?;
+            let name_str = entry_path
+                .file_name()
+                .context("Failed to get file name from path")?;
 
             // Exclude 'old' and allow 'docs' to be cleared out during pre-build
             if name_str != "old" {
-                let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
+                let is_dir = entry
+                    .metadata()
+                    .context("Failed to read entry metadata")?
+                    .is_dir();
                 if is_dir {
                     fs::remove_dir_all(entry_path.as_std_path())
                         .context("Failed to remove directory")?;
                 } else {
-                    fs::remove_file(entry_path.as_std_path())
-                        .context("Failed to remove file")?;
+                    fs::remove_file(entry_path.as_std_path()).context("Failed to remove file")?;
                 }
             }
         }
@@ -89,7 +103,7 @@ pub fn clear_pre(
     let is_pre = clear_output == Some("pre");
     let cache_base = config.get_path(project_root, "cache")?;
 
-    for (label, _) in &config.directories {
+    for label in config.directories.keys() {
         if !crate::paths::is_generated_output(label) {
             continue;
         }
@@ -97,42 +111,28 @@ pub fn clear_pre(
         // Construct the safe cache path
         let safe_cache_path = cache_base.join("projr").join(current_version).join(label);
         if safe_cache_path.exists() {
-            for entry in fs::read_dir(safe_cache_path.as_std_path()).context("Failed to read safe cache directory")? {
+            for entry in fs::read_dir(safe_cache_path.as_std_path())
+                .context("Failed to read safe cache directory")?
+            {
                 let entry = entry.context("Failed to read safe cache directory entry")?;
                 let entry_path = Utf8PathBuf::try_from(entry.path())
                     .context("Non-UTF-8 path encountered during safe cache clear")?;
 
-                let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
+                let is_dir = entry
+                    .metadata()
+                    .context("Failed to read entry metadata")?
+                    .is_dir();
                 if is_dir {
                     fs::remove_dir_all(entry_path.as_std_path())
                         .context("Failed to remove directory")?;
                 } else {
-                    fs::remove_file(entry_path.as_std_path())
-                        .context("Failed to remove file")?;
+                    fs::remove_file(entry_path.as_std_path()).context("Failed to remove file")?;
                 }
             }
         }
 
-        // If 'pre', clear the public unsafe path
         if is_pre {
-            if let Ok(unsafe_path) = config.get_path(project_root, label) {
-                if unsafe_path.exists() {
-                    for entry in fs::read_dir(unsafe_path.as_std_path()).context("Failed to read unsafe path directory")? {
-                        let entry = entry.context("Failed to read unsafe path directory entry")?;
-                        let entry_path = Utf8PathBuf::try_from(entry.path())
-                            .context("Non-UTF-8 path encountered during unsafe path clear")?;
-
-                        let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
-                        if is_dir {
-                            fs::remove_dir_all(entry_path.as_std_path())
-                                .context("Failed to remove directory")?;
-                        } else {
-                            fs::remove_file(entry_path.as_std_path())
-                                .context("Failed to remove file")?;
-                        }
-                    }
-                }
-            }
+            clear_final_output(project_root, config, label)?;
         }
     }
 
@@ -147,18 +147,25 @@ pub fn clear_post(
     clear_output: Option<&str>,
     is_single_doc_engine: bool,
 ) -> anyhow::Result<()> {
-    if is_dev { return Ok(()); }
+    if is_dev {
+        return Ok(());
+    }
     crate::yml::validate_clear_output(clear_output)?;
     crate::path_safety::validate_build_paths(project_root, config, &[])?;
     if is_single_doc_engine {
         if let Ok(docs_path) = config.get_path(project_root, "docs") {
             if docs_path.exists() {
-                for entry in fs::read_dir(docs_path.as_std_path()).context("Failed to read docs directory")? {
+                for entry in fs::read_dir(docs_path.as_std_path())
+                    .context("Failed to read docs directory")?
+                {
                     let entry = entry.context("Failed to read docs directory entry")?;
                     let entry_path = Utf8PathBuf::try_from(entry.path())
                         .context("Non-UTF-8 path encountered during docs clear")?;
 
-                    let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
+                    let is_dir = entry
+                        .metadata()
+                        .context("Failed to read entry metadata")?
+                        .is_dir();
                     if is_dir {
                         fs::remove_dir_all(entry_path.as_std_path())
                             .context("Failed to remove directory")?;
@@ -172,29 +179,37 @@ pub fn clear_post(
     }
 
     if clear_output == Some("post") {
-        for (label, _) in &config.directories {
+        for label in config.directories.keys() {
             if crate::paths::is_generated_output(label) {
-                if let Ok(unsafe_path) = config.get_path(project_root, label) {
-                    if unsafe_path.exists() {
-                        for entry in fs::read_dir(unsafe_path.as_std_path()).context("Failed to read unsafe path directory")? {
-                            let entry = entry.context("Failed to read unsafe path directory entry")?;
-                            let entry_path = Utf8PathBuf::try_from(entry.path())
-                                .context("Non-UTF-8 path encountered during post output clear")?;
-
-                            let is_dir = entry.metadata().context("Failed to read entry metadata")?.is_dir();
-                            if is_dir {
-                                fs::remove_dir_all(entry_path.as_std_path())
-                                    .context("Failed to remove directory")?;
-                            } else {
-                                fs::remove_file(entry_path.as_std_path())
-                                    .context("Failed to remove file")?;
-                            }
-                        }
-                    }
-                }
+                clear_final_output(project_root, config, label)?;
             }
         }
     }
 
+    Ok(())
+}
+
+/// Remove ordinary final output contents and retain curated package datasets.
+fn clear_final_output(
+    project_root: &Utf8Path,
+    config: &ValidatedConfig,
+    label: &str,
+) -> anyhow::Result<()> {
+    if label.eq_ignore_ascii_case("output-r-data") {
+        return Ok(());
+    }
+    let path = config.get_path(project_root, label)?;
+    if path.try_exists()? {
+        for entry in
+            fs::read_dir(&path).with_context(|| format!("Cannot read final output {path}"))?
+        {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
     Ok(())
 }

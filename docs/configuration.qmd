@@ -413,6 +413,10 @@ The command's explicit --output-clear-stage overrides merged settings; those ove
 a nonempty `PROJR_CLEAR_OUTPUT`, followed by `build.clear-output`, then the
 default of preserving final files. The build key and environment accept `never`. The canonical settings key accepts
 only none/pre/post, with invalid values/null rejected before merge or mutation.
+For standalone Quarto documents, `settings.self-contained-html` is a boolean
+with default `true`. Set it to `false` to omit the default embedding flag.
+Quarto project builds and individual R Markdown keep their existing policies.
+
 `execution-directory` accepts native/project; explicit `--execution-dir` wins over
 merged settings, then native is the fallback. Native scripts inherit launch cwd;
 native document execution remains renderer-defined. `path-representation` accepts
@@ -437,21 +441,20 @@ The built-in output-r-data lookup has fixed final destination project/data, even
 without YAML. Querying never activates build management or creates directories.
 Safe lookup needs the selected declared cache and active version.
 
-To opt into ordinary output clearing and success-only promotion:
+To collect staged package datasets on successful production builds:
 
 ~~~yaml
 directories:
   cache:
     path: _tmp
-  output-r-data:
-    ignore: []
+  output-r-data: {}
 ~~~
 
-An empty output-r-data mapping also activates the role, with ordinary default ignore
-rules. Explicit ignore: [] includes package data in Git and R builds. The path may
-be omitted; if present it must resolve to project/data. Redirection is forbidden.
-settings.output-clear-stage applies normally: pre/post clears old package data;
-the default none preserves other final files. Preview never promotes final data.
+A staged dataset replaces the matching name in `data/`. Production builds preserve
+other datasets, including files maintained by hand, even with pre- or post-clear.
+Package data is visible to Git and R source packages by default. Configure
+`ignore` explicitly to exclude it. If a path is supplied, it must resolve to
+project/data. Preview builds leave final data in place.
 
 Every layer accepts projr's data label as an alias and normalizes it before
 merging, including remote content labels. Defining both aliases in one layer is an
@@ -1115,15 +1118,27 @@ build:
   r:
     document: true
     readme: true
-    renv-snapshot: true
+  renv: auto
 ~~~
 
-All three default to false, preserving existing projcli builds. document requires
-DESCRIPTION and R/ and runs devtools::document(). readme requires README.Rmd and
-renders it to root README.md using rmarkdown's md_document format. renv-snapshot
-requires an existing renv.lock and runs renv::snapshot(prompt=FALSE); it never
-means restore. Missing packages are errors, with no framework dependency install.
-These are production actions; build-dev skips them even when selected.
+`build.r.document` and `build.r.readme` default to false. Documenting requires
+DESCRIPTION and R/ and runs devtools::document(). Rendering requires README.Rmd
+and writes README.md using rmarkdown's md_document format.
+
+In current source, `build.renv` defaults to `auto`. A production output build
+takes snapshots when the project contains `renv.lock` or `renv/activate.R`.
+Set it to `true` to write a first lockfile even without either marker, or
+`false` to skip snapshots. The earlier boolean `build.r.renv-snapshot` spelling
+is accepted. Use only one spelling per configuration layer. Normal profile and
+local precedence applies. Previews and builds with `build.output_run: false`
+skip snapshots.
+
+Snapshots use the configured Rscript's libraries and renv's project snapshot
+mode. Missing required packages stop a snapshot and name the dependencies to
+install. Snapshot recovery covers the root `renv.lock`, `renv/activate.R` and
+`.Rbuildignore`. If a renv profile or path override redirects these writes, or
+`RENV_PYTHON` selects a joint Python environment snapshot, use
+`build.renv: false` and manage that snapshot explicitly.
 
 Before start hooks, preflight checks fixed inputs/outputs and installed packages.
 After managed recovery is captured, snapshot runs before start hooks, matching
@@ -1137,7 +1152,10 @@ The post actions share one short-lived R child rooted at the project. Preflight
 and the pre-analysis snapshot use separate children. This reuses package loads
 within the post batch, not across all build stages. It is not a daemon or the
 shared analysis session, and it does not inherit caller R objects. Normal project
-startup/renv activation still runs in each child. A persistent housekeeping worker
+startup files still run. For snapshot children the standard renv autoloader is
+disabled during startup so that a fresh checkout never bootstraps renv for the
+snapshot. A provisioned renv must be visible to Rscript. Its existing project
+library, when present, takes precedence over the other provisioned libraries. A persistent housekeeping worker
 would require a separate lifecycle/state-leakage design and is not implemented.
 
 Fixed man/, NAMESPACE, DESCRIPTION, README.md, README_files/ and renv.lock effects
@@ -1156,10 +1174,8 @@ package-version authority; generated package documentation may reflect its exist
 DESCRIPTION. Use the original R backend when that broader behavior is required.
 
 
-When migrating from projr, set renv-snapshot explicitly if you relied on its
-automatic snapshots for an existing renv project. Select document/readme explicitly
-if you want those maintenance tasks. Merely creating README.Rmd or initializing
-renv does not enable any build task.
+The released preview.6 requires explicit `build.r.renv-snapshot: true`; automatic
+selection and the `build.renv` spelling are source changes.
 
 ## Experimental Xet storage {#experimental-xet-structure-unmerged-candidate}
 

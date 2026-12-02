@@ -45,6 +45,11 @@ pub(crate) struct RunnerEvidence {
 }
 
 impl RunnerEvidence {
+    /// Whether the probe reported a recognized numeric version for this runner.
+    pub(crate) fn has_reported_version(&self) -> bool {
+        self.reported_version.is_some()
+    }
+
     /// Retain only a bounded numeric version, never vendor text, paths or environment.
     pub(crate) fn from_probe(name: &str, output: &Output) -> Self {
         let bounded = output.stdout.len().saturating_add(output.stderr.len()) <= MAX_PROBE_BYTES;

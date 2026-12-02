@@ -93,6 +93,8 @@ pub struct SettingsConfig {
     /// Keep an existing DESCRIPTION Version aligned with VERSION (default true).
     pub sync_description_version: Option<bool>,
     pub output_clear_stage: Option<OutputClearStage>,
+    /// Default standalone Quarto HTML to embedded resources when unspecified.
+    pub self_contained_html: Option<bool>,
     /// Native runner cwd by default; explicit command policy takes precedence.
     pub execution_directory: Option<crate::build::ExecutionDirectory>,
     /// Auto path presentation by default, frozen into managed child contexts.
@@ -294,7 +296,11 @@ pub struct RBuildConfig {
 #[derive(Deserialize, Debug, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
-    /// Optional production-only R housekeeping; omission preserves existing builds.
+    /// Snapshot policy for production output builds. A missing or `auto` setting
+    /// detects a root lockfile or activation script. Booleans explicitly enable or disable it.
+    #[serde(default, deserialize_with = "renv_setting")]
+    pub renv: Option<bool>,
+    /// Additional production-only R housekeeping.
     #[serde(default)]
     pub r: RBuildConfig,
     /// Removed in projr 0.9: inline archives. Present values are rejected with
@@ -327,6 +333,20 @@ pub struct BuildConfig {
     #[serde(rename = "clear-output", alias = "clear_output")]
     pub clear_output: Option<String>,
     pub output_run: Option<bool>,
+}
+
+/// Decode projr's automatic or explicit snapshot policy.
+fn renv_setting<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(None),
+        Value::Bool(enabled) => Ok(Some(enabled)),
+        Value::String(value) if value == "auto" => Ok(None),
+        _ => Err(serde::de::Error::custom(
+            "build.renv must be auto, true or false",
+        )),
+    }
 }
 
 /// projr `build.cite`: `true`/`false` or per-file flags (`R/yml-check.R:613-644`).
@@ -1089,6 +1109,24 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
         let _: RBuildConfig = serde_json::from_value(actions.clone())
             .with_context(|| format!("Invalid build.r action selection in {path}"))?;
     }
+    // Resolve the earlier spelling within each layer so normal profile precedence applies.
+    if let Some(build) = value.get_mut("build").and_then(Value::as_object_mut) {
+        if let Some(legacy) = build
+            .get_mut("r")
+            .and_then(Value::as_object_mut)
+            .and_then(|actions| actions.remove("renv-snapshot"))
+        {
+            anyhow::ensure!(
+                !build.contains_key("renv"),
+                "Set only one of build.renv and build.r.renv-snapshot in {path}"
+            );
+            build.insert("renv".into(), legacy);
+        }
+        if let Some(setting) = build.get("renv") {
+            renv_setting(setting.clone())
+                .with_context(|| format!("Invalid build.renv in {path}"))?;
+        }
+    }
     // Validate explicit markers before deep_merge's null-inheritance rule can hide them.
     if let Some(directories) = value.get("directories").and_then(Value::as_object) {
         for (label, directory) in directories {
@@ -1105,11 +1143,13 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
     if let Some(settings) = value.get("settings") {
         let _: SettingsConfig = serde_json::from_value(settings.clone())
             .with_context(|| format!("Invalid settings in {path}"))?;
-        if let Some(marker) = settings.get("sync-description-version") {
-            anyhow::ensure!(
-                marker.is_boolean(),
-                "settings.sync-description-version must be boolean in {path}"
-            );
+        for key in ["sync-description-version", "self-contained-html"] {
+            if let Some(marker) = settings.get(key) {
+                anyhow::ensure!(
+                    marker.is_boolean(),
+                    "settings.{key} must be boolean in {path}"
+                );
+            }
         }
         for key in [
             "output-clear-stage",

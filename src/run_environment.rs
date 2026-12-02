@@ -17,6 +17,8 @@ pub(crate) struct RunEnvironment {
     runner_logs_to_stderr: bool,
     /// Configured `profile.quarto` names, given only to Quarto commands.
     quarto_profiles: Option<String>,
+    /// Frozen standalone Quarto HTML embedding fallback.
+    pub(crate) self_contained_html: bool,
 }
 
 impl RunEnvironment {
@@ -29,6 +31,7 @@ impl RunEnvironment {
             rscript: None,
             runner_logs_to_stderr: false,
             quarto_profiles: None,
+            self_contained_html: true,
         }
     }
 

@@ -102,7 +102,7 @@ def project(root,source,legacy,store):
   directories["cache"]["safe"]=True
   cfg={"directories":directories,"remotes":{"local":{"backup":{"path":str(store),
     "structure":"archive","send":{"inspect":"file"}}}},
-    "build":{"scripts":["bounded.Rmd"],"git":False,"dest":{"backup":{"content":["raw-data","output","docs"]}}}}
+    "build":{"scripts":["bounded.Rmd"],"renv":False,"git":False,"dest":{"backup":{"content":["raw-data","output","docs"]}}}}
   name="_projr.yml"
  cfg["parameters"]={"expected":{"pivi":265,"paired":236}}
  (root/name).write_text(json.dumps(cfg))
