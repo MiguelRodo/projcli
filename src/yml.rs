@@ -281,9 +281,9 @@ pub struct RBuildConfig {
     /// Generate R package documentation with devtools::document after analysis.
     #[serde(default)]
     pub document: bool,
-    /// Render existing README.Rmd to README.md after analysis.
-    #[serde(default)]
-    pub readme: bool,
+    /// Render README.Rmd after analysis. An absent setting selects an existing root README.Rmd.
+    #[serde(default, deserialize_with = "deserialize_explicit_bool")]
+    pub readme: Option<bool>,
     /// Snapshot an existing renv project before and after production analysis.
     #[serde(default, rename = "renv-snapshot")]
     pub renv_snapshot: bool,

@@ -832,7 +832,7 @@ pub fn build_project_with_policies(
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
         let mut protected_inputs = validation_files.clone();
-        if r_actions.readme {
+        if r_actions.readme == Some(true) {
             protected_inputs.push(project_root.join("README.Rmd"));
         }
         if r_actions.document {

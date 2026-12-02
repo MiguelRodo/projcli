@@ -57,7 +57,8 @@ writeLines(
     "---",
     "",
     paste0(fence, "{r}"),
-    "cat('Housekeeping result: ', 6 * 7)",
+    "cat('Housekeeping result: ', housekeepingfixture::answer())",
+    "writeLines(find.package('housekeepingfixture'), 'readme-library')",
     fence
   ),
   file.path(root, "README.Rmd")
@@ -108,7 +109,7 @@ config <- c(
   "build:",
   "  scripts: []",
   "  git: false",
-  "  r: {document: true, readme: true}"
+  "  r: {document: true}"
 )
 writeLines(config, file.path(root, "_projr.yml"))
 prior <- readBin(file.path(root, "README.md"), "raw", n = 1e6)
@@ -120,6 +121,7 @@ stopifnot(
 run(c("build", "--patch"))
 stopifnot(
   file.exists(file.path(root, "man/answer.Rd")),
+  !dir.exists(readLines(file.path(root, "readme-library"))),
   any(grepl(
     "export(answer)",
     readLines(file.path(root, "NAMESPACE")),
