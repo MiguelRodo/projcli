@@ -135,11 +135,15 @@ impl HistoryFiles {
             {
                 continue;
             }
-            recorded
+            let fields = recorded
                 .entry(&target.provider)
-                .or_insert_with(|| json!({}))[&target.title] = json!({
+                .or_insert_with(|| json!({}));
+            fields[&target.title] = json!({
                 "title": title, "destination": destination
             });
+            if let Some(repository) = &target.repository {
+                fields[&target.title]["repo"] = json!(repository);
+            }
         }
         if !recorded.is_empty() {
             block(

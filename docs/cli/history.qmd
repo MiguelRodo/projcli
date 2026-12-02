@@ -63,7 +63,7 @@ first production entry carries its contents into `.projr/BUILDLOG.md`.
 The build log records file counts, the attempt ID, active profiles and selected
 pipeline names. Raw-input summaries include the registered source and version.
 Resolved archive destinations use projr's YAML block so restore can recover a
-concrete tag or project-relative archive path. Names with punctuation outside the
+concrete GitHub owner/repo and tag or project-relative archive path. Names with punctuation outside the
 Markdown writer's allowlist and absolute archive paths are omitted. Build
 descriptions, raw configuration, host details and script arguments stay out of
 new entries. Existing history is copied verbatim.

@@ -4651,6 +4651,13 @@ aliases or migration.
   restore, preview, disabled output, end-hook recovery and Unix links.
   `test_configured_local_publication` compares project and remote changelog
   bytes. Mocked GitHub publication still exercises CHANGELOG ZIP ordering.
+- **Independent review.** Selected source paths now participate in CHANGELOG
+  overlap checks before install. A repeat fetch reuses an exact version offline
+  only for the recorded remote and matching bytes, and reports its version in
+  BUILDLOG. GitHub entries carry the owner/repo along with the tag. Mocked
+  restore reads that repository after attempt records are removed and a
+  registration points elsewhere. Older BUILDLOG entries still use the
+  configured repository or origin when they omit the repository.
 - **Ponytail (full).** Reused preflight archive targets, the existing pipeline
   evidence filter, returned source outcomes, input/output fingerprints, managed
   recovery and guarded same-directory replacement. Both files share one prepend

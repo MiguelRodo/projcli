@@ -838,6 +838,7 @@ pub fn build_project_with_policies(
                 .map(|target| &target.base)
                 .chain(cas_trees.iter().map(|target| &target.base))
                 .chain(xet.iter().map(|target| &target.base))
+                .chain(source_plan.destinations())
                 .chain(config.directories.iter().filter_map(|(label, dir)| {
                     (crate::paths::is_managed_output(label)
                         || label.to_ascii_lowercase().starts_with("cache"))
