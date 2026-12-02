@@ -1,0 +1,51 @@
+---
+title: "Compare outputs with a recorded build"
+---
+
+After running an analysis, compare its final output and documentation directories
+with the release inventory in a local baseline checkout.
+
+```bash
+proj --project ./analysis reproduce compare --baseline ./release-checkout --version v1.2.4
+proj --machine --project ./analysis reproduce compare --baseline ./release-checkout --version 1.2.4
+```
+
+Supply the checkout from the build you want to check. The command reads its
+`.projr/manifests/` store or legacy `manifest.csv` and hashes the files currently
+present under the analysis checkout's configured final paths. Relative paths
+passed on the command line start at the invocation directory. The baseline and
+analysis may be the same checkout when its declarations still match the release.
+The command reads local files without executing scripts, installing dependencies
+or fetching missing snapshots.
+
+The baseline's recorded projr BUILDLOG configuration supplies its directory
+labels when available. Otherwise the command combines the baseline checkout's
+declared labels with the labels recorded for that version. This fallback matters
+for labels with hashing disabled, which may be absent from the manifest.
+`--profile` selects the current checkout configuration and any baseline
+configuration needed for that fallback. Set the checkouts' own profile defaults
+when they differ.
+
+The JSON report has `version`, `exact`, `directories` and `files`. In machine mode
+it appears under `result.comparison`. A completed comparison exits successfully,
+including when it finds differences. Use `exact` to check the result. An invalid
+version, corrupt file list, unsafe output path or read error fails the command.
+
+| Directory status | Meaning |
+|---|---|
+| `compared` | Both sides have the label, its snapshot is available and the current directory exists. |
+| `missing_directory` | A recorded directory is absent or the current configuration dropped its label. |
+| `extra_directory` | The current configuration declares an output or docs label absent from the baseline. |
+| `unrecorded` | A baseline label lacks a file list for the requested version. Its counts are omitted. |
+
+Each compared file has a label, relative path and status of `identical`, `changed`,
+`missing` or `extra`. Directory counts use the same names. A recorded empty
+directory matches an existing empty directory. The overall result is exact only
+when at least one directory was compared and every label and file matches.
+Comparison uses the production release inventory's MD5 file hashes. End-hook
+changes can make final files differ from that inventory.
+
+Output directories must be separate paths within the current checkout. The
+reader rejects linked paths, project control directories and special files.
+This command provides the output comparison stage. Automatic replay, checkout
+selection and dependency restoration are pending.
