@@ -189,7 +189,7 @@ pub fn version_get() -> Option<ProjVersion> {
 ///
 /// version_set_at(&temp_utf8, "v1.2.0").unwrap();
 /// let new_version = fs::read_to_string(&version_path).unwrap();
-/// assert_eq!(new_version, "Version: v1.2.0");
+/// assert_eq!(new_version, "v1.2.0\n");
 /// ```
 pub fn version_set_at(root: &Utf8Path, version_str: &str) -> anyhow::Result<()> {
     let combined = crate::yml::merged_configuration_from(root, None, false)?;
@@ -435,5 +435,5 @@ mod tests {
 }
 
 pub(crate) fn version_file_content(version: &ProjVersion) -> String {
-    format!("Version: {}", version.to_string(true))
+    format!("{}\n", version.cache_key())
 }

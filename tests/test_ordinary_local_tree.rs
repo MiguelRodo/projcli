@@ -307,7 +307,7 @@ fn corrupt_required_directory_object_is_preserved_and_no_new_reference_is_publis
     assert_eq!(files(&store.join("raw")), data);
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.5"
+        "v1.2.5"
     );
 }
 #[test]

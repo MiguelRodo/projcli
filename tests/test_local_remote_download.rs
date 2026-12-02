@@ -677,7 +677,7 @@ fn configured_publication_cleans_all_private_readonly_snapshots_on_prepare_or_ap
         );
         assert_eq!(
             fs::read_to_string(root.join("VERSION")).unwrap(),
-            "Version: v1.2.4"
+            "v1.2.4\n"
         );
         assert_eq!(fs::read_dir(&staging).unwrap().count(), 0, "{diagnostic}");
         assert!(!root.join("delivered-b").exists());
