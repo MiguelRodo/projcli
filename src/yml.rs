@@ -151,14 +151,15 @@ impl SettingsConfig {
     pub(crate) fn clear_stage(
         &self,
         explicit: Option<OutputClearStage>,
-        legacy_yaml: Option<&str>,
+        build_policy: Option<&str>,
         environment: Option<&str>,
     ) -> anyhow::Result<OutputClearStage> {
         if let Some(value) = explicit.or(self.output_clear_stage) {
             return Ok(value);
         }
-        legacy_yaml
-            .or(environment)
+        environment
+            .filter(|value| !value.is_empty())
+            .or(build_policy)
             .map(OutputClearStage::parse)
             .transpose()
             .map(|value| value.unwrap_or(OutputClearStage::None))
@@ -324,6 +325,8 @@ pub struct BuildConfig {
     pub package: Option<Value>,
     #[serde(default)]
     pub restrictions: RestrictionsConfig,
+    /// Final-output clearing policy for a production build.
+    #[serde(rename = "clear-output", alias = "clear_output")]
     pub clear_output: Option<String>,
     pub output_run: Option<bool>,
 }
@@ -1056,6 +1059,15 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
     let mut value: Value = serde_json::to_value(yaml)
         .with_context(|| format!("Failed to convert configuration {path}"))?;
     normalize_r_data_layer(&mut value, path)?;
+    if let Some(build) = value.get_mut("build").and_then(Value::as_object_mut)
+        && let Some(legacy) = build.shift_remove("clear_output")
+    {
+        anyhow::ensure!(
+            !build.contains_key("clear-output"),
+            "Specify only one spelling of build.clear-output in {path}"
+        );
+        build.insert("clear-output".into(), legacy);
+    }
     if let Some(key) = value.get("profile") {
         crate::profile::parse_profile_key(key)
             .with_context(|| format!("Invalid profile key in {path}"))?;
@@ -1155,6 +1167,24 @@ pub fn get_combined_layers(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
 ) -> anyhow::Result<(Value, Vec<Value>)> {
+    let (merged, layers) = load_layers(explicit_profile, base_dir)?;
+    for layer in &layers {
+        if let Some(policy) = layer.pointer("/build/clear-output") {
+            validate_clear_output(Some(
+                policy
+                    .as_str()
+                    .context("build.clear-output must be a string")?,
+            ))
+            .context("Invalid build.clear-output")?;
+        }
+    }
+    Ok((merged, layers))
+}
+
+fn load_layers(
+    explicit_profile: Option<&str>,
+    base_dir: &Utf8Path,
+) -> anyhow::Result<(Value, Vec<Value>)> {
     let mut layers = Vec::new();
     let mut base_val = match base_configuration_path(base_dir)? {
         Some(path) => read_configuration_file(&path)?,
@@ -1214,7 +1244,12 @@ pub fn merged_configuration_from(
     check: bool,
 ) -> anyhow::Result<Value> {
     let profiles = crate::run_context::configuration_profiles_from(root, profile)?;
-    let combined = get_combined_yml(Some(&profiles.join(",")), root)?;
+    let profiles = profiles.join(",");
+    let (combined, _) = if check {
+        get_combined_layers(Some(&profiles), root)?
+    } else {
+        load_layers(Some(&profiles), root)?
+    };
     anyhow::ensure!(
         combined.is_object(),
         "Project configuration must be a mapping"
@@ -1238,7 +1273,8 @@ pub fn parameter_value_from(
     profile: Option<&str>,
     keys: &[String],
 ) -> anyhow::Result<Value> {
-    let combined = merged_configuration_from(root, profile, false)?;
+    let profiles = crate::run_context::configuration_profiles_from(root, profile)?;
+    let combined = get_combined_yml(Some(&profiles.join(",")), root)?;
     let config: ProjConfig =
         serde_json::from_value(combined).context("Cannot decode selected runtime configuration")?;
     let validated = config.validate_and_resolve(root, false)?;

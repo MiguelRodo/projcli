@@ -332,7 +332,9 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   - **`not_behind_git`**: Whether to check that the current branch is not behind its tracking upstream before a production build. The earlier projr spelling `not_behind` is also accepted; setting both fails. Omitted means on, as in projr: when a tracking upstream exists the build fetches it and aborts if the branch is behind; without a tracking upstream the check is skipped, and a failed fetch only warns. Explicit `true` makes a missing upstream or failed fetch an error. Like projr, both restrictions are skipped (no Git process starts) outside a repository; projcli detects one from a `.git` entry at the project root or any ancestor. An upstream that cannot be compared (its remote branch was pruned) warns and skips unless the value is explicit `true`. `false` performs no fetch.
   - **`not_behind_remote`**: Archive version check before any hook or rendering (projr `R/build-remote-versions.R`). Omitted or `true` checks the ordinary local and GitHub destinations this production build publishes to; `false` skips the check; a name or list of names checks those registered remotes, even when the build does not publish to them; write `github:reports` for a title registered under both types (projr 0.9 rejects the earlier `{github: [...]}` mapping). For each archive the build reads its completed project version (the `Project:` line of its `VERSION`, or `VERSION.zip` on a GitHub release) with read-only lookups. A missing or empty archive passes; a populated archive without a readable version stops the build. The proposed version must be newer than the archive's.
   - **`rule`**: `base_version_not_behind` (or `base`, the default) also requires the last completed local version to be at least the archive's. That base is the most recent completed production attempt in `.projr/attempts` (projcli's counterpart of projr's BUILDLOG), else an existing `VERSION` file without a development component (never DESCRIPTION). `target_version_not_behind` (or `target`) checks only the proposed version, for publishing from an older checkout. Development builds and `output_run: false` skip the check; CAS and Xet stores are not checked.
-- **`clear_output`**: An optional string controlling workspace clearing routines for output directories. Can be set to `"pre"`, `"post"`, or `"never"`. If omitted, defaults to evaluating the `PROJR_CLEAR_OUTPUT` environment variable.
+- **`clear-output`** accepts `pre`, `post` or `never` (default). A nonempty
+  `PROJR_CLEAR_OUTPUT` overrides it. The older spelling `clear_output` is an alias.
+  Use one spelling per configuration file.
 
 ## Development Overrides
 
@@ -408,8 +410,8 @@ analysis, or post to clear immediately after successful analysis and before outp
 promotion/finalization. Preview never clears released outputs. Pre-hooks run before
 pre-clear; end hooks run after finalization immediately before the next-dev bump.
 The command's explicit --output-clear-stage overrides merged settings; those override
-legacy build.clear_output, then PROJR_CLEAR_OUTPUT, then the new none default. Legacy
-never is accepted in the legacy field/environment. The canonical settings key accepts
+a nonempty `PROJR_CLEAR_OUTPUT`, followed by `build.clear-output`, then the
+default of preserving final files. The build key and environment accept `never`. The canonical settings key accepts
 only none/pre/post, with invalid values/null rejected before merge or mutation.
 For standalone Quarto documents, `settings.self-contained-html` is a boolean
 with default `true`. Set it to `false` to omit the default embedding flag.
