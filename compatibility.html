@@ -681,6 +681,7 @@ ul.task-list li input[type="checkbox"] {
   <ul class="collapse">
   <li><a href="#rendered-site-review-follow-up" id="toc-rendered-site-review-follow-up" class="nav-link" data-scroll-target="#rendered-site-review-follow-up">Rendered-site review follow-up</a></li>
   </ul></li>
+  <li><a href="#production-readme-rendering-projr-0.12.0" id="toc-production-readme-rendering-projr-0.12.0" class="nav-link" data-scroll-target="#production-readme-rendering-projr-0.12.0">Production README rendering (projr 0.12.0)</a></li>
   <li><a href="#version-authoritative-description-updates-overnight-candidate" id="toc-version-authoritative-description-updates-overnight-candidate" class="nav-link" data-scroll-target="#version-authoritative-description-updates-overnight-candidate">VERSION-authoritative DESCRIPTION updates (overnight candidate)</a>
   <ul class="collapse">
   <li><a href="#pr232-integration-with-current-main-27-october" id="toc-pr232-integration-with-current-main-27-october" class="nav-link" data-scroll-target="#pr232-integration-with-current-main-27-october">PR232 integration with current main (27 October)</a></li>
@@ -1839,6 +1840,16 @@ ul.task-list li input[type="checkbox"] {
 <p>Initial docs validation40529300562 passed and its artifact12745831290 was independently SHA256-verified. Homepage light/dark, configuration lists and R reference table/code screenshots were visually inspected. The expanded all-page check exposed SVG labels being compared against the HTML background rather than the painted diagram shapes, and a browser-profile cleanup race hid that assertion. Keep SVG diagrams in the visual review evidence, measure HTML/code/button text against their actual CSS backgrounds, preserve the original assertion, and allow bounded cleanup retries. The icon image is visually reviewed; its anchor’s text colour is not reported as proof of SVG-pixel contrast. Dark heading inline-code backgrounds are corrected from the screenshot. Final amended checks remain pending. No runtime, release, package or legacy-projr files changed.</p>
 <p>Final dark screenshot review found fixed-light-palette lifecycle connectors on a dark transparent SVG canvas. Keep those thirteen existing diagrams on an explicit light canvas in dark mode; do not change stage ordering or re-encode the diagrams. The browser checks the rendered canvas and retains light/dark screenshots.</p>
 </section>
+</section>
+<section id="production-readme-rendering-projr-0.12.0" class="level2">
+<h2 class="anchored" data-anchor-id="production-readme-rendering-projr-0.12.0">Production README rendering (projr 0.12.0)</h2>
+<p>Independent review added a preflight regression for a nonregular DESCRIPTION, and native fixtures for a multiline literal package call and a dotted dependency name. The lookup checks a whole R name across lines. Issue #952 supersedes the earlier README opt-in default for production output builds.</p>
+<ul>
+<li><strong>Same.</strong> Output-enabled production builds render the root README.Rmd as an md_document after package documentation. Literal uses of the package named in DESCRIPTION trigger a source build, private library installation and fresh render. A plain README skips the package build. <a href="https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L148-L232">projr build-post.R</a>.</li>
+<li><strong>Different.</strong> <code>build.r.readme: false</code> opts out, and <code>true</code> requires an existing README.Rmd. The CLI checks for installed render dependencies before hooks and keeps README.md and README_files in managed recovery.</li>
+<li><strong>Tests.</strong> <code>test_r_housekeeping</code> covers option validation, independent selection, previews, failures and recovery. <code>tests/acceptance/r_housekeeping.R</code> exercises implicit rendering from a spaced directory, fresh package functions, temporary library cleanup, and rollback after knitting fails.</li>
+<li><strong>Ponytail (full).</strong> Reuse the existing production action selection, path guards and post-render recovery. The package case uses pkgbuild’s existing callr dependency to keep stale namespaces out of the render. Dynamically constructed package references are outside projr’s textual detection and remain unverified.</li>
+</ul>
 </section>
 <section id="version-authoritative-description-updates-overnight-candidate" class="level2">
 <h2 class="anchored" data-anchor-id="version-authoritative-description-updates-overnight-candidate">VERSION-authoritative DESCRIPTION updates (overnight candidate)</h2>
