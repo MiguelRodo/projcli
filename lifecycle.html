@@ -723,7 +723,7 @@ flowchart TB
   I["Source: install fetched raw inputs&lt;br/&gt;(kept if the build later fails)"]
   F["[R] Enumerate and capture managed&lt;br/&gt;recovery state before controlled&lt;br/&gt;writes"]
   G["[R] Run configured start hooks"]
-  R["Local candidate: optional R snapshot&lt;br/&gt;before start hooks"]
+  R["Source: production renv snapshot&lt;br/&gt;when enabled or auto-detected"]
   H["[R] Complete safe staging and renderer&lt;br/&gt;preparation"]
   A --&gt; B --&gt; S --&gt; C --&gt; D --&gt; E --&gt; Q --&gt; F --&gt; P --&gt; O --&gt; R --&gt; I --&gt; G --&gt; H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
@@ -847,7 +847,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to&lt;br/&gt;explicitly configured final roots"]
-  H["Local candidate, production only:&lt;br/&gt;R snapshot, documentation, README;&lt;br/&gt;capture output inventory"]
+  H["Source, production only:&lt;br/&gt;selected renv snapshot, documentation, README;&lt;br/&gt;capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;&lt;br/&gt;close managed recovery boundary"]
   S["[R] Export configured local CAS&lt;br/&gt;destinations, if selected"]
@@ -878,7 +878,7 @@ Figure&nbsp;4: Released post-build order with bounded publication/recovery behav
 </div>
 </div>
 </div>
-<p>The local R-maintenance candidate inserts optional snapshot/document/README work at H only for production, before output inventory/publication. The installed preview does not contain this addition. Preflight/pre-snapshot children are separate from the one post batch; previews skip all R maintenance.</p>
+<p>Production builds run selected R maintenance at H before recording outputs. In source, <code>build.renv: auto</code> selects the pre- and post-build snapshots together when a project has a root lockfile or activation script and output is enabled. Missing snapshot dependencies stop the build before the corresponding write. Previews skip both snapshots. Preview.6 requires explicit snapshot selection.</p>
 <p>The end-hook/next-dev adjacency is approved. The released implementation places enabled CAS export and Git commit/push <strong>before</strong> end hooks and the next-dev bump. Before publication it records the successful local release and gives up the managed recovery snapshot. Publication or later end-hook failure preserves that local release and skips the bump; partial external effects are not undone. Without publication, end-hook failure still uses bounded managed recovery. Preview runs end hooks, then restores captured managed state without a version transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.</p>
 <p>Promotion is output-only and conditional on selected analysis and enabled promotion. Explicit empty analysis preserves existing upload inputs instead; configured publication may still use them. Metadata means existing project/version operations, not finished attempt/release identifiers or complete provenance. The implemented storage path is configured local CAS export; Git commit/push and network checks are opt-in, not consequences of merely having a Git repository.</p>
 <p>An analysis failure does not enter the success-only post-clear/promotion/end-hook/version path. This page does not introduce an always/finally-hook policy.</p>
