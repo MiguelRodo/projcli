@@ -146,11 +146,7 @@ if (!nzchar(binary)) {
     stopifnot(do.call(projr_version_get, args) == "2.0.0.1")
     do.call(projr_version_set, c(list("3.4.5-8"), args))
     stopifnot(do.call(projr_version_get, args) == "3.4.5.8")
-    stopifnot(grepl(
-      "3.4.5.8",
-      readLines(file.path(root, "VERSION")),
-      fixed = TRUE
-    ))
+    stopifnot(identical(readLines(file.path(root, "VERSION")), "v3.4.5-8"))
     old <- readBin(file.path(root, "VERSION"), "raw", n = 1000)
     code(do.call(projr_version_set, c(list("invalid"), args)), "command_failed")
     stopifnot(identical(

@@ -216,7 +216,7 @@ fn actual_cli_uploads_only_to_b_and_restores_a_after_its_upload_selection_is_abs
     assert!(!parent.join("store-B/cache").exists());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4.1"
+        "v1.2.4-1"
     );
     let original_b = snapshot(&parent.join("store-B"));
     let manifest = fs::read(root.join("manifest.csv")).unwrap();

@@ -147,12 +147,12 @@ def main():
             assert len(entries)==3 and sum(entry['status']=='completed' for entry in entries)==2
             assert entries[0]['release_version'] is None and entries[0]['local_only'] is True
             assert entries[0]['attempt_id']==diagnostic['attempt_id']
-            assert before['VERSION']==b'Version: v1.2.5.1'
+            assert before['VERSION']==b'v1.2.5-1\n'
             result,_=invoke(binary,root,env,'build','--patch')
             assert result.returncode==0,result.stderr
             assert (root/'released/result.csv').read_bytes()==b'value\n66\n'
             assert failed_cache.read_bytes()==b'value\n66\n'
-            assert (root/'VERSION').read_bytes()==b'Version: v1.2.6.1'
+            assert (root/'VERSION').read_bytes()==b'v1.2.6-1\n'
             for name,data in logs.items():assert (root/'.projr/attempts'/name).read_bytes()==data
             retry_path,retry=next((path,json.loads(path.read_text())) for path in (root/'.projr/attempts').glob('*.json')
                 if json.loads(path.read_text())['release_version']=='v1.2.6')

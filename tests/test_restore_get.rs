@@ -102,6 +102,54 @@ fn build(root: &Path) {
 }
 
 #[test]
+fn newer_diagnostics_do_not_hide_the_archive_base_or_recorded_destination() {
+    let (_temporary, root) = project("store/@uuid");
+    build(&root);
+    let failures = root.join(".projr/logs/local-failures");
+    fs::create_dir_all(&failures).unwrap();
+    for n in 0..100 {
+        let id = format!("attempt-{n:024}");
+        let record = serde_json::json!({
+            "schema_version": 1, "attempt_id": id, "started_at": "2100-01-01T00:00:00Z",
+            "recorded_at": "2100-01-01T00:00:00Z", "stage": "preflight", "status": "failed",
+            "distribution_may_have_started": false
+        });
+        fs::write(failures.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+    let page = success(proj(&root, &["--machine", "history", "--limit", "100"]));
+    let entries = page["result"]["history"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 100);
+    assert!(entries.iter().all(|entry| entry["local_only"] == true));
+    fs::remove_dir_all(root.join("input")).unwrap();
+    success(proj(
+        &root,
+        &[
+            "restore",
+            "--version",
+            "1.2.4",
+            "--destination",
+            "local:arch",
+        ],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+
+    // Check the populated archive from the development successor checkout.
+    let archive = fs::read_dir(root.join("store"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    let config_path = root.join("_projr.yml");
+    let config = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("@uuid", archive.to_str().unwrap())
+        .replace("not_behind_remote: false", "not_behind_remote: true");
+    fs::write(config_path, config).unwrap();
+    build(&root);
+}
+
+#[test]
 fn restore_reads_recorded_uuid_destination_verifies_md5_and_stages_before_replacing() {
     let (_temporary, root) = project("store/@uuid");
     build(&root);

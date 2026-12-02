@@ -40,12 +40,12 @@ fn terminal(status: &str) -> bool {
 }
 
 /// The release version of the most recently started production attempt whose local
-/// release completed, among the 100 newest records, as projr reads the first BUILDLOG
+/// release completed, as projr reads the first BUILDLOG
 /// header. A Git-committing build's snapshot stays "unresolved" in a fresh clone until
 /// its untracked receipt is committed by the next build, so it counts too; failed and
 /// local-only attempts do not.
 pub(crate) fn last_completed(root: &Utf8Path) -> anyhow::Result<Option<String>> {
-    Ok(read(root, None, 100)?
+    Ok(read_records(root, None)?
         .entries
         .into_iter()
         .filter(|entry| {
@@ -55,13 +55,13 @@ pub(crate) fn last_completed(root: &Utf8Path) -> anyhow::Result<Option<String>> 
 }
 
 /// The destinations recorded by the newest completed production attempt for
-/// `version`, among the 100 newest records, as projr reads a BUILDLOG entry's
+/// `version`, as projr reads a BUILDLOG entry's
 /// resolved archive destinations (SATVILab/projr@5f915ef `R/get-project.R:1-48`).
 pub(crate) fn recorded_destinations(
     root: &Utf8Path,
     version: &str,
 ) -> anyhow::Result<Option<attempt_log::Destinations>> {
-    let Some(entry) = read(root, None, 100)?.entries.into_iter().find(|entry| {
+    let Some(entry) = read_records(root, None)?.entries.into_iter().find(|entry| {
         matches!(entry.status.as_str(), "completed" | "unresolved")
             && !entry.local_only
             && entry.release_version.as_deref() == Some(version)
@@ -86,6 +86,14 @@ pub fn read(root: &Utf8Path, attempt: Option<&str>, limit: usize) -> anyhow::Res
         (1..=100).contains(&limit),
         "History limit must be between 1 and 100"
     );
+    let mut history = read_records(root, attempt)?;
+    history.entries.truncate(limit);
+    Ok(history)
+}
+
+// Internal build and restore lookups need every admissible record. The public
+// display limit is independent of the directory and byte limits below.
+fn read_records(root: &Utf8Path, attempt: Option<&str>) -> anyhow::Result<History> {
     if let Some(id) = attempt {
         anyhow::ensure!(valid_id(id), "Invalid attempt ID");
     }
@@ -296,11 +304,7 @@ pub fn read(root: &Utf8Path, attempt: Option<&str>, limit: usize) -> anyhow::Res
             .then_with(|| b.1.attempt_id.cmp(&a.1.attempt_id))
     });
     Ok(History {
-        entries: entries
-            .into_iter()
-            .take(limit)
-            .map(|(_, entry)| entry)
-            .collect(),
+        entries: entries.into_iter().map(|(_, entry)| entry).collect(),
     })
 }
 fn files(

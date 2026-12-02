@@ -746,7 +746,7 @@ fn failed_flat_publication_preserves_local_release_and_distribution_evidence() {
     );
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     assert_eq!(fs::read(path).unwrap(), b"corrupt existing bytes");
     assert!(ids(&store, "flat-snapshots/v1").is_empty());

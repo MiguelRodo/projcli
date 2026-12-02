@@ -52,6 +52,10 @@ Document renderers and hooks keep their own execution rules.
   Other options, such as output formats, files or directories, are rejected before
   any hook runs because proj plans and stages those outputs itself. Plain R and
   Python scripts take no options.
+- `--output-clear-stage none|pre|post` controls final-output clearing for this
+  invocation. For a shared projr configuration, set `build.clear-output` to
+  `never`, `pre` or `post`. The CLI flag, `settings.output-clear-stage` and
+  a nonempty `PROJR_CLEAR_OUTPUT` take precedence, in that order.
 - `--description`: An optional description string for the build commit. If omitted during a production build that involves git commits, the CLI will interactively prompt for a one-line description when running inside a valid terminal session.
 
 ## Features
