@@ -651,6 +651,21 @@ pub enum IgnoreCommands {
 /// Reproduction operations on completed analyses.
 #[derive(Subcommand)]
 pub enum ReproduceCommands {
+    /// Clone the local project and select a tracked build's code.
+    Checkout {
+        /// New checkout path outside the local source repository.
+        #[arg(long)]
+        path: camino::Utf8PathBuf,
+        /// Branch containing the build; defaults to the repository's default branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Full or abbreviated commit on that branch.
+        #[arg(long)]
+        commit: Option<String>,
+        /// Exact release version, with or without a leading v.
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Compare final output and docs files against a local release manifest.
     Compare {
         /// Existing baseline project containing the recorded build inventory.
@@ -666,13 +681,30 @@ pub enum ReproduceCommands {
 }
 
 impl ReproduceCommands {
-    fn run(&self, root: &camino::Utf8Path) -> anyhow::Result<proj::reproduce::Comparison> {
+    fn run(&self, root: &camino::Utf8Path) -> anyhow::Result<serde_json::Value> {
         match self {
             Self::Compare {
                 baseline,
                 version,
                 profile,
-            } => proj::reproduce::compare(root, baseline, version, profile.as_deref()),
+            } => Ok(serde_json::to_value(proj::reproduce::compare(
+                root,
+                baseline,
+                version,
+                profile.as_deref(),
+            )?)?),
+            Self::Checkout {
+                path,
+                branch,
+                commit,
+                version,
+            } => Ok(serde_json::to_value(proj::reproduce_checkout::checkout(
+                root,
+                path,
+                branch.as_deref(),
+                commit.as_deref(),
+                version.as_deref(),
+            )?)?),
         }
     }
 }
@@ -742,9 +774,9 @@ fn main() {
         Commands::Reproduce { command } => match command.run(&root) {
             Ok(report) => println!(
                 "{}",
-                serde_json::to_string_pretty(&report).expect("Comparison is serializable")
+                serde_json::to_string_pretty(&report).expect("Reproduction result is serializable")
             ),
-            Err(error) => fail(format_args!("Cannot compare outputs: {error:#}")),
+            Err(error) => fail(format_args!("Reproduction operation failed: {error:#}")),
         },
         Commands::History { attempt, limit } => {
             match proj::history::read(&root, attempt.as_deref(), *limit) {

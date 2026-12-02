@@ -1348,4 +1348,9 @@ MD5s. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling
-and machine results. Automated checkout, restoration and replay remain open.
+and machine results. Local `proj reproduce checkout` selects the release and code commits on a
+named Git branch. It prepares a detached clone from tracked pre-Git attempt
+evidence, checks committed VERSION and any available bound outcome receipt,
+and excludes known failures. Different build and code revisions can be
+selected together. Legacy BUILDLOG commit selection, dependency restoration
+and execution remain open.

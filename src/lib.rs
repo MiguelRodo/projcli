@@ -72,6 +72,8 @@ pub mod source;
 
 /// Compare an executed checkout to a recorded build.
 pub mod reproduce;
+/// Prepare a detached checkout of a tracked projcli build.
+pub mod reproduce_checkout;
 pub mod restore;
 
 /// Configured ordinary publication, separate from CAS storage.

@@ -5365,3 +5365,29 @@ transport; the CLI validates values and owns the workflow.
 - **Ponytail review (full).** The comparator uses the same snapshot checksum,
   legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
   same library entry point. No new dependencies or persistence format.
+
+## Selecting a local build checkout for reproduction (projr 0.12.0)
+
+- **Same.** Clone first, pin a branch, check an optional commit belongs to it.
+  Without a version, select the most recent eligible build on that history at
+  or before the chosen commit. Given both selectors, use the explicit commit's
+  code and the version's build commit. Leave the clone detached.
+  [projr 0.12.0 checkout](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-checkout.R)
+- **New and different.** Local `reproduce checkout` locates the commit adding
+  projcli's immutable pre-Git snapshot and checks the release VERSION stored
+  in that commit. A later bound receipt can establish a recorded failure.
+  With no receipt, the command identifies the committed local build. The
+  destination must be new. The source may be a local worktree or bare repository.
+- **Evidence.** The real-Git publication fixture builds twice, then selects
+  the latest, exact historical version, abbreviated commit and independent
+  code/baseline commits. It checks clone HEAD, branch membership, source refs
+  and status, existing destinations, failure cleanup, inherited Git overrides
+  and a corrupted receipt. No hosting account is used.
+- **Remaining work.** GitHub shorthand, projr BUILDLOG-only history and
+  historical pre-build snapshot conventions, input/dependency preparation and
+  automatic execution. A detached checkout does not establish scientific
+  reproduction.
+- **Ponytail review (full).** Reused the existing Git executable resolver,
+  attempt/receipt schemas, limits, version parser and real-Git fixture.
+  Git performs revision selection, cloning and checkout without a second
+  object database or an added dependency.

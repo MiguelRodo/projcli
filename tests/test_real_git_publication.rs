@@ -1201,3 +1201,122 @@ fn crlf_description_survives_git_lf_normalization_across_two_builds() {
         );
     }
 }
+
+#[test]
+fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone() {
+    let f = Fixture::new(false);
+    let seed = f.text(&["rev-parse", "HEAD"]);
+    let first = f.build(false);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let release = f.text(&["rev-parse", "HEAD"]);
+    let second = f.build(false);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let latest = f.text(&["rev-parse", "HEAD"]);
+    f.git(&["branch", "other", &seed]);
+    let before_status = f.git(&["status", "--porcelain"]);
+    let before_refs = f.git(&["show-ref"]);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let checkout = |name: &str, args: &[&str]| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&f.root)
+            .args(["reproduce", "checkout", "--path"])
+            .arg(parent.join(name))
+            .args(args)
+            .env("GIT_DIR", f.root.join("unusable-directory"))
+            .env("GIT_WORK_TREE", f.upstream.join("victim"))
+            .output()
+            .unwrap()
+    };
+    for (name, selectors, build, code, version) in [
+        ("default", vec![], &latest, &latest, "v1.2.5"),
+        (
+            "earlier",
+            vec!["--commit", &release[..10]],
+            &release,
+            &release,
+            "v1.2.4",
+        ),
+        (
+            "exact",
+            vec!["--branch", "analysis-fixture", "--version", "1.2.4"],
+            &release,
+            &release,
+            "v1.2.4",
+        ),
+        (
+            "other-code",
+            vec!["--commit", &seed, "--version", "v1.2.5"],
+            &latest,
+            &seed,
+            "v1.2.5",
+        ),
+    ] {
+        let out = checkout(name, &selectors);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let selected = &value["result"]["checkout"];
+        assert_eq!(selected["build_commit"], build.as_str());
+        assert_eq!(selected["code_commit"], code.as_str());
+        assert_eq!(selected["version"], version);
+        assert_eq!(selected["branch"], "analysis-fixture");
+        let head = f.git_at(&parent.join(name), &["rev-parse", "HEAD"]);
+        assert_eq!(String::from_utf8(head).unwrap().trim(), code);
+    }
+    // An existing destination survives. A failed selection creates no checkout.
+    fs::write(parent.join("default/kept"), "kept").unwrap();
+    assert!(!checkout("default", &[]).status.success());
+    assert_eq!(fs::read(parent.join("default/kept")).unwrap(), b"kept");
+    assert!(!checkout("missing", &["--commit", &seed]).status.success());
+    assert!(!parent.join("missing").exists());
+    assert!(
+        !checkout("missing", &["--version", "4.3.2"])
+            .status
+            .success()
+    );
+    assert!(!parent.join("missing").exists());
+    assert_eq!(f.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(f.git(&["show-ref"]), before_refs);
+    assert!(!f.upstream.join("victim").exists());
+    assert!(
+        !checkout("off-branch", &["--branch", "other", "--commit", &latest])
+            .status
+            .success()
+    );
+    assert!(!parent.join("off-branch").exists());
+
+    let (receipt_name, mut receipt) = f.pending_receipt();
+    let receipt_path = format!(".projr/attempts/{receipt_name}");
+    receipt["snapshot_hash"] = serde_json::Value::String("0".repeat(64));
+    fs::write(
+        f.root.join(&receipt_path),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    f.git(&["add", "-f", "--", &receipt_path]);
+    f.git(&["commit", "-m", "retain broken receipt"]);
+    let out = checkout("broken", &["--version", "1.2.5"]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Invalid receipt"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!parent.join("broken").exists());
+}

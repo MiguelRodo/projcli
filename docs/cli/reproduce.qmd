@@ -1,6 +1,40 @@
 ---
-title: "Compare outputs with a recorded build"
+title: "Check out and compare recorded builds"
 ---
+
+## Prepare a local checkout
+
+Prepare a new detached clone from a local projcli Git project. The source may
+also be its local bare repository. Supply a new directory outside that repository
+with an existing parent.
+
+```bash
+proj --project ./study reproduce checkout --path ./baseline --version 1.2.4
+proj --project ./study reproduce checkout --path ./test-code --version 1.2.4 --commit b2c4d6e8
+```
+
+The first command checks out the build commit for version 1.2.4. The second
+checks out the specified code commit and identifies the same baseline commit
+in its result. Use `--branch` to select a branch. Its default is the local
+source's default branch. With only `--commit`, the command finds the newest
+recorded build at or before that commit. Without either selector it finds the
+latest recorded build on the branch.
+
+The JSON result identifies `path`, `branch`, `version`, `build_commit` and
+`code_commit`. The selected commit must belong to the selected branch.
+Selection uses a tracked pre-Git attempt snapshot and its committed release
+VERSION. A receipt in the selected history must match the snapshot. A recorded
+failed outcome is skipped. A snapshot alone identifies the local build commit
+while its later finalisation outcome remains unknown.
+
+This operation prepares the source tree. It leaves the source repository's
+worktree, refs and index in place. It uses the installed Git with local file
+transport, creates a clone without sharing local object files and uses a private
+directory during selection. Dependency reconstruction, restoring raw inputs and
+running the scripts are separate steps. Checkout selection from legacy projr
+BUILDLOG-only histories and GitHub repository shorthands remain open.
+
+## Compare final outputs
 
 After running an analysis, compare its final output and documentation directories
 with the release inventory in a local baseline checkout.
@@ -47,5 +81,4 @@ changes can make final files differ from that inventory.
 
 Output directories must be separate paths within the current checkout. The
 reader rejects linked paths, project control directories and special files.
-This command provides the output comparison stage. Automatic replay, checkout
-selection and dependency restoration are pending.
+This command provides the output comparison stage. Automatic replay and dependency restoration are pending.
