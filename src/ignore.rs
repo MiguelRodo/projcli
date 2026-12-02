@@ -107,6 +107,9 @@ pub(crate) fn update_ignores_for_generated(
         crate::yml::validate_ignore(&ignore)?;
         // Collect ignores based on the ignore config
         let (should_git, should_rbuild) = match &ignore {
+            IgnoreConfig::Unspecified if label.eq_ignore_ascii_case("output-r-data") => {
+                (false, false)
+            }
             IgnoreConfig::Unspecified => {
                 let scripts = crate::script_selection::is_scripts(label);
                 let path = validated.get_path(project_root, label)?;

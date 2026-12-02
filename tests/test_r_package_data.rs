@@ -140,7 +140,7 @@ fn legacy_remote_content_uses_the_canonical_role() {
 }
 
 #[test]
-fn only_declared_r_data_is_cleared_and_promoted_and_failures_preserve_final_bytes() {
+fn declared_r_data_overlays_staged_files_and_always_preserves_curated_datasets() {
     for declaration in ["undeclared", "canonical", "legacy"] {
         for (mode, stage, fail) in [
             ("build", "none", false),
@@ -156,6 +156,10 @@ fn only_declared_r_data_is_cleared_and_promoted_and_failures_preserve_final_byte
             fs::create_dir(root.join("cache")).unwrap();
             fs::create_dir(root.join("data")).unwrap();
             fs::write(root.join("data/previous.rda"), b"previous\0package data").unwrap();
+            if declaration != "undeclared" && mode == "build" && !fail {
+                fs::write(root.join("curated-alias"), b"retained original").unwrap();
+                fs::hard_link(root.join("curated-alias"), root.join("data/generated.rda")).unwrap();
+            }
             fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
             let role = match declaration {
                 "canonical" => "  output-r-data: {}\n",
@@ -203,12 +207,18 @@ raise SystemExit({exit})
                 promoted,
                 "{declaration} {mode} {stage}: {log}"
             );
-            let cleared = promoted && stage != "none";
-            assert_eq!(root.join("data/previous.rda").exists(), !cleared);
-            if !cleared {
+            assert_eq!(
+                fs::read(root.join("data/previous.rda")).unwrap(),
+                b"previous\0package data"
+            );
+            if promoted {
                 assert_eq!(
-                    fs::read(root.join("data/previous.rda")).unwrap(),
-                    b"previous\0package data"
+                    fs::read(root.join("data/generated.rda")).unwrap(),
+                    b"generated package data"
+                );
+                assert_eq!(
+                    fs::read(root.join("curated-alias")).unwrap(),
+                    b"retained original"
                 );
             }
             let version = if mode == "build" {
@@ -233,4 +243,62 @@ raise SystemExit({exit})
             }
         }
     }
+}
+
+#[test]
+fn package_data_is_visible_by_default_and_explicit_ignore_is_respected() {
+    let project = tempfile::tempdir().unwrap();
+    let physical = project.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&physical).unwrap();
+    fs::write(
+        root.join("DESCRIPTION"),
+        "Package: example\nVersion: 1.0.0\n",
+    )
+    .unwrap();
+    for (setting, git, rbuild) in [
+        ("{}", false, false),
+        ("{ignore: git}", true, false),
+        ("{ignore: rbuild}", false, true),
+        ("{ignore: all}", true, true),
+        ("{ignore: []}", false, false),
+    ] {
+        fs::write(
+            root.join("_projr.yml"),
+            format!("directories:\n  data: {setting}\n  output: {{path: results}}\n"),
+        )
+        .unwrap();
+        let combined = proj::get_combined_yml(Some(""), root).unwrap();
+        let config: proj::yml::ProjConfig = serde_json::from_value(combined).unwrap();
+        let config = config.validate_and_resolve(root, false).unwrap();
+        proj::ignore::update_ignores_for(root, &config).unwrap();
+        let gitignore = fs::read_to_string(root.join(".gitignore")).unwrap();
+        let rignore = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+        assert_eq!(gitignore.lines().any(|line| line == "data/**"), git);
+        assert_eq!(rignore.lines().any(|line| line == "^data$"), rbuild);
+        assert!(gitignore.lines().any(|line| line == "results/**"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn replacing_a_dataset_preserves_the_staged_windows_readonly_attribute() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let source = root.join("staged");
+    let destination = root.join("released");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    let staged = source.join("record.rda");
+    let installed = destination.join("record.rda");
+    fs::write(&staged, b"new").unwrap();
+    fs::write(&installed, b"old").unwrap();
+    let writable = fs::metadata(&staged).unwrap().permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&staged, readonly).unwrap();
+    proj::copy_dir_recursive(&source, &destination).unwrap();
+    assert!(fs::metadata(&installed).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&installed).unwrap(), b"new");
+    fs::set_permissions(&staged, writable.clone()).unwrap();
+    fs::set_permissions(&installed, writable).unwrap();
 }

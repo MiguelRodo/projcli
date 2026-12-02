@@ -93,6 +93,8 @@ pub struct SettingsConfig {
     /// Keep an existing DESCRIPTION Version aligned with VERSION (default true).
     pub sync_description_version: Option<bool>,
     pub output_clear_stage: Option<OutputClearStage>,
+    /// Default standalone Quarto HTML to embedded resources when unspecified.
+    pub self_contained_html: Option<bool>,
     /// Native runner cwd by default; explicit command policy takes precedence.
     pub execution_directory: Option<crate::build::ExecutionDirectory>,
     /// Auto path presentation by default, frozen into managed child contexts.
@@ -1141,11 +1143,13 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
     if let Some(settings) = value.get("settings") {
         let _: SettingsConfig = serde_json::from_value(settings.clone())
             .with_context(|| format!("Invalid settings in {path}"))?;
-        if let Some(marker) = settings.get("sync-description-version") {
-            anyhow::ensure!(
-                marker.is_boolean(),
-                "settings.sync-description-version must be boolean in {path}"
-            );
+        for key in ["sync-description-version", "self-contained-html"] {
+            if let Some(marker) = settings.get(key) {
+                anyhow::ensure!(
+                    marker.is_boolean(),
+                    "settings.{key} must be boolean in {path}"
+                );
+            }
         }
         for key in [
             "output-clear-stage",
