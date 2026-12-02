@@ -262,6 +262,7 @@ impl Fingerprint {
                 "/config/r/rscript",
                 "/build/r",
                 "/settings/sync-description-version",
+                "/settings/self-contained-html",
             ] {
                 writer.string(path)?;
                 let default = if matches!(path, "/directories" | "/parameters") {

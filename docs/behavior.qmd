@@ -412,6 +412,9 @@ checks do not establish concurrent-writer or power-loss atomicity.
 
 ## Bounded HTML embedding fallback
 
+A frozen `settings.self-contained-html: false` disables the standalone Quarto
+fallback. Explicit document options still apply, as in projr 0.12.
+
 Individual Quarto HTML/revealjs and R Markdown html_document/html_notebook rendering
 defaults to resource embedding only when the document leaves the effective option
 unspecified. Explicit false remains respected; embed-sources is a separate option.

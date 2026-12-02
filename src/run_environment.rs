@@ -16,6 +16,8 @@ pub(crate) struct RunEnvironment {
     rscript: Option<std::path::PathBuf>,
     /// Configured `profile.quarto` names, given only to Quarto commands.
     quarto_profiles: Option<String>,
+    /// Frozen standalone Quarto HTML embedding fallback.
+    pub(crate) self_contained_html: bool,
 }
 
 impl RunEnvironment {
@@ -27,6 +29,7 @@ impl RunEnvironment {
             working_directory: None,
             rscript: None,
             quarto_profiles: None,
+            self_contained_html: true,
         }
     }
 
