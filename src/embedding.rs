@@ -48,10 +48,9 @@ pub(crate) fn inspect(
 
 fn project_inputs(
     root: &Utf8Path,
-    environment: &crate::run_environment::RunEnvironment,
+    inspection: &serde_json::Value,
 ) -> anyhow::Result<Vec<Utf8PathBuf>> {
-    let inspection = inspect(root, root, environment)?;
-    let mut paths = project_paths(root, &inspection, "input")?;
+    let mut paths = project_paths(root, inspection, "input")?;
     paths.sort();
     Ok(paths)
 }
@@ -275,13 +274,12 @@ fn include_paths(
     Ok(())
 }
 
+type MetadataSnapshots = std::collections::BTreeMap<Utf8PathBuf, Option<Vec<u8>>>;
+
 fn inherited_metadata(
     root: &Utf8Path,
     edits: &[(Utf8PathBuf, String, String)],
-) -> anyhow::Result<(
-    Vec<Utf8PathBuf>,
-    std::collections::BTreeMap<Utf8PathBuf, Option<Vec<u8>>>,
-)> {
+) -> anyhow::Result<(Vec<Utf8PathBuf>, MetadataSnapshots)> {
     if edits.is_empty() {
         return Ok((Vec::new(), Default::default()));
     }
@@ -334,7 +332,7 @@ pub(crate) struct ProjectEmbedding {
     inputs: Vec<Utf8PathBuf>,
     edits: Vec<(Utf8PathBuf, String, String)>,
     backup: crate::build_state::BuildState,
-    inherited: std::collections::BTreeMap<Utf8PathBuf, Option<Vec<u8>>>,
+    inherited: MetadataSnapshots,
     profiles: Vec<Utf8PathBuf>,
 }
 
@@ -343,10 +341,11 @@ impl ProjectEmbedding {
     /// across preparation/rendering and restores it on success, error or panic.
     pub(crate) fn capture(
         root: &Utf8Path,
+        inspection: &serde_json::Value,
         environment: &crate::run_environment::RunEnvironment,
         caches: &[std::path::PathBuf],
     ) -> anyhow::Result<Self> {
-        let inputs = project_inputs(root, environment)?;
+        let inputs = project_inputs(root, inspection)?;
         let mut edits = Vec::new();
         for input in &inputs {
             let inspection = inspect(root, input, environment)?;
@@ -406,7 +405,7 @@ impl ProjectEmbedding {
     pub(crate) fn verify(
         &self,
         root: &Utf8Path,
-        environment: &crate::run_environment::RunEnvironment,
+        inspection: &serde_json::Value,
     ) -> anyhow::Result<()> {
         if !self.edits.is_empty() {
             anyhow::ensure!(
@@ -421,7 +420,7 @@ impl ProjectEmbedding {
             }
         }
         anyhow::ensure!(
-            project_inputs(root, environment)? == self.inputs,
+            project_inputs(root, inspection)? == self.inputs,
             "Quarto inputs changed after embedding preparation"
         );
         for (path, _, prepared) in &self.edits {

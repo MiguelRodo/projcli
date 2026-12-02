@@ -1,5 +1,5 @@
 //! Restrict Quarto projects using the effective native book and input inventory.
-use crate::{embedding, run_environment::RunEnvironment};
+use crate::embedding;
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_yaml::Value;
@@ -60,9 +60,11 @@ fn documents(
                         .into_iter()
                         .collect());
                 }
-                if part.is_some_and(|p| native.contains(p) && !selected.contains(p)) {
-                    return Ok(kept);
-                }
+                ensure!(
+                    !part.is_some_and(|p| native.contains(p) && !selected.contains(p)),
+                    "Cannot preserve a book group with surviving chapters when its part document is excluded"
+                );
+
                 map.insert("chapters".into(), Value::Sequence(kept));
                 return Ok(vec![Value::Mapping(map)]);
             }
@@ -258,7 +260,7 @@ impl Selection {
     }
 
     /// Confirm that native inspection still selects just the requested inputs, including book order.
-    pub(crate) fn verify(&self, root: &Utf8Path, env: &RunEnvironment) -> Result<()> {
+    pub(crate) fn verify(&self, root: &Utf8Path, info: &serde_json::Value) -> Result<()> {
         self.check_overlays()?;
         for file in self
             .files
@@ -272,7 +274,6 @@ impl Selection {
                 file.path
             );
         }
-        let info = embedding::inspect(root, root, env)?;
         if let Some(book) = &self.book {
             for key in ["chapters", "appendices", "references"] {
                 let actual = info["config"]["book"]
@@ -285,7 +286,7 @@ impl Selection {
                 );
             }
         }
-        let actual = embedding::project_paths(root, &info, "input")?;
+        let actual = embedding::project_paths(root, info, "input")?;
         let mut expected = self.expected.clone();
         let mut actual_sorted = actual.clone();
         if self.book.is_none() {
@@ -296,7 +297,7 @@ impl Selection {
             actual_sorted == expected,
             "Effective Quarto inputs do not match the selected project documents"
         );
-        let configs = embedding::project_paths(root, &info, "config")?;
+        let configs = embedding::project_paths(root, info, "config")?;
         ensure!(
             configs.iter().eq(self.files.iter().map(|f| &f.path)),
             "Effective Quarto configuration changed since selection"

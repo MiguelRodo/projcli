@@ -132,6 +132,10 @@ for selected in ("['!nested/rejected.qmd', '!skip.R']", "[appendix.qmd, index.qm
         assert sorted(p.name for p in (root / "docs").rglob("*.html")) == ["appendix.html", "chapter.html", "index.html", "references.html"]
         if selected.startswith("['!"):
             assert order(root) == ["last"], order(root)
+            record, = (json.loads(path.read_text()) for path in (root / ".projr/attempts").glob("*.json"))
+            sources = record["startup_provenance"]["selected_sources"]
+            assert {item["name"] for item in sources} == {"last.R", "index.qmd", "chapter.qmd", "references.qmd", "appendix.qmd"}
+            assert all(item["status"] == "observed" for item in sources)
         else:
             assert not (root / "log/order.txt").exists()
         evidence["book_selection_" + ("exclusions" if selected.startswith("['!") else "explicit")] = {
@@ -161,6 +165,31 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-book-index-") as temporary:
     run(root, "--patch")
     assert order(root) == ["last"]
     evidence["book_index_and_empty"] = {"index_required": True, "scripts_only": order(root)}
+
+
+with tempfile.TemporaryDirectory(prefix="proj-engine-book-part-") as temporary:
+    root = Path(temporary)
+    setup(root, "  scripts: ['!part.qmd']\n")
+    main = b"project: {type: book}\nbook: {title: Book, chapters: [index.qmd, {part: part.qmd, chapters: [chapters/selected.qmd]}]}\n"
+    (root / "_quarto.yml").write_bytes(main)
+    (root / "chapters").mkdir()
+    for name in ("index", "part", "chapters/selected"):
+        (root / (name + ".qmd")).write_text("# Book chapter\n")
+    assert "Cannot preserve a book group" in failed(root)
+    assert (root / "_quarto.yml").read_bytes() == main
+    # The selected nested chapter is managed before any hook, including in preview.
+    selected = root / "chapters/selected.qmd"
+    original = selected.read_bytes()
+    (root / "_projr.yml").write_text((root / "_projr.yml").read_text().replace("'!part.qmd'", "'!unused.qmd'") +
+                                    "dev:\n  hooks:\n    pre: [change.py]\n")
+    (root / "change.py").write_text("from pathlib import Path\nPath('chapters/selected.qmd').write_bytes(b'changed')\n"
+                                    "Path('log/hook-ran').touch()\nraise SystemExit(1)\n")
+    result = subprocess.run([binary, "--non-interactive", "--project", str(root), "build-dev"],
+                            cwd=root, env=env, capture_output=True, text=True)
+    assert result.returncode and (root / "log/hook-ran").exists(), result.stderr
+    assert selected.read_bytes() == original
+    assert (root / "_quarto.yml").read_bytes() == main
+    evidence["file_backed_part"] = {"group_preserved_on_error": True, "preview_recovered_nested_input": True}
 
 
 with tempfile.TemporaryDirectory(prefix="proj-engine-external-") as temporary:

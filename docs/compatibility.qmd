@@ -5250,6 +5250,14 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   command and managed replacement/recovery. Removed the previous root-only
   `project.render` writer. Exclusion discovery reuses its native inspection
   for book metadata and preserves the distinction between omitted and empty scripts.
+- **Independent review.** The bounded startup observation and pre-hook source
+  backup also capture surviving native inputs. A file-backed part whose children
+  survive an exclusion now fails before analysis if the part document is excluded.
+  Restrictions and embedding share each phase’s native project inspection. The
+  acceptance fixture checks the recorded sources, original nested chapter bytes
+  after a failing preview hook, and the file-backed part refusal. Root-identity
+  validation precedes ordinary explicit project inspection.
+
 
 ## Local output comparison against projr 0.12.0
 

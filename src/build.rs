@@ -603,19 +603,6 @@ pub fn build_project_with_policies(
         if let Some(profiles) = engine_args.quarto_profile() {
             environment.set_quarto_profiles(profiles);
         }
-        let restricted = if quarto_exists && build_scripts.is_some() {
-            let inspection = match native_inspection {
-                Some(info) => info,
-                None => crate::embedding::inspect(project_root, project_root, &environment)?,
-            };
-            Some(crate::quarto_selection::Selection::capture(
-                project_root,
-                &inspection,
-                &chapters,
-            )?)
-        } else {
-            None
-        };
         if bookdown_exists && execution == ExecutionDirectory::Project {
             anyhow::bail!(
                 "Project-root execution override is not supported for project-wide Bookdown; use native execution"
@@ -662,6 +649,19 @@ pub fn build_project_with_policies(
         if quarto_exists && build_scripts.is_none() {
             validate_implicit_quarto_roots(project_root, &config)?;
         }
+        let restricted = if quarto_exists && build_scripts.is_some() {
+            let inspection = match native_inspection {
+                Some(info) => info,
+                None => crate::embedding::inspect(project_root, project_root, &environment)?,
+            };
+            Some(crate::quarto_selection::Selection::capture(
+                project_root,
+                &inspection,
+                &chapters,
+            )?)
+        } else {
+            None
+        };
         if !standalone_documents.is_empty() {
             let docs = config.get_path(project_root, "docs")?;
             for file in &standalone_documents {
@@ -898,13 +898,14 @@ pub fn build_project_with_policies(
         }
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
-        let mut protected_inputs = validation_files.clone();
+        let mut selected_sources = validation_files.clone();
         if quarto_exclusions {
             for input in &chapters {
                 validate_quarto_input(project_root, input)?;
             }
-            protected_inputs.extend(chapters.iter().cloned());
+            selected_sources.extend(chapters.iter().cloned());
         }
+        let mut protected_inputs = selected_sources.clone();
         if let Some(plan) = &restricted {
             protected_inputs.extend(plan.dependencies().cloned());
         }
@@ -977,7 +978,7 @@ pub fn build_project_with_policies(
         let startup_provenance = if !is_dev {
             Some(crate::provenance::Snapshot::capture(
                 project_root,
-                &validation_files,
+                &selected_sources,
                 (quarto_exists || bookdown_exists) && build_scripts.is_none(),
                 if config.git.commit {
                     crate::git::head_in(project_root, &environment)
@@ -1057,7 +1058,7 @@ pub fn build_project_with_policies(
             }
         }
         let root_identity = crate::path_safety::resolve_path(project_root.as_std_path(), false)?;
-        for input in &validation_files {
+        for input in &selected_sources {
             // Reject links along the original path before canonicalizing its namespace.
             let identity = crate::path_safety::resolve_path(input.as_std_path(), true)?;
             if is_dev || identity.starts_with(&root_identity) {
@@ -1366,12 +1367,15 @@ pub fn build_project_with_policies(
                 if bookdown_exists && build_scripts.is_some() && !chapters.is_empty() {
                     rewrite_bookdown_yml(project_root.as_std_path(), &chapters)?;
                 }
-                if let Some(plan) = &restricted {
-                    plan.verify(project_root, &environment)?;
-                }
                 if quarto_exists && has_document_analysis {
+                    let inspection =
+                        crate::embedding::inspect(project_root, project_root, &environment)?;
+                    if let Some(plan) = &restricted {
+                        plan.verify(project_root, &inspection)?;
+                    }
                     project_embedding = Some(crate::embedding::ProjectEmbedding::capture(
                         project_root,
+                        &inspection,
                         &environment,
                         &recovery_caches,
                     )?);
@@ -1437,10 +1441,15 @@ pub fn build_project_with_policies(
                             );
                         }
                         if let Some(embedding) = &project_embedding {
-                            embedding.verify(project_root, &environment)?;
-                        }
-                        if let Some(plan) = &restricted {
-                            plan.verify(project_root, &environment)?;
+                            let inspection = crate::embedding::inspect(
+                                project_root,
+                                project_root,
+                                &environment,
+                            )?;
+                            embedding.verify(project_root, &inspection)?;
+                            if let Some(plan) = &restricted {
+                                plan.verify(project_root, &inspection)?;
+                            }
                         }
                         if let Some(assets) = &frozen_book_assets {
                             remove_native_artifact(assets)?;
