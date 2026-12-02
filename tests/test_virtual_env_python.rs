@@ -39,6 +39,7 @@ fn proj(root: &Path, mode: &str, venv: Option<&Path>) -> std::process::Output {
         .args(["--non-interactive", "--project"])
         .arg(root)
         .arg(mode)
+        .env_remove("PROJR_PYTHON")
         .env_remove("VIRTUAL_ENV")
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
@@ -107,4 +108,43 @@ fn unset_relative_or_empty_virtual_env_keeps_path_resolution() {
         assert!(root.join("path-python-ran").exists(), "{venv:?}");
         assert!(!root.join("venv-python-ran").exists());
     }
+}
+
+#[test]
+fn configured_python_wins_and_an_invalid_selection_fails_before_hooks() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    project(&root);
+    let venv = root.join("fake venv");
+    fake_venv(&venv);
+    let interpreter = root.join("explicit interpreter");
+    fs::copy(venv.join("bin/python3"), &interpreter).unwrap();
+    fs::write(
+        root.join("_environment"),
+        format!("PROJR_PYTHON={}\n", interpreter.display()),
+    )
+    .unwrap();
+    fs::write(venv.join("bin/python3"), "#!/bin/sh\nexit 93\n").unwrap();
+    success(&proj(&root, "build", Some(&venv)));
+    assert!(root.join("venv-python-ran").is_file());
+    fs::remove_file(root.join("venv-python-ran")).unwrap();
+    fs::write(
+        root.join("_projr-local.yml"),
+        "dev: {hooks: {pre: [analysis.py]}}\n",
+    )
+    .unwrap();
+    for script in [
+        "#!/bin/sh\nexit 92\n",
+        "#!/bin/sh\necho 'Another tool 1.2.3'\n",
+    ] {
+        fs::write(&interpreter, script).unwrap();
+        let result = proj(&root, "build-dev", Some(&venv));
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("PROJR_PYTHON"));
+        assert!(!root.join("path-python-ran").exists());
+        assert!(!root.join("venv-python-ran").exists());
+    }
+    fs::remove_file(root.join("_environment")).unwrap();
+    success(&proj(&root, "build-dev", Some(&venv)));
+    assert!(root.join("path-python-ran").is_file());
 }

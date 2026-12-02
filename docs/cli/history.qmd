@@ -34,8 +34,8 @@ available from the project manifest store (`.projr/manifests/`) only when the re
 canonical fingerprint match exactly. Otherwise they are unavailable. A pending
 pre-Git snapshot without a terminal receipt remains unresolved.
 
-Human output is Markdown on stdout, safely quoting file names. Redirect it to a
-file if useful; proj does not rewrite BUILDLOG.md or the curated changelog.
+The history command prints Markdown to stdout and quotes file names. The
+production build writes separate Markdown files as described below.
 The machine envelope contains result.history.entries; details add
 final_files.source and final_files.rows. Summary queries omit detailed rows.
 
@@ -51,3 +51,24 @@ a coarse stage, null release_version and no final file rows. Human summaries say
 and framework Git exclusions do not hide successful or distributed-failure logs.
 Raw errors/configuration/credentials are not retained. Previews and rejected
 writer acquisition retain their existing behaviour; no pruning policy is added.
+
+## Production Markdown files
+
+An output-enabled production build prepends an entry to `.projr/BUILDLOG.md`
+and `CHANGELOG.md` after recording the release inventory. The changelog entry
+gives the bump, version and UTC start time. Existing entries and curated text
+remain below the new entry. If only the older root `BUILDLOG.md` exists, the
+first production entry carries its contents into `.projr/BUILDLOG.md`.
+
+The build log records file counts, the attempt ID, active profiles and selected
+pipeline names. Raw-input summaries include the registered source and version.
+Resolved archive destinations use projr's YAML block so restore can recover a
+concrete GitHub owner/repo and tag or project-relative archive path. Names with punctuation outside the
+Markdown writer's allowlist and absolute archive paths are omitted. Build
+descriptions, raw configuration, host details and script arguments stay out of
+new entries. Existing history is copied verbatim.
+
+Previews and `output_run: false` skip generation. A recoverable failure restores
+the prior files or their absence. Once publication has begun the local release
+and its history remain available. Use `proj history` to inspect the final outcome
+of that attempt.

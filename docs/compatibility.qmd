@@ -1719,6 +1719,32 @@ scope clarification; no new binary release or local heavy testing is needed.
   Keep current behavior, divergence history, release evidence and active tooling.
 
 
+## Python script selection (projr 0.12.0)
+
+- **Same.** A nonempty `PROJR_PYTHON` selects an executable. A failed
+  `--version` probe stops a build that needs Python before hooks.
+  Automatic discovery skips Python files beginning with an underscore
+  and accepts mixed-case Python extensions. Explicitly selected helpers
+  remain eligible. See [runner selection](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-script.R)
+  and [script discovery](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/scripts.R).
+- **Different.** With no explicit interpreter, proj still tries an absolute
+  `VIRTUAL_ENV` before PATH. The frontend only passes `PROJR_PYTHON` from the
+  caller when requested through `env=`. An explicit interpreter must report
+  a Python version before analysis can start. Native execution-directory policy
+  applies to scripts. Root discovery retains eligible hidden files.
+- **Evidence.** `test_virtual_env_python` exercises explicit selection from
+  project environment, paths containing spaces, failure before hooks, and
+  PATH fallback when the virtual environment fails its version probe on Unix.
+  `test_discovery_read_errors` includes a mixed-case extension and an excluded
+  underscore helper. Independent review added a successful non-Python probe
+  and a mixed-case hook glob exercised in production and development. Hook
+  membership uses the same glob resolver as execution. Windows CI exposed
+  two different native spellings of the same file; comparison now resolves both
+  to the canonical path. Windows selection of an explicit interpreter path still
+  needs a native fixture.
+- **Ponytail (full).** Reused the captured environment, existing startup
+  evidence and probe for every candidate. No new Python launcher or dependency.
+
 ## Fail closed on malformed script and hook exclusions
 
 - **Different/new vs released Rust:** installed preview.2, source
@@ -3800,6 +3826,41 @@ it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
 
+## Production renv snapshot selection (2 December 2026)
+
+- **Same.** `build.renv` accepts booleans and `auto` (the default). Production
+  output builds detect a root lockfile or activation script. An explicit true may
+  create the first lockfile. Before the pre/post snapshots, proj checks the
+  packages required by the project's snapshot mode against the R child's
+  libraries. Missing packages stop the build. See the [setting](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-renv.R)
+  and [projr 0.12.0 snapshot implementation](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre_and_post.R).
+- **Different.** The CLI keeps a fixed project-root lockfile so managed recovery
+  restores its bytes or absence. It accepts the previous explicit boolean spelling
+  in a separate layer and binds the effective `build.renv` setting in the
+  configuration fingerprint. Snapshots run in the configured Rscript with its
+  startup libraries. Redirected renv state and joint Python snapshots require
+  explicit management because their writes extend beyond the build's managed files.
+  renv 1.1.5 uses its runtime-only snapshot default. renv 1.2 reads snapshot.dev.
+  projr's analysis-library fallback and renderer-specific
+  checks remain separate. Preview.6 retains its original opt-in setting.
+- **Verified locally.** `test_r_housekeeping` covers lockfile-only and
+  activation-only detection, explicit true/false, skipped previews and
+  output-disabled builds, malformed layers and restoration of an absent
+  lockfile. The native Linux `tests/acceptance/r_housekeeping.R` fixture
+  passed on renv 1.1.5 and 1.2.2, covering automatic pre/post snapshots,
+  a missing dependency, rejected redirected state and rollback.
+  Windows native execution is checked by the R frontend workflow.
+- **Ponytail (full).** Reused the existing pre/post R children, recovery set and
+  configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
+  covers the fixed activation file and .Rbuildignore that renv can update.
+  Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
+
 ## Optional R housekeeping local candidate (26 October)
 
 Same intent: legacy SATVILab/projr@3ac29595d0e39552495d863661b99ea015d59d3d
@@ -4691,6 +4752,41 @@ aliases or migration.
   YAML block does not prevent the check.
 - **Ponytail (full).** Moved truncation to the display entry point. Both
   consumers reuse the validated, sorted records and existing selection rules.
+
+## Production Markdown history (projr 0.12.0)
+
+- **Same.** Output-enabled production builds prepend release entries to
+  `.projr/BUILDLOG.md` and root `CHANGELOG.md`. Major, minor and patch builds use
+  projr's version headings and bump emphasis. Resolved archive destinations are
+  recorded under the keys that projr's reader uses. Prior root BUILDLOG entries
+  survive the first write. [BUILDLOG writer](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/buildlog.R)
+  and [CHANGELOG writer](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/changelog.R).
+- **Different.** New entries disclose the release version, UTC start time,
+  attempt identifier, inventory counts, active profiles, bounded pipeline names
+  and plain archive/source identifiers. Local absolute paths, raw configuration,
+  scripts, descriptions, host details and credentials are excluded. Prior history
+  and hand-written prose retain their bytes. Earlier entries can contain whatever
+  their author recorded. [Recorded destination lookup](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/get-project.R).
+- **New.** The existing managed-state recovery restores original bytes and
+  absence on a recoverable failure. After possible publication the files remain
+  with the local release. Attempt evidence reports publication and finalization.
+- **Tests.** `test_markdown_history` exercises successive builds, canonical and
+  legacy paths, curated CRLF content, omitted private fields, concrete UUID
+  restore, preview, disabled output, end-hook recovery and Unix links.
+  `test_configured_local_publication` compares project and remote changelog
+  bytes. Mocked GitHub publication still exercises CHANGELOG ZIP ordering.
+- **Independent review.** Selected source paths now participate in CHANGELOG
+  overlap checks before install. A repeat fetch reuses an exact version offline
+  only for the recorded remote and matching bytes, and reports its version in
+  BUILDLOG. GitHub entries carry the owner/repo along with the tag. Mocked
+  restore reads that repository after attempt records are removed and a
+  registration points elsewhere. Older BUILDLOG entries still use the
+  configured repository or origin when they omit the repository.
+- **Ponytail (full).** Reused preflight archive targets, the existing pipeline
+  evidence filter, returned source outcomes, input/output fingerprints, managed
+  recovery and guarded same-directory replacement. Both files share one prepend
+  procedure. Native R consumption of generated Markdown and complete replay from
+  its redacted fields remain unverified.
 
 ## projr 0.9 named pipelines (27 November 2026)
 

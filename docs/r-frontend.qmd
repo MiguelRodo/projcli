@@ -142,7 +142,8 @@ proj_cli("init", "renv")
 
 README.Rmd is created without replacing plain README.md. The renv command uses
 already installed renv to set up an empty project and initial lockfile; it refuses
-existing renv state or .Rprofile. Setup does not enable build actions.
+existing renv state or .Rprofile. In current source, the initial lockfile enables
+automatic snapshots on subsequent production output builds.
 
 Choose production tasks independently:
 
@@ -151,11 +152,13 @@ build:
   r:
     document: true
     readme: true
-    renv-snapshot: true
+  renv: auto
 ~~~
 
-They default off. document uses installed devtools to generate documentation;
-readme uses rmarkdown to render README.Rmd to README.md; renv-snapshot records
+Document and readme default off and use installed devtools and rmarkdown.
+Current source detects renv.lock or renv/activate.R with `build.renv: auto`.
+Set `build.renv: false` to skip snapshots. Preview.6 uses the earlier opt-in
+`build.r.renv-snapshot: true`. A selected snapshot records
 dependencies before start hooks and again before post-build documentation/README.
 It does not restore packages. Install optional task dependencies deliberately.
 

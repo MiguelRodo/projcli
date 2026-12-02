@@ -384,18 +384,23 @@ pub fn build_project_with_policies(
         }
         // Hook files from either build mode or any pipeline never count as
         // discovered analysis (projr).
-        let mut all_hooks: Vec<String> = [
+        let all_hooks: Vec<Vec<String>> = [
             Some(&project_config.build.hooks),
             project_config.dev.hooks.as_ref(),
         ]
         .into_iter()
         .flatten()
+        .chain(
+            project_config
+                .pipelines
+                .0
+                .iter()
+                .filter_map(|(_, pipeline)| pipeline.hooks.as_ref()),
+        )
         .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
-        .flatten()
         .flatten()
         .cloned()
         .collect();
-        all_hooks.extend(crate::pipeline::hook_entries(&project_config));
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -623,10 +628,7 @@ pub fn build_project_with_policies(
         let mut validation_files = resolved_files.clone();
         validation_files.extend(resolved_hooks.clone());
         for file in &validation_files {
-            if !matches!(
-                file.extension(),
-                Some("R" | "r" | "py" | "qmd" | "Rmd" | "rmd")
-            ) {
+            if !crate::script_selection::supported(file) {
                 anyhow::bail!(
                     "Unsupported selected script extension; select R, Python, QMD or R Markdown inputs"
                 );
@@ -707,7 +709,11 @@ pub fn build_project_with_policies(
         let r_actions = if is_dev {
             crate::yml::RBuildConfig::default()
         } else {
-            build.r
+            crate::r_housekeeping::production_actions(
+                project_root,
+                &build,
+                config.output_run.unwrap_or(true),
+            )?
         };
         crate::r_housekeeping::preflight(project_root, r_actions, &environment)?;
 
@@ -909,6 +915,38 @@ pub fn build_project_with_policies(
         if let Some(plan) = &restricted {
             protected_inputs.extend(plan.dependencies().cloned());
         }
+        if publishing {
+            let changelog = project_root.join("CHANGELOG.md");
+            for base in ordinary
+                .iter()
+                .map(|target| &target.base)
+                .chain(cas_trees.iter().map(|target| &target.base))
+                .chain(xet.iter().map(|target| &target.base))
+                .chain(source_plan.destinations())
+                .chain(config.directories.iter().filter_map(|(label, dir)| {
+                    (crate::paths::is_managed_output(label)
+                        || label.to_ascii_lowercase().starts_with("cache"))
+                    .then_some(&dir.path)
+                }))
+                .chain(config.dest.iter().filter_map(|name| {
+                    config
+                        .remotes
+                        .local
+                        .as_ref()?
+                        .get(name)
+                        .map(|remote| &remote.path)
+                }))
+            {
+                let physical =
+                    crate::path_safety::resolve_path(project_root.join(base).as_std_path(), true)?;
+                let base = camino::Utf8Path::from_path(&physical)
+                    .context("Destination path must be UTF-8")?;
+                anyhow::ensure!(
+                    !crate::path_safety::portable_paths_overlap(&changelog, base),
+                    "Managed destination overlaps project CHANGELOG.md"
+                );
+            }
+        }
         if r_actions.readme {
             protected_inputs.push(project_root.join("README.Rmd"));
         }
@@ -916,7 +954,10 @@ pub fn build_project_with_policies(
             protected_inputs.extend([project_root.join("R"), project_root.join("DESCRIPTION")]);
         }
         if r_actions.renv_snapshot {
-            protected_inputs.push(project_root.join("renv.lock"));
+            protected_inputs.extend([
+                project_root.join("renv.lock"),
+                project_root.join("renv/activate.R"),
+            ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
         if run_analysis {
@@ -1001,9 +1042,16 @@ pub fn build_project_with_policies(
         // Parse existing history before hooks or any managed mutation. Preview and
         // disabled output builds neither read nor write the production manifest store.
         let record_manifest = !is_dev && config.output_run.unwrap_or(true);
-        if record_manifest {
+        let markdown = if record_manifest {
             crate::manifest_store::read_project(project_root)?;
-        }
+            Some(crate::markdown_history::HistoryFiles::read(project_root)?)
+        } else {
+            None
+        };
+        let resolved_destinations = templates
+            .uuid()
+            .filter(|_| publishing)
+            .map(|uuid| crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github));
         // Capture exact local state before the first controlled project mutation.
         let mut managed = vec![];
         let mut native_artifacts = Vec::new();
@@ -1028,6 +1076,10 @@ pub fn build_project_with_policies(
             "_bookdown.yml",
         ] {
             managed.push(project_root.join(name).into_std_path_buf());
+        }
+        if markdown.is_some() {
+            managed.push(project_root.join("CHANGELOG.md").into_std_path_buf());
+            managed.push(project_root.join(".projr/BUILDLOG.md").into_std_path_buf());
         }
         managed.extend(crate::r_housekeeping::managed_paths(
             project_root,
@@ -1263,7 +1315,7 @@ pub fn build_project_with_policies(
                 crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 for hooks in [&hooks_config.pre, &hooks_config.both]
                     .into_iter()
@@ -1584,14 +1636,14 @@ pub fn build_project_with_policies(
                     }
                 }
                 crate::r_housekeeping::run(project_root, r_actions, &environment, false)?;
-                if record_manifest {
+                if let Some(markdown) = &markdown {
                     let outputs = crate::manifest::capture_build(
                         project_root,
                         &config,
                         &initial_version.to_string(true),
                         false,
                     )?;
-                    attempt_inventory = Some(crate::attempt_log::InventoryEvidence {
+                    let inventory = crate::attempt_log::InventoryEvidence {
                         inputs: crate::attempt_log::InventoryFingerprint::capture(
                             &pre_manifest,
                             &initial_version.to_string(true),
@@ -1600,10 +1652,21 @@ pub fn build_project_with_policies(
                             &outputs,
                             &initial_version.to_string(true),
                         )?,
-                    });
+                    };
                     let rows =
                         crate::manifest::deduplicate(pre_manifest.into_iter().chain(outputs));
                     crate::manifest_store::write_project(project_root, &rows)?;
+                    markdown.write(
+                        project_root,
+                        mode,
+                        &attempt,
+                        &inventory,
+                        resolved_destinations.as_ref(),
+                        &pipeline_plan,
+                        &sources,
+                        &profile_text,
+                    )?;
+                    attempt_inventory = Some(inventory);
                 }
                 Ok(())
             }));
@@ -1683,10 +1746,8 @@ pub fn build_project_with_policies(
                 startup_provenance.clone(),
             )
             .map(|log| {
-                log.with_destinations(templates.uuid().filter(|_| publishing).map(|uuid| {
-                    crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github)
-                }))
-                .with_pipelines(&pipeline_plan)
+                log.with_destinations(resolved_destinations.clone())
+                    .with_pipelines(&pipeline_plan)
             })
         };
         let observe_outputs = || -> anyhow::Result<crate::attempt_log::FinalOutputs> {
@@ -2147,6 +2208,14 @@ pub(crate) fn resolve_explicit_scripts(
     project_root: &camino::Utf8Path,
     scripts: &[String],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    resolve_hook_patterns(project_root, scripts, true)
+}
+
+fn resolve_hook_patterns(
+    project_root: &camino::Utf8Path,
+    scripts: &[String],
+    require_matches: bool,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
@@ -2191,7 +2260,7 @@ pub(crate) fn resolve_explicit_scripts(
                 );
             }
         }
-        if !matched {
+        if require_matches && !matched {
             anyhow::bail!("Explicit script/hook pattern matched no files: {pattern}");
         }
     }
@@ -2426,29 +2495,25 @@ fn rewrite_bookdown_yml(
 /// Evaluates Path B: Fallback Automated Auto-Discovery.
 ///
 /// Sweeps the project root for regular .qmd, .Rmd/.rmd, .R/.r and .py files
-/// and sorts them together alphabetically, as projr does (`.py` is a projcli
-/// addition). Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
+/// and sorts them together alphabetically, as projr 0.12 does. Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
 /// names start with `_`, and root files named as hooks in `hooks`. The sweep is
 /// shallow and does not follow links. Directory/entry read errors and non-UTF-8
 /// paths return errors rather than becoming an empty or incomplete selection.
 pub(crate) fn resolve_fallback_scripts(
     project_root: &camino::Utf8Path,
-    hooks: &[String],
+    hooks: &[Vec<String>],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let entries = fs::read_dir(project_root)
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
-    let hook_names: Vec<&str> = hooks
-        .iter()
-        .filter_map(|hook| {
-            let mut parts = camino::Utf8Path::new(hook)
-                .components()
-                .filter(|part| *part != camino::Utf8Component::CurDir);
-            match (parts.next(), parts.next()) {
-                (Some(camino::Utf8Component::Normal(name)), None) => Some(name),
-                _ => None,
-            }
-        })
-        .collect();
+    let mut hook_files = std::collections::HashSet::new();
+    for group in hooks {
+        for hook in resolve_hook_patterns(project_root, group, false)? {
+            hook_files.insert(
+                fs::canonicalize(&hook)
+                    .with_context(|| format!("Cannot identify hook file {hook}"))?,
+            );
+        }
+    }
     let mut files = Vec::new();
 
     for entry in entries {
@@ -2468,12 +2533,19 @@ pub(crate) fn resolve_fallback_scripts(
             camino::Utf8PathBuf::try_from(entry.path()).context("Non-UTF-8 path encountered")?;
         let name = path.file_name().unwrap_or_default();
         let included = match path.extension() {
-            Some("qmd" | "py") => true,
+            Some("qmd") => true,
+            Some(ext) if ext.eq_ignore_ascii_case("py") => !name.starts_with('_'),
             Some("Rmd" | "rmd") => name != "README.Rmd",
             Some("R" | "r") => !name.starts_with('_') && name != "renv_repos.R",
             _ => false,
         };
-        if included && !hook_names.contains(&name) {
+        if included
+            && (hook_files.is_empty()
+                || !hook_files.contains(
+                    &fs::canonicalize(&path)
+                        .with_context(|| format!("Cannot identify discovered script {path}"))?,
+                ))
+        {
             files.push(path);
         }
     }
@@ -2864,7 +2936,7 @@ fn execute_script(
             c.arg(script_path.as_std_path());
             c
         }
-        "py" => {
+        ext if ext.eq_ignore_ascii_case("py") => {
             let python_exe = resolved_python_cmd.unwrap_or("python");
             let mut c = environment.command(python_exe);
             c.arg(script_path.as_std_path());

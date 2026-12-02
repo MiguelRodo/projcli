@@ -261,6 +261,7 @@ impl Fingerprint {
                 "/config/r/session",
                 "/config/r/rscript",
                 "/build/r",
+                "/build/renv",
                 "/settings/sync-description-version",
             ] {
                 writer.string(path)?;
