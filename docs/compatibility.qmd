@@ -3861,6 +3861,38 @@ Completed per-case observations are retained even if a later phase fails.
   ignored-package calculation, including its self-exclusion policy. A regular
   file named `renv` with no lockfile leaves automatic snapshots off.
 
+## Production citation versions in projr 0.12.0
+
+- **Same.** `build.cite` selects all files with `true` or individual files with
+  `cff`, `codemeta` and `inst-citation` booleans. Omission, `false`, preview and
+  disabled-output builds skip the update. Only selected files already on disk
+  are candidates. The production release version is written before the inventory
+  and histories. A co-selected README renders after the citation metadata.
+  [Pinned build selection](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L44-L73)
+- **Deliberate difference.** projr invokes package generators and can remove
+  `inst/CITATION` before rewriting it. projcli updates existing project version
+  fields and conventional package-version notes in place. Comments, authors,
+  article and dependency versions, identifiers and custom R expressions survive.
+  Existing `inst/CITATION` requires base R to parse the file without executing its
+  code. Scalar replacements must parse as exactly the intended semantic change.
+  No automatic package installation. [Pinned generators](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/cite.R)
+- **Evidence.** `tests/test_citations.rs` exercises real CLI builds, per-file
+  selection, disabled outputs, previews, missing files, CRLF, static and dynamic
+  R entries, nested dependency versions, software and article citations,
+  preflight, hard links, symlinks and rollback after an end hook observes the
+  release version. A real R Markdown README sees the new citation and history.
+  All six cases passed with R and pandoc in the network-isolated Linux acceptance
+  image. Copies of projr 0.12.0's own citation files also exercised its dynamic R
+  citation and generated CFF/CodeMeta layouts. The startup fingerprint includes
+  an enabled citation policy.
+- **Remaining limits.** Multiple R citation entries are kept as authored.
+  The CLI does not regenerate authors, dependencies, years or publication
+  identifiers from DESCRIPTION. Encodings or YAML layouts that cannot be
+  updated while preserving authored metadata fail before hooks.
+- **Ponytail full review.** Reused the configured Rscript, native JSON/YAML
+  parsers, existing destination overlap checks and guarded local recovery.
+  CFF and CodeMeta-only builds need no R runner.
+
 ## Optional R housekeeping local candidate (26 October)
 
 Same intent: legacy SATVILab/projr@3ac29595d0e39552495d863661b99ea015d59d3d
