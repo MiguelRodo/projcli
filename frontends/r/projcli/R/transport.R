@@ -231,7 +231,16 @@
     windows_hide_window = TRUE,
     cleanup_tree = TRUE
   )
-  on.exit(child$kill_tree(), add = TRUE)
+  on.exit(
+    {
+      child$kill_tree()
+      if (child$is_alive()) {
+        child$kill()
+      }
+      child$wait()
+    },
+    add = TRUE
+  )
   buffer <- new.env(parent = emptyenv())
   buffer$tail <- raw()
   buffer$omitted <- FALSE
