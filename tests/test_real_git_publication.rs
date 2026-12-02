@@ -205,6 +205,19 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         assert_eq!(actual, expected);
     }
 
+    fn replay(&self, name: &str, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&self.root)
+            .args(["reproduce", "--path"])
+            .arg(self.root.parent().unwrap().join(name))
+            .args(args)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap()
+    }
+
     fn build(&self, fail_analysis: bool) -> Output {
         let output = self
             .command(env!("CARGO_BIN_EXE_proj"))
@@ -1443,4 +1456,184 @@ print('analysis replay witness')
     assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn reproduce_requires_original_plan_and_all_recorded_raw_labels() {
+    let f = Fixture::new(false);
+    let ignore = f.root.join(".gitignore");
+    let mut ignored = fs::read_to_string(&ignore).unwrap();
+    ignored.push_str("_projr-local.yml\n");
+    fs::write(ignore, ignored).unwrap();
+    fs::write(f.root.join("hook.py"), "print('hook ran')\n").unwrap();
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {pre: [hook.py]}\n  scripts:"),
+    )
+    .unwrap();
+    let alternate = f.text(&["rev-parse", "HEAD"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "track hooks and leave local policy ignored"]);
+    fs::write(
+        f.root.join("_projr-local.yml"),
+        "parameters: {value: local}\ndirectories:\n  raw-hidden: {path: hidden, ignore: []}\n",
+    )
+    .unwrap();
+    fs::create_dir(f.root.join("hidden")).unwrap();
+    fs::write(f.root.join("hidden/value"), "input").unwrap();
+    f.git(&["add", "hidden/value"]);
+    f.git(&["commit", "-m", "track input bytes"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    for (name, args, message) in [
+        (
+            "same",
+            vec!["--version", "1.2.4"],
+            "Effective configuration differs",
+        ),
+        (
+            "alternate",
+            vec!["--version", "1.2.4", "--commit", &alternate],
+            "raw label missing",
+        ),
+    ] {
+        let out = f.replay(name, &args);
+        assert!(!out.status.success());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains(message), "{error}");
+        assert!(!error.contains("hook ran"), "{error}");
+    }
+}
+
+#[test]
+fn reproduce_verifies_raw_after_start_hooks_and_protects_unselected_scripts() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("  cache:", "  raw: {path: raw, ignore: []}\n  cache:")
+        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+    fs::write(&base, &config).unwrap();
+    fs::create_dir(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "seed").unwrap();
+    fs::write(
+        f.root.join("prepare.py"),
+        "with open('raw/in','ab') as f: f.write(b'append')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("analysis.py"), "print('analysis ran')\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "start hook prepares analysis input"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("twice", &[]);
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("differs from the recorded release after start hooks"),
+        "{error}"
+    );
+    assert!(!error.contains("analysis ran"), "{error}");
+    fs::write(
+        &base,
+        config.replace("  cache:", "  scripts-extra: {path: released}\n  cache:"),
+    )
+    .unwrap();
+    fs::write(f.root.join("released/extra.py"), "keep").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "alternate checkout overlaps unselected script group",
+    ]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let out = f.replay("overlap", &["--version", "1.2.4", "--commit", &head]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("overlaps the source"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read(f.root.parent().unwrap().join("overlap/released/extra.py")).unwrap(),
+        b"keep"
+    );
+}
+
+#[test]
+fn reproduce_validates_selected_source_bytes_and_promotes_empty_directories() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {post: [check.py]}\n  scripts:"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("check.py"),
+        "from pathlib import Path\nassert Path('released/empty').is_dir()\n",
+    )
+    .unwrap();
+    let script = f.root.join("analysis.py");
+    let analysis =
+        fs::read_to_string(&script).unwrap() + "\n(target.parent/'empty').mkdir(exist_ok=True)\n";
+    fs::write(&script, &analysis).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "post-hook consumes an empty output directory",
+    ]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("empty", &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        f.root
+            .parent()
+            .unwrap()
+            .join("empty/released/empty")
+            .is_dir()
+    );
+
+    // Git normalizes the original working copy's CRLF script to LF in the
+    // commit. Its paths and outputs still match, but the startup bytes differ.
+    fs::write(f.root.join(".gitattributes"), "analysis.py text eol=lf\n").unwrap();
+    fs::write(&script, analysis.replace('\n', "\r\n")).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "normalize script bytes when committing"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("changed-source", &[]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Selected scripts or hooks differ"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

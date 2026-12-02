@@ -5253,6 +5253,12 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   flags a stale release file that replay did not generate, gets an exact
   result with older code and changed baseline inputs, preserves both Git refs
   and code VERSION, and rejects an unsupported dependency environment.
+- **Independent review.** The real-Git replay tests reject lost Git-ignored
+  effective settings and missing mappings for recorded raw labels, detect
+  byte-level Git normalization of selected scripts and catch a start hook
+  changing prepared raw inputs a second time. They preserve an unselected
+  script directory overlapped by alternate code and run a post-hook that
+  requires a promoted empty subdirectory.
 - **Unverified / pending.** Native R environment replay, remote input recovery,
   GitHub sources, non-script renderers, package housekeeping and legacy
   BUILDLOG-only build selection. Arbitrary script effects remain possible.

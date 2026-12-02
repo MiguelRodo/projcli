@@ -31,7 +31,7 @@ fn directories(
     config: &ValidatedConfig,
     inputs: &[Utf8PathBuf],
 ) -> Result<BTreeMap<String, Utf8PathBuf>> {
-    let protected: Vec<_> = [
+    let mut protected: Vec<_> = [
         "R",
         "man",
         "tests",
@@ -47,6 +47,9 @@ fn directories(
     .collect();
     let mut dirs = BTreeMap::new();
     for label in config.directories.keys() {
+        if crate::script_selection::is_scripts(label) {
+            protected.push(config.get_path(root, label)?);
+        }
         if is_managed_output(label)
             || get::is_raw(label)
             || label.to_ascii_lowercase().starts_with("cache")
@@ -82,7 +85,7 @@ fn prepare_inputs(
     dirs: &BTreeMap<String, Utf8PathBuf>,
     profile: &str,
     version: &str,
-) -> Result<()> {
+) -> Result<BTreeMap<String, get::Files>> {
     let raw = crate::yml::get_combined_yml(Some(profile), baseline)?;
     let declarations = raw
         .get("directories")
@@ -102,6 +105,15 @@ fn prepare_inputs(
         "The selected code and build have different raw labels"
     );
     let source = get::metadata_source(baseline);
+    let labels = get::labels_at(&source, version)?;
+    ensure!(
+        labels
+            .iter()
+            .filter(|label| get::is_raw(label))
+            .all(|label| base_dirs.contains_key(label)),
+        "The release inventory contains a raw label missing from replay configuration"
+    );
+    let mut inputs = BTreeMap::new();
     for (label, path) in &base_dirs {
         let expected = get::snapshot(&source.store, &source.csv, label, version)?
             .and_then(|s| s.files)
@@ -110,6 +122,7 @@ fn prepare_inputs(
             get::hash_dir(path, label)? == expected,
             "Tracked input bytes differ from the release inventory for {label}"
         );
+        inputs.insert(label.clone(), expected);
     }
     for (label, path) in base_dirs {
         let dest = &dirs[&label];
@@ -118,7 +131,7 @@ fn prepare_inputs(
             crate::copy_dir_recursive(&path, dest)?;
         }
     }
-    Ok(())
+    Ok(inputs)
 }
 
 fn analysis(
@@ -190,12 +203,15 @@ fn analysis(
     };
     let pre = stage_hooks(&plan.hooks.pre)?;
     let post = stage_hooks(&plan.hooks.post)?;
-    let sources = scripts
-        .iter()
-        .chain(&pre)
-        .chain(&post)
+    // Build startup evidence resolves the combined hook list in pre/post/both order.
+    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
+        .into_iter()
+        .flatten()
+        .flatten()
         .cloned()
         .collect::<Vec<_>>();
+    let mut sources = scripts.clone();
+    sources.extend(build::resolve_explicit_scripts(root, &validation_hooks)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
@@ -228,7 +244,28 @@ fn analysis(
     let (_, python, _) = crate::build_pre::run_pre_flight_checks_in(
         root, &cfg, false, &sources, false, false, &env,
     )?;
-    prepare_inputs(baseline, root, &dirs, &profile, &checkout.version)?;
+    if checkout.code_commit == checkout.build_commit
+        && let Some(recorded) = &checkout.record.startup_provenance
+    {
+        let execution = cfg
+            .settings
+            .execution_directory
+            .unwrap_or(build::ExecutionDirectory::Native);
+        let clear = cfg.settings.clear_stage(
+            None,
+            cfg.clear_output.as_deref(),
+            env.text("PROJR_CLEAR_OUTPUT"),
+        )?;
+        let policy = crate::provenance::ConfigurationEvidence::capture(
+            &cfg,
+            execution,
+            clear,
+            cache.is_some(),
+            Some(crate::config_evidence::Fingerprint::capture(&raw)),
+        );
+        recorded.verify_replay_plan(root, &sources, &policy)?;
+    }
+    let inputs = prepare_inputs(baseline, root, &dirs, &profile, &checkout.version)?;
     let saved =
         crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
     let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
@@ -252,6 +289,12 @@ fn analysis(
         }
         hooks(&pre)?;
         let dirs = directories(root, &cfg, &sources)?;
+        for (label, expected) in &inputs {
+            ensure!(
+                dirs[label].is_dir() && get::hash_dir(&dirs[label], label)? == *expected,
+                "Raw input {label} differs from the recorded release after start hooks"
+            );
+        }
         for (label, path) in &dirs {
             if !get::is_raw(label) {
                 empty(root, path)?;
@@ -286,13 +329,7 @@ fn analysis(
                 )?;
                 if staged.try_exists()? {
                     checked_path(root, dest)?;
-                    crate::local_store::store_files(
-                        root,
-                        &staged,
-                        dest,
-                        crate::local_store::StoreStrategy::UploadAll,
-                        false,
-                    )?;
+                    crate::copy_dir_recursive(&staged, dest)?;
                 }
             }
         }
