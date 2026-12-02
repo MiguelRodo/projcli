@@ -941,6 +941,9 @@ pub fn build_project_with_policies(
         }
         // Capture exact local state before the first controlled project mutation.
         let mut managed = vec![];
+        if includes.manages_final() {
+            managed.push(project_root.join(".projr/includes").into_std_path_buf());
+        }
         let mut native_artifacts = Vec::new();
         let mut native_layouts = Vec::new();
         let frozen_book_assets = if bookdown_exists {
@@ -1396,17 +1399,22 @@ pub fn build_project_with_policies(
                     config.config.r.session,
                     &before_render,
                 )?;
-                includes.check_script_outputs(
-                    output_build
-                        && run_analysis
-                        && clear_stage == crate::yml::OutputClearStage::Pre,
-                )?;
-                if !is_dev
-                    && run_analysis
-                    && config.output_run.unwrap_or(true)
-                    && clear_stage == crate::yml::OutputClearStage::Post
+                if output_build && run_analysis && clear_stage == crate::yml::OutputClearStage::Post
                 {
-                    crate::clear::clear_post(project_root, false, &config, Some("post"), false)?;
+                    crate::clear::clear_post_checked(
+                        project_root,
+                        false,
+                        &config,
+                        Some("post"),
+                        false,
+                        || includes.check_script_outputs(false),
+                    )?;
+                } else {
+                    includes.check_script_outputs(
+                        output_build
+                            && run_analysis
+                            && clear_stage == crate::yml::OutputClearStage::Pre,
+                    )?;
                 }
                 if let Some(embedding) = project_embedding.take() {
                     embedding.restore_result(Ok(()))?;

@@ -154,8 +154,12 @@ under the normal clear policy. Use `include: []` to disable inherited includes.
 Output builds read and write final directories after promotion. Previews and
 `output_run: false` read and write generated directories in the selected safe
 staging area. Raw sources always use their configured path. Reserve each
-included subdirectory for the build. A file, link or script change there fails
-the build. Cycles, undeclared sources, cache sources and the package data role
+included subdirectory for the build. Existing directory contents must match
+the last successful include at that location. A new reservation over an existing
+directory or a manual edit fails before hooks or clearing. Move those files
+before retrying. Keep `.projr/includes/` with the project when committing final
+included results. Preview ownership records live in the version stage's
+`.includes/` directory. Cycles, undeclared sources, cache sources and the package data role
 are invalid. An explicit include also runs with `build.scripts: []`.
 
 ## Selecting the safe cache

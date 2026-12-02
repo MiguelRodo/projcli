@@ -58,13 +58,17 @@ fn nested_includes_refresh_in_preview_production_inventory_and_archive() {
     fs::create_dir_all(root.join("input/nested/empty")).unwrap();
     fs::write(root.join("input/.sample"), "raw content").unwrap();
     fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    let mixed = CONFIG.replace(
+        "docs, output-tables, output-tables",
+        "DOCS, output-TABLES, OUTPUT-tables",
+    );
     let preview = root.join("scratch/projr/v1.2.3-4");
     fs::create_dir_all(preview.join("docs")).unwrap();
     fs::write(preview.join("docs/report.html"), "preview report").unwrap();
     fs::create_dir_all(root.join("published")).unwrap();
     fs::write(root.join("published/report.html"), "published report").unwrap();
 
-    invoke(root, CONFIG, PREVIEW, true);
+    invoke(root, &mixed, PREVIEW, true);
     let staged = preview.join("output-bundle");
     assert_eq!(
         fs::read(staged.join("output-tables/raw/.sample")).unwrap(),
@@ -225,6 +229,13 @@ fn script_collisions_fail_before_promotion_and_retain_scratch() {
     fs::write(root.join("tables/keep"), "release").unwrap();
     let result = invoke(root, &config, BUILD, false);
     assert!(result.contains("Rendered output conflicts"), "{result}");
+    fs::write(
+        root.join("analysis.py"),
+        "# The script no longer writes the reserved directory.",
+    )
+    .unwrap();
+    let retry = invoke(root, &config, BUILD, false);
+    assert!(retry.contains("Unowned or modified"), "{retry}");
     assert_eq!(
         fs::read(root.join(reserved).join("own")).unwrap(),
         b"script-owned"
@@ -250,4 +261,62 @@ fn linked_source_or_reserved_subdirectory_cannot_redirect_a_copy() {
         assert_eq!(fs::read(other.path().join("keep")).unwrap(), b"external");
         fs::remove_file(root.join(leaf)).unwrap();
     }
+}
+
+#[test]
+fn an_existing_tree_requires_a_matching_include_record_even_when_clearing_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let config = "directories:\n  raw: {path: input}\n  output: {path: result, include: RAW}\nbuild:\n  scripts: [analysis.py]\n  clear-output: post\n  git: false\n";
+    fs::create_dir_all(root.join("result/raw")).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(root.join("input/payload"), "from source").unwrap();
+    fs::write(root.join("result/raw/own"), "original").unwrap();
+    fs::write(root.join("analysis.py"), "# noop").unwrap();
+    let unowned = invoke(root, config, BUILD, false);
+    assert!(unowned.contains("Unowned or modified"), "{unowned}");
+    assert_eq!(fs::read(root.join("result/raw/own")).unwrap(), b"original");
+    fs::remove_dir_all(root.join("result/raw")).unwrap();
+    invoke(root, config, BUILD, true);
+    fs::write(root.join("result/raw/payload"), "manual change").unwrap();
+    let edited = invoke(root, config, BUILD, false);
+    assert!(edited.contains("Unowned or modified"), "{edited}");
+    assert_eq!(
+        fs::read(root.join("result/raw/payload")).unwrap(),
+        b"manual change"
+    );
+
+    fs::write(root.join("result/raw/payload"), "from source").unwrap();
+    fs::write(root.join("result/unrelated"), "keep").unwrap();
+    fs::write(
+        root.join("analysis.py"),
+        "from pathlib import Path\nPath('result/raw/intruder').mkdir()\n",
+    )
+    .unwrap();
+    let collision = invoke(root, config, BUILD, false);
+    assert!(
+        collision.contains("Rendered output conflicts"),
+        "{collision}"
+    );
+    assert_eq!(fs::read(root.join("result/unrelated")).unwrap(), b"keep");
+    assert_eq!(
+        fs::read(root.join("result/raw/payload")).unwrap(),
+        b"from source"
+    );
+    assert!(!root.join("result/raw/intruder").exists());
+    fs::write(root.join("analysis.py"), "# noop").unwrap();
+    fs::write(root.join("input/payload"), "new source").unwrap();
+    fs::write(root.join("end.py"), "raise RuntimeError('after includes')").unwrap();
+    let late_failure = config.replace("git: false", "git: false\n  hooks: {post: [end.py]}");
+    invoke(root, &late_failure, BUILD, false);
+    assert_eq!(
+        fs::read(root.join("result/raw/payload")).unwrap(),
+        b"from source"
+    );
+    invoke(root, config, BUILD, true);
+    assert_eq!(
+        fs::read(root.join("result/raw/payload")).unwrap(),
+        b"new source"
+    );
 }
