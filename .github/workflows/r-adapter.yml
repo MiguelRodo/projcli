@@ -129,7 +129,9 @@ jobs:
       - name: Prepare R dependencies and pinned compatibility binary
         shell: Rscript {0}
         run: |
-          install.packages(c("processx", "jsonlite", "devtools", "rmarkdown"), repos = "https://cloud.r-project.org")
+          packages <- c("processx", "jsonlite", "devtools", "roxygen2", "rmarkdown")
+          install.packages(packages, repos = "https://cloud.r-project.org", type = "binary")
+          stopifnot(all(vapply(packages, requireNamespace, logical(1), quietly = TRUE)))
           dir.create("adapter-cli")
           base <- "https://github.com/MiguelRodo/projcli/releases/download/v0.4.0-preview.4/"
           download.file(paste0(base, "source-commit.txt"), "adapter-cli/source-commit.txt", mode = "wb")
