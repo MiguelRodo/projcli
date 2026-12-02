@@ -8,9 +8,10 @@ Select a project with `--project PATH`, or let the command find the nearest
 folder with a projr configuration (else the current directory). It reads VERSION and prints a version such as `v1.0.0`.
 VERSION can contain plain version text or the supported JSON object.
 
-If the `VERSION` file is missing, the tool attempts to fall back and parse the version from an R package `DESCRIPTION` file if one is present in the project root. If neither a `VERSION` file nor a `DESCRIPTION` file exists, it reports `v0.0.1` without creating a file.
-Reading a version does not synchronize VERSION and DESCRIPTION. That proposed
-synchronization remains in an unmerged change.
+An ordinary `proj version get` requires a readable VERSION file. Version reads
+inside a managed build can use its captured version. `proj version set` and
+production builds write a single line such as `v1.2.3` or `v1.2.3-4`, followed
+by a newline. The text query keeps its existing dotted development display.
 
 ```bash
 proj version get
@@ -49,6 +50,6 @@ When using `--format=json`, the output consists of the separated standard semant
 
 ## Existing DESCRIPTION metadata
 
-In this source candidate, VERSION writes also synchronize the Version field of an
+VERSION writes also synchronize the Version field of an
 existing DESCRIPTION by default. No DESCRIPTION is created. Disable with
 settings.sync-description-version: false. See the [policy and preservation limits](../configuration.qmd#version-and-description-synchronization-source-candidate).
