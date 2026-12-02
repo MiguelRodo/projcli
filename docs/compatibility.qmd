@@ -4622,7 +4622,10 @@ aliases or migration.
 - **Independent review.** A projr-only checkout can have a development VERSION
   and no attempt records. The base lookup now reads its BUILDLOG before
   trying a release VERSION. `tests/test_remotes_schema.rs` publishes from
-  fixtures with the modern and legacy BUILDLOG locations.
+  fixtures with the modern and legacy BUILDLOG locations. The archive check
+  reads only through the first release header, with the existing 16 MiB
+  metadata budget. A dev header cannot satisfy it and an unrelated historical
+  YAML block does not prevent the check.
 - **Ponytail (full).** Moved truncation to the display entry point. Both
   consumers reuse the validated, sorted records and existing selection rules.
 
