@@ -92,7 +92,7 @@ with resource('cache','order.txt').open('a') as stream:stream.write('01-python\n
     assert len(manifests)==(2 if published else 0),name
     if published:
         assert (root/'_output/results.csv').read_bytes()==(cache/'output/results.csv').read_bytes()==b'result\n84\n'
-        assert (root/'VERSION').read_bytes()==b'Version: v1.2.4.1'
+        assert (root/'VERSION').read_bytes()==b'v1.2.4-1\n'
         records=[json.loads(path.read_text()) for path in manifests]
         assert sorted(record['label'] for record in records)==['docs','output']
         assert all(record['version']=='1.2.4' for record in records)

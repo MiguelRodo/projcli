@@ -73,7 +73,7 @@ pub(crate) fn emit_argument_error() -> i32 {
 pub(crate) fn emit_capabilities() -> i32 {
     emit(Ok(json!({
         "capability_version": CAPABILITY_VERSION,
-        "machine_commands": ["capabilities", "init plan", "init readme", "init license", "init renv", "history", "restore", "source", "restore-repo", "get local", "get github", "remote restore", "remote verify", "remote versions", "remote download", "remote store", "remote github assets", "remote github upload", "remote github download", "remote github upload-directory", "remote github upload-metadata", "remote github download-directory", "path get", "version get", "version set", "yml read", "yml get", "yml parameter", "init", "ignore add", "ignore remove", "build", "build-dev"],
+        "machine_commands": ["capabilities", "init plan", "init readme", "init license", "init renv", "history", "reproduce compare", "restore", "source", "restore-repo", "get local", "get github", "remote restore", "remote verify", "remote versions", "remote download", "remote store", "remote github assets", "remote github upload", "remote github download", "remote github upload-directory", "remote github upload-metadata", "remote github download-directory", "path get", "version get", "version set", "yml read", "yml get", "yml parameter", "init", "ignore add", "ignore remove", "build", "build-dev"],
         "non_interactive": true,
         "path_targets": ["safe", "final"],
         "path_fragments": true,
@@ -83,7 +83,7 @@ pub(crate) fn emit_capabilities() -> i32 {
         "default_path_format": "auto",
         "logs": "stderr",
         "attempt_history": true,
-        "queries": {"init plan":"initialization","remote verify": "snapshot","history": "history","remote github assets": "assets", "remote store --dry-run": "plan", "remote versions": "versions", "path get": "path", "version get": "version", "yml read": "validated", "yml get": "configuration", "yml parameter": "value"},
+        "queries": {"init plan":"initialization","remote verify": "snapshot","history": "history","reproduce compare":"comparison","remote github assets": "assets", "remote store --dry-run": "plan", "remote versions": "versions", "path get": "path", "version get": "version", "yml read": "validated", "yml get": "configuration", "yml parameter": "value"},
         "preview_output_isolation": false,
         "attempt_release_records": false,
         "direct_r_ide_parity": false
@@ -129,6 +129,16 @@ pub(crate) fn run(cli: &Cli) -> i32 {
                 failure(
                     ErrorCode::QueryFailed,
                     "Cannot inspect existing project setup.",
+                )
+            }),
+        Commands::Reproduce { command } => command
+            .run(&root)
+            .map(|report| json!({"comparison":report}))
+            .map_err(|error| {
+                eprintln!("Cannot compare outputs: {error:#}");
+                failure(
+                    ErrorCode::QueryFailed,
+                    "Cannot compare the requested build outputs.",
                 )
             }),
         Commands::History { attempt, limit } => {

@@ -1552,7 +1552,7 @@ fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<Str
     }
 }
 
-fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
+pub(crate) fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
     let mut labels: Vec<String> = Vec::new();
     let found: Vec<String> = if manifest_store::ready(&source.store)? {
         manifest_store::read_index(&source.store, None)?

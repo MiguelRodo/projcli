@@ -202,7 +202,7 @@ fn configured_build_four_strategies_and_both_cues_publish_exact_bytes_and_histor
             );
             assert_eq!(
                 fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-                "Version: v1.2.4.1"
+                "v1.2.4-1"
             );
             let history = tree(&root.join(".projr/manifests"));
             let version = fs::read(root.join("VERSION")).unwrap();
@@ -402,7 +402,7 @@ fn malformed_remote_history_preserves_remote_bytes_and_successful_local_release(
     assert!(!root.join("remote/output/new").exists());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("local release preserved"));
 }
@@ -491,7 +491,7 @@ fn all_destination_history_is_validated_before_first_destination_changes() {
     assert!(!root.join("remote").exists());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
 }
 
@@ -655,7 +655,7 @@ fn late_legacy_advertisement_aborts_all_targets_before_publication() {
     );
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     assert!(
         root.join(".projr/manifests/FORMAT").is_file(),
@@ -975,7 +975,7 @@ fn trusted_manifest_unknown_shape_conflict_preserves_remote_and_local_release() 
     assert_eq!(fs::read(root.join("remote/VERSION")).unwrap(), version);
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.5"
+        "v1.2.5"
     );
 }
 
@@ -1138,7 +1138,7 @@ fn historical_empty_archive_comparison_must_be_empty_even_when_manifest_agrees()
         assert!(!root.join("remote/output/v1.2.5-empty").exists());
         assert_eq!(
             fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-            "Version: v1.2.5"
+            "v1.2.5"
         );
     }
 }
