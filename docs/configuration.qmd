@@ -413,6 +413,10 @@ The command's explicit --output-clear-stage overrides merged settings; those ove
 a nonempty `PROJR_CLEAR_OUTPUT`, followed by `build.clear-output`, then the
 default of preserving final files. The build key and environment accept `never`. The canonical settings key accepts
 only none/pre/post, with invalid values/null rejected before merge or mutation.
+For standalone Quarto documents, `settings.self-contained-html` is a boolean
+with default `true`. Set it to `false` to omit the default embedding flag.
+Quarto project builds and individual R Markdown keep their existing policies.
+
 `execution-directory` accepts native/project; explicit `--execution-dir` wins over
 merged settings, then native is the fallback. Native scripts inherit launch cwd;
 native document execution remains renderer-defined. `path-representation` accepts
