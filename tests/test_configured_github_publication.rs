@@ -349,7 +349,7 @@ fn actual_build_creates_release_data_and_metadata_then_restores_and_retains_old_
     );
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.5.1"
+        "v1.2.5-1"
     );
     server.finish();
 }
@@ -363,7 +363,7 @@ fn metadata_upload_failure_preserves_local_release_and_reports_partial_publicati
     assert!(String::from_utf8_lossy(&output.stderr).contains("partially published"));
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     assert_eq!(
         fs::read(root.join("results/result.csv")).unwrap(),
@@ -886,7 +886,7 @@ fn latest_data_replacement_failure_reports_deleted_asset_and_keeps_local_release
     assert!(stderr.contains("Previous asset was deleted"));
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     assert_eq!(
         fs::read(root.join("results/result.csv")).unwrap(),

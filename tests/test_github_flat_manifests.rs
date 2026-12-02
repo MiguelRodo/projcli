@@ -618,7 +618,7 @@ fn failed_metadata_replacement_keeps_old_project_reference_and_local_release() {
     );
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.5"
+        "v1.2.5"
     );
 }
 #[test]

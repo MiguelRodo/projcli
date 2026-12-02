@@ -20,6 +20,23 @@ and rationale, link executed tests, and distinguish approved, implemented and
 unverified behavior. Changing a reference baseline does not silently change the
 product contract.
 
+## Project VERSION file (projr 0.12.0)
+
+- **Same.** Writes use a single version with a leading `v`, the default hyphen
+  before a development counter, and a final newline. projr removes the leading
+  `v` when reading and splits the numeric components. See its
+  [VERSION writer and reader](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R)
+  and [default version format](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-version.R).
+- **Different.** Readers still accept older labelled and JSON versions.
+  DESCRIPTION and the CLI text query keep their dotted development form.
+  Custom `settings.version-format` is separate work.
+- **Evidence.** The setter rustdoc verifies the file bytes. Real Git tests check
+  the release in the commit and the development successor in the working tree.
+  Recovery fixtures keep their original labelled, dotted and CRLF inputs.
+  Candidate M1, M2, M3 and renderer acceptance drivers check the new bytes.
+- **Ponytail (full).** The shared writer reuses the existing version formatter
+  used by cache keys. The Git clean-state witness calls that same writer.
+
 ## PR123: development-preview mutation gates
 
 - **Relationship: unverified runtime parity; same documented intent.** The R

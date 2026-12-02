@@ -320,7 +320,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             self.git(&["show", "HEAD:released/results.csv"]),
             b"result\n84\n"
         );
-        assert_eq!(self.git(&["show", "HEAD:VERSION"]), b"Version: v1.2.4");
+        assert_eq!(self.git(&["show", "HEAD:VERSION"]), b"v1.2.4\n");
         assert_eq!(
             self.git(&["show", "HEAD:.projr/manifests/output/versions.csv"]),
             fs::read(self.root.join(".projr/manifests/output/versions.csv")).unwrap()
@@ -362,7 +362,7 @@ fn actual_push_uses_only_the_configured_non_main_upstream_and_remains_optional()
         fixture.assert_local_release();
         assert_eq!(
             fs::read(fixture.root.join("VERSION")).unwrap(),
-            b"Version: v1.2.4.1"
+            b"v1.2.4-1\n"
         );
         fixture.assert_pending_git_state(true);
     }
@@ -411,7 +411,7 @@ fn no_remote_allows_local_commit_but_requested_push_fails_before_analysis() {
             fixture.assert_local_release();
             assert_eq!(
                 fs::read(fixture.root.join("VERSION")).unwrap(),
-                b"Version: v1.2.4.1"
+                b"v1.2.4-1\n"
             );
         }
         fixture.assert_upstream_refs(&initial, &initial);
@@ -447,10 +447,7 @@ fn rejecting_real_pre_commit_hook_preserves_local_release_without_commit_or_push
         "{diagnostic}"
     );
     fixture.assert_release_files();
-    assert_eq!(
-        fs::read(fixture.root.join("VERSION")).unwrap(),
-        b"Version: v1.2.4"
-    );
+    assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), b"v1.2.4\n");
     assert_eq!(fixture.text(&["rev-parse", "HEAD"]), initial);
     assert_eq!(fixture.git(&["show", "HEAD:VERSION"]), b"v1.2.3-4\n");
     // Git staged the successful local release before the hook rejected its commit.
@@ -459,7 +456,7 @@ fn rejecting_real_pre_commit_hook_preserves_local_release_without_commit_or_push
         fixture.git(&["show", ":released/results.csv"]),
         b"result\n84\n"
     );
-    assert_eq!(fixture.git(&["show", ":VERSION"]), b"Version: v1.2.4");
+    assert_eq!(fixture.git(&["show", ":VERSION"]), b"v1.2.4\n");
     assert_eq!(
         fixture.git(&["show", ":.projr/manifests/output/versions.csv"]),
         fs::read(fixture.root.join(".projr/manifests/output/versions.csv")).unwrap()
@@ -526,10 +523,7 @@ fn rejected_real_push_preserves_successful_local_release_and_skips_next_dev_bump
         "1"
     );
     fixture.assert_local_release();
-    assert_eq!(
-        fs::read(fixture.root.join("VERSION")).unwrap(),
-        b"Version: v1.2.4"
-    );
+    assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), b"v1.2.4\n");
     fixture.assert_upstream_refs(&initial, &divergent);
     fixture.assert_pending_git_state(false);
 }
@@ -783,10 +777,10 @@ fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() 
             .any(|path| path.ends_with(".projr/build.lock")),
         "{paths}"
     );
-    assert_eq!(fixture.git(&["show", "HEAD:./VERSION"]), b"Version: v1.2.4");
+    assert_eq!(fixture.git(&["show", "HEAD:./VERSION"]), b"v1.2.4\n");
     assert_eq!(
         fs::read(fixture.root.join("VERSION")).unwrap(),
-        b"Version: v1.2.4.1"
+        b"v1.2.4-1\n"
     );
     let repeated = fixture.build(false);
     assert!(
@@ -794,10 +788,10 @@ fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() 
         "{}",
         String::from_utf8_lossy(&repeated.stderr)
     );
-    assert_eq!(fixture.git(&["show", "HEAD:./VERSION"]), b"Version: v1.2.5");
+    assert_eq!(fixture.git(&["show", "HEAD:./VERSION"]), b"v1.2.5\n");
     assert_eq!(
         fs::read(fixture.root.join("VERSION")).unwrap(),
-        b"Version: v1.2.5.1"
+        b"v1.2.5-1\n"
     );
 }
 
@@ -1018,10 +1012,7 @@ fn failed_commit_and_failed_receipt_write_preserve_both_diagnostics_and_snapshot
         "{diagnostic}"
     );
     assert_eq!(fixture.text(&["rev-parse", "HEAD"]), initial);
-    assert_eq!(
-        fs::read(fixture.root.join("VERSION")).unwrap(),
-        b"Version: v1.2.4"
-    );
+    assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), b"v1.2.4\n");
     let logs: Vec<_> = fs::read_dir(fixture.root.join(".projr/attempts"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

@@ -279,16 +279,16 @@ fn two_managed_git_builds_accept_only_the_exact_recorded_dev_version_change() {
         );
         assert_eq!(
             String::from_utf8(git(&["show", "HEAD:VERSION"])).unwrap(),
-            format!("Version: v{version}")
+            format!("v{version}\n")
         );
         assert_eq!(
             fs::read_to_string(root.join("VERSION")).unwrap(),
-            format!("Version: v{version}.1")
+            format!("v{version}-1\n")
         );
     }
     fs::write(root.join("VERSION"), "Version: v9.9.9.1").unwrap();
     assert!(!run(&root, "build").status.success());
-    fs::write(root.join("VERSION"), "Version: v1.2.5.1").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.5-1\n").unwrap();
     fs::write(root.join("untracked-private"), "private").unwrap();
     assert!(!run(&root, "build").status.success());
 }
