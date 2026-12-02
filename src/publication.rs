@@ -21,6 +21,7 @@ pub(crate) struct LocalPublication {
     /// Physical root holding per-label latest directories and shared metadata.
     pub(crate) base: Utf8PathBuf,
     labels: Vec<(String, Utf8PathBuf)>,
+    history: Option<crate::publication_history::History>,
     append: bool,
     archive: bool,
     strategy: StoreStrategy,
@@ -29,6 +30,13 @@ pub(crate) struct LocalPublication {
     inspect_none: bool,
     inspect_manifest: bool,
     metadata: Option<crate::ordinary_manifest::Locations>,
+}
+impl LocalPublication {
+    /// Freeze both local publication histories before analysis or any provider write.
+    pub(crate) fn capture_history(&mut self) -> anyhow::Result<()> {
+        self.history = Some(crate::publication_history::History::capture(&self.base)?);
+        Ok(())
+    }
 }
 /// Shared typed send controls; each transport validates its executable subset.
 #[derive(Deserialize)]
@@ -219,6 +227,7 @@ pub(crate) fn configured(
             name,
             path,
             base,
+            history: None,
             labels: selected,
             append: definition.path_append_label.unwrap_or(true),
             archive,
@@ -318,7 +327,15 @@ fn validate_namespaces(
             }
         }
         let mut reserved: Vec<Utf8PathBuf> = Vec::new();
-        for name in ["manifest.csv", "manifests", "VERSION", "CHANGELOG.md"] {
+        for name in [
+            "manifest.csv",
+            "manifests",
+            "VERSION",
+            "CHANGELOG.md",
+            ".projr",
+            crate::publication_history::DIRS,
+            crate::publication_history::BUILDS,
+        ] {
             reserved.push(identity(&target.base.join(name))?);
         }
         if let Some(metadata) = &target.metadata {
@@ -343,9 +360,7 @@ fn validate_namespaces(
                     );
                 }
             }
-            for name in [".projcli-manifests", ".projr"] {
-                reserved.push(identity(&target.base.join(name))?);
-            }
+            reserved.push(identity(&target.base.join(".projcli-manifests"))?);
         }
         for (label, _) in &target.labels {
             if target.archive {
@@ -386,7 +401,8 @@ fn inventory(path: &Utf8Path) -> anyhow::Result<BTreeMap<String, String>> {
 fn remote_history(base: &Utf8Path) -> anyhow::Result<Vec<ManifestRow>> {
     crate::manifest_store::read_or_legacy(&base.join("manifests"), &base.join("manifest.csv"))
 }
-fn write_bytes(path: &Utf8Path, bytes: &[u8]) -> anyhow::Result<()> {
+/// Replace one guarded ordinary metadata file beside its existing location.
+pub(crate) fn write_bytes(path: &Utf8Path, bytes: &[u8]) -> anyhow::Result<()> {
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     let mode = match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -415,12 +431,36 @@ fn write_bytes(path: &Utf8Path, bytes: &[u8]) -> anyhow::Result<()> {
 }
 /// Read guarded ordinary remote VERSION entries without dropping history.
 pub(crate) fn version_entries(path: &Utf8Path) -> anyhow::Result<Vec<(String, String)>> {
+    read_version_entries(path, false)
+}
+
+fn read_version_entries(
+    path: &Utf8Path,
+    paired_history: bool,
+) -> anyhow::Result<Vec<(String, String)>> {
     if !path.try_exists()? {
         return Ok(Vec::new());
     }
     let text = crate::fs_utils::read_managed_text(path)?;
+    let mut lines = text.lines();
+    if text
+        .lines()
+        .any(|line| line == crate::publication_history::SUMMARY)
+    {
+        anyhow::ensure!(
+            paired_history,
+            "A generated VERSION needs paired destination history support for publication"
+        );
+        lines.find(|line| *line == crate::publication_history::SUMMARY);
+        anyhow::ensure!(
+            lines
+                .next()
+                .is_some_and(|line| line == "=".repeat(crate::publication_history::SUMMARY.len())),
+            "Malformed remote VERSION summary heading"
+        );
+    }
     let mut result = Vec::new();
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+    for line in lines.filter(|line| !line.trim().is_empty()) {
         let (label, version) = line.split_once(':').context("Malformed remote VERSION")?;
         let label = label.trim();
         let version = version.trim();
@@ -648,6 +688,7 @@ pub(crate) fn staging_target(
 ) -> LocalPublication {
     LocalPublication {
         title: "GitHub private staging".into(),
+        history: None,
         name: String::new(),
         path: String::new(),
         base,
@@ -688,6 +729,7 @@ pub(crate) fn publish_local(
     root: &Utf8Path,
     targets: &[LocalPublication],
     version: &str,
+    publication: Option<(&crate::publication_history::Build, &[String])>,
 ) -> anyhow::Result<Vec<String>> {
     if targets.is_empty() {
         return Ok(Vec::new());
@@ -710,7 +752,11 @@ pub(crate) fn publish_local(
         for target in targets {
             reject_legacy_data(target)?;
             let rows = remote_history(&target.base)?;
-            let versions = version_entries(&target.base.join("VERSION"))?;
+            if let Some(history) = &target.history {
+                history.verify(&target.base)?;
+            }
+            let versions =
+                read_version_entries(&target.base.join("VERSION"), target.history.is_some())?;
             for name in ["manifest.csv", "VERSION", "CHANGELOG.md"] {
                 crate::path_safety::resolve_path(target.base.join(name).as_std_path(), true)?;
                 if let Ok(metadata) = fs::symlink_metadata(target.base.join(name)) {
@@ -820,19 +866,25 @@ pub(crate) fn publish_local(
                 native_name(&target.base)?;
                 // The same store claim covers authoritative legacy/history reads through
                 // data installation and metadata. Unknown claims fail closed.
-                let _writer = if target.metadata.is_some() {
+                let _writer = if target.history.is_some() || target.metadata.is_some() {
                     Some(crate::attempt::Attempt::acquire(&target.base)?)
                 } else {
                     None
                 };
+                if let Some(history) = &target.history {
+                    history.verify(&target.base)?;
+                }
                 let catalogue = target
                     .metadata
                     .as_ref()
                     .map(|metadata| metadata.history())
                     .transpose()?;
-                if target.metadata.is_some() {
+                if target.metadata.is_some() || target.history.is_some() {
                     item.rows = remote_history(&target.base)?;
-                    item.versions = version_entries(&target.base.join("VERSION"))?;
+                    item.versions = read_version_entries(
+                        &target.base.join("VERSION"),
+                        target.history.is_some(),
+                    )?;
                     if target.archive {
                         for (label, _) in &target.labels {
                             item.archive_comparisons.insert(
@@ -849,6 +901,7 @@ pub(crate) fn publish_local(
                         }
                     }
                 }
+                let mut records = Vec::new();
                 let mut directories = Vec::new();
                 let mut payloads = Vec::new();
                 set_version(&mut item.versions, "Project", version.into());
@@ -1021,6 +1074,52 @@ pub(crate) fn publish_local(
                             format!("{version}{}", if untrusted { "*" } else { "" }),
                         );
                     }
+                    if target.history.is_some() {
+                        let advertised = item
+                            .versions
+                            .iter()
+                            .find(|(key, _)| key == label)
+                            .map(|(_, v)| v.as_str())
+                            .unwrap_or(version);
+                        let data_version = advertised.trim_end_matches('*');
+                        let full_asset = destination(target, label, false, data_version);
+                        let empty_asset = destination(target, label, true, data_version);
+                        let is_empty = empty_asset.try_exists()?
+                            || !full_asset.try_exists()? && source_files.is_empty();
+                        let asset = if is_empty { &empty_asset } else { &full_asset };
+                        let asset = if asset.try_exists()? {
+                            asset
+                                .strip_prefix(&target.base)?
+                                .as_str()
+                                .replace(std::path::MAIN_SEPARATOR, "/")
+                        } else {
+                            String::new()
+                        };
+                        let untrusted = advertised.ends_with('*');
+                        records.push(crate::publication_history::Directory {
+                            directory: label.clone(),
+                            directory_version: data_version.trim_start_matches('v').into(),
+                            availability: if is_empty { "empty" } else { "available" }.into(),
+                            status: if untrusted {
+                                "needs_checking"
+                            } else {
+                                "trusted"
+                            }
+                            .into(),
+                            basis: if data_version != version {
+                                "Reused the advertised directory version."
+                            } else if untrusted {
+                                "The selected upload policy may leave older files."
+                            } else if !existed {
+                                "Published the complete selection to a new destination."
+                            } else {
+                                "Published according to the selected synchronization policy."
+                            }
+                            .into(),
+                            asset,
+                            ..Default::default()
+                        });
+                    }
                     if let (Some(metadata), Some(catalogue)) = (&target.metadata, &catalogue) {
                         let advertised = item
                             .versions
@@ -1097,7 +1196,20 @@ pub(crate) fn publish_local(
                     .iter()
                     .map(|(label, version)| format!("{label}: {version}\n"))
                     .collect::<String>();
-                write_bytes(&target.base.join("VERSION"), text.as_bytes())?;
+                if let Some(history) = &target.history {
+                    let (publication, eligible) =
+                        publication.context("Missing local publication context")?;
+                    history.clone().publish(
+                        &target.base,
+                        publication,
+                        records,
+                        eligible,
+                        !target.archive,
+                        &text,
+                    )?;
+                } else {
+                    write_bytes(&target.base.join("VERSION"), text.as_bytes())?;
+                }
                 if let Some(changelog) = &changelog {
                     write_bytes(&target.base.join("CHANGELOG.md"), changelog)?;
                 }
