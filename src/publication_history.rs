@@ -136,6 +136,26 @@ impl History {
                     && entries.insert((&row.run_id, &row.directory)),
                 "Missing or duplicate directory identity in {DIRS}"
             );
+            let version = |text: &str| crate::local_remote::version_numbers(text).is_some();
+            anyhow::ensure!(
+                version(&row.build_version),
+                "Invalid build version in {DIRS}"
+            );
+            let valid = match row.availability.as_str() {
+                "not_published" => row.directory_version.is_empty() && row.status.is_empty(),
+                "available" | "replaced" | "empty" => {
+                    matches!(
+                        row.status.as_str(),
+                        "trusted" | "verified" | "needs_checking"
+                    ) && (version(&row.directory_version)
+                        || row.directory_version.is_empty() && row.status == "needs_checking")
+                }
+                _ => false,
+            };
+            anyhow::ensure!(
+                valid,
+                "Invalid directory availability, version or status in {DIRS}"
+            );
             if let Some(previous) = dir_versions.insert(&row.run_id, &row.build_version) {
                 anyhow::ensure!(
                     previous == &row.build_version,
@@ -191,19 +211,18 @@ impl History {
         for row in &mut records {
             row.build_version.clone_from(&build.build_version);
             row.run_id.clone_from(&build.run_id);
-            let mut previous = self
-                .dirs
-                .iter()
-                .rev()
-                .filter(|p| p.directory == row.directory && p.availability != "not_published");
-            let prior =
-                if row.availability == "empty" && row.directory_version == build.build_version {
-                    previous.take(1).find(|p| p.availability == "empty")
-                } else if row.directory_version != build.build_version {
-                    previous.find(|p| p.directory_version == row.directory_version)
-                } else {
-                    None
-                };
+            let prior = if !row.directory_version.is_empty()
+                && row.directory_version != build.build_version
+            {
+                self.dirs.iter().rev().find(|p| {
+                    p.directory == row.directory
+                        && p.directory_version == row.directory_version
+                        && p.availability != "not_published"
+                        && p.status == row.status
+                })
+            } else {
+                None
+            };
             if let Some(p) = prior {
                 row.directory_version.clone_from(&p.directory_version);
                 row.status.clone_from(&p.status);
@@ -235,7 +254,9 @@ impl History {
             }
         }
         self.dirs.extend(records);
-        self.builds.push(build.clone());
+        let mut completed = build.clone();
+        completed.published_at = chrono::Utc::now().to_rfc3339();
+        self.builds.push(completed);
         let dirs = encode(&self.dirs, DIR_FIELDS)?;
         let builds = encode(&self.builds, BUILD_FIELDS)?;
         let mut summary = String::from(

@@ -1826,6 +1826,11 @@ exceptions and missing empty scratch; rerun exact-head remote gates for this del
 
 ## Local destination publication history (projr 0.12.0)
 
+Independent review added coverage for unadvertised bytes, forced consecutive
+empty archives, invalid row status and publication timestamps. Completed-build
+rows follow changelog and optional catalogue writes. A missing advertisement
+with different bytes yields an unknown directory version requiring inspection.
+
 - **Same.** Ordinary local publication captures the two destination history tables
   before analysis. The writer takes the local destination claim and rechecks the
   observed bytes before installation. Directory rows precede the completed-build

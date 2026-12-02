@@ -1234,6 +1234,13 @@ fn destination_records_completed_builds_and_replaced_or_unselected_directories()
     assert_eq!(builds.len(), 2);
     assert_ne!(builds[0]["run_id"], builds[1]["run_id"]);
     assert_eq!(builds[1]["build_version"], "1.2.5");
+    for build in &builds {
+        let time = |key: &str| chrono::DateTime::parse_from_rfc3339(&build[key]).unwrap();
+        assert!(
+            time("started_at") <= time("finished_at")
+                && time("finished_at") <= time("published_at")
+        );
+    }
     let dirs = records("VERSION-history.csv");
     for (index, status) in ["replaced", "available"].iter().enumerate() {
         let row = dirs
@@ -1293,4 +1300,72 @@ fn damaged_and_changed_destination_histories_stop_before_overwrite() {
             assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
         }
     }
+}
+
+#[test]
+fn an_unversioned_latest_directory_with_different_files_is_unverified() {
+    let (_temp, root) = setup("upload-missing", "if-change", "[output]");
+    let remote = root.join("remote");
+    fs::create_dir_all(remote.join("output")).unwrap();
+    for name in ["same", "changed", "new"] {
+        fs::write(remote.join("output").join(name), "different").unwrap();
+    }
+    success(invoke(&root, "build"));
+    let row: BTreeMap<String, String> = csv::Reader::from_path(remote.join("VERSION-history.csv"))
+        .unwrap()
+        .deserialize()
+        .map(Result::unwrap)
+        .find(|row: &BTreeMap<String, String>| row["directory"] == "output")
+        .unwrap();
+    assert_eq!(row["status"], "needs_checking");
+    assert_eq!(row["directory_version"], "");
+    assert_eq!(fs::read(remote.join("output/new")).unwrap(), b"different");
+}
+
+#[test]
+fn forcing_new_empty_archives_keeps_each_advertised_version() {
+    let (_temp, root) = setup("sync-diff", "always", "[output]");
+    let path = root.join("_projr.yml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("structure: latest", "structure: archive"),
+    )
+    .unwrap();
+    for name in ["same", "changed", "new"] {
+        fs::remove_file(root.join("results").join(name)).unwrap();
+    }
+    success(invoke(&root, "build"));
+    success(invoke(&root, "build"));
+    let remote = root.join("remote");
+    let rows = csv::Reader::from_path(remote.join("VERSION-history.csv"))
+        .unwrap()
+        .deserialize()
+        .map(Result::unwrap)
+        .filter(|row: &BTreeMap<String, String>| row["directory"] == "output")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    for (row, version) in rows.iter().zip(["1.2.4", "1.2.5"]) {
+        assert_eq!(row["directory_version"], version);
+        assert_eq!(row["asset"], format!("output/v{version}-empty"));
+        assert!(remote.join(&row["asset"]).is_dir());
+    }
+}
+
+#[test]
+fn malformed_directory_status_rejects_publication_before_hooks() {
+    let (_temp, root) = setup("sync-diff", "if-change", "[output]");
+    success(invoke(&root, "build"));
+    let path = root.join("remote/VERSION-history.csv");
+    let invalid = fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"trusted\"", "\"invented\"");
+    fs::write(&path, &invalid).unwrap();
+    let version = fs::read(root.join("VERSION")).unwrap();
+    let result = invoke(&root, "build");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Invalid directory"));
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
+    assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
 }

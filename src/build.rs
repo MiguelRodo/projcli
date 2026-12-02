@@ -1640,8 +1640,7 @@ pub fn build_project_with_policies(
                 crate::attempt_log::GitOutcome::requested(config.git.commit, push_target.is_some());
             let publication = (|| -> anyhow::Result<()> {
                 if config.output_run.unwrap_or(true) {
-                    let timestamp =
-                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                    let timestamp = chrono::Utc::now().to_rfc3339();
                     let local_publication = crate::publication_history::Build {
                         build_version: initial_version.to_string(false),
                         run_id: templates
@@ -1649,8 +1648,8 @@ pub fn build_project_with_policies(
                             .context("Missing publication UUID")?
                             .to_owned(),
                         started_at: attempt.started_at().into(),
-                        finished_at: timestamp.clone(),
-                        published_at: timestamp,
+                        finished_at: timestamp,
+                        published_at: String::new(),
                         source_commit: observed_head.clone().unwrap_or_default(),
                         source_branch: templates
                             .raw_branch()

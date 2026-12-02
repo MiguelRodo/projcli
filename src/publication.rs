@@ -1079,9 +1079,9 @@ pub(crate) fn publish_local(
                             .versions
                             .iter()
                             .find(|(key, _)| key == label)
-                            .map(|(_, v)| v.as_str())
-                            .unwrap_or(version);
-                        let data_version = advertised.trim_end_matches('*');
+                            .map(|(_, v)| v.as_str());
+                        let unknown = advertised.is_none() && actual != source_files;
+                        let data_version = advertised.unwrap_or(version).trim_end_matches('*');
                         let full_asset = destination(target, label, false, data_version);
                         let empty_asset = destination(target, label, true, data_version);
                         let is_empty = empty_asset.try_exists()?
@@ -1095,10 +1095,10 @@ pub(crate) fn publish_local(
                         } else {
                             String::new()
                         };
-                        let untrusted = advertised.ends_with('*');
+                        let untrusted = unknown || advertised.is_some_and(|v| v.ends_with('*'));
                         records.push(crate::publication_history::Directory {
                             directory: label.clone(),
-                            directory_version: data_version.trim_start_matches('v').into(),
+                            directory_version: if unknown {String::new()} else {data_version.trim_start_matches('v').into()},
                             availability: if is_empty { "empty" } else { "available" }.into(),
                             status: if untrusted {
                                 "needs_checking"
@@ -1106,7 +1106,7 @@ pub(crate) fn publish_local(
                                 "trusted"
                             }
                             .into(),
-                            basis: if data_version != version {
+                            basis: if unknown { "Existing files have no version advertisement and do not match the selected files." } else if data_version != version {
                                 "Reused the advertised directory version."
                             } else if untrusted {
                                 "The selected upload policy may leave older files."
@@ -1196,6 +1196,19 @@ pub(crate) fn publish_local(
                     .iter()
                     .map(|(label, version)| format!("{label}: {version}\n"))
                     .collect::<String>();
+                if let Some(changelog) = &changelog {
+                    write_bytes(&target.base.join("CHANGELOG.md"), changelog)?;
+                }
+                if let (Some(metadata), Some(catalogue)) = (&target.metadata, &catalogue) {
+                    metadata.publish(
+                        root,
+                        catalogue,
+                        version,
+                        target.archive,
+                        directories,
+                        payloads,
+                    )?;
+                }
                 if let Some(history) = &target.history {
                     let (publication, eligible) =
                         publication.context("Missing local publication context")?;
@@ -1209,19 +1222,6 @@ pub(crate) fn publish_local(
                     )?;
                 } else {
                     write_bytes(&target.base.join("VERSION"), text.as_bytes())?;
-                }
-                if let Some(changelog) = &changelog {
-                    write_bytes(&target.base.join("CHANGELOG.md"), changelog)?;
-                }
-                if let (Some(metadata), Some(catalogue)) = (&target.metadata, &catalogue) {
-                    metadata.publish(
-                        root,
-                        catalogue,
-                        version,
-                        target.archive,
-                        directories,
-                        payloads,
-                    )?;
                 }
                 Ok(())
             })();
