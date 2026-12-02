@@ -5309,6 +5309,24 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   comparison, staging, MD5 verification, ZIP handling and file installer.
   It writes recovered files in the private baseline before the code checkout.
 
+## Standalone document replay (projr 0.12.0)
+
+- **Same.** Replay runs the selected standalone Quarto and R Markdown documents
+  and compares the resulting docs files to the original manifest.
+  [projr reproduce build](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce.R)
+- **Different.** Projcli freezes each native output layout, preserves existing
+  products beside the source and copies newly rendered documents and assets
+  into the selected cache and final docs directory. Replay uses installed
+  renderers. Project-wide rendering and historical engine arguments remain open.
+- **Evidence.** The real Git fixture renders a standalone Quarto and R Markdown
+  file in a configured scripts directory when their engines are installed. It
+  verifies HTML content, final/cache equality, comparison rows and restoration of
+  prior native products. A leading script that changes a format must fail before
+  the renderer can write to the new path. The pinned Linux renderer image
+  exercised both formats.
+- **Ponytail review (full).** Replay reuses the build's native engine,
+  document path planner, destination mapping, staged copy and recovery.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python

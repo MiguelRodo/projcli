@@ -11,7 +11,8 @@ proj --machine --project ./study reproduce --path ./latest-replay
 ```
 
 This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
-and plain Python or R analysis scripts and hooks. It uses the recorded
+and supports Python and R scripts, hooks and standalone Quarto and R Markdown
+documents. It uses the recorded
 profiles and pipeline selection, makes a detached clone, checks the release's
 raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
@@ -31,7 +32,11 @@ permissions. The framework preserves the source repository and its archives.
 The CLI keeps a requested checkout directory for inspection after execution failures.
 With no `--path`, a successful replay keeps its clone under the temporary directory
 and reports its path. Inside the clone it restores the code
-revision's VERSION after execution. Renderer projects, individual documents,
+revision's VERSION after execution. Standalone documents require their local
+renderer, a selected cache and a declared docs directory. Replay restores native
+products beside the source documents and compares the newly rendered files under
+the configured docs path. Rendered HTML may differ byte-for-byte between runs.
+Project-wide Quarto and Bookdown documents,
 R housekeeping and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. Script output
@@ -145,4 +150,4 @@ changes can make final files differ from that inventory.
 
 Output directories must be separate paths within the current checkout. The
 reader rejects linked paths, project control directories and special files.
-This command provides the output comparison stage. Full document replay and dependency restoration are pending.
+This command provides the output comparison stage. Project-wide rendering and dependency restoration are pending.

@@ -1822,3 +1822,139 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
     );
     assert_eq!(fs::read(&payload).unwrap(), b"corrupt");
 }
+
+#[test]
+fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() {
+    let f = Fixture::new(false);
+    let mut docs = Vec::new();
+    if f.command("quarto")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        docs.push(("report.qmd", "format: html"));
+    }
+    if f.command("Rscript").args(["-e","quit(status=if(requireNamespace('rmarkdown', quietly=TRUE) && rmarkdown::pandoc_available()) 0L else 1L)"]).output().is_ok_and(|o|o.status.success()) {
+        docs.push(("note.Rmd","output: html_document"));
+    }
+    if std::env::var_os("PROJCLI_TEST_REQUIRE_REPLAY_RENDERERS").is_some() {
+        assert_eq!(
+            docs.len(),
+            2,
+            "Both Quarto and R Markdown must be available"
+        );
+    }
+    if docs.is_empty() {
+        return;
+    }
+    let config = f.root.join("_projr.yml");
+    let yml = fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "  cache:",
+            "  scripts-reports: {path: reports}\n  docs: {path: site, ignore: []}\n  cache:",
+        )
+        .replace("scripts: [analysis.py]", "scripts: [scripts-reports]");
+    fs::write(config, yml).unwrap();
+    fs::create_dir_all(f.root.join("reports")).unwrap();
+    for (name, format) in &docs {
+        fs::write(
+            f.root.join("reports").join(name),
+            format!("---\ntitle: Replay fixture\n{format}\n---\n\nVerified document replay.\n"),
+        )
+        .unwrap();
+        fs::write(
+            f.root.join("reports").join(name).with_extension("html"),
+            b"original native output",
+        )
+        .unwrap();
+    }
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "track standalone documents and original native products",
+    ]);
+    let build = f.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let out = f.replay("rendered", &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checkout = f.root.parent().unwrap().join("rendered");
+    let files = value["result"]["replay"]["comparison"]["files"]
+        .as_array()
+        .unwrap();
+    for &(name, _) in &docs {
+        let filename = Path::new(name).with_extension("html");
+        let result = checkout.join("site/reports").join(&filename);
+        assert!(
+            fs::read_to_string(&result)
+                .unwrap()
+                .contains("Verified document replay.")
+        );
+        assert_eq!(
+            fs::read(checkout.join("reports").join(&filename)).unwrap(),
+            b"original native output"
+        );
+        assert_eq!(
+            fs::read(
+                checkout
+                    .join("cache/projr/v1.2.4/docs/reports")
+                    .join(&filename)
+            )
+            .unwrap(),
+            fs::read(result).unwrap()
+        );
+        let path = format!("reports/{}", filename.display());
+        assert!(
+            files.iter().any(|row| row["label"] == "docs"
+                && row["path"] == path
+                && matches!(row["status"].as_str(), Some("identical" | "changed"))),
+            "{files:?}"
+        );
+    }
+    let (target, original) = docs[0];
+    let changed = if target.ends_with(".qmd") {
+        "format: pdf"
+    } else {
+        "output: pdf_document"
+    };
+    let config = f.root.join("_projr.yml");
+    let yml = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        yml.replace("[scripts-reports]", "[alter.py, scripts-reports]"),
+    )
+    .unwrap();
+    fs::write(f.root.join("alter.py"), format!(
+        "from pathlib import Path\np=Path('reports/{target}')\np.write_text(p.read_text().replace('{original}', '{changed}'))\n"
+    )).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "alter a document layout between preparation and launch",
+    ]);
+    let code = String::from_utf8(f.git(&["rev-parse", "HEAD"])).unwrap();
+    let failed = f.replay(
+        "altered-replay",
+        &["--version", "1.2.4", "--commit", code.trim()],
+    );
+    assert!(!failed.status.success());
+    let failed = String::from_utf8(failed.stderr).unwrap();
+    assert!(failed.contains("Document layout changed"), "{failed}");
+    let altered = f.root.parent().unwrap().join("altered-replay/reports");
+    assert_eq!(
+        fs::read(altered.join(target).with_extension("html")).unwrap(),
+        b"original native output"
+    );
+    assert!(!altered.join(target).with_extension("pdf").exists());
+}
