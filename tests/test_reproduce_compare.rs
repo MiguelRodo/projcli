@@ -162,3 +162,77 @@ fn empty_label_set_is_inexact() {
     assert_eq!(report["exact"], false);
     assert_eq!(report["directories"], json!([]));
 }
+
+#[test]
+fn legacy_data_uses_its_recorded_spelling_and_directory_queries_need_no_runner() {
+    let baseline = tempfile::tempdir().unwrap();
+    let current = tempfile::tempdir().unwrap();
+    let config = "config: {r: {rscript: missing/executable}}\ndirectories: {data: {path: data}, docs: {path: site}}\n";
+    for root in [baseline.path(), current.path()] {
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        fs::create_dir(root.join("data")).unwrap();
+        fs::create_dir(root.join("site")).unwrap();
+    }
+    let rows =
+        "label,fn,version,hash\ndata,x,v1.2.4,900150983cd24fb0d6963f7d28e17f72\ndocs,,v1.2.4,\n";
+    fs::write(baseline.path().join("manifest.csv"), rows).unwrap();
+    fs::write(current.path().join("data/x"), "abc").unwrap();
+    let report = &success(compare(current.path(), baseline.path()))["result"]["comparison"];
+    assert_eq!(report["exact"], true, "declarations plus legacy inventory");
+    fs::create_dir(baseline.path().join(".projr")).unwrap();
+    fs::write(
+        baseline.path().join(".projr/BUILDLOG.md"),
+        format!("## v1.2.4: release\n\n**`projr` config**\n\n```yaml\n{config}```\n"),
+    )
+    .unwrap();
+    let report = &success(compare(current.path(), baseline.path()))["result"]["comparison"];
+    assert_eq!(report["exact"], true);
+    assert_eq!(report["files"][0]["label"], "output-r-data");
+    fs::write(
+        current.path().join("_projr.yml"),
+        "directories: {docs: {path: site}}",
+    )
+    .unwrap();
+    let report = &success(compare(current.path(), baseline.path()))["result"]["comparison"];
+    assert_eq!(report["exact"], false);
+    assert_eq!(report["directories"][1]["status"], "missing_directory");
+    fs::write(
+        baseline.path().join("manifest.csv"),
+        format!("{rows}output-r-data,,v1.2.4,\n"),
+    )
+    .unwrap();
+    assert!(!compare(current.path(), baseline.path()).status.success());
+}
+
+#[test]
+fn compare_in_child_uses_output_paths_captured_before_scripts_changed_yaml() {
+    let current = tempfile::tempdir().unwrap();
+    let baseline = tempfile::tempdir().unwrap();
+    fs::write(
+        baseline.path().join("_projr.yml"),
+        "directories: {output: {path: results}}",
+    )
+    .unwrap();
+    fs::write(
+        baseline.path().join("manifest.csv"),
+        "label,fn,version,hash\noutput,x,v1.2.4,900150983cd24fb0d6963f7d28e17f72\n",
+    )
+    .unwrap();
+    fs::create_dir(current.path().join("results")).unwrap();
+    fs::write(current.path().join("results/x"), "abc").unwrap();
+    fs::write(
+        current.path().join("_projr.yml"),
+        "directories: {output: {path: results}}\ndev: {scripts: [inspect.py]}\nbuild: {git: false}",
+    )
+    .unwrap();
+    fs::write(current.path().join("inspect.py"), format!(r#"from pathlib import Path
+import subprocess, json
+Path('_projr.yml').write_text('directories: {{output: {{path: wrong}}}}')
+reply=subprocess.check_output([{},'--machine','reproduce','compare','--baseline',{},'--version','1.2.4'])
+assert json.loads(reply)['result']['comparison']['exact']
+Path('child-verified').write_text('yes')
+"#, serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap(), serde_json::to_string(baseline.path()).unwrap())).unwrap();
+    let output = run(current.path(), &["--machine", "build-dev"]);
+    success(output);
+    assert!(current.path().join("child-verified").is_file());
+}

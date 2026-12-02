@@ -24,7 +24,10 @@ declared labels with the labels recorded for that version. This fallback matters
 for labels with hashing disabled, which may be absent from the manifest.
 `--profile` selects the current checkout configuration and any baseline
 configuration needed for that fallback. Set the checkouts' own profile defaults
-when they differ.
+when they differ. A managed child comparing its own checkout without an
+explicit profile uses the directory mappings captured before hooks. Baseline
+labels named `data` use their original manifest rows and appear as
+`output-r-data` in the report. Conflicting aliases raise an error.
 
 The JSON report has `version`, `exact`, `directories` and `files`. In machine mode
 it appears under `result.comparison`. A completed comparison exits successfully,

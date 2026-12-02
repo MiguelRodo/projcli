@@ -5136,6 +5136,36 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
 
+## Local output comparison against projr 0.12.0
+
+- **Same.** Compare the union of baseline and current output/docs labels and
+  the union of relative filenames within each label. Compare per-file MD5s.
+  An unavailable baseline is unrecorded, an absent current directory differs
+  from a recorded empty directory, and zero labels cannot give an exact result.
+  A recorded BUILDLOG configuration supplies baseline labels. Older records
+  use checkout declarations plus exact-version inventory labels.
+  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
+- **New CLI, deliberate differences.** `proj reproduce compare` takes an
+  already executed checkout and a local baseline. It reads release inventory
+  from the store or legacy CSV and returns sorted JSON, with unavailable counts
+  omitted. It can compare files without a Git repository, an R installation or
+  a remote. Unrecorded labels leave the result inexact.
+- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
+  a real production build, then changes, removes and adds files and labels.
+  It checks machine results, missing and corrupt snapshots, persisted version
+  bytes, a legacy CSV with recorded declarations, external-path rejection and
+  the zero-label case.
+- **Remaining work.** The command does not clone, choose a build commit, stage
+  inputs or run an analysis. Remote reconstruction of a missing baseline,
+  historical environment setup and full replay comparisons remain unverified.
+- **Ponytail review (full).** The comparator uses the same snapshot checksum,
+  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
+  same library entry point. No new dependencies or persistence format.
+- **Independent review.** Preserve the original inventory spelling for legacy
+  package data and reject ambiguous aliases. Read directory declarations without
+  resolving a build runner. A managed child uses its frozen final mappings.
+  The comparison integration tests cover all three cases.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
@@ -5351,29 +5381,3 @@ transport; the CLI validates values and owns the workflow.
   reuses the advertised command list. Callback support reuses `.proj_callback`.
   Skipped: `projr_ignore_*`, remote and further init wrappers, available through
   `proj_cli`; add them when a comparison with projr's semantics is done.
-
-## Local output comparison against projr 0.12.0
-
-- **Same.** Compare the union of baseline and current output/docs labels and
-  the union of relative filenames within each label. Compare per-file MD5s.
-  An unavailable baseline is unrecorded, an absent current directory differs
-  from a recorded empty directory, and zero labels cannot give an exact result.
-  A recorded BUILDLOG configuration supplies baseline labels. Older records
-  use checkout declarations plus exact-version inventory labels.
-  [projr 0.12.0 comparison](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R)
-- **New CLI, deliberate differences.** `proj reproduce compare` takes an
-  already executed checkout and a local baseline. It reads release inventory
-  from the store or legacy CSV and returns sorted JSON, with unavailable counts
-  omitted. It can compare files without a Git repository, an R installation or
-  a remote. Unrecorded labels leave the result inexact.
-- **Evidence.** `tests/test_reproduce_compare.rs` compares two checkouts using
-  a real production build, then changes, removes and adds files and labels.
-  It checks machine results, missing and corrupt snapshots, persisted version
-  bytes, a legacy CSV with recorded declarations, external-path rejection and
-  the zero-label case.
-- **Remaining work.** The command does not clone, choose a build commit, stage
-  inputs or run an analysis. Remote reconstruction of a missing baseline,
-  historical environment setup and full replay comparisons remain unverified.
-- **Ponytail review (full).** The comparator uses the same snapshot checksum,
-  legacy CSV codec and MD5 inventory as restore. The two CLI modes call the
-  same library entry point. No new dependencies or persistence format.
