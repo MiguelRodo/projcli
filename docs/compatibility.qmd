@@ -5146,13 +5146,16 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   and [script discovery](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/scripts.R).
 - **Different.** With no explicit interpreter, proj still tries an absolute
   `VIRTUAL_ENV` before PATH. The frontend only passes `PROJR_PYTHON` from the
-  caller when requested through `env=`. Native execution-directory policy
+  caller when requested through `env=`. An explicit interpreter must report
+  a Python version before analysis can start. Native execution-directory policy
   applies to scripts. Root discovery retains eligible hidden files.
 - **Evidence.** `test_virtual_env_python` exercises explicit selection from
   project environment, paths containing spaces, failure before hooks, and
   PATH fallback when the virtual environment fails its version probe on Unix.
   `test_discovery_read_errors` includes a mixed-case extension and an excluded
-  underscore helper. Windows selection of an explicit interpreter path still
+  underscore helper. Independent review added a successful non-Python probe
+  and a mixed-case hook glob exercised in production and development. Hook
+  membership uses the same glob resolver as execution. Windows selection of an explicit interpreter path still
   needs a native fixture.
 - **Ponytail (full).** Reused the captured environment, existing startup
   evidence and probe for every candidate. No new Python launcher or dependency.

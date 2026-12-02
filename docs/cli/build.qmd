@@ -76,7 +76,7 @@ Document renderers and hooks keep their own execution rules.
   - Otherwise, it falls back to a shallow workspace sweep and runs `.qmd`, `.Rmd`/`.rmd`, `.R`/`.r` and `.py` files together in alphabetical order, as in projr 0.12. Like projr, it skips `README.Rmd`, `renv_repos.R`, R and Python scripts whose names start with `_`, and files configured as build or dev hooks.
 - **Python interpreter.** Set `PROJR_PYTHON` to an executable name on PATH or
   the path of your interpreter. The build probes it with `--version` before
-  hooks. An invalid explicit selection fails the build. With the variable
+  hooks. An explicit interpreter must report a Python version. With the variable
   empty or unset, proj tries the active virtual environment, then `python3`
   and `python` on PATH. The `.py` extension is case-insensitive.
 - **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).

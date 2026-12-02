@@ -133,12 +133,17 @@ fn configured_python_wins_and_an_invalid_selection_fails_before_hooks() {
         "dev: {hooks: {pre: [analysis.py]}}\n",
     )
     .unwrap();
-    fs::write(&interpreter, "#!/bin/sh\nexit 92\n").unwrap();
-    let result = proj(&root, "build-dev", Some(&venv));
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("PROJR_PYTHON"));
-    assert!(!root.join("path-python-ran").exists());
-    assert!(!root.join("venv-python-ran").exists());
+    for script in [
+        "#!/bin/sh\nexit 92\n",
+        "#!/bin/sh\necho 'Another tool 1.2.3'\n",
+    ] {
+        fs::write(&interpreter, script).unwrap();
+        let result = proj(&root, "build-dev", Some(&venv));
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("PROJR_PYTHON"));
+        assert!(!root.join("path-python-ran").exists());
+        assert!(!root.join("venv-python-ran").exists());
+    }
     fs::remove_file(root.join("_environment")).unwrap();
     success(&proj(&root, "build-dev", Some(&venv)));
     assert!(root.join("path-python-ran").is_file());

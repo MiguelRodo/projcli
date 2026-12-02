@@ -383,18 +383,23 @@ pub fn build_project_with_policies(
         }
         // Hook files from either build mode or any pipeline never count as
         // discovered analysis (projr).
-        let mut all_hooks: Vec<String> = [
+        let all_hooks: Vec<Vec<String>> = [
             Some(&project_config.build.hooks),
             project_config.dev.hooks.as_ref(),
         ]
         .into_iter()
         .flatten()
+        .chain(
+            project_config
+                .pipelines
+                .0
+                .iter()
+                .filter_map(|(_, pipeline)| pipeline.hooks.as_ref()),
+        )
         .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
-        .flatten()
         .flatten()
         .cloned()
         .collect();
-        all_hooks.extend(crate::pipeline::hook_entries(&project_config));
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -2020,6 +2025,14 @@ pub(crate) fn resolve_explicit_scripts(
     project_root: &camino::Utf8Path,
     scripts: &[String],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    resolve_hook_patterns(project_root, scripts, true)
+}
+
+fn resolve_hook_patterns(
+    project_root: &camino::Utf8Path,
+    scripts: &[String],
+    require_matches: bool,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
@@ -2064,7 +2077,7 @@ pub(crate) fn resolve_explicit_scripts(
                 );
             }
         }
-        if !matched {
+        if require_matches && !matched {
             anyhow::bail!("Explicit script/hook pattern matched no files: {pattern}");
         }
     }
@@ -2355,22 +2368,14 @@ fn rewrite_bookdown_yml(
 /// paths return errors rather than becoming an empty or incomplete selection.
 pub(crate) fn resolve_fallback_scripts(
     project_root: &camino::Utf8Path,
-    hooks: &[String],
+    hooks: &[Vec<String>],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let entries = fs::read_dir(project_root)
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
-    let hook_names: Vec<&str> = hooks
-        .iter()
-        .filter_map(|hook| {
-            let mut parts = camino::Utf8Path::new(hook)
-                .components()
-                .filter(|part| *part != camino::Utf8Component::CurDir);
-            match (parts.next(), parts.next()) {
-                (Some(camino::Utf8Component::Normal(name)), None) => Some(name),
-                _ => None,
-            }
-        })
-        .collect();
+    let mut hook_files = std::collections::HashSet::new();
+    for group in hooks {
+        hook_files.extend(resolve_hook_patterns(project_root, group, false)?);
+    }
     let mut files = Vec::new();
 
     for entry in entries {
@@ -2396,7 +2401,7 @@ pub(crate) fn resolve_fallback_scripts(
             Some("R" | "r") => !name.starts_with('_') && name != "renv_repos.R",
             _ => false,
         };
-        if included && !hook_names.contains(&name) {
+        if included && !hook_files.contains(&path) {
             files.push(path);
         }
     }

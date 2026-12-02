@@ -284,7 +284,8 @@ fn find_python_command_in(
         .value("PROJR_PYTHON")
         .filter(|value| !value.is_empty())
     {
-        return probe(configured.to_str()?.to_owned(), "python");
+        return probe(configured.to_str()?.to_owned(), "python")
+            .filter(|(_, evidence)| evidence.has_reported_version());
     }
     virtual_env_python(environment)
         .and_then(|(command, name)| probe(command, name))
