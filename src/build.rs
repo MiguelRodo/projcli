@@ -1957,40 +1957,11 @@ pub(crate) fn execute_build_pipeline(
     Ok(())
 }
 
-// Use a consistent filesystem namespace for glob enumeration and exclusions only.
-// The captured project-root identity remains canonical and unchanged.
-fn glob_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> {
-    #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.as_std_path().components().next() {
-        match prefix.kind() {
-            std::path::Prefix::VerbatimDisk(_) => return Ok(path.as_str()[4..].to_string()),
-            std::path::Prefix::VerbatimUNC(server, share) => {
-                let tail = &path.as_str()[prefix
-                    .as_os_str()
-                    .to_str()
-                    .context("Non-UTF-8 glob prefix")?
-                    .len()..];
-                return Ok(format!(
-                    "\\\\{}\\{}{}",
-                    server.to_str().context("Non-UTF-8 UNC server")?,
-                    share.to_str().context("Non-UTF-8 UNC share")?,
-                    tail
-                ));
-            }
-            std::path::Prefix::Verbatim(_) | std::path::Prefix::DeviceNS(_) => {
-                anyhow::bail!("Unsupported device namespace for script glob selection")
-            }
-            _ => {}
-        }
-    }
-    Ok(path.to_string())
-}
-
 fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result<String> {
     if camino::Utf8Path::new(pattern).is_absolute() {
-        return glob_path_text(camino::Utf8Path::new(pattern));
+        return crate::path_safety::tool_path_text(camino::Utf8Path::new(pattern));
     }
-    let root = glob_path_text(root)?;
+    let root = crate::path_safety::tool_path_text(root)?;
     let prefix_len = {
         #[cfg(windows)]
         {
@@ -2994,17 +2965,18 @@ fn quarto_engine_args(
 
 #[cfg(all(test, windows))]
 mod glob_namespace_tests {
-    use super::{glob_path_text, script_glob_pattern};
+    use super::script_glob_pattern;
     use camino::Utf8Path;
 
     #[test]
     fn canonical_disk_and_unc_prefixes_are_filesystem_syntax_not_glob_tokens() {
         assert_eq!(
-            glob_path_text(Utf8Path::new(r"\\?\C:\work [1]")).unwrap(),
+            crate::path_safety::tool_path_text(Utf8Path::new(r"\\?\C:\work [1]")).unwrap(),
             r"C:\work [1]"
         );
         assert_eq!(
-            glob_path_text(Utf8Path::new(r"\\?\UNC\server\share\work [1]")).unwrap(),
+            crate::path_safety::tool_path_text(Utf8Path::new(r"\\?\UNC\server\share\work [1]"))
+                .unwrap(),
             r"\\server\share\work [1]"
         );
         let pattern = script_glob_pattern(Utf8Path::new(r"\\?\C:\work [1]"), "*.py").unwrap();
