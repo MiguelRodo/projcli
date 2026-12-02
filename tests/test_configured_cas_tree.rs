@@ -187,7 +187,7 @@ fn actual_build_places_full_metadata_as_selected_and_keeps_a_small_project_refer
         assert_eq!(ids(&project, "references/v1").len(), 2);
         assert_eq!(
             fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-            "Version: v1.2.5.1"
+            "v1.2.5-1"
         );
     }
 }
@@ -227,7 +227,7 @@ fn corrupt_existing_blob_is_preserved_and_failure_retains_the_release_without_a_
     assert!(ids(&metadata(&root), "references/v1").is_empty());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
     let logs = files(&root.join(".projr/attempts"));
     assert!(logs.values().any(|bytes| {
@@ -304,7 +304,7 @@ fn second_full_reference_failure_reports_partial_publication_without_a_project_s
     assert!(ids(&project, "references/v1").is_empty());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
 }
 #[test]
@@ -401,7 +401,7 @@ fn corrupt_second_tree_copy_fails_before_publishing_any_full_snapshot_reference(
     assert!(ids(&project, "references/v1").is_empty());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "Version: v1.2.4"
+        "v1.2.4"
     );
 }
 #[cfg(unix)]
