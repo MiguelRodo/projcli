@@ -104,6 +104,9 @@ fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
                     .persist(&dest_path)
                     .map_err(|error| error.error)
                     .with_context(|| format!("Failed to replace promoted file: {dest_path}"))?;
+                // tempfile clears the Windows read-only attribute when persisting.
+                #[cfg(windows)]
+                fs::set_permissions(&dest_path, fs::metadata(&entry_path_utf8)?.permissions())?;
             } else {
                 fs::copy(&entry_path_utf8, &dest_path).context("Failed to copy file")?;
             }

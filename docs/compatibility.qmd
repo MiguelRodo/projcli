@@ -1521,6 +1521,10 @@ model native inspection. No literal resource rewriting or R package edits.
 
 ## Preserve curated R package data (2 December 2026)
 
+Independent review distinguished development source from the released behavior
+in both clearing branches. A Windows regression checks the read-only attribute
+when a staged file replaces an existing writable dataset.
+
 - **Same.** Production builds overlay staged datasets into `data/` and retain
   final-only files for every clear setting. The data role defaults to visible
   in Git and R package builds, including when declared with projr's `data`

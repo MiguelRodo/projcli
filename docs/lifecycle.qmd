@@ -167,7 +167,7 @@ flowchart TB
 
 ```{mermaid}
 %%| label: fig-lifecycle-build
-%%| fig-cap: "Released clearing adjacency. The diamond checks select a branch; they are not extra lifecycle work."
+%%| fig-cap: "Released clearing order. Development source preserves curated package data at both clearing positions."
 %%| fig-alt: "With no analysis, skip execution and clearing. Otherwise an output pre-clear goes directly into ordered execution; successful execution goes directly to output post-clear if selected. Errors use recovery."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
@@ -175,10 +175,10 @@ flowchart TB
   linkStyle default stroke:#26343f,color:#26343f
   A{"Analysis selected?"}
   B{"Output build, promotion enabled<br/>and effective clear stage pre?"}
-  C["Pre-clear final outputs<br/>preserve package data"]
+  C["Pre-clear final outputs<br/>development source preserves package data"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
   E{"Output build, promotion enabled<br/>and clear stage post?"}
-  F["Post-clear final outputs<br/>preserve package data"]
+  F["Post-clear final outputs<br/>development source preserves package data"]
   G["Continue to post-build"]
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]

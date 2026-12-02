@@ -278,3 +278,27 @@ fn package_data_is_visible_by_default_and_explicit_ignore_is_respected() {
         assert!(gitignore.lines().any(|line| line == "results/**"));
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn replacing_a_dataset_preserves_the_staged_windows_readonly_attribute() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let source = root.join("staged");
+    let destination = root.join("released");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    let staged = source.join("record.rda");
+    let installed = destination.join("record.rda");
+    fs::write(&staged, b"new").unwrap();
+    fs::write(&installed, b"old").unwrap();
+    let writable = fs::metadata(&staged).unwrap().permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&staged, readonly).unwrap();
+    proj::copy_dir_recursive(&source, &destination).unwrap();
+    assert!(fs::metadata(&installed).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&installed).unwrap(), b"new");
+    fs::set_permissions(&staged, writable.clone()).unwrap();
+    fs::set_permissions(&installed, writable).unwrap();
+}
