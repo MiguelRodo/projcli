@@ -2,6 +2,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
+    io::Write,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -27,14 +28,11 @@ pub(crate) fn sources(target: &str, value: &Value) -> Result<Vec<String>> {
         .as_array()
         .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
     let mut result = Vec::new();
-    let mut seen = HashSet::new();
     for item in items {
         let label = item
             .as_str()
             .context("Directory include requires declared raw, docs or output labels")?;
-        if seen.insert(label) {
-            result.push(label.to_owned());
-        }
+        result.push(label.to_owned());
     }
     Ok(result)
 }
@@ -46,19 +44,24 @@ pub(crate) fn ordered(
     let mut remaining = BTreeMap::new();
     for (target, dir) in directories {
         let Some(value) = &dir.include else { continue };
-        let list = sources(target, value)?;
+        let mut list = Vec::new();
         let mut portable = HashSet::new();
-        for label in &list {
+        for requested in sources(target, value)? {
+            let label = directories.keys().find(|key| key.eq_ignore_ascii_case(&requested))
+                .with_context(|| format!("Include for {target} must list declared raw, docs or output labels; found {requested}"))?;
+            if list.contains(label) {
+                continue;
+            }
             ensure!(
                 portable.insert(path_safety::portable_path_key(Utf8Path::new(label))),
                 "Ambiguous include labels under {target}"
             );
             let lower = label.to_ascii_lowercase();
             ensure!(
-                directories.contains_key(label)
-                    && (output(label) || lower.starts_with("raw") || lower == "docs"),
+                output(label) || lower.starts_with("raw") || lower == "docs",
                 "Include for {target} must list declared raw, docs or output labels; found {label}"
             );
+            list.push(label.clone());
         }
         if !list.is_empty() {
             remaining.insert(target.clone(), list);
@@ -93,13 +96,7 @@ fn directory(path: &Utf8Path) -> Result<bool> {
     }
 }
 
-#[derive(PartialEq)]
-struct Contents {
-    files: Vec<(String, String)>,
-    entries: Vec<Utf8PathBuf>,
-}
-
-fn observe(path: &Utf8Path) -> Result<Option<Contents>> {
+fn observe(path: &Utf8Path) -> Result<Option<String>> {
     let parent = path.parent().context("Missing include receiver")?;
     if !directory(parent)? {
         return Ok(None);
@@ -119,18 +116,28 @@ fn observe(path: &Utf8Path) -> Result<Option<Contents>> {
     let files = crate::manifest::inventory_directory(path, false)?;
     let mut modes = BTreeMap::new();
     crate::local_remote::download_permissions(path, Utf8Path::new(""), &mut modes)?;
-    Ok(Some(Contents {
-        files,
-        entries: modes.into_keys().collect(),
-    }))
+    let mut entries: Vec<_> = modes
+        .keys()
+        .map(|name| name.as_str().replace(std::path::MAIN_SEPARATOR, "/"))
+        .collect();
+    entries.sort();
+    let mut hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut hash, &(files, entries))?;
+    Ok(Some(hash.finalize().to_hex().to_string()))
+}
+
+struct Reserved {
+    path: Utf8PathBuf,
+    record: Utf8PathBuf,
+    before: Option<String>,
+    final_path: bool,
+    source: Option<Utf8PathBuf>,
 }
 
 /// Frozen source/destination pairs and pre-script contents of reserved subdirectories.
 #[derive(Default)]
 pub(crate) struct Includes {
-    copies: Vec<(Utf8PathBuf, Utf8PathBuf)>,
-    // A safe result persists across previews. An unchanged previous copy may be refreshed.
-    reserved: Vec<(Utf8PathBuf, Option<Contents>, bool)>,
+    reserved: Vec<Reserved>,
 }
 
 impl Includes {
@@ -166,58 +173,129 @@ impl Includes {
                 let final_source = config.get_path(root, &label)?;
                 directory(&final_source)?;
                 let final_dest = final_root.join(&label);
-                let initial = observe(&final_dest)?;
                 if production {
-                    plan.reserved.push((final_dest.clone(), initial, true));
-                    plan.copies.push((final_source.clone(), final_dest));
+                    plan.reserve(
+                        root,
+                        root.join(".projr/includes"),
+                        final_dest,
+                        Some(final_source.clone()),
+                        true,
+                    )?;
+                } else {
+                    directory(&final_dest)?;
                 }
                 if let Some(staged) = staged {
                     let safe_dest = staged.join(&target).join(&label);
-                    let initial = observe(&safe_dest)?;
-                    plan.reserved.push((safe_dest.clone(), initial, false));
-                    if !production {
-                        let source = if crate::paths::is_managed_output(&label) {
+                    let source = if !production {
+                        let from = if crate::paths::is_managed_output(&label) {
                             staged.join(&label)
                         } else {
                             final_source
                         };
-                        directory(&source)?;
-                        plan.copies.push((source, safe_dest));
-                    }
+                        directory(&from)?;
+                        Some(from)
+                    } else {
+                        None
+                    };
+                    plan.reserve(root, staged.join(".includes"), safe_dest, source, false)?;
                 }
             }
         }
         Ok(plan)
     }
 
+    fn reserve(
+        &mut self,
+        root: &Utf8Path,
+        records: Utf8PathBuf,
+        path: Utf8PathBuf,
+        source: Option<Utf8PathBuf>,
+        final_path: bool,
+    ) -> Result<()> {
+        if let Some(from) = &source {
+            ensure!(
+                !path_safety::portable_paths_overlap(&records, from),
+                "Directory include source overlaps its ownership records: {from}"
+            );
+        }
+        let identity = Utf8PathBuf::try_from(path_safety::resolve_path(path.as_std_path(), true)?)?;
+        let root = Utf8PathBuf::try_from(path_safety::resolve_path(root.as_std_path(), true)?)?;
+        // Project-relative identities remain valid when a checkout moves to a different machine.
+        let key = identity
+            .strip_prefix(&root)
+            .unwrap_or(&identity)
+            .as_str()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let record = records.join(blake3::hash(key.as_bytes()).to_hex().as_str());
+        path_safety::resolve_path(record.as_std_path(), true)?;
+        let before = observe(&path)?;
+        if let Some(digest) = &before {
+            ensure!(
+                record.try_exists()?
+                    && crate::fs_utils::read_managed_bounded(&record, 64)? == digest.as_bytes(),
+                "Unowned or modified directory conflicts with a directory include: {path}"
+            );
+        }
+        self.reserved.push(Reserved {
+            path,
+            record,
+            before,
+            final_path,
+            source,
+        });
+        Ok(())
+    }
+
+    /// Restrict rollback to production ownership records; safe results survive previews and failures.
+    pub(crate) fn manages_final(&self) -> bool {
+        self.reserved
+            .iter()
+            .any(|entry| entry.final_path && entry.source.is_some())
+    }
+
     /// Reject script-owned entries before copying, clearing or promoting their bytes.
     pub(crate) fn check_script_outputs(&self, pre_cleared: bool) -> Result<()> {
-        for (path, before, final_path) in &self.reserved {
-            let expected = if *final_path && pre_cleared {
+        for entry in &self.reserved {
+            let expected = if entry.final_path && pre_cleared {
                 None
             } else {
-                before.as_ref()
+                entry.before.as_ref()
             };
             ensure!(
-                observe(path)?.as_ref() == expected,
-                "Rendered output conflicts with a directory include: {path}"
+                observe(&entry.path)?.as_ref() == expected,
+                "Rendered output conflicts with a directory include: {}",
+                entry.path
             );
         }
         Ok(())
     }
 
-    /// Mirror each included tree through the guarded staged installer. Missing sources produce an empty directory.
+    /// Mirror each included tree through the guarded installer. Record its bytes only after installation.
     pub(crate) fn install(&self, root: &Utf8Path) -> Result<()> {
-        if self.copies.is_empty() {
+        if self.reserved.is_empty() {
             return Ok(());
         }
         let (_temp, empty) = crate::get::workspace()?;
-        for (source, dest) in &self.copies {
+        for entry in &self.reserved {
+            let Some(source) = &entry.source else {
+                continue;
+            };
+            let dest = &entry.path;
             let parent = dest.parent().context("Missing include receiver")?;
             path_safety::resolve_path(parent.as_std_path(), true)?;
             let source = if directory(source)? { source } else { &empty };
             fs::create_dir_all(parent)?;
             crate::local_remote::install_directory(root, source, dest, true)?;
+            let digest = observe(dest)?.context("Installed directory include disappeared")?;
+            path_safety::resolve_path(entry.record.as_std_path(), true)?;
+            let parent = entry
+                .record
+                .parent()
+                .context("Missing include record directory")?;
+            fs::create_dir_all(parent)?;
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            file.write_all(digest.as_bytes())?;
+            file.persist(&entry.record).map_err(|e| e.error)?;
         }
         Ok(())
     }

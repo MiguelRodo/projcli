@@ -511,14 +511,17 @@ Amended exact-head CI and independent re-review remain required.
   collision cases are in [build-includes.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-includes.R)
   and [build-post-copy.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post-copy.R).
 - **Different.** Retained preview staging permits refreshing previous included
-  trees. A reserved tree whose bytes or directory entries change during a
-  build is a collision. The exact `docs` and declared output/raw labels are
+  trees. A guarded local record binds the destination to the installed file
+  hashes and directory entries. Unowned trees and subsequent edits fail closed,
+  including after a failed build. Production record changes share output recovery.
+  References resolve to the declared spelling, case-insensitively. The exact `docs` and declared output/raw labels are
   eligible. The separate source-side `output` key and automatic licenses
   remain gaps.
 - **Evidence.** `tests/test_directory_includes.rs` exercises nested copies,
   repeated previews, missing and hidden inputs, replacement, local archive
   bytes and manifest rows, cache-free production, disabled final promotion,
-  schema errors, script conflicts, overlaps and Unix links. Runtime comparison
+  schema errors, first-use and retry conflicts, mixed-case references, post-clear
+  guards, overlaps and Unix links. Runtime comparison
   against an installed projr remains unverified.
 - **Ponytail (full).** Includes reuse the existing guarded staged directory
   installer, manifest file hashes and directory enumeration. A nested local archive fixture

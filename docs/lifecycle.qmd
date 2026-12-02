@@ -178,7 +178,7 @@ flowchart TB
   C["Pre-clear final outputs<br/>development source preserves package data"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
   E{"Output build, promotion enabled<br/>and clear stage post?"}
-  F["Post-clear final outputs<br/>development source preserves package data"]
+  F["Check include collisions and post-clear<br/>final outputs; development source preserves package data"]
   G["Continue to post-build"]
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
