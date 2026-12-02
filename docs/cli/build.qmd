@@ -57,6 +57,10 @@ Document renderers and hooks keep their own execution rules.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **R dependency snapshots** run before start hooks and again after promotion in
+  production output builds with `renv.lock` or `renv/activate.R`. Use
+  `build.renv: true` to request a first lockfile or `false` to skip snapshots.
+  Missing packages stop the build. [R build settings](../configuration.qmd#optional-r-project-setup-and-build-maintenance-local-candidate)
 - **Production Build Restrictions:** Uses projr's `build.restrictions` keys. `branch` limits which branches may run production builds. `not_behind_git` (default on) fetches the current branch's tracking upstream, when one exists, and stops a production build that is behind it; see [configuration](../configuration.qmd). `not_behind_remote` (default on) refuses, before any hook, a proposed version that a selected archive already has or has passed; `rule: target` compares only the proposed version.
 - **Saving results:** `build.dest` lists the remotes registered under `remotes` that a production build publishes to (a name, a list, or a mapping with per-archive `content`/`cue`/`inspect`/`strategy`; `github:archive` qualifies a title used by both types). Inline `build.local`/`build.github` archives are rejected, as in projr 0.9. Missing GitHub Releases are created before hooks. Destination paths and release names accept `@version`, `@branch` and `@uuid`; see [configuration](../configuration.qmd#remotes-configuration).
   Ordinary backups, shared-file stores (`cas`) and experimental shared-pieces

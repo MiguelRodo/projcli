@@ -1113,15 +1113,27 @@ build:
   r:
     document: true
     readme: true
-    renv-snapshot: true
+  renv: auto
 ~~~
 
-All three default to false, preserving existing projcli builds. document requires
-DESCRIPTION and R/ and runs devtools::document(). readme requires README.Rmd and
-renders it to root README.md using rmarkdown's md_document format. renv-snapshot
-requires an existing renv.lock and runs renv::snapshot(prompt=FALSE); it never
-means restore. Missing packages are errors, with no framework dependency install.
-These are production actions; build-dev skips them even when selected.
+`build.r.document` and `build.r.readme` default to false. Documenting requires
+DESCRIPTION and R/ and runs devtools::document(). Rendering requires README.Rmd
+and writes README.md using rmarkdown's md_document format.
+
+In current source, `build.renv` defaults to `auto`. A production output build
+takes snapshots when the project contains `renv.lock` or `renv/activate.R`.
+Set it to `true` to write a first lockfile even without either marker, or
+`false` to skip snapshots. The earlier boolean `build.r.renv-snapshot` spelling
+is accepted. Use only one spelling per configuration layer. Normal profile and
+local precedence applies. Previews and builds with `build.output_run: false`
+skip snapshots.
+
+Snapshots use the configured Rscript's libraries and renv's project snapshot
+mode. Missing required packages stop a snapshot and name the dependencies to
+install. Snapshot recovery covers the root `renv.lock`, `renv/activate.R` and
+`.Rbuildignore`. If a renv profile or path override redirects these writes, or
+`RENV_PYTHON` selects a joint Python environment snapshot, use
+`build.renv: false` and manage that snapshot explicitly.
 
 Before start hooks, preflight checks fixed inputs/outputs and installed packages.
 After managed recovery is captured, snapshot runs before start hooks, matching
@@ -1154,10 +1166,8 @@ package-version authority; generated package documentation may reflect its exist
 DESCRIPTION. Use the original R backend when that broader behavior is required.
 
 
-When migrating from projr, set renv-snapshot explicitly if you relied on its
-automatic snapshots for an existing renv project. Select document/readme explicitly
-if you want those maintenance tasks. Merely creating README.Rmd or initializing
-renv does not enable any build task.
+The released preview.6 requires explicit `build.r.renv-snapshot: true`; automatic
+selection and the `build.renv` spelling are source changes.
 
 ## Experimental Xet storage {#experimental-xet-structure-unmerged-candidate}
 

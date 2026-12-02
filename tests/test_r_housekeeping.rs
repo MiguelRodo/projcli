@@ -30,7 +30,18 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     .unwrap();
     let combined = proj::yml::get_combined_yml(Some("test"), root).unwrap();
     let config: proj::yml::ProjConfig = serde_json::from_value(combined).unwrap();
-    assert!(!config.build.r.document && config.build.r.readme && config.build.r.renv_snapshot);
+    assert!(!config.build.r.document && config.build.r.readme && config.build.renv == Some(true));
+    fs::write(
+        root.join("_projr.yml"),
+        "build:\n  r: {renv-snapshot: false}\n",
+    )
+    .unwrap();
+    fs::write(root.join("_projr-test.yml"), "build: {renv: auto}\n").unwrap();
+    let merged = proj::yml::get_combined_yml(Some("test"), root).unwrap();
+    assert_eq!(merged["build"]["renv"], "auto");
+    fs::write(root.join("_projr.yml"), "build: {renv: wrong}\n").unwrap();
+    assert!(proj::yml::get_combined_yml(Some("test"), root).is_err());
+    fs::write(root.join("_projr.yml"), "build: {}\n").unwrap();
     for file in ["_projr-test.yml", "_projr-local.yml"] {
         for invalid in [
             "r: null",
@@ -38,6 +49,9 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
             "r: {readme: null}",
             "r: {renv-snapshot: null}",
             "r: {document: 'true'}",
+            "renv: 'true'",
+            "renv: [auto]",
+            "renv: false\n  r: {renv-snapshot: true}",
         ] {
             fs::write(root.join(file), format!("build:\n  {invalid}\n")).unwrap();
             assert!(
@@ -306,8 +320,10 @@ printf 'complete\n' > "$9"
             } else {
                 format!("{{{action}: true}}")
             };
+            let snapshot = action == "renv-snapshot";
+            let renv = if snapshot { "" } else { "  renv: false\n" };
             fs::write(root.join("_projr.yml"), format!(
-                "config:\n  r:\n    rscript: 'tools/R script'\nbuild:\n  scripts: []\n  git: false\n  r: {setting}\n")).unwrap();
+                "config:\n  r:\n    rscript: 'tools/R script'\nbuild:\n  scripts: []\n  git: false\n{renv}  r: {setting}\n")).unwrap();
             let output = build(root, false);
             assert!(
                 output.status.success(),
@@ -333,6 +349,55 @@ printf 'complete\n' > "$9"
             );
             if action == "none" {
                 assert!(!root.join("tools/events").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn production_snapshot_selects_once_and_recovers_a_new_lock_on_failure() {
+        for (setting, marker, expected) in [
+            ("", Some("renv.lock"), true),
+            ("renv: auto", Some("renv/activate.R"), true),
+            ("", None, false),
+            ("renv: true", None, true),
+            ("renv: false", Some("renv.lock"), false),
+            ("renv: true\n  output_run: false", Some("renv.lock"), false),
+        ] {
+            let temp = fixture();
+            let root = temp.path();
+            fs::remove_file(root.join("renv.lock")).unwrap();
+            if let Some(name) = marker {
+                fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+                fs::write(root.join(name), "original").unwrap();
+            }
+            fs::write(root.join("_projr.yml"), format!(
+                "config:\n  r: {{rscript: 'tools/R script'}}\nbuild:\n  scripts: []\n  git: false\n  {setting}\n"
+            )).unwrap();
+            assert!(build(root, true).status.success());
+            assert!(!root.join("tools/events").exists());
+            if expected {
+                fs::write(root.join("fail-post"), "").unwrap();
+                assert!(!build(root, false).status.success());
+                assert_eq!(
+                    fs::read(root.join("renv.lock")).ok(),
+                    (marker == Some("renv.lock")).then(|| b"original".to_vec())
+                );
+                fs::remove_file(root.join("fail-post")).unwrap();
+                fs::remove_file(root.join("tools/events")).unwrap();
+            }
+            let output = build(root, false);
+            assert!(
+                output.status.success(),
+                "{setting}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                root.join("tools/events").exists(),
+                expected,
+                "{setting} {marker:?}"
+            );
+            if expected {
+                assert_eq!(fs::read(root.join("renv.lock")).unwrap(), b"post");
             }
         }
     }

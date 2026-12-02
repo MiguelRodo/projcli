@@ -108,7 +108,7 @@ config <- c(
   "build:",
   "  scripts: []",
   "  git: false",
-  "  r: {document: true, readme: true, renv-snapshot: true}"
+  "  r: {document: true, readme: true}"
 )
 writeLines(config, file.path(root, "_projr.yml"))
 prior <- readBin(file.path(root, "README.md"), "raw", n = 1e6)
@@ -164,5 +164,34 @@ after <- lapply(file.path(root, paths), function(path) {
   readBin(path, "raw", n = 1e7)
 })
 stopifnot(identical(before, after))
+# A missing analysis dependency must stop before hooks or a new snapshot.
+writeLines("library(projclimissingfixture)", file.path(root, "missing.R"))
+writeLines("file.create('hook-ran')", file.path(root, "start.R"))
+writeLines(
+  c(config, "  hooks: {pre: [start.R]}"),
+  file.path(root, "_projr.yml")
+)
+missing <- run(c("build", "--patch"), success = FALSE)
+stopifnot(
+  grepl(
+    "Missing renv snapshot dependencies:.*projclimissingfixture",
+    missing$stderr
+  ),
+  !file.exists(file.path(root, "hook-ran")),
+  identical(before[[2L]], readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
+)
+# A redirected renv state directory must not be updated outside recovery.
+outside <- tempfile("external-renv-")
+dir.create(outside)
+activation <- file.path(outside, "activate.R")
+writeLines("# original activation", activation)
+writeLines(paste0("RENV_PATHS_RENV=", outside), file.path(root, "_environment"))
+redirected <- run(c("build", "--patch"), success = FALSE)
+stopifnot(
+  grepl("requires the project renv directory", redirected$stderr),
+  identical(readLines(activation), "# original activation"),
+  !file.exists(file.path(root, "hook-ran"))
+)
+unlink(outside, recursive = TRUE)
 cat("R housekeeping native acceptance passed\n")
 unlink(root, recursive = TRUE)

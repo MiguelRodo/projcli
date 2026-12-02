@@ -757,9 +757,11 @@ without `projr_`. Never download/install proj or publish to PyPI without approva
 
 ## Optional R maintenance candidate (26 October)
 
-User request: independent WHAT flags belong in build.r (document/readme/renv-snapshot),
-not config.r; config.r.rscript/session retain execution HOW. Default false preserves
-existing projcli behavior; this differs from legacy automatic renv detection.
+User request: build.r.document and build.r.readme select independent actions
+and default to false. config.r.rscript/session select how R runs.
+For renv, the 25 November decision supersedes the
+earlier opt-in default: build.renv defaults to automatic detection in production
+output builds. Normalise the earlier build.r.renv-snapshot spelling per layer.
 Reuse RunEnvironment, fixed R driver files and BuildState recovery. Production
 pre snapshot precedes start hooks (matching original projr); post snapshot/document/readme follows
 promotion, before inventory/distribution. Preserve clear and end-hook adjacency.

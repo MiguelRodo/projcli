@@ -639,7 +639,11 @@ pub fn build_project_with_policies(
         let r_actions = if is_dev {
             crate::yml::RBuildConfig::default()
         } else {
-            build.r
+            crate::r_housekeeping::production_actions(
+                project_root,
+                &build,
+                config.output_run.unwrap_or(true),
+            )?
         };
         crate::r_housekeeping::preflight(project_root, r_actions, &environment)?;
 
@@ -835,7 +839,10 @@ pub fn build_project_with_policies(
             protected_inputs.extend([project_root.join("R"), project_root.join("DESCRIPTION")]);
         }
         if r_actions.renv_snapshot {
-            protected_inputs.push(project_root.join("renv.lock"));
+            protected_inputs.extend([
+                project_root.join("renv.lock"),
+                project_root.join("renv/activate.R"),
+            ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
         if run_analysis {
