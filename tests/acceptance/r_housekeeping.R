@@ -57,7 +57,10 @@ writeLines(
     "---",
     "",
     paste0(fence, "{r}"),
-    "cat('Housekeeping result: ', housekeepingfixture::answer())",
+    "library(",
+    "    housekeepingfixture",
+    ")",
+    "cat('Housekeeping result: ', answer())",
     "writeLines(find.package('housekeepingfixture'), 'readme-library')",
     fence
   ),
@@ -195,5 +198,20 @@ stopifnot(
   !file.exists(file.path(root, "hook-ran"))
 )
 unlink(outside, recursive = TRUE)
+# A dotted dependency name alone does not select a project package build.
+writeLines(
+  c("build:", "  git: false", "  renv: false", "  scripts: []"),
+  file.path(root, "_projr.yml")
+)
+writeLines(
+  c(
+    "A usage example in another package: R.housekeepingfixture::value().",
+    paste0(fence, "{r}"),
+    "stopifnot(!length(find.package('housekeepingfixture', quiet = TRUE)))",
+    fence
+  ),
+  file.path(root, "README.Rmd")
+)
+run(c("build", "--patch"))
 cat("R housekeeping native acceptance passed\n")
 unlink(root, recursive = TRUE)

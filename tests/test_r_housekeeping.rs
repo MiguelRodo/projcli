@@ -233,6 +233,28 @@ printf 'complete\n' > "$9"
             .unwrap()
     }
     #[test]
+    fn readme_rejects_special_description_before_launch() {
+        let temp = fixture();
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), "config: {r: {rscript: 'tools/R script'}}\nbuild: {scripts: [], git: false, renv: false}\n").unwrap();
+        fs::remove_file(root.join("DESCRIPTION")).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(root.join("DESCRIPTION"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = build(root, false);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("regular DESCRIPTION"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn automatic_readme_obeys_output_and_explicit_overrides() {
         for (readme, setting, expected) in [
             (true, "", true),

@@ -4074,6 +4074,11 @@ The browser checks the rendered canvas and retains light/dark screenshots.
 
 ## Production README rendering (projr 0.12.0)
 
+Independent review added a preflight regression for a nonregular DESCRIPTION,
+and native fixtures for a multiline literal package call and a dotted dependency
+name. The lookup checks a whole R name across lines. Issue #952 supersedes
+the earlier README opt-in default for production output builds.
+
 - **Same.** Output-enabled production builds render the root README.Rmd as an
   md_document after package documentation. Literal uses of the package named in
   DESCRIPTION trigger a source build, private library installation and fresh

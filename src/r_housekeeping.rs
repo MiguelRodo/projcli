@@ -104,6 +104,14 @@ fn validate(root: &Utf8Path, actions: RBuildConfig) -> anyhow::Result<()> {
         );
     }
     if actions.readme == Some(true) {
+        let description = root.join("DESCRIPTION");
+        if crate::yml::configuration_entry_exists(&description)? {
+            anyhow::ensure!(
+                fs::symlink_metadata(&description)?.is_file(),
+                "R housekeeping requires a regular DESCRIPTION"
+            );
+            check_tree(&description)?;
+        }
         check_tree(&root.join("README.Rmd"))?;
         anyhow::ensure!(
             root.join("README.Rmd").is_file(),
@@ -269,9 +277,9 @@ if (identical(stage, "init")) {
             package <- read.dcf("DESCRIPTION", fields = "Package")[[1L]]
             if (!is.na(package) && grepl("^[A-Za-z][A-Za-z0-9.]*$", package)) {
                 name <- gsub(".", "[.]", package, fixed = TRUE)
-                use <- paste0("\\b", name, "::|\\b(library|require|requireNamespace)\\s*\\(\\s*",
+                use <- paste0("(?<![[:alnum:]_.])", name, "::|(?<![[:alnum:]_.])(library|require|requireNamespace)\\s*\\(\\s*",
                     "(?:package\\s*=\\s*)?['\"]?", name, "['\"]?\\s*[,)]")
-                package_readme <- any(grepl(use, readLines(readme_path, warn = FALSE), perl = TRUE))
+                package_readme <- grepl(use, paste(readLines(readme_path, warn = FALSE), collapse = "\n"), perl = TRUE)
             }
         }
         if (package_readme) need("pkgbuild")
