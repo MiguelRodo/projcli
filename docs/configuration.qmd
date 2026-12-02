@@ -1149,7 +1149,10 @@ The post actions share one short-lived R child rooted at the project. Preflight
 and the pre-analysis snapshot use separate children. This reuses package loads
 within the post batch, not across all build stages. It is not a daemon or the
 shared analysis session, and it does not inherit caller R objects. Normal project
-startup/renv activation still runs in each child. A persistent housekeeping worker
+startup files still run. For snapshot children the standard renv autoloader is
+disabled during startup so that a fresh checkout never bootstraps renv for the
+snapshot. A provisioned renv must be visible to Rscript. Its existing project
+library, when present, takes precedence over the other provisioned libraries. A persistent housekeeping worker
 would require a separate lifecycle/state-leakage design and is not implemented.
 
 Fixed man/, NAMESPACE, DESCRIPTION, README.md, README_files/ and renv.lock effects

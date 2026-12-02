@@ -359,6 +359,7 @@ printf 'complete\n' > "$9"
             ("", Some("renv.lock"), true),
             ("renv: auto", Some("renv/activate.R"), true),
             ("", None, false),
+            ("", Some("renv"), false),
             ("renv: true", None, true),
             ("renv: false", Some("renv.lock"), false),
             ("renv: true\n  output_run: false", Some("renv.lock"), false),

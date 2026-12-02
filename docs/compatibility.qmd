@@ -3765,6 +3765,12 @@ Completed per-case observations are retained even if a later phase fails.
   configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
   covers the fixed activation file and .Rbuildignore that renv can update.
   Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
 
 ## Optional R housekeeping local candidate (26 October)
 

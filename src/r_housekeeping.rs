@@ -17,7 +17,18 @@ pub(crate) fn production_actions(
             Some(enabled) => enabled,
             None => {
                 crate::yml::configuration_entry_exists(&root.join("renv.lock"))?
-                    || crate::yml::configuration_entry_exists(&root.join("renv/activate.R"))?
+                    || (match fs::symlink_metadata(root.join("renv/activate.R")) {
+                        Ok(_) => true,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            false
+                        }
+                        Err(error) => return Err(error).context("Cannot inspect renv/activate.R"),
+                    })
             }
         };
     Ok(actions)
@@ -182,8 +193,13 @@ fn invoke(
         .open(&driver)?;
     file.write_all(DRIVER.as_bytes())?;
     drop(file);
-    let status = env
-        .command("Rscript")
+    let mut command = env.command("Rscript");
+    if actions.renv_snapshot {
+        // A fresh checkout's stock activation script otherwise installs its pinned
+        // renv package at process startup, before our preflight driver runs.
+        command.env("RENV_CONFIG_AUTOLOADER_ENABLED", "FALSE");
+    }
+    let status = command
         .args(["--no-save", "--no-restore"])
         .arg(&driver)
         .arg(stage)
@@ -236,6 +252,8 @@ if (identical(stage, "init")) {
 } else {
     if (snapshot) {
         need("renv")
+        # Add any already provisioned project library without activating/bootstrap.
+        .libPaths(c(renv::paths$library(project = root), .libPaths()))
         # A selected renv profile, redirected state directory or Python snapshot
         # could update files beyond the paths captured for recovery.
         same_path <- function(a, b) identical(
@@ -273,16 +291,9 @@ if (identical(stage, "init")) {
                         progress = FALSE, errors = renv::config$dependency.errors())$Package
                 }
                 packages <- unique(c(packages, "renv"))
-                ignored <- renv::settings$ignored.packages(project = root)
-                if (file.exists(desc)) {
-                    fields <- read.dcf(desc, fields = c("Package", "Config/renv/snapshot/include-self"))[1L, ]
-                    self <- fields[["Package"]]
-                    include <- fields[["Config/renv/snapshot/include-self"]]
-                    include_self <- if (is.na(include)) {
-                        identical(self, "renv") || file.exists(file.path(root, "inst/golem-config.yml"))
-                    } else include %in% c("TRUE", "True", "true", "T", "1")
-                    if (isTRUE(getOption("renv.snapshot.ignore.self", !include_self))) ignored <- c(ignored, self)
-                }
+                # renv has no public accessor for its full ignored set (including
+                # the current package). Use the same rule as this installed snapshot().
+                ignored <- getFromNamespace("renv_project_ignored_packages", "renv")(root)
                 required <- setdiff(packages, ignored)
                 missing <- setdiff(required, basename(find.package(required, lib.loc = .libPaths(), quiet = TRUE)))
                 if (length(missing)) stop("Missing renv snapshot dependencies: ",
