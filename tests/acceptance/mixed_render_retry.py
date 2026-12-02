@@ -150,8 +150,8 @@ def run_case(binary, workspace, artifacts, project):
     tracked = {path.removeprefix('published/'): git('show', f'HEAD:{path}')
                for path in paths if path.startswith('published/')}
     assert tracked == final, 'committed report bytes differ from final/cache'
-    assert git('show', 'HEAD:VERSION') == b'Version: v1.2.4'
-    assert (root / 'VERSION').read_bytes() == b'Version: v1.2.4.1'
+    assert git('show', 'HEAD:VERSION') == b'v1.2.4\n'
+    assert (root / 'VERSION').read_bytes() == b'v1.2.4-1\n'
     status = git('status', '--porcelain').decode().splitlines()
     receipts = list((root / '.projr/attempts').glob('*.git.json'))
     assert len(receipts) == 1, receipts

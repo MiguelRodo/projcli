@@ -89,7 +89,7 @@ def main():
                 assert files(store/'objects')==first_objects
                 assert all(files(store/namespace)[name]==data for name,data in first_metadata.items())
                 assert len(ids(store/namespace))==2
-                assert (root/'VERSION').read_text().strip()=='Version: v1.2.5.1'
+                assert (root/'VERSION').read_text().strip()=='v1.2.5-1'
                 rows=store_rows(root)
                 assert all(row['label']!='raw-excluded' for row in rows)
                 for label,path,data in [('raw','input.csv',expected_raw['input.csv']),('output','result.csv',expected_output['result.csv'])]:
