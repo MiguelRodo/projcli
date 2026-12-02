@@ -201,29 +201,17 @@ fn log_at(dir: &Utf8Path, revision: &str) -> Result<String> {
     Ok(String::new())
 }
 
-fn projr_header(dir: &Utf8Path, revision: &str, version: Option<&str>) -> Result<Option<String>> {
-    let log = log_at(dir, revision)?;
-    Ok(crate::get::buildlog_entries(&log)
-        .find(|entry| {
-            version.is_none_or(|v| v == entry.version)
-                && !entry
-                    .body
-                    .iter()
-                    .any(|line| line.starts_with("- Attempt: attempt-"))
-        })
-        .map(|entry| entry.header.to_owned()))
-}
-
-/// Anchor the *whole dated header* to its original commit. Moving the log or
-/// committing unrelated changes must not silently substitute newer code.
+/// Select by the commit that first introduced a dated header, even when a
+/// later revision removed just that entry or moved the whole log.
 fn projr_build(
     dir: &Utf8Path,
     limit: &str,
     version: Option<&str>,
 ) -> Result<Option<(String, String)>> {
-    let history = |flags: &[&str]| {
+    let history = |revision: &str, flags: &[&str]| {
         let mut args = vec![
             "log",
+            "--full-history",
             "--topo-order",
             "-m",
             "--format=%H",
@@ -231,49 +219,82 @@ fn projr_build(
             "--diff-filter=AM",
         ];
         args.extend_from_slice(flags);
-        args.extend([limit, "--"]);
+        args.extend([revision, "--"]);
         args.extend(LOG_PATHS);
         git_text(dir, &args)
     };
-    let mut header = projr_header(dir, limit, version)?;
-    if header.is_none() {
-        let pattern = match version {
-            Some(v) => format!("-G^#{{2,4}} {}:", v.replace('.', "[.]")),
-            None => "-G^#{2,4} v[0-9]+([.-][0-9]+)*:".into(),
-        };
-        for rev in history(&[&pattern])?.lines() {
-            header = projr_header(dir, rev, version)?;
-            if header.is_some() {
-                break;
+    let pattern = match version {
+        Some(v) => format!("-G^#{{2,4}} {}:", v.replace('.', "[.]")),
+        None => "-G^#{2,4} v[0-9]+([.-][0-9]+)*:".into(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let changes = history(limit, &[&pattern])?;
+    for revision in changes.lines().filter(|rev| seen.insert(*rev)) {
+        let log = log_at(dir, revision)?;
+        let entries: Vec<_> = crate::get::buildlog_entries(&log)
+            .filter(|entry| {
+                version.is_none_or(|v| entry.version == v)
+                    && !entry
+                        .body
+                        .iter()
+                        .any(|line| line.starts_with("- Attempt: attempt-"))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let parents = git_text(dir, &["show", "-s", "--format=%P", revision])?;
+        let mut inherited = std::collections::HashSet::new();
+        for parent in parents.split_whitespace() {
+            inherited.extend(
+                crate::get::buildlog_entries(&log_at(dir, parent)?).map(|e| e.header.to_owned()),
+            );
+        }
+        for entry in entries
+            .into_iter()
+            .filter(|entry| !inherited.contains(entry.header))
+        {
+            // A header copied back after a deletion still belongs to its
+            // original commit, where its attempt marker is authoritative.
+            for original in
+                history(revision, &["--reverse", &format!("-S{}", entry.header)])?.lines()
+            {
+                if original == revision {
+                    return Ok(Some((revision.to_owned(), entry.header.to_owned())));
+                }
+                if crate::get::buildlog_entries(&log_at(dir, original)?)
+                    .any(|e| e.header == entry.header)
+                {
+                    break;
+                }
             }
         }
     }
-    let Some(header) = header else {
-        return Ok(None);
-    };
-    for rev in history(&["--reverse", &format!("-S{header}")])?.lines() {
-        let log = log_at(dir, rev)?;
-        if crate::get::buildlog_entries(&log).any(|entry| entry.header == header) {
-            return Ok(Some((rev.to_owned(), header)));
-        }
-    }
-    anyhow::bail!("Cannot find the original commit for the recorded BUILDLOG entry")
+    Ok(None)
 }
 
 fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
+    let Some(at) = entry.body.iter().position(|line| *line == "**Metadata**") else {
+        return String::new();
+    };
+    let mut metadata = entry.body[at + 1..]
+        .iter()
+        .copied()
+        .take_while(|line| !line.starts_with("**") && *line != "----")
+        .peekable();
     let mut profiles = Vec::new();
-    for (i, line) in entry.body.iter().enumerate() {
+    while let Some(line) = metadata.next() {
         if let Some(value) = line.strip_prefix("- `projr` profile:") {
             if !value.trim().is_empty() {
                 profiles.push(value.trim());
             } else {
-                // projr 0.12's writer emits the values on the following lines.
-                profiles.extend(
-                    entry.body[i + 1..]
-                        .iter()
-                        .copied()
-                        .take_while(|line| !line.is_empty() && !line.starts_with(['-', '*', '`'])),
-                );
+                // projr 0.12 writes the values on following lines. A hyphen
+                // within a profile name is distinct from a Markdown list item.
+                while let Some(value) =
+                    metadata.next_if(|v| !v.trim().is_empty() && !v.starts_with("- "))
+                {
+                    profiles.push(value.trim());
+                }
             }
         }
     }
@@ -281,8 +302,11 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
 }
 
 fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
-    let subject = git_text(dir, &["show", "-s", "--format=%s", build])?;
-    if !(subject.starts_with("Snapshot pre-") && subject.ends_with("build")) {
+    let pre_build = |rev| -> Result<bool> {
+        let subject = git_text(dir, &["show", "-s", "--format=%s", rev])?;
+        Ok(subject.starts_with("Snapshot pre-") && subject.ends_with("build"))
+    };
+    if !pre_build(build)? {
         return Ok(build.to_owned());
     }
     let commits = git_text(
@@ -296,7 +320,8 @@ fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
         ],
     )?;
     for rev in commits.lines().filter(|rev| *rev != build) {
-        if let Some(bytes) = regular_blob(dir, rev, "VERSION", crate::attempt_log::LIMIT)?
+        if pre_build(rev)?
+            && let Some(bytes) = regular_blob(dir, rev, "VERSION", crate::attempt_log::LIMIT)?
             && crate::get::v_add(std::str::from_utf8(&bytes)?.trim()) == version
         {
             return Ok(rev.to_owned());

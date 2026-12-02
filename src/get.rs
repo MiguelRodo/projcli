@@ -1239,7 +1239,17 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
                 .collect()
         };
         for (title, tag) in recorded("github") {
-            record.github.insert(title, (None, tag));
+            let repository = destinations["github"][&title]
+                .get("repo")
+                .map(|value| {
+                    let repo = value
+                        .as_str()
+                        .filter(|name| repository_name(name))
+                        .context("Invalid recorded GitHub repository in BUILDLOG")?;
+                    Ok::<_, anyhow::Error>(repo.to_owned())
+                })
+                .transpose()?;
+            record.github.insert(title, (repository, tag));
         }
         record.local.extend(recorded("local"));
     }
