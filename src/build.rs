@@ -699,7 +699,7 @@ pub fn build_project_with_policies(
         } else {
             crate::template::Templates::validation()
         };
-        let ordinary = crate::publication::configured(
+        let mut ordinary = crate::publication::configured(
             project_root,
             destinations.local.as_ref(),
             &config,
@@ -768,6 +768,9 @@ pub fn build_project_with_policies(
             &templates,
         )?;
         if publishing {
+            for target in &mut ordinary {
+                target.capture_history()?;
+            }
             let archives = crate::archive_check::selected(
                 project_root,
                 &remote_config,
@@ -939,16 +942,20 @@ pub fn build_project_with_policies(
             &environment,
         )?;
 
+        let observed_head = if !is_dev
+            && (config.git.commit
+                || publishing && !ordinary.is_empty() && project_root.join(".git").try_exists()?)
+        {
+            crate::git::head_in(project_root, &environment)
+        } else {
+            None
+        };
         let startup_provenance = if !is_dev {
             Some(crate::provenance::Snapshot::capture(
                 project_root,
                 &validation_files,
                 (quarto_exists || bookdown_exists) && build_scripts.is_none(),
-                if config.git.commit {
-                    crate::git::head_in(project_root, &environment)
-                } else {
-                    None
-                },
+                observed_head.clone().filter(|_| config.git.commit),
                 config.git.commit,
                 runner_evidence,
                 crate::provenance::ConfigurationEvidence::capture(
@@ -1694,6 +1701,31 @@ pub fn build_project_with_policies(
                 crate::attempt_log::GitOutcome::requested(config.git.commit, push_target.is_some());
             let publication = (|| -> anyhow::Result<()> {
                 if config.output_run.unwrap_or(true) {
+                    let timestamp = chrono::Utc::now().to_rfc3339();
+                    let local_publication = crate::publication_history::Build {
+                        build_version: initial_version.to_string(false),
+                        run_id: templates
+                            .uuid()
+                            .context("Missing publication UUID")?
+                            .to_owned(),
+                        started_at: attempt.started_at().into(),
+                        finished_at: timestamp,
+                        published_at: String::new(),
+                        source_commit: observed_head.clone().unwrap_or_default(),
+                        source_branch: templates
+                            .raw_branch()
+                            .ok()
+                            .filter(|name| {
+                                name.len() <= 128
+                                    && name
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+                            })
+                            .unwrap_or_default(),
+                        source_upstream: String::new(),
+                        source_git_remotes: "{}".into(),
+                    };
+                    let eligible: Vec<_> = config.directories.keys().cloned().collect();
                     log.operation(
                         "ordinary_local",
                         ordinary.len(),
@@ -1706,6 +1738,7 @@ pub fn build_project_with_policies(
                                 project_root,
                                 &ordinary,
                                 &initial_version.to_string(true),
+                                Some((&local_publication, &eligible)),
                             )
                         },
                         |effects| Some(effects.len()),
