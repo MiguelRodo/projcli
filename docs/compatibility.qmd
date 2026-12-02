@@ -5273,6 +5273,18 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   a Python `renv` restore. The one test-only seam is the private
   `command_prefix`, needed because Windows cannot execute a `.py` fake directly.
 
+## Windows R acceptance dependencies (2 December 2026)
+
+- **Verification change.** The Windows job installs CRAN Windows binaries for the
+  R adapter's acceptance packages and checks that each namespace loads.
+  In [the failed run](https://github.com/MiguelRodo/projcli/actions/runs/46824522074/job/143266176686),
+  R attempted to install newer sources for roxygen2 and xfun, tried to load xfun
+  before it was installed, then continued after the roxygen2 installation failed.
+  The missing package surfaced later during the native documentation fixture.
+- **Ponytail (full).** The existing native housekeeping fixture exercises the
+  dependency. Only CI provisioning changes. The adapter’s package dependencies
+  and the separately pinned renv test version stay as documented.
+
 ## R frontend parity with the projr 0.9 CLI (29 November 2026)
 
 `frontends/r/projcli` against SATVILab/projr@5f915ef (0.9.0), static source
@@ -5368,3 +5380,26 @@ transport; the CLI validates values and owns the workflow.
   reuses the advertised command list. Callback support reuses `.proj_callback`.
   Skipped: `projr_ignore_*`, remote and further init wrappers, available through
   `proj_cli`; add them when a comparison with projr's semantics is done.
+
+## Final-output clearing in projr 0.12.0
+
+- **Same.** A production build accepts `build.clear-output` with `pre`, `post`
+  or `never`. A nonempty `PROJR_CLEAR_OUTPUT` overrides the build key. With
+  neither set, the build keeps existing output files. The upstream precedence
+  is defined in [R/build.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build.R#L557-L567).
+- **Different.** projcli also accepts the existing `settings.output-clear-stage`
+  above the environment and `--output-clear-stage` above both. The old
+  `build.clear_output` spelling shares the new key's precedence. Previews and
+  empty script selections keep their existing output-clearing rules.
+- **Evidence.** `tests/test_output_lifecycle.rs` exercises production output
+  bytes, CLI and environment overrides, an empty environment value and an alias
+  override across files. It rejects invalid or conflicting lower-layer values
+  even when local configuration would hide them. The existing lifecycle matrix
+  covers pre/post timing, previews and analysis failure.
+- **Independent review.** Kept invalid policy values inspectable through unchecked
+  YAML queries. Checked queries, parameter queries and builds validate each
+  active layer. Normalising the old spelling preserves the relative order of
+  scripts, hooks and pipelines.
+- **Ponytail (full).** Both spellings converge during the existing layer read.
+  The shared resolver remains the only place that selects a clearing stage.
+  Old dev-folder cleanup is a separate setting.
