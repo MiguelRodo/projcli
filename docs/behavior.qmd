@@ -665,7 +665,9 @@ their JSON reference. proj history generates summaries; --attempt validates
 and lists exact final observed rows. No configuration, Git, lock or remote access
 is needed. Unknown/missing receipts remain unresolved; old fingerprint-only
 records can use the project manifest store only on an exact fingerprint match.
-The human view is generated on stdout; the curated changelog is not rewritten.
+The history command generates its human view on stdout. Production builds
+with output enabled maintain the [Markdown release histories](cli/history.qmd#production-markdown-files)
+inside the local recovery boundary after the release inventory and before publication.
 With Git the final CSV accompanies its receipt in the next normal commit; both
 must remain intact for the existing pending-evidence exception. Missing/corrupt
 selected CSVs are errors. Existing CSV history, MD5, hooks and retention remain
@@ -1010,7 +1012,9 @@ the active virtual environment (VIRTUAL_ENV with its scripts directory first on
 PATH, because proj runs `.py` scripts with the `python3`/`python` found on PATH).
 Calls are noninteractive and never download or install proj.
 
-**CLI behaviour (all users):** `.py` scripts and hooks run with the interpreter of
+**CLI behaviour (all users):** A nonempty `PROJR_PYTHON` selects the interpreter
+for Python scripts and hooks. A failed probe aborts before hooks. Without that
+override, Python scripts and hooks run with the interpreter of
 the run environment's absolute `VIRTUAL_ENV` when it contains one
 (`Scripts/python.exe` on Windows, otherwise `bin/python3` then `bin/python`) and
 answers `--version`; otherwise the existing `python3`-then-`python` PATH probe
@@ -1044,8 +1048,12 @@ exposes the documented standalone CLI. This does not change renderer/hook orderi
 ### R-specific housekeeping in unreleased source
 
 New optional init readme --rmd and init renv; ordinary init/plain README is unchanged.
-Production-only build.r.document/readme/renv-snapshot are independent booleans,
-default false. config.r retains execution HOW, never action toggles. Snapshot is
+Production-only build.r.document and build.r.readme are independent booleans
+that default to false. In current source, build.renv defaults to auto and snapshots
+when the root lockfile or renv/activate.R exists. True and false explicitly
+select or disable snapshots. `build.output_run: false` disables both snapshots.
+The older build.r.renv-snapshot boolean normalises to build.renv in its
+configuration layer. config.r selects the R executable and session. Snapshot is
 before start hooks and after analysis; post snapshot/document/readme follows promotion, before
 output capture/distribution. Previews skip all three. Missing packages fail,
 never framework-installed. Preserve clear/analysis and end-hook/version adjacency
@@ -1298,7 +1306,7 @@ also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.
 
-Known gaps: projr's BUILDLOG "Raw-input sources" section (slice 10); projr's
+The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `sync-purge` behaves as `sync-diff`, as in projr.
 `build.source` and every local or GitHub remote's `get` settings (used or not) are part of the

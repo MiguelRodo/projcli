@@ -25,11 +25,11 @@ enum Exclusion {
     Pattern(glob::Pattern),
 }
 
-fn supported(path: &Utf8Path) -> bool {
-    matches!(
-        path.extension(),
-        Some("R" | "r" | "py" | "qmd" | "Rmd" | "rmd")
-    )
+pub(crate) fn supported(path: &Utf8Path) -> bool {
+    matches!(path.extension(), Some("R" | "r" | "qmd" | "Rmd" | "rmd"))
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("py"))
 }
 
 fn portable(value: &str) -> anyhow::Result<String> {

@@ -98,7 +98,9 @@ The child process receives only these variables:
 
 The virtual-environment rule is the Python counterpart of the R package's
 `R_LIBS`. proj itself (a CLI behaviour that also applies to plain CLI users with
-an activated environment) runs `.py` scripts and hooks with the interpreter of an
+an activated environment) first checks for a nonempty `PROJR_PYTHON`. Set it in
+the project environment or pass it in `env=` to select an interpreter explicitly.
+Otherwise it runs `.py` scripts and hooks with the interpreter of an
 absolute `VIRTUAL_ENV` when it has one (`Scripts/python.exe` on Windows,
 otherwise `bin/python3` then `bin/python`), before falling back to the first of
 `python3` and `python` on PATH. Analysis scripts therefore use the caller's
