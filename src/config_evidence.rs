@@ -356,8 +356,14 @@ mod tests {
     #[test]
     fn html_embedding_only_changes_the_fingerprint_on_opt_out() {
         let prior = hash(&serde_json::json!({})).unwrap();
-        assert_eq!(hash(&serde_json::json!({"settings":{"self-contained-html":true}})).as_ref(), Some(&prior));
-        assert_ne!(hash(&serde_json::json!({"settings":{"self-contained-html":false}})).as_ref(), Some(&prior));
+        assert_eq!(
+            hash(&serde_json::json!({"settings":{"self-contained-html":true}})).as_ref(),
+            Some(&prior)
+        );
+        assert_ne!(
+            hash(&serde_json::json!({"settings":{"self-contained-html":false}})).as_ref(),
+            Some(&prior)
+        );
     }
 
     #[test]
