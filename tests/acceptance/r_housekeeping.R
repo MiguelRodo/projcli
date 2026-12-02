@@ -49,23 +49,6 @@ stopifnot(identical(
   readLines(file.path(root, "README.md")),
   "Preserve plain README"
 ))
-fence <- strrep(intToUtf8(96L), 3L)
-writeLines(
-  c(
-    "---",
-    "output: md_document",
-    "---",
-    "",
-    paste0(fence, "{r}"),
-    "library(",
-    "    housekeepingfixture",
-    ")",
-    "cat('Housekeeping result: ', answer())",
-    "writeLines(find.package('housekeepingfixture'), 'readme-library')",
-    fence
-  ),
-  file.path(root, "README.Rmd")
-)
 # Explicit bare setup, not restoration; no broad installs in this fixture.
 run(c("init", "renv"))
 stopifnot(
@@ -86,9 +69,23 @@ run(c("build", "--patch"))
 stopifnot(!dir.exists(file.path(root, "renv/library")))
 # The following mixed-task fixture uses the provisioned renderer library.
 unlink(file.path(root, ".Rprofile"))
-# This fixture renders the checkout from a temporary package library.
-# Exclude it from the separate dependency snapshot across renv versions.
-renv::settings$ignored.packages("housekeepingfixture", project = root)
+fence <- strrep(intToUtf8(96L), 3L)
+writeLines(
+  c(
+    "---",
+    "output: md_document",
+    "---",
+    "",
+    paste0(fence, "{r}"),
+    "library(",
+    "    housekeepingfixture",
+    ")",
+    "cat('Housekeeping result: ', answer())",
+    "writeLines(find.package('housekeepingfixture'), 'readme-library')",
+    fence
+  ),
+  file.path(root, "README.Rmd")
+)
 dir.create(file.path(root, "R"))
 writeLines(
   c(
@@ -182,6 +179,7 @@ after <- lapply(file.path(root, paths), function(path) {
   readBin(path, "raw", n = 1e7)
 })
 stopifnot(identical(before, after))
+unlink(file.path(root, "README.Rmd"))
 # An uninstalled project package follows the installed renv's own self policy.
 # renv 1.1.5 and 1.2.2 ignore self by default, even with this field.
 cat(
