@@ -48,9 +48,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -375,6 +375,12 @@ ul.task-list li input[type="checkbox"] {
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compare outputs with a recorded build</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/remote.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Inspect local remote versions</span></a>
   </div>
@@ -694,6 +700,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#per-file-installation-and-build.source-fingerprint-29-november-2026" id="toc-per-file-installation-and-build.source-fingerprint-29-november-2026" class="nav-link" data-scroll-target="#per-file-installation-and-build.source-fingerprint-29-november-2026">Per-file installation and build.source fingerprint (29 November 2026)</a></li>
   <li><a href="#projr-0.9-one-off-archives-29-november-2026" id="toc-projr-0.9-one-off-archives-29-november-2026" class="nav-link" data-scroll-target="#projr-0.9-one-off-archives-29-november-2026">projr 0.9 one-off archives (29 November 2026)</a></li>
   <li><a href="#projr-0.9-build-engines-29-november-2026" id="toc-projr-0.9-build-engines-29-november-2026" class="nav-link" data-scroll-target="#projr-0.9-build-engines-29-november-2026">projr 0.9 build engines (29 November 2026)</a></li>
+  <li><a href="#local-output-comparison-against-projr-0.12.0" id="toc-local-output-comparison-against-projr-0.12.0" class="nav-link" data-scroll-target="#local-output-comparison-against-projr-0.12.0">Local output comparison against projr 0.12.0</a></li>
   <li><a href="#python-subprocess-frontend-29-november-2026" id="toc-python-subprocess-frontend-29-november-2026" class="nav-link" data-scroll-target="#python-subprocess-frontend-29-november-2026">Python subprocess frontend (29 November 2026)</a></li>
   <li><a href="#windows-r-acceptance-dependencies-2-december-2026" id="toc-windows-r-acceptance-dependencies-2-december-2026" class="nav-link" data-scroll-target="#windows-r-acceptance-dependencies-2-december-2026">Windows R acceptance dependencies (2 December 2026)</a></li>
   <li><a href="#r-frontend-parity-with-the-projr-0.9-cli-29-november-2026" id="toc-r-frontend-parity-with-the-projr-0.9-cli-29-november-2026" class="nav-link" data-scroll-target="#r-frontend-parity-with-the-projr-0.9-cli-29-november-2026">R frontend parity with the projr 0.9 CLI (29 November 2026)</a></li>
@@ -2044,6 +2051,17 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <li><strong>Tests:</strong> unit tests in <code>src/engines.rs</code> (projr’s ordering fixture, automatic order, <code>args_engine</code> grouping/validation); <code>tests/test_engine_order.rs</code> runs the CLI with fake renderers: Quarto and Bookdown last-document order with standalone documents promoted beside project output, a project with only standalone documents left unrendered, automatic project then scripts, configured and environment Quarto profiles with <code>--output-dir</code>, the collision failure with exact <code>_quarto.yml</code>/VERSION recovery, and <code>--args-engine</code> argument vectors and rejection before hooks. <code>tests/acceptance/engine_order.py</code> (pinned path contract workflow) repeats the Quarto/R Markdown order, automatic order, <code>profile.quarto</code> with a profile <code>output-dir</code>, and <code>--args-engine</code> parameters with real renderers. Updated: lifecycle and root-renderer tests that selected a <code>.qmd</code> in a Bookdown book or a nested <code>.Rmd</code> in a Quarto project. No real Bookdown renderer is exercised.</li>
 <li><strong>Review (independent, 29 November):</strong> fixed: the R Markdown driver received an empty argument when no parameters were given, which Windows <code>Rscript</code> can drop; it now gets a <code>none</code> sentinel. Docs: the Quarto profiles bullet was misplaced, the single-engine rule now says plain R scripts count, and the <code>--output-dir</code> claim is narrowed (a profile activated only by <code>_quarto.yml</code>’s <code>profile: default:</code> group is not guarded, and a profile can still merge its own <code>project.render</code>; both predate this slice). Kept and documented: a standalone/project output collision is detected after rendering, not before hooks (project outputs cannot be predicted then; recovery is exact); a standalone <code>.qmd</code> whose <code>&lt;stem&gt;_files</code> equals the Bookdown asset folder is not checked in preflight. <strong>Different (unchanged):</strong> both <code>_quarto.yml</code> and <code>_bookdown.yml</code> with an explicit R/Python-only selection still builds (projr always fails), and document extensions match case-sensitively (<code>.qmd</code>, <code>.Rmd</code>, <code>.rmd</code>; projr lower-cases).</li>
 <li><strong>Ponytail (full):</strong> one new module (<code>src/engines.rs</code>) holds the pure plan and option validation; the build loop shrank to one match over steps and the individual-document preflight, layout, overlap and collection code now iterates the standalone documents instead of branching on “no project”. Profiles reuse the run environment’s command builder (as <code>Rscript</code> selection does). No new dependencies, persistence or configuration keys.</li>
+</ul>
+</section>
+<section id="local-output-comparison-against-projr-0.12.0" class="level2">
+<h2 class="anchored" data-anchor-id="local-output-comparison-against-projr-0.12.0">Local output comparison against projr 0.12.0</h2>
+<ul>
+<li><strong>Same.</strong> Compare the union of baseline and current output/docs labels and the union of relative filenames within each label. Compare per-file MD5s. An unavailable baseline is unrecorded, an absent current directory differs from a recorded empty directory, and zero labels cannot give an exact result. A recorded BUILDLOG configuration supplies baseline labels. Older records use checkout declarations plus exact-version inventory labels. <a href="https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-compare.R">projr 0.12.0 comparison</a></li>
+<li><strong>New CLI, deliberate differences.</strong> <code>proj reproduce compare</code> takes an already executed checkout and a local baseline. It reads release inventory from the store or legacy CSV and returns sorted JSON, with unavailable counts omitted. It can compare files without a Git repository, an R installation or a remote. Unrecorded labels leave the result inexact.</li>
+<li><strong>Evidence.</strong> <code>tests/test_reproduce_compare.rs</code> compares two checkouts using a real production build, then changes, removes and adds files and labels. It checks machine results, missing and corrupt snapshots, persisted version bytes, a legacy CSV with recorded declarations, external-path rejection and the zero-label case.</li>
+<li><strong>Remaining work.</strong> The command does not clone, choose a build commit, stage inputs or run an analysis. Remote reconstruction of a missing baseline, historical environment setup and full replay comparisons remain unverified.</li>
+<li><strong>Ponytail review (full).</strong> The comparator uses the same snapshot checksum, legacy CSV codec and MD5 inventory as restore. The two CLI modes call the same library entry point. No new dependencies or persistence format.</li>
+<li><strong>Independent review.</strong> Preserve the original inventory spelling for legacy package data and reject ambiguous aliases. Read directory declarations without resolving a build runner. A managed child uses its frozen final mappings. The comparison integration tests cover all three cases.</li>
 </ul>
 </section>
 <section id="python-subprocess-frontend-29-november-2026" class="level2">

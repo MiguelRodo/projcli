@@ -48,9 +48,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -375,6 +375,12 @@ ul.task-list li input[type="checkbox"] {
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compare outputs with a recorded build</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/remote.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Inspect local remote versions</span></a>
   </div>
@@ -609,6 +615,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#projr-0.9-restore-and-get" id="toc-projr-0.9-restore-and-get" class="nav-link" data-scroll-target="#projr-0.9-restore-and-get">projr 0.9 restore and get</a></li>
   <li><a href="#projr-0.9-raw-input-sources-and-restore-repo" id="toc-projr-0.9-raw-input-sources-and-restore-repo" class="nav-link" data-scroll-target="#projr-0.9-raw-input-sources-and-restore-repo">projr 0.9 raw-input sources and restore-repo</a></li>
   <li><a href="#projr-0.9-one-off-archives" id="toc-projr-0.9-one-off-archives" class="nav-link" data-scroll-target="#projr-0.9-one-off-archives">projr 0.9 one-off archives</a></li>
+  <li><a href="#compare-an-executed-checkout-with-a-release-inventory" id="toc-compare-an-executed-checkout-with-a-release-inventory" class="nav-link" data-scroll-target="#compare-an-executed-checkout-with-a-release-inventory">Compare an executed checkout with a release inventory</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -1006,6 +1013,10 @@ ul.task-list li input[type="checkbox"] {
 <li>A production build with <code>--archive-local</code> Git-ignores the local archive folder when it is inside the project (<code>_archive/**</code>), and R-build-ignores it where <code>.Rbuildignore</code> is maintained.</li>
 </ul>
 <p>projcli differences: a registered <code>archive</code> that is a CAS or Xet store is rejected for one-off use (projr has no such stores); the base file keeps its existing bytes where the layout allows rather than always being re-serialised. Known gaps: the R frontend (<code>frontends/r/projcli</code>) has no matching arguments; projr also Git-ignores every selected local <code>build.dest</code> folder inside the project, which projcli does only for the one-off archive; a remote’s <code>ignore</code> field is not supported.</p>
+</section>
+<section id="compare-an-executed-checkout-with-a-release-inventory" class="level2">
+<h2 class="anchored" data-anchor-id="compare-an-executed-checkout-with-a-release-inventory">Compare an executed checkout with a release inventory</h2>
+<p><code>proj reproduce compare --baseline PATH --version V</code> compares configured final output and documentation directories to the release’s recorded file paths and MD5s. A missing directory differs from an existing empty directory. A missing baseline file list or an empty set of labels yields <code>exact: false</code>. Corrupt snapshots and filesystem inspection errors fail the query. See the <a href="./cli/reproduce.html">comparison command</a> for label selection, profile handling and machine results. Automated checkout, restoration and replay remain open.</p>
 
 
 </section>
