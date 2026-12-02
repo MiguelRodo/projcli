@@ -34,8 +34,9 @@ recovery copy cannot be made, the controlled changes do not start.
 
 The production build then performs the selected local steps: cleanup, hooks,
 analysis, document rendering and copying successful results to final folders.
-Optional `build.r` actions can snapshot renv, generate documentation and render
-README.Rmd. They are off by default; see [R build tasks](r-frontend.qmd#optional-r-setup-and-maintenance)
+Production output builds take pre/post snapshots when renv is detected, unless
+`build.renv: false` is set. Optional `build.r` actions generate documentation
+and render README.Rmd. See [R build tasks](r-frontend.qmd#optional-r-setup-and-maintenance)
 and the detailed lifecycle for their ordering. Temporary renderer configuration
 is restored, including comments and settings that were originally absent.
 VERSION is written after the local stages succeed. There is no pre-build Git commit.
