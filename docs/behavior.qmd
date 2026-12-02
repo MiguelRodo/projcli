@@ -366,10 +366,10 @@ This source slice wires output consumers to the captured active version and
 selected eligible cache; CLI lookup defaults are now safe/auto. `settings` is runtime policy, `build` selects
 actions, and parameters remain analytical data. `settings.output-clear-stage` is
 `none` (default), `pre` or `post`. Explicit `--output-clear-stage` wins over merged
-settings, then legacy build.clear_output YAML, then PROJR_CLEAR_OUTPUT, then none.
-Legacy environment/build `never` means none. Canonical settings uses none only;
-invalid values, explicit null and unsupported settings fail in their source layer.
-This deliberately changes R's production fallback pre; R has no settings section.
+settings. Next comes a nonempty `PROJR_CLEAR_OUTPUT`, then `build.clear-output`
+(`pre`, `post` or `never`). Omission preserves final files, as in projr 0.12.
+The older spelling `build.clear_output` selects the same policy. A layer can
+supply only one spelling. Invalid values fail before active layers merge.
 
 After read-only validation/recovery setup, start hooks run first. Other preparation
 (ignore metadata, renderer staging and fresh native artifact isolation) follows.
