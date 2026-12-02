@@ -283,6 +283,7 @@ pub fn build_project_with_policies(
         let project_config: ProjConfig = serde_json::from_value(combined)
             .context("Failed to deserialize combined configuration")?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
+        environment.self_contained_html = config.settings.self_contained_html.unwrap_or(true);
         environment.set_rscript(project_config.config.r.executable(project_root)?);
         let mut destinations = crate::remote_registry::selected(&project_config)?;
         // build.source: production builds fetch raw inputs before hooks; development
@@ -2817,7 +2818,9 @@ fn execute_script(
             let mut c = environment.command("quarto");
             c.arg("render").arg(script_path.as_std_path());
             let content = crate::fs_utils::read_managed_text(script_path)?;
-            if crate::embedding::individual_fallback(&content, false)? {
+            if environment.self_contained_html
+                && crate::embedding::individual_fallback(&content, false)?
+            {
                 c.arg("--embed-resources");
             }
             if execution == ExecutionDirectory::Project {

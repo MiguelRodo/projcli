@@ -1143,6 +1143,25 @@ before merging as well as typed validation. Added null-over-true/false profile
 and local regressions requiring precise early errors and no analysis/mutation.
 
 
+## Standalone Quarto embedding policy (projr 0.12.0)
+
+- **Same.** With `settings.self-contained-html: false`, a standalone Quarto
+  render gets its embedding policy from the document and renderer. Omitted
+  or true enables the existing HTML fallback. The value is a boolean in each
+  active file and is selected before hooks. See [projr's renderer policy](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-engine.R#L249-L265).
+- **Different.** projcli’s existing project-render embedding defaults are
+  independent of this standalone setting. Linked resource relocation is outside
+  the portability guarantee.
+- **Verification.** The pinned `tests/acceptance/path_contract.py` driver checks
+  an unspecified document with the setting false and a document explicitly
+  requesting embedding under the same setting. The fixture inspects the image
+  bytes in the rendered HTML.
+- **Ponytail (full).** Reused the existing render flag and captured run policy.
+  No new renderer process, source rewriting or dependency is required.
+
+Independent review added a fingerprint regression for omitted, true and false.
+The default retains its prior effective-policy digest.
+
 ## Path representation and bounded renderer descriptor
 
 - **Same/intended:** R helpers resolve target from config/root and then relativize
