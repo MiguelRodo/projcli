@@ -86,6 +86,8 @@ mod provenance;
 
 /// Read-only attempt history and exact final CSV observations.
 pub mod history;
+/// Production Markdown histories shared with projr.
+pub mod markdown_history;
 
 mod config_evidence;
 

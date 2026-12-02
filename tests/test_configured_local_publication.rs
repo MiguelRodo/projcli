@@ -168,8 +168,11 @@ fn configured_build_four_strategies_and_both_cues_publish_exact_bytes_and_histor
             assert!(versions.contains("raw: v0.1.0\n"));
             assert_eq!(
                 fs::read(root.join("remote/CHANGELOG.md")).unwrap(),
-                b"curated changelog\n"
+                fs::read(root.join("CHANGELOG.md")).unwrap()
             );
+            let changes = fs::read_to_string(root.join("remote/CHANGELOG.md")).unwrap();
+            assert!(changes.contains("- Patch (v1.2.4):"));
+            assert!(changes.ends_with("curated changelog\n"));
             let remote = proj::manifest_store::read(
                 camino::Utf8Path::from_path(&root.join("remote/manifests")).unwrap(),
                 None,

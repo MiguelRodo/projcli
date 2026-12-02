@@ -828,6 +828,37 @@ pub fn build_project_with_policies(
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
         let mut protected_inputs = validation_files.clone();
+        if publishing {
+            let changelog = project_root.join("CHANGELOG.md");
+            for base in ordinary
+                .iter()
+                .map(|target| &target.base)
+                .chain(cas_trees.iter().map(|target| &target.base))
+                .chain(xet.iter().map(|target| &target.base))
+                .chain(config.directories.iter().filter_map(|(label, dir)| {
+                    (crate::paths::is_managed_output(label)
+                        || label.to_ascii_lowercase().starts_with("cache"))
+                    .then_some(&dir.path)
+                }))
+                .chain(config.dest.iter().filter_map(|name| {
+                    config
+                        .remotes
+                        .local
+                        .as_ref()?
+                        .get(name)
+                        .map(|remote| &remote.path)
+                }))
+            {
+                let physical =
+                    crate::path_safety::resolve_path(project_root.join(base).as_std_path(), true)?;
+                let base = camino::Utf8Path::from_path(&physical)
+                    .context("Destination path must be UTF-8")?;
+                anyhow::ensure!(
+                    !crate::path_safety::portable_paths_overlap(&changelog, base),
+                    "Managed destination overlaps project CHANGELOG.md"
+                );
+            }
+        }
         if r_actions.readme {
             protected_inputs.push(project_root.join("README.Rmd"));
         }
@@ -920,9 +951,16 @@ pub fn build_project_with_policies(
         // Parse existing history before hooks or any managed mutation. Preview and
         // disabled output builds neither read nor write the production manifest store.
         let record_manifest = !is_dev && config.output_run.unwrap_or(true);
-        if record_manifest {
+        let markdown = if record_manifest {
             crate::manifest_store::read_project(project_root)?;
-        }
+            Some(crate::markdown_history::HistoryFiles::read(project_root)?)
+        } else {
+            None
+        };
+        let resolved_destinations = templates
+            .uuid()
+            .filter(|_| publishing)
+            .map(|uuid| crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github));
         // Capture exact local state before the first controlled project mutation.
         let mut managed = vec![];
         let mut native_artifacts = Vec::new();
@@ -947,6 +985,10 @@ pub fn build_project_with_policies(
             "_bookdown.yml",
         ] {
             managed.push(project_root.join(name).into_std_path_buf());
+        }
+        if markdown.is_some() {
+            managed.push(project_root.join("CHANGELOG.md").into_std_path_buf());
+            managed.push(project_root.join(".projr/BUILDLOG.md").into_std_path_buf());
         }
         managed.extend(crate::r_housekeeping::managed_paths(
             project_root,
@@ -1152,7 +1194,7 @@ pub fn build_project_with_policies(
                 crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 for hooks in [&hooks_config.pre, &hooks_config.both]
                     .into_iter()
@@ -1460,14 +1502,14 @@ pub fn build_project_with_policies(
                     }
                 }
                 crate::r_housekeeping::run(project_root, r_actions, &environment, false)?;
-                if record_manifest {
+                if let Some(markdown) = &markdown {
                     let outputs = crate::manifest::capture_build(
                         project_root,
                         &config,
                         &initial_version.to_string(true),
                         false,
                     )?;
-                    attempt_inventory = Some(crate::attempt_log::InventoryEvidence {
+                    let inventory = crate::attempt_log::InventoryEvidence {
                         inputs: crate::attempt_log::InventoryFingerprint::capture(
                             &pre_manifest,
                             &initial_version.to_string(true),
@@ -1476,10 +1518,21 @@ pub fn build_project_with_policies(
                             &outputs,
                             &initial_version.to_string(true),
                         )?,
-                    });
+                    };
                     let rows =
                         crate::manifest::deduplicate(pre_manifest.into_iter().chain(outputs));
                     crate::manifest_store::write_project(project_root, &rows)?;
+                    markdown.write(
+                        project_root,
+                        mode,
+                        &attempt,
+                        &inventory,
+                        resolved_destinations.as_ref(),
+                        &pipeline_plan,
+                        &sources,
+                        &profile_text,
+                    )?;
+                    attempt_inventory = Some(inventory);
                 }
                 Ok(())
             }));
@@ -1559,10 +1612,8 @@ pub fn build_project_with_policies(
                 startup_provenance.clone(),
             )
             .map(|log| {
-                log.with_destinations(templates.uuid().filter(|_| publishing).map(|uuid| {
-                    crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github)
-                }))
-                .with_pipelines(&pipeline_plan)
+                log.with_destinations(resolved_destinations.clone())
+                    .with_pipelines(&pipeline_plan)
             })
         };
         let observe_outputs = || -> anyhow::Result<crate::attempt_log::FinalOutputs> {
