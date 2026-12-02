@@ -1347,3 +1347,13 @@ Known gaps: the R frontend (`frontends/r/projcli`) has no matching arguments;
 projr also Git-ignores every selected local `build.dest` folder inside the
 project, which projcli does only for the one-off archive; a remote's `ignore`
 field is not supported.
+
+## Compare an executed checkout with a release inventory
+
+`proj reproduce compare --baseline PATH --version V` compares configured final
+output and documentation directories to the release's recorded file paths and
+MD5s. A missing directory differs from an existing empty directory. A missing
+baseline file list or an empty set of labels yields `exact: false`. Corrupt
+snapshots and filesystem inspection errors fail the query. See the
+[comparison command](cli/reproduce.qmd) for label selection, profile handling
+and machine results. Automated checkout, restoration and replay remain open.
