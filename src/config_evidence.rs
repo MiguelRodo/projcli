@@ -277,6 +277,11 @@ impl Fingerprint {
                     path == "/parameters",
                 )?;
             }
+            // Only an opt-out changes the pre-existing effective HTML policy.
+            if combined.pointer("/settings/self-contained-html") == Some(&Value::Bool(false)) {
+                writer.string("/settings/self-contained-html")?;
+                writer.value(&Value::Bool(false), 0, false)?;
+            }
             writer.write_all(b"directory_order[")?;
             if let Some(map) = combined.get("directories").and_then(Value::as_object) {
                 for key in map.keys() {
@@ -348,6 +353,19 @@ mod tests {
     fn hash(value: &Value) -> Option<String> {
         Fingerprint::capture(value).bind_policy("policy").blake3
     }
+    #[test]
+    fn html_embedding_only_changes_the_fingerprint_on_opt_out() {
+        let prior = hash(&serde_json::json!({})).unwrap();
+        assert_eq!(
+            hash(&serde_json::json!({"settings":{"self-contained-html":true}})).as_ref(),
+            Some(&prior)
+        );
+        assert_ne!(
+            hash(&serde_json::json!({"settings":{"self-contained-html":false}})).as_ref(),
+            Some(&prior)
+        );
+    }
+
     #[test]
     fn r_housekeeping_actions_are_bound_to_the_effective_fingerprint() {
         for action in ["document", "readme", "renv-snapshot"] {
