@@ -693,7 +693,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>A destination that changed while restoring stops the restore before anything changes.</li>
 <li>Links and special files are rejected in sources and destinations. GitHub transfers are bounded, extracted privately and checked for unsafe ZIP members. Tokens never appear in errors and are not sent on download redirects.</li>
 <li>Restore and get only read remotes. Restore holds the project’s <code>.projr/build.lock</code> claim; <code>proj get</code> does not, and neither locks its output directory against other writers. Neither is crash-atomic: a process that is killed mid-update can leave a label partly updated, with set-aside originals in a <code>.projr-get-*</code> folder beside it.</li>
-<li>Recorded destinations are read from the 100 newest attempt records; an older build falls back to its destination template, where <code>@uuid</code> cannot resolve.</li>
+<li>Recorded destinations can be recovered from attempts older than the 100 entries shown by <code>proj history</code>. The history reader still checks record and byte limits.</li>
 <li>A local remote using <code>structure: latest</code> with <code>path-append-label: false</code> is not read. projcli producers’ attempt records are not read over the GitHub API, so <code>--repo</code> without <code>--tag</code> resolves recorded destinations only from a projr BUILDLOG.</li>
 <li>Raw inputs are fetched before a build by <code>build.source</code>, or on demand by <a href="../cli/source.html"><code>proj source</code></a>, which share this installation path.</li>
 </ul>
