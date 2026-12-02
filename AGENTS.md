@@ -156,9 +156,10 @@ source tree before release; a passing stacked preparation is not M1 completion.
 R-package data lookup is built in as output-r-data with fixed final project/data;
 safe lookup still requires a declared selected cache and version. Lookup never
 activates writes. Only explicit canonical or per-layer normalized legacy data
-declarations enter ordinary output clearing/recovery/promotion/publication.
-Reject redirection and alias conflicts before merge; no special preservation
-policy, new language roles or edits to the existing R package.
+declarations enter recovery, promotion and configured publication.
+Keep curated project/data files across every clear policy and include this role
+in Git and R packages by default. Respect explicit ignore overrides and reject
+redirection and alias conflicts before merge.
 
 Embedding header defaults must retain every effective format choice and native
 order. Use guarded same-directory source replacement, preserving permissions and
@@ -758,9 +759,11 @@ without `projr_`. Never download/install proj or publish to PyPI without approva
 
 ## Optional R maintenance candidate (26 October)
 
-User request: independent WHAT flags belong in build.r (document/readme/renv-snapshot),
-not config.r; config.r.rscript/session retain execution HOW. Default false preserves
-existing projcli behavior; this differs from legacy automatic renv detection.
+User request: build.r.document and build.r.readme select independent actions
+and default to false. config.r.rscript/session select how R runs.
+For renv, the 25 November decision supersedes the
+earlier opt-in default: build.renv defaults to automatic detection in production
+output builds. Normalise the earlier build.r.renv-snapshot spelling per layer.
 Reuse RunEnvironment, fixed R driver files and BuildState recovery. Production
 pre snapshot precedes start hooks (matching original projr); post snapshot/document/readme follows
 promotion, before inventory/distribution. Preserve clear and end-hook adjacency.

@@ -178,15 +178,7 @@ fn analysis(
             "Pipeline selection or placement differs from the recorded build"
         );
     }
-    let all_hooks = [&project.build.hooks]
-        .into_iter()
-        .chain(project.dev.hooks.as_ref())
-        .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
-        .flatten()
-        .flatten()
-        .cloned()
-        .chain(crate::pipeline::hook_entries(&project))
-        .collect::<Vec<_>>();
+    let all_hooks = crate::pipeline::hook_groups(&project);
     let mut scripts = match &plan.scripts {
         Some(entries) => crate::script_selection::resolve(root, entries, &cfg, || {
             build::resolve_fallback_scripts(root, &all_hooks)
