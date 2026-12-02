@@ -149,14 +149,15 @@ impl SettingsConfig {
     pub(crate) fn clear_stage(
         &self,
         explicit: Option<OutputClearStage>,
-        legacy_yaml: Option<&str>,
+        build_policy: Option<&str>,
         environment: Option<&str>,
     ) -> anyhow::Result<OutputClearStage> {
         if let Some(value) = explicit.or(self.output_clear_stage) {
             return Ok(value);
         }
-        legacy_yaml
-            .or(environment)
+        environment
+            .filter(|value| !value.is_empty())
+            .or(build_policy)
             .map(OutputClearStage::parse)
             .transpose()
             .map(|value| value.unwrap_or(OutputClearStage::None))
@@ -322,6 +323,8 @@ pub struct BuildConfig {
     pub package: Option<Value>,
     #[serde(default)]
     pub restrictions: RestrictionsConfig,
+    /// Final-output clearing policy for a production build.
+    #[serde(rename = "clear-output", alias = "clear_output")]
     pub clear_output: Option<String>,
     pub output_run: Option<bool>,
 }
@@ -1054,6 +1057,22 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
     let mut value: Value = serde_json::to_value(yaml)
         .with_context(|| format!("Failed to convert configuration {path}"))?;
     normalize_r_data_layer(&mut value, path)?;
+    if let Some(build) = value.get_mut("build").and_then(Value::as_object_mut) {
+        if let Some(legacy) = build.remove("clear_output") {
+            anyhow::ensure!(
+                !build.contains_key("clear-output"),
+                "Specify only one spelling of build.clear-output in {path}"
+            );
+            build.insert("clear-output".into(), legacy);
+        }
+        if let Some(policy) = build.get("clear-output") {
+            let policy = policy
+                .as_str()
+                .context("build.clear-output must be a string")?;
+            validate_clear_output(Some(policy))
+                .with_context(|| format!("Invalid build.clear-output in {path}"))?;
+        }
+    }
     if let Some(key) = value.get("profile") {
         crate::profile::parse_profile_key(key)
             .with_context(|| format!("Invalid profile key in {path}"))?;
