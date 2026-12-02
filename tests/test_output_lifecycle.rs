@@ -158,6 +158,91 @@ fn clear_policy_defaults_none_and_explicit_cli_overrides_yaml_then_legacy_enviro
 }
 
 #[test]
+fn build_clear_output_uses_the_environment_and_accepts_profile_overrides() {
+    for (overlay, environment, explicit, remains) in [
+        ("", None, None, false),
+        ("", Some("never"), None, true),
+        ("", Some(""), None, false),
+        ("", Some("pre"), Some("none"), true),
+        ("build:\n  clear_output: never\n", None, None, true),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::create_dir(root.join("released")).unwrap();
+        fs::write(root.join("released/prior"), "old").unwrap();
+        fs::write(root.join("_projr.yml"), "directories:\n  cache: {path: cache}\n  output: {path: released}\nbuild:\n  git: false\n  scripts: [analysis.py]\n  clear-output: post\n").unwrap();
+        if !overlay.is_empty() {
+            fs::write(root.join("_projr-local.yml"), overlay).unwrap();
+        }
+        fs::write(root.join("analysis.py"), "pass\n").unwrap();
+        let result = invoke(root, "build", explicit, environment);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(root.join("released/prior").exists(), remains);
+    }
+}
+
+#[test]
+fn unchecked_query_can_inspect_an_invalid_build_clear_output() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&root).unwrap();
+    fs::write(root.join("_projr.yml"), "build: {clear_output: later}\n").unwrap();
+    let raw = proj::yml::merged_configuration_from(root, Some(""), false).unwrap();
+    assert_eq!(raw["build"]["clear-output"], "later");
+    assert!(proj::yml::merged_configuration_from(root, Some(""), true).is_err());
+    fs::write(
+        root.join("_projr-local.yml"),
+        "build: {clear-output: never}\n",
+    )
+    .unwrap();
+    assert!(proj::yml::parameter_value_from(root, Some(""), &[]).is_err());
+
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {clear_output: pre, pipeline: p, scripts: []}\n",
+    )
+    .unwrap();
+    let (_, layers) = proj::yml::get_combined_layers(Some(""), root).unwrap();
+    let keys: Vec<_> = layers.last().unwrap()["build"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["pipeline", "scripts", "clear-output"]);
+}
+
+#[test]
+fn invalid_clear_output_fails_even_if_the_layer_is_overridden() {
+    for policy in [
+        "clear-output: true",
+        "clear-output: none",
+        "clear-output: null",
+        "clear-output: pre\n  clear_output: pre",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::write(
+            root.join("_projr.yml"),
+            format!("build:\n  {policy}\n  scripts: []\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("_projr-local.yml"),
+            "build:\n  clear-output: never\n",
+        )
+        .unwrap();
+        let result = invoke(root, "build", Some("none"), None);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("build.clear-output"));
+        assert!(!root.join("VERSION").exists());
+    }
+}
+
+#[test]
 fn invalid_settings_in_active_layers_fail_before_start_hooks_or_state_writes() {
     for value in ["null", "true", "invalid", "never"] {
         for layer in ["_projr.yml", "_projr-local.yml"] {

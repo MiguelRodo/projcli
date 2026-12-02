@@ -174,7 +174,7 @@ flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
   A{"Analysis selected?"}
-  B{"Output build, promotion enabled<br/>and clear stage pre?"}
+  B{"Output build, promotion enabled<br/>and effective clear stage pre?"}
   C["[R] Pre-clear final outputs"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
   E{"Output build, promotion enabled<br/>and clear stage post?"}
@@ -286,8 +286,8 @@ path. This page does not introduce an always/finally-hook policy.
 | settings.output-clear-stage | none, pre or post; default none. |
 | pre | Clear immediately before selected analysis, after hooks and preparation. Production only. |
 | post | Clear immediately after successful analysis, before restoration, promotion or finalization. Production only. |
-| Precedence | Explicit CLI choice → merged YAML → legacy clear-stage environment fallback → default. |
-| Legacy compatibility | The existing PROJR_CLEAR_OUTPUT fallback and never/no-clear spelling remain supported; canonical no-clear is none. |
+| Precedence | Explicit CLI choice → settings.output-clear-stage → nonempty PROJR_CLEAR_OUTPUT → build.clear-output → preserve final files. |
+| Legacy compatibility | build.clear_output is an alias for build.clear-output. Either spelling accepts never. |
 
 Preview never clears final outputs. Ordinary generated-output clearing defaults
 to none; document-output replacement has its own controlled finalization rules.

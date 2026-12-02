@@ -211,6 +211,32 @@ fn archive_version_check_refuses_before_hooks_and_honours_rule_and_opt_out() {
 }
 
 #[test]
+fn projr_buildlog_supplies_the_archive_base_in_a_development_checkout() {
+    for log in [".projr/BUILDLOG.md", "BUILDLOG.md"] {
+        let (_temporary, root) = project(json!({
+            "remotes":{"local":{"store":{"path":"../archive"}}},
+            "build":{"dest":"store"}
+        }));
+        fs::create_dir_all(root.join(".projr")).unwrap();
+        fs::write(root.join(log), "## v1.2.4-1: dev\n## v1.2.3: release\n").unwrap();
+        fs::write(root.join("VERSION"), "v1.2.4-1\n").unwrap();
+        let archive = root.parent().unwrap().join("archive");
+        fs::create_dir(&archive).unwrap();
+        fs::write(archive.join("VERSION"), "Project: v1.2.4\n").unwrap();
+        let behind = failed(build(&root, &[], None));
+        assert!(behind.contains("local base is behind"), "{behind}");
+        fs::write(
+            root.join(log),
+            "## v1.2.4: 2026-12-01\n**`projr` config**\n```yaml\nbad: [\n```\n",
+        )
+        .unwrap();
+        let report = ok(build(&root, &[], None));
+        assert!(report.contains("Local base: v1.2.4"), "{report}");
+        assert!(archive.join("output/v1.2.5/out.csv").is_file());
+    }
+}
+
+#[test]
 fn populated_archives_without_a_version_and_named_titles_are_checked() {
     let (_temporary, root) = project(json!({
         "remotes":{"local":{"store":{"path":"../archive"},"other":{"path":"../other"}}},
