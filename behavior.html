@@ -940,6 +940,7 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="version-authoritative-description-synchronization-source-candidate" class="level2">
 <h2 class="anchored" data-anchor-id="version-authoritative-description-synchronization-source-candidate">VERSION-authoritative DESCRIPTION synchronization (source candidate)</h2>
+<p>Project VERSION writes use the projr single-line form, including the leading <code>v</code>, a hyphen before a development counter, and a terminating newline. Existing accepted inputs remain readable and pre-distribution failure restores their original bytes.</p>
 <p>VERSION remains authoritative. settings.sync-description-version defaults true: update an existing DESCRIPTION Version on release/dev/set writes, never create it. Preserve other bytes and exact pre-distribution recovery. Previews do not synchronize. Malformed/multi-record metadata fails before hooks. Named R helpers support this explicit core policy; legacy callbacks retain their original authority. See <a href="./configuration.html#version-and-description-synchronization-source-candidate">configuration</a>.</p>
 </section>
 <section id="explicit-init-metadata-candidate" class="level2">

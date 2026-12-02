@@ -605,7 +605,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="standard-behavior" class="level2">
 <h2 class="anchored" data-anchor-id="standard-behavior">Standard Behavior</h2>
 <p>Select a project with <code>--project PATH</code>, or let the command find the nearest folder with a projr configuration (else the current directory). It reads VERSION and prints a version such as <code>v1.0.0</code>. VERSION can contain plain version text or the supported JSON object.</p>
-<p>If the <code>VERSION</code> file is missing, the tool attempts to fall back and parse the version from an R package <code>DESCRIPTION</code> file if one is present in the project root. If neither a <code>VERSION</code> file nor a <code>DESCRIPTION</code> file exists, it reports <code>v0.0.1</code> without creating a file. Reading a version does not synchronize VERSION and DESCRIPTION. That proposed synchronization remains in an unmerged change.</p>
+<p>An ordinary <code>proj version get</code> requires a readable VERSION file. Version reads inside a managed build can use its captured version. <code>proj version set</code> and production builds write a single line such as <code>v1.2.3</code> or <code>v1.2.3-4</code>, followed by a newline. The text query keeps its existing dotted development display.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> version get</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="options" class="level2">
@@ -637,7 +637,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="existing-description-metadata" class="level2">
 <h2 class="anchored" data-anchor-id="existing-description-metadata">Existing DESCRIPTION metadata</h2>
-<p>In this source candidate, VERSION writes also synchronize the Version field of an existing DESCRIPTION by default. No DESCRIPTION is created. Disable with settings.sync-description-version: false. See the <a href="../configuration.html#version-and-description-synchronization-source-candidate">policy and preservation limits</a>.</p>
+<p>VERSION writes also synchronize the Version field of an existing DESCRIPTION by default. No DESCRIPTION is created. Disable with settings.sync-description-version: false. See the <a href="../configuration.html#version-and-description-synchronization-source-candidate">policy and preservation limits</a>.</p>
 
 
 </section>

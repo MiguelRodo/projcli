@@ -546,6 +546,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
   <li><a href="#reference-baselines" id="toc-reference-baselines" class="nav-link" data-scroll-target="#reference-baselines">Reference baselines</a></li>
+  <li><a href="#project-version-file-projr-0.12.0" id="toc-project-version-file-projr-0.12.0" class="nav-link" data-scroll-target="#project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</a></li>
   <li><a href="#pr123-development-preview-mutation-gates" id="toc-pr123-development-preview-mutation-gates" class="nav-link" data-scroll-target="#pr123-development-preview-mutation-gates">PR123: development-preview mutation gates</a></li>
   <li><a href="#pr124-product-authority-and-renderer-contract" id="toc-pr124-product-authority-and-renderer-contract" class="nav-link" data-scroll-target="#pr124-product-authority-and-renderer-contract">PR124: product authority and renderer contract</a></li>
   <li><a href="#pr125-captured-root-and-explicit-selection" id="toc-pr125-captured-root-and-explicit-selection" class="nav-link" data-scroll-target="#pr125-captured-root-and-explicit-selection">PR125: captured root and explicit selection</a></li>
@@ -720,6 +721,15 @@ ul.task-list li input[type="checkbox"] {
 <li>Rust pre-migration baseline: <a href="https://github.com/MiguelRodo/projcli/tree/024589bbb6d471c3b1430057f76f5b2149444fac">024589b</a>.</li>
 </ul>
 <p>New comparisons must pin source commits and relevant files, record the decision and rationale, link executed tests, and distinguish approved, implemented and unverified behavior. Changing a reference baseline does not silently change the product contract.</p>
+</section>
+<section id="project-version-file-projr-0.12.0" class="level2">
+<h2 class="anchored" data-anchor-id="project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</h2>
+<ul>
+<li><strong>Same.</strong> Writes use a single version with a leading <code>v</code>, the default hyphen before a development counter, and a final newline. projr removes the leading <code>v</code> when reading and splits the numeric components. See its <a href="https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R">VERSION writer and reader</a> and <a href="https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-version.R">default version format</a>.</li>
+<li><strong>Different.</strong> Readers still accept older labelled and JSON versions. DESCRIPTION and the CLI text query keep their dotted development form. Custom <code>settings.version-format</code> is separate work.</li>
+<li><strong>Evidence.</strong> The setter rustdoc verifies the file bytes. Real Git tests check the release in the commit and the development successor in the working tree. Recovery fixtures keep their original labelled, dotted and CRLF inputs. Candidate M1, M2, M3 and renderer acceptance drivers check the new bytes.</li>
+<li><strong>Ponytail (full).</strong> The shared writer reuses the existing version formatter used by cache keys. The Git clean-state witness calls that same writer.</li>
+</ul>
 </section>
 <section id="pr123-development-preview-mutation-gates" class="level2">
 <h2 class="anchored" data-anchor-id="pr123-development-preview-mutation-gates">PR123: development-preview mutation gates</h2>
