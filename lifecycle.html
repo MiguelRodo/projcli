@@ -1028,13 +1028,13 @@ Figure&nbsp;6: Released publication boundary: preserve local release; do not und
 <div aria-describedby="fig-lifecycle-local-csv-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
 
-<pre class="mermaid mermaid-js" data-fig-alt="Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then capture outputs and replace CSV before publication and end hooks." data-label="fig-lifecycle-local-csv">%%{init: {"htmlLabels": false}}%%
+<pre class="mermaid mermaid-js" data-fig-alt="Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks." data-label="fig-lifecycle-local-csv">%%{init: {"htmlLabels": false}}%%
 flowchart TB
   A["Validate existing CSV history"] --&gt; B["Start hooks and preparation"]
   B --&gt; C["Capture raw / opted-in cache&lt;br/&gt;Save pre snapshot in selected cache when present"]
   C --&gt; D["Existing pre-clear / analysis / post-clear"]
   D --&gt; E["Restore renderer and native state&lt;br/&gt;Promote selected output/docs"]
-  E --&gt; F["Capture output/docs&lt;br/&gt;Replace CSV: pre + post + history"]
+  E --&gt; F["Capture output/docs and write manifest history&lt;br/&gt;Prepend BUILDLOG and CHANGELOG entries"]
   F --&gt; G["Existing optional publication&lt;br/&gt;End hooks then next-dev"]
 </pre>
 </div>
