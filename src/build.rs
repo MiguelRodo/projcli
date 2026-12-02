@@ -384,18 +384,23 @@ pub fn build_project_with_policies(
         }
         // Hook files from either build mode or any pipeline never count as
         // discovered analysis (projr).
-        let mut all_hooks: Vec<String> = [
+        let all_hooks: Vec<Vec<String>> = [
             Some(&project_config.build.hooks),
             project_config.dev.hooks.as_ref(),
         ]
         .into_iter()
         .flatten()
+        .chain(
+            project_config
+                .pipelines
+                .0
+                .iter()
+                .filter_map(|(_, pipeline)| pipeline.hooks.as_ref()),
+        )
         .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
-        .flatten()
         .flatten()
         .cloned()
         .collect();
-        all_hooks.extend(crate::pipeline::hook_entries(&project_config));
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -569,10 +574,7 @@ pub fn build_project_with_policies(
         let mut validation_files = resolved_files.clone();
         validation_files.extend(resolved_hooks.clone());
         for file in &validation_files {
-            if !matches!(
-                file.extension(),
-                Some("R" | "r" | "py" | "qmd" | "Rmd" | "rmd")
-            ) {
+            if !crate::script_selection::supported(file) {
                 anyhow::bail!(
                     "Unsupported selected script extension; select R, Python, QMD or R Markdown inputs"
                 );
@@ -2079,6 +2081,14 @@ pub(crate) fn resolve_explicit_scripts(
     project_root: &camino::Utf8Path,
     scripts: &[String],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    resolve_hook_patterns(project_root, scripts, true)
+}
+
+fn resolve_hook_patterns(
+    project_root: &camino::Utf8Path,
+    scripts: &[String],
+    require_matches: bool,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
@@ -2123,7 +2133,7 @@ pub(crate) fn resolve_explicit_scripts(
                 );
             }
         }
-        if !matched {
+        if require_matches && !matched {
             anyhow::bail!("Explicit script/hook pattern matched no files: {pattern}");
         }
     }
@@ -2408,29 +2418,25 @@ fn rewrite_bookdown_yml(
 /// Evaluates Path B: Fallback Automated Auto-Discovery.
 ///
 /// Sweeps the project root for regular .qmd, .Rmd/.rmd, .R/.r and .py files
-/// and sorts them together alphabetically, as projr does (`.py` is a projcli
-/// addition). Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
+/// and sorts them together alphabetically, as projr 0.12 does. Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose
 /// names start with `_`, and root files named as hooks in `hooks`. The sweep is
 /// shallow and does not follow links. Directory/entry read errors and non-UTF-8
 /// paths return errors rather than becoming an empty or incomplete selection.
 pub(crate) fn resolve_fallback_scripts(
     project_root: &camino::Utf8Path,
-    hooks: &[String],
+    hooks: &[Vec<String>],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let entries = fs::read_dir(project_root)
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
-    let hook_names: Vec<&str> = hooks
-        .iter()
-        .filter_map(|hook| {
-            let mut parts = camino::Utf8Path::new(hook)
-                .components()
-                .filter(|part| *part != camino::Utf8Component::CurDir);
-            match (parts.next(), parts.next()) {
-                (Some(camino::Utf8Component::Normal(name)), None) => Some(name),
-                _ => None,
-            }
-        })
-        .collect();
+    let mut hook_files = std::collections::HashSet::new();
+    for group in hooks {
+        for hook in resolve_hook_patterns(project_root, group, false)? {
+            hook_files.insert(
+                fs::canonicalize(&hook)
+                    .with_context(|| format!("Cannot identify hook file {hook}"))?,
+            );
+        }
+    }
     let mut files = Vec::new();
 
     for entry in entries {
@@ -2450,12 +2456,19 @@ pub(crate) fn resolve_fallback_scripts(
             camino::Utf8PathBuf::try_from(entry.path()).context("Non-UTF-8 path encountered")?;
         let name = path.file_name().unwrap_or_default();
         let included = match path.extension() {
-            Some("qmd" | "py") => true,
+            Some("qmd") => true,
+            Some(ext) if ext.eq_ignore_ascii_case("py") => !name.starts_with('_'),
             Some("Rmd" | "rmd") => name != "README.Rmd",
             Some("R" | "r") => !name.starts_with('_') && name != "renv_repos.R",
             _ => false,
         };
-        if included && !hook_names.contains(&name) {
+        if included
+            && (hook_files.is_empty()
+                || !hook_files.contains(
+                    &fs::canonicalize(&path)
+                        .with_context(|| format!("Cannot identify discovered script {path}"))?,
+                ))
+        {
             files.push(path);
         }
     }
@@ -2846,7 +2859,7 @@ fn execute_script(
             c.arg(script_path.as_std_path());
             c
         }
-        "py" => {
+        ext if ext.eq_ignore_ascii_case("py") => {
             let python_exe = resolved_python_cmd.unwrap_or("python");
             let mut c = environment.command(python_exe);
             c.arg(script_path.as_std_path());

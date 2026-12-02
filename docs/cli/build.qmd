@@ -79,8 +79,13 @@ Document renderers and hooks keep their own execution rules.
   - If no project document is selected, the project does not render.
 - **Fallback Execution (Path B):**
   - If no `build.scripts` is provided, the engine auto-discovers build targets.
-  - Will execute a Quarto project if `_quarto.yml` exists, or a Bookdown project if `_bookdown.yml` exists, and then run the top-level `.R`/`.r` scripts (and `.py`, a projcli addition) in alphabetical order, with the same exclusions as below. Top-level documents beside a project are not rendered separately.
-  - Otherwise, it falls back to a shallow workspace sweep and runs `.qmd`, `.Rmd`/`.rmd`, `.R`/`.r` and `.py` files together in alphabetical order, as projr does (`.py` is a projcli addition). Like projr, it skips `README.Rmd`, `renv_repos.R`, R scripts whose names start with `_`, and files configured as build or dev hooks.
+  - Will execute a Quarto project if `_quarto.yml` exists, or a Bookdown project if `_bookdown.yml` exists, and then run the top-level `.R`/`.r` scripts and Python scripts in alphabetical order, with the same exclusions as below. Top-level documents beside a project are not rendered separately.
+  - Otherwise, it falls back to a shallow workspace sweep and runs `.qmd`, `.Rmd`/`.rmd`, `.R`/`.r` and `.py` files together in alphabetical order, as in projr 0.12. Like projr, it skips `README.Rmd`, `renv_repos.R`, R and Python scripts whose names start with `_`, and files configured as build or dev hooks.
+- **Python interpreter.** Set `PROJR_PYTHON` to an executable name on PATH or
+  the path of your interpreter. The build probes it with `--version` before
+  hooks. An explicit interpreter must report a Python version. With the variable
+  empty or unset, proj tries the active virtual environment, then `python3`
+  and `python` on PATH. The `.py` extension is case-insensitive.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
