@@ -1,0 +1,355 @@
+//! Local production script replay in a detached checkout.
+use crate::{build, get, paths::is_managed_output, yml::ValidatedConfig};
+use anyhow::{Context, Result, ensure};
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
+use std::{collections::BTreeMap, fs};
+
+/// Prepared source and commit selection, dependency policy and final byte comparison.
+#[derive(Serialize)]
+pub struct Replay {
+    /// Local clone with the executed code and its outputs.
+    pub checkout: crate::reproduce_checkout::Checkout,
+    /// Dependencies used by this run.
+    pub dependencies: &'static str,
+    /// Per-file and per-directory comparison with the selected release.
+    pub comparison: crate::reproduce::Comparison,
+}
+
+fn checked_path(root: &Utf8Path, path: &Utf8Path) -> Result<Utf8PathBuf> {
+    let physical =
+        Utf8PathBuf::try_from(crate::path_safety::resolve_path(path.as_std_path(), true)?)?;
+    ensure!(
+        physical != root && physical.starts_with(root),
+        "Replay paths must stay inside the checkout"
+    );
+    Ok(physical)
+}
+
+fn directories(
+    root: &Utf8Path,
+    config: &ValidatedConfig,
+    inputs: &[Utf8PathBuf],
+) -> Result<BTreeMap<String, Utf8PathBuf>> {
+    let protected: Vec<_> = [
+        "R",
+        "man",
+        "tests",
+        "renv",
+        "DESCRIPTION",
+        "VERSION",
+        "_projr.yml",
+        "_projr-local.yml",
+    ]
+    .iter()
+    .map(|f| root.join(f))
+    .chain(inputs.iter().cloned())
+    .collect();
+    let mut dirs = BTreeMap::new();
+    for label in config.directories.keys() {
+        if is_managed_output(label)
+            || get::is_raw(label)
+            || label.to_ascii_lowercase().starts_with("cache")
+        {
+            dirs.insert(
+                label.clone(),
+                checked_path(root, &config.get_path(root, label)?)?,
+            );
+        }
+    }
+    get::check_destinations(
+        Some(root),
+        &dirs.values().cloned().collect::<Vec<_>>(),
+        &protected,
+    )?;
+    Ok(dirs)
+}
+
+fn empty(root: &Utf8Path, path: &Utf8Path) -> Result<()> {
+    checked_path(root, path)?;
+    if path.try_exists()? {
+        ensure!(path.is_dir(), "Replay directory is a file");
+        fs::remove_dir_all(path)?;
+    }
+    fs::create_dir_all(path)?;
+    Ok(())
+}
+
+/// Verify every raw label before replacing any raw directory in the clone.
+fn prepare_inputs(
+    baseline: &Utf8Path,
+    current: &Utf8Path,
+    dirs: &BTreeMap<String, Utf8PathBuf>,
+    profile: &str,
+    version: &str,
+) -> Result<()> {
+    let raw = crate::yml::get_combined_yml(Some(profile), baseline)?;
+    let declarations = raw
+        .get("directories")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let cfg = crate::yml::ProjConfig {
+        directories: serde_json::from_value(declarations)?,
+        ..Default::default()
+    }
+    .validate_and_resolve(baseline, false)?;
+    let mut base_dirs = directories(baseline, &cfg, &[])?;
+    base_dirs.retain(|label, _| get::is_raw(label));
+    ensure!(
+        base_dirs
+            .keys()
+            .eq(dirs.keys().filter(|label| get::is_raw(label))),
+        "The selected code and build have different raw labels"
+    );
+    let source = get::metadata_source(baseline);
+    for (label, path) in &base_dirs {
+        let expected = get::snapshot(&source.store, &source.csv, label, version)?
+            .and_then(|s| s.files)
+            .with_context(|| format!("Missing recorded raw input inventory for {label}"))?;
+        ensure!(
+            get::hash_dir(path, label)? == expected,
+            "Tracked input bytes differ from the release inventory for {label}"
+        );
+    }
+    for (label, path) in base_dirs {
+        let dest = &dirs[&label];
+        empty(current, dest)?;
+        if path.try_exists()? {
+            crate::copy_dir_recursive(&path, dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn analysis(
+    checkout: &crate::reproduce_checkout::Checkout,
+    baseline: &Utf8Path,
+) -> Result<crate::reproduce::Comparison> {
+    let root = &checkout.path;
+    let _claim = crate::attempt::Attempt::acquire(root)?;
+    let profile = checkout.record.profiles.join(",");
+    let (raw, layers) = crate::yml::get_combined_layers(Some(&profile), root)?;
+    let order = crate::run_context::directory_order(&raw);
+    let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
+    let cfg = project.validate_and_resolve(root, false)?;
+    ensure!(
+        !root.join("_quarto.yml").try_exists()? && !root.join("_bookdown.yml").try_exists()?,
+        "Replay of document projects is not implemented"
+    );
+    ensure!(
+        !root.join("renv.lock").try_exists()? && !root.join("DESCRIPTION").try_exists()?,
+        "Dependency reconstruction for renv or DESCRIPTION is not implemented"
+    );
+    ensure!(
+        project.build.r == Default::default(),
+        "Replay of R package housekeeping is not implemented"
+    );
+    let selection = match &checkout.record.pipelines {
+        Some(p) => {
+            ensure!(
+                p.omitted_names == 0,
+                "Pipeline names are incomplete in the recorded build"
+            );
+            crate::pipeline::Selection::Entries(p.names.clone())
+        }
+        None => crate::pipeline::Selection::None,
+    };
+    let plan = crate::pipeline::plan(&project, &layers, false, Some(&selection), None)?;
+    if let Some(recorded) = &checkout.record.pipelines {
+        let evidence = crate::attempt_log::PipelineEvidence::from_plan(&plan)
+            .context("Recorded pipeline could not be resolved")?;
+        ensure!(
+            recorded.names == evidence.names
+                && recorded.scripts_placement == evidence.scripts_placement
+                && recorded.hooks_placement == evidence.hooks_placement,
+            "Pipeline selection or placement differs from the recorded build"
+        );
+    }
+    let all_hooks = [&project.build.hooks]
+        .into_iter()
+        .chain(project.dev.hooks.as_ref())
+        .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
+        .flatten()
+        .flatten()
+        .cloned()
+        .chain(crate::pipeline::hook_entries(&project))
+        .collect::<Vec<_>>();
+    let mut scripts = match &plan.scripts {
+        Some(entries) => crate::script_selection::resolve(root, entries, &cfg, || {
+            build::resolve_fallback_scripts(root, &all_hooks)
+        })?,
+        None => build::resolve_fallback_scripts(root, &all_hooks)?,
+    };
+    scripts.retain(|file| file != &root.join("README.Rmd"));
+    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
+        let mut files = Vec::new();
+        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
+            files.extend(build::resolve_explicit_scripts(root, stage)?);
+        }
+        Ok(files)
+    };
+    let pre = stage_hooks(&plan.hooks.pre)?;
+    let post = stage_hooks(&plan.hooks.post)?;
+    let sources = scripts
+        .iter()
+        .chain(&pre)
+        .chain(&post)
+        .cloned()
+        .collect::<Vec<_>>();
+    for path in &sources {
+        let path = checked_path(root, path)?;
+        ensure!(
+            path.is_file() && matches!(path.extension(), Some("py" | "R" | "r")),
+            "Local replay supports plain R and Python scripts and hooks"
+        );
+    }
+    let dirs = directories(root, &cfg, &sources)?;
+    let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
+    env.replay_at(root);
+    env.set_rscript(project.config.r.executable(root)?);
+    let version =
+        crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
+    let quarto = crate::run_context::select_quarto_profiles(env.text("QUARTO_PROFILE"), root)?;
+    let cache = crate::paths::select_safe_cache(
+        cfg.directories.iter().map(|(l, d)| (l.as_str(), d.safe)),
+        &order,
+    )?;
+    let ctx = crate::run_context::ContextFile::capture(
+        root,
+        &cfg,
+        checkout.record.profiles.clone(),
+        quarto,
+        order,
+        version.clone(),
+        false,
+    )?;
+    env.set(crate::RUN_CONTEXT_ENV, ctx.path().as_os_str());
+    env.set("PROJR_BUILD_VERSION", &checkout.version);
+    let (_, python, _) = crate::build_pre::run_pre_flight_checks_in(
+        root, &cfg, false, &sources, false, false, &env,
+    )?;
+    prepare_inputs(baseline, root, &dirs, &profile, &checkout.version)?;
+    let saved =
+        crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
+    let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
+        for path in list {
+            checked_path(root, path)?;
+            build::execute_script(
+                root,
+                path,
+                Some(&profile),
+                python.as_deref(),
+                &env,
+                build::ExecutionDirectory::Project,
+                None,
+            )?;
+        }
+        Ok(())
+    };
+    let run = (|| -> Result<()> {
+        if crate::version_get_from(root).as_ref() != Some(&version) {
+            crate::version::version_set_at_with_sync(root, &version, false)?;
+        }
+        hooks(&pre)?;
+        let dirs = directories(root, &cfg, &sources)?;
+        for (label, path) in &dirs {
+            if !get::is_raw(label) {
+                empty(root, path)?;
+            }
+        }
+        for path in &sources {
+            checked_path(root, path)?;
+        }
+        let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
+        build::execute_build_pipeline(
+            root,
+            &steps,
+            &Default::default(),
+            None,
+            None,
+            Some(profile.clone()),
+            python.as_deref(),
+            &env,
+            build::ExecutionDirectory::Project,
+            cfg.config.r.session,
+            &|_| Ok(()),
+        )?;
+        if let Some(cache) = cache {
+            let cache = &dirs[&cache];
+            for (label, dest) in dirs
+                .iter()
+                .filter(|(label, _)| crate::paths::is_generated_output(label))
+            {
+                let staged = checked_path(
+                    root,
+                    &cache.join("projr").join(version.cache_key()).join(label),
+                )?;
+                if staged.try_exists()? {
+                    checked_path(root, dest)?;
+                    crate::local_store::store_files(
+                        root,
+                        &staged,
+                        dest,
+                        crate::local_store::StoreStrategy::UploadAll,
+                        false,
+                    )?;
+                }
+            }
+        }
+        hooks(&post)?;
+        ensure!(
+            raw == crate::yml::get_combined_yml(Some(&profile), root)?,
+            "Replay configuration changed during execution"
+        );
+        Ok(())
+    })();
+    saved.restore_result(run)?;
+    crate::reproduce::compare(root, baseline, &checkout.version, Some(&profile))
+}
+
+/// Replay a Git-recorded local build with its selected production scripts and hooks.
+/// Creates a new `destination` checkout, verifies and installs its baseline's
+/// tracked raw inputs, removes stale outputs and cache files in the checkout,
+/// then compares release paths and MD5s. Omitting the destination leaves
+/// a successful clone in a temporary directory. An explicit destination is
+/// also retained on execution failure for inspection. `branch`, `commit` and `version`
+/// follow [local checkout selection](crate::reproduce_checkout::checkout).
+///
+/// Supports script-only R/Python projects using available dependencies.
+/// Missing inputs or unsupported render/dependency plans fail before any hook.
+pub fn run(
+    source: &Utf8Path,
+    destination: Option<&Utf8Path>,
+    branch: Option<&str>,
+    commit: Option<&str>,
+    version: Option<&str>,
+) -> Result<Replay> {
+    let temporary = if destination.is_none() {
+        Some(tempfile::Builder::new().prefix("proj-replay-").tempdir()?)
+    } else {
+        None
+    };
+    let path = match destination {
+        Some(path) => path.to_owned(),
+        None => Utf8PathBuf::try_from(
+            temporary
+                .as_ref()
+                .expect("created for an omitted path")
+                .path()
+                .canonicalize()?,
+        )?
+        .join("checkout"),
+    };
+    let checkout = crate::reproduce_checkout::checkout(source, &path, branch, commit, version)?;
+    let comparison = crate::reproduce_checkout::with_baseline(&checkout, |baseline| {
+        analysis(&checkout, baseline)
+    })?;
+    if let Some(temporary) = temporary {
+        let _ = temporary.keep();
+    }
+    Ok(Replay {
+        checkout,
+        dependencies: "available_unpinned",
+        comparison,
+    })
+}

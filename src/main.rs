@@ -54,10 +54,13 @@ pub enum Commands {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Verify outputs against a recorded build.
+    /// Replay a recorded local build and compare its outputs.
+    #[command(args_conflicts_with_subcommands = true)]
     Reproduce {
+        #[command(flatten)]
+        selection: ReplaySelection,
         #[command(subcommand)]
-        command: ReproduceCommands,
+        command: Option<ReproduceCommands>,
     },
     /// Inspect, publish or restore remote data.
     Remote {
@@ -652,20 +655,7 @@ pub enum IgnoreCommands {
 #[derive(Subcommand)]
 pub enum ReproduceCommands {
     /// Clone the local project and select a tracked build's code.
-    Checkout {
-        /// New checkout path outside the local source repository.
-        #[arg(long)]
-        path: camino::Utf8PathBuf,
-        /// Branch containing the build; defaults to the repository's default branch.
-        #[arg(long)]
-        branch: Option<String>,
-        /// Full or abbreviated commit on that branch.
-        #[arg(long)]
-        commit: Option<String>,
-        /// Exact release version, with or without a leading v.
-        #[arg(long)]
-        version: Option<String>,
-    },
+    Checkout(ReplaySelection),
     /// Compare final output and docs files against a local release manifest.
     Compare {
         /// Existing baseline project containing the recorded build inventory.
@@ -680,31 +670,58 @@ pub enum ReproduceCommands {
     },
 }
 
-impl ReproduceCommands {
-    fn run(&self, root: &camino::Utf8Path) -> anyhow::Result<serde_json::Value> {
-        match self {
-            Self::Compare {
-                baseline,
-                version,
-                profile,
-            } => Ok(serde_json::to_value(proj::reproduce::compare(
+/// Branch, build and code selection in a new local checkout.
+#[derive(clap::Args)]
+pub struct ReplaySelection {
+    /// New checkout directory outside the source repository.
+    #[arg(long)]
+    path: Option<camino::Utf8PathBuf>,
+    /// Source branch to search.
+    #[arg(long)]
+    branch: Option<String>,
+    /// Code commit or upper bound on build selection.
+    #[arg(long)]
+    commit: Option<String>,
+    /// Exact build version to reproduce.
+    #[arg(long)]
+    version: Option<String>,
+}
+
+fn reproduce(
+    root: &camino::Utf8Path,
+    selection: &ReplaySelection,
+    command: Option<&ReproduceCommands>,
+) -> anyhow::Result<serde_json::Value> {
+    use anyhow::Context;
+    match command {
+        None => Ok(serde_json::to_value(proj::replay::run(
+            root,
+            selection.path.as_deref(),
+            selection.branch.as_deref(),
+            selection.commit.as_deref(),
+            selection.version.as_deref(),
+        )?)?),
+        Some(ReproduceCommands::Compare {
+            baseline,
+            version,
+            profile,
+        }) => Ok(serde_json::to_value(proj::reproduce::compare(
+            root,
+            baseline,
+            version,
+            profile.as_deref(),
+        )?)?),
+        Some(ReproduceCommands::Checkout(selection)) => {
+            Ok(serde_json::to_value(proj::reproduce_checkout::checkout(
                 root,
-                baseline,
-                version,
-                profile.as_deref(),
-            )?)?),
-            Self::Checkout {
-                path,
-                branch,
-                commit,
-                version,
-            } => Ok(serde_json::to_value(proj::reproduce_checkout::checkout(
-                root,
-                path,
-                branch.as_deref(),
-                commit.as_deref(),
-                version.as_deref(),
-            )?)?),
+                selection
+                    .path
+                    .as_deref()
+                    .context("Specify --path for the checkout")?,
+                selection.branch.as_deref(),
+                selection.commit.as_deref(),
+                selection.version.as_deref(),
+            )?)?)
         }
     }
 }
@@ -771,13 +788,16 @@ fn main() {
 
     match &cli.command {
         Commands::Capabilities => unreachable!("Capabilities handled before project selection"),
-        Commands::Reproduce { command } => match command.run(&root) {
-            Ok(report) => println!(
-                "{}",
-                serde_json::to_string_pretty(&report).expect("Reproduction result is serializable")
-            ),
-            Err(error) => fail(format_args!("Reproduction operation failed: {error:#}")),
-        },
+        Commands::Reproduce { selection, command } => {
+            match reproduce(&root, selection, command.as_ref()) {
+                Ok(report) => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .expect("Reproduction result is serializable")
+                ),
+                Err(error) => fail(format_args!("Reproduction operation failed: {error:#}")),
+            }
+        }
         Commands::History { attempt, limit } => {
             match proj::history::read(&root, attempt.as_deref(), *limit) {
                 Ok(history) => print!("{}", history.markdown()),

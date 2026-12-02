@@ -1320,3 +1320,136 @@ fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone(
     );
     assert!(!parent.join("broken").exists());
 }
+
+#[test]
+fn reproduce_executes_release_scripts_in_a_detached_clone_without_publishing_or_bumping() {
+    let f = Fixture::new(true);
+    // The recorded raw files are tracked in Git. The analysis must actually
+    // run at the selected version; the release's final result is also tracked.
+    fs::create_dir(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "known bytes").unwrap();
+    let config = f.root.join("_projr.yml");
+    let text = fs::read_to_string(&config)
+        .unwrap()
+        .replace("  cache:", "  raw: {path: raw, ignore: []}\n  cache:");
+    fs::write(config, text).unwrap();
+    fs::write(f.root.join("analysis.py"),r#"import os,json,subprocess
+from pathlib import Path
+def query(*args):
+    return json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'],'--machine',*args]))['result']
+out=Path(query('path','get','--label','output','results.csv')['path'])
+out.parent.mkdir(parents=True,exist_ok=True)
+out.write_bytes(Path('raw/in').read_bytes()+query('version','get')['text'].encode())
+print('analysis replay witness')
+"#).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "tracked raw inputs and analysis"]);
+    let build = f.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let release = f.text(&["rev-parse", "HEAD"]);
+    let version = fs::read(f.root.join("VERSION")).unwrap();
+    let refs = f.git_at(&f.upstream, &["show-ref"]);
+    let status = f.git(&["status", "--porcelain"]);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let replay = |name: &str, args: &[&str]| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&f.root)
+            .args(["reproduce", "--path"])
+            .arg(parent.join(name))
+            .args(args)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .output()
+            .unwrap()
+    };
+    // previous.csv was a stale tracked output that the original build retained.
+    // Its absence proves the clone really started clean.
+    let out = replay("run", &["--version", "1.2.4"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &value["result"]["replay"];
+    assert_eq!(report["comparison"]["exact"], false);
+    assert_eq!(report["comparison"]["directories"][0]["missing"], 1);
+    assert_eq!(report["comparison"]["directories"][0]["identical"], 1);
+    assert_eq!(report["checkout"]["build_commit"], release);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
+    let fork = parent.join("run");
+    assert_eq!(
+        fs::read(fork.join("released/results.csv")).unwrap(),
+        fs::read(f.root.join("released/results.csv")).unwrap()
+    );
+    assert!(!fork.join("released/previous.csv").exists());
+    assert_eq!(
+        f.git_at(&fork, &["show", "HEAD:VERSION"]),
+        fs::read(fork.join("VERSION")).unwrap()
+    );
+    assert_eq!(
+        f.git_at(&fork, &["rev-parse", "HEAD"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+    assert_eq!(f.git(&["status", "--porcelain"]), status);
+    assert_eq!(fs::read(f.root.join("VERSION")).unwrap(), version);
+
+    // Run the first release's code against a newer build's changed raw bytes.
+    // The baseline has no stale result; every generated file must now match.
+    fs::write(f.root.join("raw/in"), "next input").unwrap();
+    fs::remove_file(f.root.join("released/previous.csv")).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "change the raw input and remove the obsolete output",
+    ]);
+    let build = f.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let baseline_commit = f.text(&["rev-parse", "HEAD"]);
+    let refs = f.git_at(&f.upstream, &["show-ref"]);
+    let out = replay("exact", &["--commit", &release, "--version", "1.2.5"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &value["result"]["replay"];
+    assert_eq!(report["comparison"]["exact"], true);
+    assert_eq!(report["checkout"]["code_commit"], release);
+    assert_eq!(report["checkout"]["build_commit"], baseline_commit);
+    assert_eq!(
+        fs::read(parent.join("exact/raw/in")).unwrap(),
+        b"next input"
+    );
+    assert_eq!(
+        fs::read(parent.join("exact/released/results.csv")).unwrap(),
+        fs::read(f.root.join("released/results.csv")).unwrap()
+    );
+    assert_eq!(
+        fs::read(parent.join("exact/VERSION")).unwrap(),
+        f.git(&["show", &format!("{release}:VERSION")])
+    );
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+
+    // An unsupported dependency environment stops before the analysis.
+    fs::write(f.root.join("renv.lock"), "{}").unwrap();
+    f.git(&["add", "renv.lock"]);
+    f.git(&["commit", "-m", "declare dependency environment"]);
+    let code = f.text(&["rev-parse", "HEAD"]);
+    let out = replay("unsupported", &["--commit", &code, "--version", "1.2.5"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}

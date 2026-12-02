@@ -5216,6 +5216,34 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   Git performs revision selection, cloning and checkout without a second
   object database or an added dependency.
 
+## Native local script replay (projr 0.12.0)
+
+- **Same for the supported path.** `proj reproduce` obtains the exact
+  build commit's raw input inventory and expected outputs, executes production
+  scripts and hooks in a new clone, cleans generated directories, and
+  compares relative paths and per-file MD5s. With both selectors, it runs
+  one commit's code against the selected version's inputs and outputs.
+  [projr replay](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce.R)
+  and [render lifecycle](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce-render.R)
+- **New and different.** Supports local Git-recorded projcli builds with
+  plain Python and R scripts, verified tracked raw inputs, and existing
+  unpinned dependencies. It runs from the clone's root with frozen
+  profile, version and directory mappings. A separate baseline worktree
+  preserves the selected build's manifest for comparison. The command does
+  not perform ordinary Git publication or send to configured remotes.
+- **Evidence.** The real-Git integration runs a Python script in a disposable
+  repository with a local upstream. It verifies production and replay output,
+  flags a stale release file that replay did not generate, gets an exact
+  result with older code and changed baseline inputs, preserves both Git refs
+  and code VERSION, and rejects an unsupported dependency environment.
+- **Unverified / pending.** Native R environment replay, remote input recovery,
+  GitHub sources, non-script renderers, package housekeeping and legacy
+  BUILDLOG-only build selection. Arbitrary script effects remain possible.
+- **Ponytail review (full).** Reused build's pipeline planner, script/hook
+  resolvers, native execution and managed run context, release manifest
+  codec, Git checkout selection and output comparison. Added no package
+  installation or new workflow dependency.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python

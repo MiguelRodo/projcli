@@ -70,6 +70,8 @@ pub mod get;
 /// Raw-input sources: `build.source`, `proj source` and `proj restore-repo`.
 pub mod source;
 
+/// Replay a recorded local production analysis.
+pub mod replay;
 /// Compare an executed checkout to a recorded build.
 pub mod reproduce;
 /// Prepare a detached checkout of a tracked projcli build.

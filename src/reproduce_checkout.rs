@@ -17,6 +17,9 @@ pub struct Checkout {
     pub build_commit: String,
     /// Commit checked out for execution.
     pub code_commit: String,
+    /// Snapshot whose release and profile selection were verified in the build commit.
+    #[serde(skip)]
+    pub(crate) record: crate::attempt_log::Record,
 }
 
 /// Run local Git with the resolved executable and no repository/credential overrides.
@@ -85,7 +88,11 @@ fn regular_blob(dir: &Utf8Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>
     Ok(Some(git(dir, &["cat-file", "blob", object])?))
 }
 
-fn select_build(dir: &Utf8Path, limit: &str, version: Option<&str>) -> Result<(String, String)> {
+fn select_build(
+    dir: &Utf8Path,
+    limit: &str,
+    version: Option<&str>,
+) -> Result<(String, crate::attempt_log::Record)> {
     // The original build commit adds the immutable snapshot. A later commit
     // usually adds a receipt and may contain many unrelated source changes.
     let log = git_text(
@@ -159,7 +166,7 @@ fn select_build(dir: &Utf8Path, limit: &str, version: Option<&str>) -> Result<(S
             release.dev == 0 && release.to_string(true) == record.release_version,
             "Build record disagrees with committed VERSION"
         );
-        return Ok((rev.to_owned(), record.release_version));
+        return Ok((rev.to_owned(), record));
     }
     anyhow::bail!("No matching committed projcli release at or before the selected revision")
 }
@@ -268,7 +275,7 @@ pub fn checkout(
     } else {
         code.as_ref().unwrap_or(&tip)
     };
-    let (build_commit, selected) = select_build(stage_path, limit, version.as_deref())?;
+    let (build_commit, record) = select_build(stage_path, limit, version.as_deref())?;
     let code_commit = if version.is_some() {
         code.unwrap_or_else(|| build_commit.clone())
     } else {
@@ -286,8 +293,42 @@ pub fn checkout(
     Ok(Checkout {
         path,
         branch,
-        version: selected,
+        version: record.release_version.clone(),
+        record,
         build_commit,
         code_commit,
     })
+}
+
+/// Inspect a separate checkout of the release commit for the duration of replay.
+pub(crate) fn with_baseline<T>(
+    checkout: &Checkout,
+    f: impl FnOnce(&Utf8Path) -> Result<T>,
+) -> Result<T> {
+    let temp = tempfile::tempdir()?;
+    let baseline = Utf8PathBuf::try_from(temp.path().canonicalize()?)?.join("release");
+    git(
+        &checkout.path,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            baseline.as_str(),
+            &checkout.build_commit,
+        ],
+    )?;
+    let result = f(&baseline);
+    let cleanup = git(
+        &checkout.path,
+        &["worktree", "remove", "--force", baseline.as_str()],
+    )
+    .map(|_| ());
+    match (result, cleanup) {
+        (Err(primary), Err(error)) => {
+            Err(primary.context(format!("Baseline cleanup also failed: {error:#}")))
+        }
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Ok(value), Ok(())) => Ok(value),
+    }
 }

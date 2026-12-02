@@ -1882,7 +1882,7 @@ pub fn build_project_with_policies(
 
 // One argument per independent build input; grouping them would only rename them.
 #[allow(clippy::too_many_arguments)]
-fn execute_build_pipeline(
+pub(crate) fn execute_build_pipeline(
     project_root: &camino::Utf8Path,
     steps: &[crate::engines::Step],
     engine_args: &crate::engines::EngineArgs,
@@ -2775,7 +2775,7 @@ pub fn copy_global_quarto_project(
 }
 
 /// Executes a single script in an isolated subprocess.
-fn execute_script(
+pub(crate) fn execute_script(
     project_root: &camino::Utf8Path,
     script_path: &camino::Utf8Path,
     profile: Option<&str>,
