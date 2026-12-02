@@ -5152,6 +5152,9 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 - **Ponytail (full).** Reused the existing render flag and captured run policy.
   No new renderer process, source rewriting or dependency is required.
 
+Independent review added a fingerprint regression for omitted, true and false.
+The default retains its prior effective-policy digest.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
