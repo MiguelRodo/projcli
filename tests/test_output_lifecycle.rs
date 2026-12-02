@@ -194,6 +194,25 @@ fn unchecked_query_can_inspect_an_invalid_build_clear_output() {
     let raw = proj::yml::merged_configuration_from(root, Some(""), false).unwrap();
     assert_eq!(raw["build"]["clear-output"], "later");
     assert!(proj::yml::merged_configuration_from(root, Some(""), true).is_err());
+    fs::write(
+        root.join("_projr-local.yml"),
+        "build: {clear-output: never}\n",
+    )
+    .unwrap();
+    assert!(proj::yml::parameter_value_from(root, Some(""), &[]).is_err());
+
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {clear_output: pre, pipeline: p, scripts: []}\n",
+    )
+    .unwrap();
+    let (_, layers) = proj::yml::get_combined_layers(Some(""), root).unwrap();
+    let keys: Vec<_> = layers.last().unwrap()["build"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["pipeline", "scripts", "clear-output"]);
 }
 
 #[test]

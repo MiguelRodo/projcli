@@ -1058,7 +1058,7 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
         .with_context(|| format!("Failed to convert configuration {path}"))?;
     normalize_r_data_layer(&mut value, path)?;
     if let Some(build) = value.get_mut("build").and_then(Value::as_object_mut)
-        && let Some(legacy) = build.remove("clear_output")
+        && let Some(legacy) = build.shift_remove("clear_output")
     {
         anyhow::ensure!(
             !build.contains_key("clear-output"),
@@ -1269,7 +1269,8 @@ pub fn parameter_value_from(
     profile: Option<&str>,
     keys: &[String],
 ) -> anyhow::Result<Value> {
-    let combined = merged_configuration_from(root, profile, false)?;
+    let profiles = crate::run_context::configuration_profiles_from(root, profile)?;
+    let combined = get_combined_yml(Some(&profiles.join(",")), root)?;
     let config: ProjConfig =
         serde_json::from_value(combined).context("Cannot decode selected runtime configuration")?;
     let validated = config.validate_and_resolve(root, false)?;
