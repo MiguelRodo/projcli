@@ -186,6 +186,17 @@ fn build_clear_output_uses_the_environment_and_accepts_profile_overrides() {
 }
 
 #[test]
+fn unchecked_query_can_inspect_an_invalid_build_clear_output() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&root).unwrap();
+    fs::write(root.join("_projr.yml"), "build: {clear_output: later}\n").unwrap();
+    let raw = proj::yml::merged_configuration_from(root, Some(""), false).unwrap();
+    assert_eq!(raw["build"]["clear-output"], "later");
+    assert!(proj::yml::merged_configuration_from(root, Some(""), true).is_err());
+}
+
+#[test]
 fn invalid_clear_output_fails_even_if_the_layer_is_overridden() {
     for policy in [
         "clear-output: true",

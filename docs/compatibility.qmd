@@ -5355,6 +5355,8 @@ transport; the CLI validates values and owns the workflow.
   override across files. It rejects invalid or conflicting lower-layer values
   even when local configuration would hide them. The existing lifecycle matrix
   covers pre/post timing, previews and analysis failure.
+- **Independent review.** Kept invalid policy values inspectable through unchecked
+  YAML queries. Checked queries and builds validate each active layer.
 - **Ponytail (full).** Both spellings converge during the existing layer read.
   The shared resolver remains the only place that selects a clearing stage.
   Old dev-folder cleanup is a separate setting.
