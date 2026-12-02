@@ -1771,3 +1771,34 @@ fn projr_store_manifest_zip_keeps_other_labels_and_republishes_without_lock_memb
     drop(state);
     server.finish();
 }
+
+#[test]
+fn buildlog_only_restore_uses_the_recorded_github_repository() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    success(invoke(&server, &root, &["build", "--non-interactive"]));
+    fs::rename(root.join(".projr/attempts"), root.join("saved-attempts")).unwrap();
+    let config = fs::read_to_string(root.join("_projr.yml"))
+        .unwrap()
+        .replace(
+            "    data:\n",
+            "    data:\n      repo: changed/registration\n",
+        );
+    fs::write(root.join("_projr.yml"), config).unwrap();
+    fs::remove_file(root.join("results/result.csv")).unwrap();
+    success(invoke(
+        &server,
+        &root,
+        &[
+            "restore",
+            "--version=v1.2.4",
+            "--label=output",
+            "--destination=github:data",
+        ],
+    ));
+    assert_eq!(
+        fs::read(root.join("results/result.csv")).unwrap(),
+        b"actual fixture bytes\n"
+    );
+    server.finish();
+}

@@ -231,6 +231,26 @@ fn versions_pin_or_follow_and_proj_source_resolves_conflicts() {
     fs::rename(&store, &moved).unwrap();
     success(proj(&root, &["build"]));
     fs::rename(&moved, &store).unwrap();
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    let source_blocks: Vec<_> = log
+        .split("**Raw-input sources**")
+        .skip(1)
+        .map(|rest| {
+            rest.split_once("```yaml\n")
+                .unwrap()
+                .1
+                .split_once("\n```")
+                .unwrap()
+                .0
+        })
+        .map(|block| serde_yaml::from_str::<serde_json::Value>(block).unwrap())
+        .collect();
+    assert_eq!(source_blocks.len(), 2);
+    for block in &source_blocks {
+        assert_eq!(block["raw-data"]["version"], "v1.2.4");
+        assert_eq!(block["raw-data"]["remote"], "local:arch");
+    }
+    assert_eq!(source_blocks[0]["raw-data"]["status"], "pinned");
 
     // A major version follows the newest completed build within it.
     let value = success(proj(&root, &["--machine", "source", "--version", "1"]));
@@ -801,4 +821,26 @@ fn a_local_directory_is_never_discarded_to_place_a_remote_file() {
         assert!(message.contains("local directory with files"), "{message}");
         assert_eq!(files(&root), before);
     }
+}
+
+#[test]
+fn fetched_inputs_under_changelog_are_rejected_before_install_or_hooks() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    let path = root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "raw-data: {path: input}",
+        "raw-data: {path: CHANGELOG.md/inputs}",
+    );
+    fs::write(path, config).unwrap();
+    let message = failure(proj(&root, &["build"]));
+    assert!(
+        message.contains("overlaps project CHANGELOG.md"),
+        "{message}"
+    );
+    assert!(!root.join("CHANGELOG.md").exists());
+    assert!(!root.join(".projr/source/raw-data.json").exists());
+    assert!(!root.join("seen.txt").exists());
 }
