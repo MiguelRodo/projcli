@@ -371,8 +371,8 @@ pub fn checkout(
             "--no-local",
             "--template=",
             "--",
-            source.as_str(),
-            stage_path.as_str(),
+            &crate::path_safety::tool_path_text(&source)?,
+            &crate::path_safety::tool_path_text(stage_path)?,
         ],
     )?;
     let branch = match branch {
@@ -496,6 +496,7 @@ pub(crate) fn with_baseline<T>(
 ) -> Result<T> {
     let temp = tempfile::tempdir()?;
     let baseline = Utf8PathBuf::try_from(temp.path().canonicalize()?)?.join("release");
+    let git_baseline = crate::path_safety::tool_path_text(&baseline)?;
     git(
         &checkout.path,
         &[
@@ -503,14 +504,14 @@ pub(crate) fn with_baseline<T>(
             "add",
             "--quiet",
             "--detach",
-            baseline.as_str(),
+            &git_baseline,
             &checkout.build_commit,
         ],
     )?;
     let result = f(&baseline);
     let cleanup = git(
         &checkout.path,
-        &["worktree", "remove", "--force", baseline.as_str()],
+        &["worktree", "remove", "--force", &git_baseline],
     )
     .map(|_| ());
     match (result, cleanup) {
