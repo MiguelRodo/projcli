@@ -210,7 +210,14 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             .args(["--machine", "--project"])
             .arg(&self.root)
             .args(["reproduce", "--path"])
-            .arg(self.root.parent().unwrap().join(name))
+            .arg(
+                self.root
+                    .parent()
+                    .unwrap()
+                    .canonicalize()
+                    .unwrap()
+                    .join(name),
+            )
             .args(args)
             .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
             .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
