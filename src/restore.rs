@@ -188,6 +188,9 @@ pub(crate) fn repository_in(
     let output = command
         .current_dir(root)
         .args(["remote", "get-url", "origin"])
+        // Capture the origin even when analysis subprocesses stream to stderr.
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .output()?;
     anyhow::ensure!(
         output.status.success(),
@@ -445,16 +448,37 @@ fn remote_source(
     request: &RestoreRequest,
     transfer: &crate::get::Transfer<'_>,
 ) -> anyhow::Result<Option<crate::get::Source>> {
-    let destination = request.destination.as_deref().unwrap_or("archive");
+    let record = crate::get::project_record(root, Some(version))?;
+    let head = crate::template::Templates::checkout(root);
+    let templates =
+        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
+    archive_source(
+        root,
+        raw,
+        &record,
+        &templates,
+        request.destination.as_deref().unwrap_or("archive"),
+        &crate::run_environment::RunEnvironment::inherited(),
+        transfer,
+    )
+}
+
+/// Resolve a read-only archive location using an already selected build's
+/// record, branch context and original repository for relative paths and origin.
+pub(crate) fn archive_source(
+    root: &Utf8Path,
+    raw: &Value,
+    record: &crate::get::Record,
+    templates: &crate::template::Templates,
+    destination: &str,
+    environment: &crate::run_environment::RunEnvironment,
+    transfer: &crate::get::Transfer<'_>,
+) -> anyhow::Result<Option<crate::get::Source>> {
     anyhow::ensure!(
         !destination.trim().is_empty() && !destination.chars().any(char::is_control),
         "Invalid restore destination"
     );
     let registered = |provider: &str, title: &str| raw["remotes"][provider].get(title).cloned();
-    let record = crate::get::project_record(root, Some(version))?;
-    let head = crate::template::Templates::checkout(root);
-    let templates =
-        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
     if let Some(title) = destination.strip_prefix("local:") {
         let value =
             registered("local", title).with_context(|| format!("Unknown local remote: {title}"))?;
@@ -469,7 +493,7 @@ fn remote_source(
         let base = match record.local.get(title) {
             Some(path) if Utf8Path::new(path).is_absolute() => Utf8PathBuf::from(path),
             Some(path) => root.join(path),
-            None => crate::publication::local_base(root, definition.path.as_deref(), &templates)?.1,
+            None => crate::publication::local_base(root, definition.path.as_deref(), templates)?.1,
         };
         return Ok(Some(crate::get::local_source(
             destination.to_owned(),
@@ -483,14 +507,7 @@ fn remote_source(
         None => (destination, false),
     };
     let api = crate::get::github_api();
-    let origin = || {
-        repository_in(
-            root,
-            None,
-            &api,
-            &crate::run_environment::RunEnvironment::inherited(),
-        )
-    };
+    let origin = || repository_in(root, None, &api, environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let target = match registered("github", title) {
@@ -521,7 +538,7 @@ fn remote_source(
                 Some((repository, tag)) => (repository.clone(), tag.clone()),
                 None => (
                     None,
-                    crate::github_publication::release_tag(title, &definition, &templates)?,
+                    crate::github_publication::release_tag(title, &definition, templates)?,
                 ),
             };
             crate::get::GithubTarget {

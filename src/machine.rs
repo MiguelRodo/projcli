@@ -131,7 +131,11 @@ pub(crate) fn run(cli: &Cli) -> i32 {
                     "Cannot inspect existing project setup.",
                 )
             }),
-        Commands::Reproduce { command, selection } => {
+        Commands::Reproduce {
+            command,
+            selection,
+            destination,
+        } => {
             let (key, code, message) = match command {
                 None => (
                     "replay",
@@ -149,7 +153,7 @@ pub(crate) fn run(cli: &Cli) -> i32 {
                     "Cannot prepare the requested build checkout.",
                 ),
             };
-            crate::reproduce(&root, selection, command.as_ref())
+            crate::reproduce(&root, selection, command.as_ref(), destination.as_deref())
                 .map(|result| json!({(key):result}))
                 .map_err(|error| {
                     eprintln!("{message} {error:#}");

@@ -518,6 +518,28 @@ fn zip_of(directory: &Path) -> Vec<u8> {
         proj::github_zip::directory_zip(Utf8Path::from_path(directory).unwrap()).unwrap();
     fs::read(zip.path()).unwrap()
 }
+fn fixture_git(root: &Utf8Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            git.env_remove(key);
+        }
+    }
+    let status = git
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", root.join(".no-global-gitconfig"))
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
 /// A checkout at v1.2.4 whose manifest store records `raw-data` as `files`.
 fn github_project(files: &[(&str, &str)]) -> (tempfile::TempDir, Utf8PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
@@ -532,23 +554,16 @@ fn github_project(files: &[(&str, &str)]) -> (tempfile::TempDir, Utf8PathBuf) {
     )
     .unwrap();
     record(&root.join(".projr/manifests"), files);
-    let git = |args: &[&str]| {
-        let status = Command::new("git")
-            .current_dir(&root)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", root.join(".no-global-gitconfig"))
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    git(&["init", "--quiet"]);
-    git(&[
-        "remote",
-        "add",
-        "origin",
-        "https://127.0.0.1/owner/repo.git",
-    ]);
+    fixture_git(&root, &["init", "--quiet"]);
+    fixture_git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://127.0.0.1/owner/repo.git",
+        ],
+    );
     (temporary, root)
 }
 fn record(store: &Utf8Path, files: &[(&str, &str)]) {
@@ -1040,4 +1055,101 @@ fn restore_replaces_a_local_directory_where_the_build_has_a_file() {
     ));
     assert_eq!(fs::read(&notes).unwrap(), b"nested");
     assert!(no_staging_left(&root));
+}
+
+#[test]
+fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer() {
+    let wanted = [("data.csv", "recorded")];
+    let (_temp, root) = github_project(&wanted);
+    fs::write(root.join("analysis.py"),"from pathlib import Path\nPath('results/data.csv').write_bytes(Path('input/data.csv').read_bytes())\n").unwrap();
+    let cfg = root.join("_projr.yml");
+    fs::write(
+        &cfg,
+        fs::read_to_string(&cfg)
+            .unwrap()
+            .replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        "#### v1.2.4: original release\n",
+    )
+    .unwrap();
+    proj::manifest_store::write(
+        &root.join(".projr/manifests"),
+        &[proj::manifest::ManifestRow {
+            label: "output".into(),
+            r#fn: "data.csv".into(),
+            version: "v1.2.4".into(),
+            hash: format!("{:x}", md5::compute("recorded")),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    // The Git record retains the snapshot identity; the Release supplies the
+    // missing file list as well as the payload to verify against that identity.
+    let manifests = root.join(".projr/manifests");
+    let index = proj::manifest_store::read_index(&manifests, Some("raw-data")).unwrap();
+    fs::remove_file(manifests.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+    fixture_git(&root, &["add", "-A"]);
+    fixture_git(
+        &root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "Build v1.2.4",
+        ],
+    );
+    let payload = tempfile::tempdir().unwrap();
+    let raw = payload.path().join("data.csv");
+    fs::write(&raw, "recorded").unwrap();
+    let run = |tag: &str, name: &str, args: &[&str]| {
+        let server = Server::start(release(
+            tag,
+            &[
+                ("manifest.zip", manifest_zip(&wanted)),
+                (
+                    "raw-data-v1.2.4.zip",
+                    zip_of(&payload.path().canonicalize().unwrap()),
+                ),
+            ],
+        ));
+        let checkout = root.parent().unwrap().join(name);
+        let mut cli = vec!["--machine", "reproduce", "--path", checkout.as_str()];
+        cli.extend(args);
+        let out = github(&server, root.as_std_path(), &cli);
+        let paths = server.finish();
+        assert!(
+            paths.iter().any(|p| p.ends_with("releases/assets/2")),
+            "{paths:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    let result = success(run("archive", "automatic", &[]));
+    assert_eq!(
+        result["result"]["replay"]["comparison"]["exact"], true,
+        "{result}"
+    );
+    assert_eq!(
+        fs::read(root.parent().unwrap().join("automatic/input/data.csv")).unwrap(),
+        b"recorded"
+    );
+    fs::write(&raw, "damaged").unwrap();
+    let error = failure(run("chosen", "corrupt", &["--destination", "chosen"]));
+    assert!(error.contains("hash does not match"), "{error}");
+    assert!(!root.join("input").exists());
+    assert!(
+        !root
+            .parent()
+            .unwrap()
+            .join("corrupt/input/data.csv")
+            .exists()
+    );
 }

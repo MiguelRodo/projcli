@@ -5287,6 +5287,28 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   entry boundaries with the Git selection. Git supplies the original commit
   search and detached worktree.
 
+## Reproducing a release from archived raw files (projr 0.12.0)
+
+- **Same.** Local Git and archive records select the release inputs. Workspace
+  bytes with a matching file list need no transfer. For missing inputs the
+  local sources precede GitHub. An archive can supply a missing file list
+  when it agrees with the Git-recorded snapshot identity.
+  [projr 0.12.0 replay inputs](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce.R)
+- **Different.** `--destination local:<title>` explicitly selects a local
+  archive. Relative archive paths start at the original local repository.
+  A Git-recorded file list or snapshot ID must identify every raw input label.
+  Conflicting metadata and transport errors propagate. A plain lookup miss can
+  continue to the next provider.
+- **Evidence.** A real Git publication reads Git-ignored raw inputs via its
+  recorded `@uuid` archive, while preserving later edits to the source checkout.
+  A projr-only Git fixture retrieves the missing hash list and payload from a
+  read-only loopback GitHub service. A corrupted payload fails before execution.
+- **Remaining gaps.** Output comparison still needs local output inventories.
+  Renderer projects and environment reconstruction remain separate.
+- **Ponytail review (full).** Replay uses restore's archive selection, manifest
+  comparison, staging, MD5 verification, ZIP handling and file installer.
+  It writes recovered files in the private baseline before the code checkout.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python

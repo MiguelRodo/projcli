@@ -13,7 +13,7 @@ proj --machine --project ./study reproduce --path ./latest-replay
 This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
 and plain Python or R analysis scripts and hooks. It uses the recorded
 profiles and pipeline selection, makes a detached clone, checks the release's
-tracked raw input files against their recorded MD5s and copies them into the
+raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
@@ -34,8 +34,28 @@ and reports its path. Inside the clone it restores the code
 revision's VERSION after execution. Renderer projects, individual documents,
 R housekeeping and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
-libraries. It requires raw inputs in the baseline checkout. Script output
+libraries. Script output
 streams to stderr in human and machine modes.
+
+## Recover archived raw inputs
+
+The release commit supplies the raw file hashes or a snapshot identity.
+Tracked files that match need no transfer. For missing inputs, replay tries the
+configured local sources and `_archive`, then the original repository's
+GitHub `archive` Release if those sources lack matching files. Relative local
+archive paths start at the original repository. Build-time recorded destinations
+take precedence over templates, including `@uuid`. With `--destination` you
+can choose a registered local or GitHub title or a concrete Release tag.
+
+```bash
+proj --project ./study reproduce --version 1.2.4 --destination local:saved
+proj --project ./study reproduce --version 1.2.4 --destination release-data
+```
+
+A missing file list may be recovered from an archive when its snapshot ID
+agrees with the build's Git record. A conflicting manifest or damaged payload
+fails the replay before any analysis or hooks. Recovery writes to the disposable
+baseline and new checkout. It leaves the source's assets and working data in place.
 
 ## Prepare a local checkout
 

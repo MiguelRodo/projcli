@@ -919,6 +919,19 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
     Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
 }
 
+/// No source had payload bytes agreeing with the selected snapshot. Replay
+/// may fall back to a different provider only for this outcome.
+#[derive(Debug)]
+pub(crate) struct NoMatchingFiles(String);
+
+impl std::fmt::Display for NoMatchingFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoMatchingFiles {}
+
 /// Stages every label beside its destination, verifying each file's MD5 against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
@@ -1018,8 +1031,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         }
         anyhow::ensure!(
             found,
-            "No matching files for {label} at {}. No matching archive was found.",
-            request.version
+            NoMatchingFiles(format!(
+                "No matching files for {label} at {}. No matching archive was found.",
+                request.version
+            ))
         );
         let staged_new = stages.last().is_some_and(|stage| {
             stage.index == index && stage.directory.path().join("new").is_dir()
@@ -1075,6 +1090,7 @@ pub(crate) struct RemoteView {
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
+    ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1091,6 +1107,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .get("path-append-label")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
     })
 }
@@ -1736,6 +1753,69 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
+fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+    let mut titles: Vec<String> = Vec::new();
+    for value in [yml, current] {
+        for title in value
+            .get("remotes")
+            .and_then(|v| v.get(provider_key))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|map| map.keys())
+        {
+            if !titles.contains(title) {
+                titles.push(title.clone());
+            }
+        }
+    }
+    if !titles.iter().any(|title| title == "archive") {
+        titles.push("archive".into());
+    }
+    titles
+}
+
+/// Resolve all eligible local archive locations from the selected commit's
+/// configuration and build record. Relative paths belong to the original local
+/// producer. A detached scratch worktree cannot resolve the build's branch.
+pub(crate) fn replay_local_archives(
+    baseline: &Utf8Path,
+    producer_root: &Utf8Path,
+    version: &str,
+    branch: &str,
+    profile: &str,
+) -> Result<Vec<Source>> {
+    let mut producer = local_producer(baseline, Some(profile), Some(version))?;
+    producer.head = Some(format!("ref: refs/heads/{branch}"));
+    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
+    let mut sources = Vec::new();
+    for title in remote_titles(yml, &producer.yml, "local") {
+        let view = remote_view(yml, "local", &title)
+            .or_else(|| remote_view(&producer.yml, "local", &title));
+        if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
+            continue;
+        }
+        let Some((target, _)) = remote_target(
+            Provider::Local,
+            &title,
+            view.as_ref(),
+            &producer,
+            Some(version),
+            true,
+        )?
+        else {
+            continue;
+        };
+        let path = producer_root.join(expand_home(&target));
+        sources.push(local_source(
+            format!("local:{title}"),
+            path,
+            view.as_ref().is_none_or(|v| v.archive),
+            view.as_ref().is_none_or(|v| v.append),
+        ));
+    }
+    Ok(sources)
+}
+
 /// Resolves a `proj get` request without installing anything. None when no
 /// selected source has published a manifest (a missing Release or local
 /// archive); listing, download and parse failures are errors.
@@ -1851,24 +1931,7 @@ pub(crate) fn resolve(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        let mut titles: Vec<String> = Vec::new();
-        for value in [yml, &producer.yml] {
-            for title in value
-                .get("remotes")
-                .and_then(|v| v.get(provider_key))
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|map| map.keys())
-            {
-                if !titles.contains(title) {
-                    titles.push(title.clone());
-                }
-            }
-        }
-        if !titles.iter().any(|title| title == "archive") {
-            titles.push("archive".into());
-        }
-        titles
+        remote_titles(yml, &producer.yml, provider_key)
     };
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {

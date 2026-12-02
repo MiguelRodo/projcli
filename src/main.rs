@@ -59,6 +59,9 @@ pub enum Commands {
     Reproduce {
         #[command(flatten)]
         selection: ReplaySelection,
+        /// Read missing raw inputs from this local:<title>, GitHub title or Release tag.
+        #[arg(long)]
+        destination: Option<String>,
         #[command(subcommand)]
         command: Option<ReproduceCommands>,
     },
@@ -691,6 +694,7 @@ fn reproduce(
     root: &camino::Utf8Path,
     selection: &ReplaySelection,
     command: Option<&ReproduceCommands>,
+    destination: Option<&str>,
 ) -> anyhow::Result<serde_json::Value> {
     use anyhow::Context;
     match command {
@@ -700,6 +704,7 @@ fn reproduce(
             selection.branch.as_deref(),
             selection.commit.as_deref(),
             selection.version.as_deref(),
+            destination,
         )?)?),
         Some(ReproduceCommands::Compare {
             baseline,
@@ -788,16 +793,17 @@ fn main() {
 
     match &cli.command {
         Commands::Capabilities => unreachable!("Capabilities handled before project selection"),
-        Commands::Reproduce { selection, command } => {
-            match reproduce(&root, selection, command.as_ref()) {
-                Ok(report) => println!(
-                    "{}",
-                    serde_json::to_string_pretty(&report)
-                        .expect("Reproduction result is serializable")
-                ),
-                Err(error) => fail(format_args!("Reproduction operation failed: {error:#}")),
-            }
-        }
+        Commands::Reproduce {
+            selection,
+            command,
+            destination,
+        } => match reproduce(&root, selection, command.as_ref(), destination.as_deref()) {
+            Ok(report) => println!(
+                "{}",
+                serde_json::to_string_pretty(&report).expect("Reproduction result is serializable")
+            ),
+            Err(error) => fail(format_args!("Reproduction operation failed: {error:#}")),
+        },
         Commands::History { attempt, limit } => {
             match proj::history::read(&root, attempt.as_deref(), *limit) {
                 Ok(history) => print!("{}", history.markdown()),
