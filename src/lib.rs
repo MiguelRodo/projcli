@@ -3,6 +3,7 @@ pub mod build_pre;
 pub mod cas;
 pub mod cas_tree;
 pub mod clear;
+mod directory_include;
 /// Build engine planning: project, standalone document and script order.
 pub mod engines;
 pub mod env;

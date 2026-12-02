@@ -395,6 +395,7 @@ pub fn build_project_with_policies(
         .cloned()
         .collect();
         all_hooks.extend(crate::pipeline::hook_entries(&project_config));
+        let include_order = crate::directory_include::ordered(&project_config.directories)?;
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -841,6 +842,17 @@ pub fn build_project_with_policies(
             protected_inputs.push(project_root.join("renv.lock"));
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
+        let safe_version = cache_root
+            .as_ref()
+            .map(|cache| cache.join("projr").join(initial_version.cache_key()));
+        let output_build = !is_dev && config.output_run.unwrap_or(true);
+        let includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            safe_version.as_deref(),
+            output_build,
+        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
@@ -1383,6 +1395,11 @@ pub fn build_project_with_policies(
                     config.config.r.session,
                     &before_render,
                 )?;
+                includes.check_script_outputs(
+                    output_build
+                        && run_analysis
+                        && clear_stage == crate::yml::OutputClearStage::Pre,
+                )?;
                 if !is_dev
                     && run_analysis
                     && config.output_run.unwrap_or(true)
@@ -1462,6 +1479,7 @@ pub fn build_project_with_policies(
                         crate::fs_utils::copy_dir_recursive(staging, &docs)?;
                     }
                 }
+                includes.install(project_root)?;
                 crate::r_housekeeping::run(project_root, r_actions, &environment, false)?;
                 if record_manifest {
                     let outputs = crate::manifest::capture_build(
