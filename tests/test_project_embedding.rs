@@ -84,7 +84,7 @@ root=Path(os.environ['PROJ_PROJECT_ROOT'])
 if '--version' in sys.argv: print('fixture');raise SystemExit(0)
 if sys.argv[1:2]==['inspect']:
  path=Path(sys.argv[2])
- print(json.dumps({'files':{'input':[str(root/'analysis/report.qmd')]}} if path.is_dir() else {'formats':{'html':{'pandoc':{}}}}))
+ print(json.dumps({'config':{'project':{'type':'default'}},'files':{'input':[str(root/'analysis/report.qmd')],'config':[str(root/'_quarto.yml')]}} if path.is_dir() else {'formats':{'html':{'pandoc':{}}}}))
  raise SystemExit(0)
 if sys.argv[1:2]==['render']:
  source=(root/'analysis/report.qmd').read_text()

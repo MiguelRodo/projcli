@@ -183,7 +183,7 @@ flowchart TB
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
-  A -->|"Explicit empty list"| N --> G
+  A -->|"Empty selection or all inputs excluded"| N --> G
   B -->|"Yes"| C --> D
   B -->|"No"| D
   D -->|"Success"| E
@@ -208,7 +208,9 @@ The selected execution order must follow the supported plan. Within the execute
 step, a selected Quarto or Bookdown project renders once, at the position of its
 last selected document; other documents render standalone where listed, and an
 automatic project build runs the top-level scripts after the project (projr 0.9
-`R/engines.R`). Do not infer other mixed-renderer ordering or RStudio/Quarto R API
+`R/engines.R`). A Quarto exclusion-only list filters both the native project inputs
+and the top-level scripts. Selection preparation verifies the effective book
+structure and inputs before execution. The renderer checks them again at launch. Do not infer other mixed-renderer ordering or RStudio/Quarto R API
 parity from this figure.
 
 :::

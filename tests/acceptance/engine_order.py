@@ -101,5 +101,110 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-args-") as temporary:
     assert order(root) == ["on", "no"], order(root)
     evidence["args_engine_params"] = {"order": order(root)}
 
+# Effective chapters come from both the root and included YAML. Render once per
+# selection and check the actual navigable book, source bytes, and surviving files.
+for selected in ("['!nested/rejected.qmd', '!skip.R']", "[appendix.qmd, index.qmd, chapter.qmd, references.qmd]"):
+    with tempfile.TemporaryDirectory(prefix="proj-engine-book-") as temporary:
+        root = Path(temporary)
+        setup(root, f"  scripts: {selected}\n")
+        (root / "nested").mkdir()
+        main = (b"# original bytes\r\nproject: {type: book}\r\nbook:\r\n  title: Grouped book\r\n"
+                b"  chapters: [index.qmd, {part: First group, chapters: [chapter.qmd, nested/rejected.qmd]}, references.qmd]\r\n"
+                b"metadata-files: [part.yml]\r\n")
+        metadata = "part.yml"
+        if not selected.startswith("['!"):
+            metadata = "_quarto-print.yml"
+            main = main.replace(b"metadata-files: [part.yml]\r\n", b"")
+            (root / "_projr.yml").write_text("profile: {quarto: [print]}\n" + (root / "_projr.yml").read_text())
+        include = b"# included bytes\nbook:\n  appendices: [appendix.qmd]\n  references: references.qmd\n"
+        (root / "_quarto.yml").write_bytes(main)
+        (root / metadata).write_bytes(include)
+        for filename in ("index.qmd", "chapter.qmd", "nested/rejected.qmd", "references.qmd", "appendix.qmd"):
+            (root / filename).write_text("# " + Path(filename).stem.capitalize() + "\n\nBody\n")
+        script(root, "last.R")
+        script(root, "skip.R")
+        run(root, "--patch")
+        assert (root / "_quarto.yml").read_bytes() == main
+        assert (root / metadata).read_bytes() == include
+        html = (root / "docs/index.html").read_text()
+        assert all(label in html for label in ("First group", "Appendices", "references.html", "appendix.html"))
+        assert "rejected.html" not in html
+        assert sorted(p.name for p in (root / "docs").rglob("*.html")) == ["appendix.html", "chapter.html", "index.html", "references.html"]
+        if selected.startswith("['!"):
+            assert order(root) == ["last"], order(root)
+        else:
+            assert not (root / "log/order.txt").exists()
+        evidence["book_selection_" + ("exclusions" if selected.startswith("['!") else "explicit")] = {
+            "inputs": ["index", "chapter", "references", "appendix"], "group": "First group", "sources_restored": True}
+
+
+def failed(root):
+    result = subprocess.run([binary, "--non-interactive", "--project", str(root), "build", "--patch"],
+                            cwd=root, env=env, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout
+    return result.stderr
+
+
+with tempfile.TemporaryDirectory(prefix="proj-engine-book-index-") as temporary:
+    root = Path(temporary)
+    setup(root, "  scripts: ['!index.qmd']\n")
+    main = b"project: {type: book}\nbook: {title: Book, chapters: [index.qmd, other.qmd]}\n"
+    (root / "_quarto.yml").write_bytes(main)
+    for name in ("index", "other"):
+        document(root, f"{name}.qmd", name)
+    script(root, "last.R")
+    assert "index" in failed(root)
+    assert not (root / "log/order.txt").exists()
+    assert (root / "_quarto.yml").read_bytes() == main
+    # If no documents survive, the remaining top-level script still runs.
+    (root / "_projr.yml").write_text((root / "_projr.yml").read_text().replace("!index.qmd", "!*.qmd"))
+    run(root, "--patch")
+    assert order(root) == ["last"]
+    evidence["book_index_and_empty"] = {"index_required": True, "scripts_only": order(root)}
+
+
+with tempfile.TemporaryDirectory(prefix="proj-engine-external-") as temporary:
+    outer = Path(temporary)
+    root = outer / "project"
+    root.mkdir()
+    setup(root, "  scripts: [start.R, index.qmd]\n")
+    main = b"project: {type: default}\nmetadata-files: [../external.yml]\n"
+    external = b"project: {render: [unselected.qmd]}\n"
+    (root / "_quarto.yml").write_bytes(main)
+    (outer / "external.yml").write_bytes(external)
+    for name in ("index", "unselected"):
+        document(root, f"{name}.qmd", name)
+    script(root, "start.R")
+    # A captured restriction must account for the read-only include, even if
+    # its extra document is the only rule that would require changing it.
+    outer.chmod(0o555)
+    try:
+        error = failed(root)
+    finally:
+        outer.chmod(0o755)
+    assert "Effective Quarto inputs" in error, error
+    assert not (root / "log/order.txt").exists()
+    assert (outer / "external.yml").read_bytes() == external
+    assert (root / "_quarto.yml").read_bytes() == main
+    evidence["external_config"] = {"leading_script_started": False, "external_bytes_preserved": True}
+
+
+with tempfile.TemporaryDirectory(prefix="proj-engine-include-change-") as temporary:
+    root = Path(temporary)
+    setup(root, "  scripts: [change.py, index.qmd]\n")
+    main = b"project: {type: default}\nmetadata-files: [part.yml]\n"
+    include = b"project: {render: [index.qmd, rejected.qmd]}\n"
+    (root / "_quarto.yml").write_bytes(main)
+    (root / "part.yml").write_bytes(include)
+    (root / "change.py").write_text("from pathlib import Path\nPath('part.yml').write_text('title: Changed\\n')\n")
+    for name in ("index", "rejected"):
+        document(root, f"{name}.qmd", name)
+    error = failed(root)
+    assert "configuration changed" in error.lower(), error
+    assert not (root / "log/order.txt").exists()
+    assert (root / "part.yml").read_bytes() == include
+    assert (root / "_quarto.yml").read_bytes() == main
+    evidence["changed_include"] = {"render_started": False, "original_sources_restored": True}
+
 Path(args.evidence).write_text(json.dumps(evidence, indent=2) + "\n")
-print("PASS last-document project order, standalone R Markdown, automatic scripts after project, profile.quarto, args_engine")
+print("PASS last-document project order, standalone R Markdown, automatic scripts after project, profile.quarto, args_engine and guarded native book selections")

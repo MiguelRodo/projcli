@@ -14,6 +14,8 @@ pub mod init_setup;
 /// projr named pipelines selected by `build.pipeline`, `dev.pipeline` or `--pipeline`.
 pub mod pipeline;
 pub mod profile;
+/// Guarded project input restrictions for the native Quarto renderer.
+pub mod quarto_selection;
 mod r_housekeeping;
 pub mod snapshot_format;
 pub mod version;
