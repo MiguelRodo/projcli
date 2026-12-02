@@ -780,7 +780,11 @@ pub fn build_project_with_policies(
                 || {
                     // projr's `.version_completed_file()`: an existing VERSION
                     // without a development component, never DESCRIPTION or 0.0.1.
-                    Ok(crate::history::last_completed(project_root)?.or_else(|| {
+                    if let Some(version) = crate::history::last_completed(project_root)? {
+                        return Ok(Some(version));
+                    }
+                    let logged = crate::get::local_buildlog_record(project_root, None)?;
+                    Ok(logged.and_then(|record| record.version).or_else(|| {
                         version_get_from(project_root)
                             .filter(|version| version.dev == 0)
                             .map(|version| version.to_string(true))

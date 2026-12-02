@@ -120,8 +120,8 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   directory against other writers. Neither is crash-atomic: a process that is
   killed mid-update can leave a label partly updated, with set-aside originals
   in a `.projr-get-*` folder beside it.
-- Recorded destinations are read from the 100 newest attempt records; an older
-  build falls back to its destination template, where `@uuid` cannot resolve.
+- Recorded destinations can be recovered from attempts older than the 100 entries
+  shown by `proj history`. The history reader still checks record and byte limits.
 - A local remote using `structure: latest` with `path-append-label: false` is not
   read. projcli producers' attempt records are not read over the GitHub API, so
   `--repo` without `--tag` resolves recorded destinations only from a projr

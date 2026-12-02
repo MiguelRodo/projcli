@@ -1191,6 +1191,20 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
     Ok(Some(record))
 }
 
+/// Read the selected projr build log entry. The legacy root file applies only
+/// when the project has no `.projr/BUILDLOG.md`.
+pub(crate) fn local_buildlog_record(
+    root: &Utf8Path,
+    version: Option<&str>,
+) -> Result<Option<Record>> {
+    for path in [root.join(".projr/BUILDLOG.md"), root.join("BUILDLOG.md")] {
+        if crate::yml::configuration_entry_exists(&path)? {
+            return buildlog_record(&crate::fs_utils::read_managed_text(&path)?, version);
+        }
+    }
+    Ok(None)
+}
+
 /// The newest completed production build's record in a project, or `version`'s:
 /// projcli attempt records first, then a projr `.projr/BUILDLOG.md`.
 pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
@@ -1219,12 +1233,8 @@ pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<R
         }
         return Ok(record);
     }
-    let log = root.join(".projr/BUILDLOG.md");
-    if crate::yml::configuration_entry_exists(&log)? {
-        let text = crate::fs_utils::read_managed_text(&log)?;
-        if let Some(record) = buildlog_record(&text, version.as_deref())? {
-            return Ok(record);
-        }
+    if let Some(record) = local_buildlog_record(root, version.as_deref())? {
+        return Ok(record);
     }
     Ok(Record {
         version,
