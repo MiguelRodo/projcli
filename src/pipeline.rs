@@ -243,6 +243,25 @@ pub fn hook_entries(config: &ProjConfig) -> Vec<String> {
         .collect()
 }
 
+/// All configured hook selectors grouped by stage to preserve inclusion and
+/// exclusion semantics during automatic script discovery.
+pub(crate) fn hook_groups(config: &ProjConfig) -> Vec<Vec<String>> {
+    [Some(&config.build.hooks), config.dev.hooks.as_ref()]
+        .into_iter()
+        .flatten()
+        .chain(
+            config
+                .pipelines
+                .0
+                .iter()
+                .filter_map(|(_, pipeline)| pipeline.hooks.as_ref()),
+        )
+        .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// Whether inline entries run before the pipelines' entries. They do unless the
 /// highest-precedence layer that sets `pipeline` places `key` after it; a
 /// development build checks `dev` blocks before `build` blocks

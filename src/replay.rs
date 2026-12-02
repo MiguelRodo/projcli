@@ -119,27 +119,26 @@ fn prepare_inputs(
         "The release inventory contains a raw label missing from replay configuration"
     );
     let mut inputs = BTreeMap::new();
-    let mut missing = Vec::new();
-    let mut paths = Vec::new();
+    let mut recover = false;
     for (label, path) in &base_dirs {
         let snapshot = get::snapshot(&source.store, &source.csv, label, version)?
             .with_context(|| format!("Missing recorded raw input inventory for {label}"))?;
+        let actual = get::hash_dir(path, label)?;
         if let Some(expected) = snapshot.files {
-            if get::hash_dir(path, label)? != expected {
-                missing.push(label.clone());
-                paths.push(path.clone());
-            }
+            recover |= actual != expected;
             inputs.insert(label.clone(), expected);
         } else {
-            ensure!(
-                snapshot.id.is_some(),
-                "Raw input {label} lacks a recorded snapshot identity"
-            );
-            missing.push(label.clone());
-            paths.push(path.clone());
+            let id = snapshot.id.context("Missing raw snapshot identity")?;
+            if get::snapshot_id(&actual) == id {
+                inputs.insert(label.clone(), actual);
+            } else {
+                recover = true;
+            }
         }
     }
-    if !missing.is_empty() {
+    if recover {
+        let labels: Vec<_> = base_dirs.keys().cloned().collect();
+        let paths: Vec<_> = base_dirs.values().cloned().collect();
         let (_workspace, path) = get::workspace()?;
         let transfer = get::Transfer { workspace: &path };
         let mut sources = vec![source];
@@ -147,7 +146,7 @@ fn prepare_inputs(
             get::install(
                 get::Install {
                     sources,
-                    labels: &missing,
+                    labels: &labels,
                     paths: &paths,
                     version,
                     overwrite: true,
@@ -194,7 +193,7 @@ fn prepare_inputs(
             sources.push(remote);
             install(&sources)?;
         }
-        for (label, path) in missing.iter().zip(paths) {
+        for (label, path) in labels.iter().zip(paths) {
             let observed = get::hash_dir(&path, label)?;
             if let Some(expected) = inputs.get(label) {
                 ensure!(
@@ -267,15 +266,7 @@ fn analysis(
             "Pipeline selection or placement differs from the recorded build"
         );
     }
-    let all_hooks = [&project.build.hooks]
-        .into_iter()
-        .chain(project.dev.hooks.as_ref())
-        .flat_map(|hooks| [&hooks.pre, &hooks.post, &hooks.both])
-        .flatten()
-        .flatten()
-        .cloned()
-        .chain(crate::pipeline::hook_entries(&project))
-        .collect::<Vec<_>>();
+    let all_hooks = crate::pipeline::hook_groups(&project);
     let mut scripts = match &plan.scripts {
         Some(entries) => crate::script_selection::resolve(root, entries, &cfg, || {
             build::resolve_fallback_scripts(root, &all_hooks)

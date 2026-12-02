@@ -45,11 +45,12 @@ streams to stderr in human and machine modes.
 ## Recover archived raw inputs
 
 The release commit supplies the raw file hashes or a snapshot identity.
-Tracked files that match need no transfer. For missing inputs, replay tries the
+Tracked files that match need no transfer, including when Git has only the
+snapshot ID. The command can calculate that ID from the local paths and MD5s. For missing inputs, replay tries the
 configured local sources and `_archive`, then the original repository's
 GitHub `archive` Release if those sources lack matching files. Relative local
 archive paths start at the original repository. Build-time recorded destinations
-take precedence over templates, including `@uuid`. With `--destination` you
+take precedence over templates, including `@uuid`. A recorded relative path keeps a literal leading `~`. With `--destination` you
 can choose a registered local or GitHub title or a concrete Release tag.
 
 ```bash
@@ -89,10 +90,12 @@ while its later finalisation outcome remains unknown.
 
 For projr builds, the full dated header identifies the original build record,
 including after the log moves from `BUILDLOG.md` to `.projr/BUILDLOG.md` or is
-removed. Some older projects committed the previous build's record at the
+removed. Dropping the newest entry while retaining older entries still selects
+the newest recorded build. A copied or edited native entry retains its original
+attempt identity. Some older projects committed the previous build's record at the
 next pre-build snapshot. Replay selects the earlier pre-build code whose
 VERSION matches that release. If its code snapshot is missing, supply both
-`--version` and `--commit`. Replay uses the entry's recorded profiles and the
+`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section and uses the
 code checkout's production pipeline, following projr.
 
 This operation prepares the source tree. It leaves the source repository's

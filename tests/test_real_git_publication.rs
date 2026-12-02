@@ -210,7 +210,14 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             .args(["--machine", "--project"])
             .arg(&self.root)
             .args(["reproduce", "--path"])
-            .arg(self.root.parent().unwrap().join(name))
+            .arg(
+                self.root
+                    .parent()
+                    .unwrap()
+                    .canonicalize()
+                    .unwrap()
+                    .join(name),
+            )
             .args(args)
             .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
             .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
@@ -1667,7 +1674,7 @@ fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
     )
     .unwrap();
     fs::write(
-        f.root.join("_projr-report.yml"),
+        f.root.join("_projr--report.yml"),
         "build: {pipeline: report}\npipelines:\n  report: {scripts: [analysis.py]}\n",
     )
     .unwrap();
@@ -1678,13 +1685,26 @@ fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
     .unwrap();
     fs::write(f.root.join("VERSION"), "v1.2.1\n").unwrap();
     let earlier_code = record("Snapshot pre-build");
+    fs::write(
+        f.root.join("analysis.py"),
+        "raise Exception('ordinary commit')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "Ordinary commit",
+        "-m",
+        "Snapshot pre-build",
+    ]);
     fs::write(f.root.join("VERSION"), "v1.2.2\n").unwrap();
     fs::write(
         f.root.join("analysis.py"),
         "raise Exception('wrong code')\n",
     )
     .unwrap();
-    let log = "#### v1.2.1: 2026-12-01\n\n**Metadata**\n\n- `projr` profile: \nreport\n\n";
+    let log = "#### v1.2.1: 2026-12-01\n\n**Description**\n\n- `projr` profile: wrong\n\n**Metadata**\n\n- `projr` profile: \n-report\n\n";
     fs::write(f.root.join("BUILDLOG.md"), log).unwrap();
     fs::write(
         f.root.join("manifest.csv"),
@@ -1733,6 +1753,49 @@ fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
         assert_eq!(value["result"]["checkout"]["build_commit"], *build);
         assert_eq!(value["result"]["checkout"]["code_commit"], *code);
     }
+    fs::write(f.root.join(".projr/BUILDLOG.md"), log).unwrap();
+    record("Remove only the newest header");
+    let out = replay("partial", true, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["result"]["checkout"]["build_commit"], second);
+
+    let claimed = "## v9.0.0: native release";
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n- Attempt: attempt-000000000000000000000000\n\n{log}"),
+    )
+    .unwrap();
+    record("Attempt-marked native entry without verified native evidence");
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n{log}"),
+    )
+    .unwrap();
+    record("Remove the attempt marker");
+    assert!(
+        !replay("not-legacy", true, &["--version", "9.0.0"])
+            .status
+            .success()
+    );
+    fs::write(f.root.join(".projr/BUILDLOG.md"), log).unwrap();
+    record("Remove the native header");
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n{log}"),
+    )
+    .unwrap();
+    record("Reinsert native release without its marker");
+    assert!(
+        !replay("not-reintroduced", true, &["--version", "9.0.0"])
+            .status
+            .success()
+    );
+
     fs::write(
         f.root.join(".projr/BUILDLOG.md"),
         format!("## v3.0.0: imported\n\n{newer}"),
@@ -1766,10 +1829,10 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         .unwrap()
         .replace("  cache:", "  raw: {path: raw, ignore: [git]}\n  cache:")
         .replace("  scripts:", "  dest: [saved]\n  scripts:");
-    fs::write(config,format!("{yaml}\nremotes:\n  local:\n    saved:\n      path: archived/@uuid\n      content: [raw]\n      send: {{inspect: file}}\n")).unwrap();
+    fs::write(config,format!("{yaml}\nremotes:\n  local:\n    saved:\n      path: ~/saved/@uuid\n      content: [raw]\n      send: {{inspect: file}}\n")).unwrap();
     fs::create_dir_all(f.root.join("raw")).unwrap();
     fs::write(f.root.join("raw/in"), b"saved input").unwrap();
-    fs::write(f.root.join(".gitignore"), "/raw/\n/cache/\n/archived/\n").unwrap();
+    fs::write(f.root.join(".gitignore"), "/raw/\n/cache/\n/~/\n").unwrap();
     fs::write(f.root.join("analysis.py"),"from pathlib import Path\nPath('released').mkdir(exist_ok=True)\nPath('released/result').write_bytes(Path('raw/in').read_bytes())\n").unwrap();
     fs::remove_file(f.root.join("released/previous.csv")).unwrap();
     f.git(&["add", "-A"]);
@@ -1781,7 +1844,7 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         String::from_utf8_lossy(&built.stderr)
     );
     assert!(f.git(&["ls-tree", "HEAD", "--", "raw"]).is_empty());
-    let store = fs::read_dir(f.root.join("archived"))
+    let store = fs::read_dir(f.root.join("~/saved"))
         .unwrap()
         .next()
         .unwrap()
@@ -1808,10 +1871,10 @@ fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
         );
     }
     fs::write(&payload, "corrupt").unwrap();
-    let out = f.replay("bad-input", &["--destination", "local:saved"]);
+    let out = f.replay("bad-input", &[]);
     assert!(!out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("No matching files for raw"),
+        String::from_utf8_lossy(&out.stderr).contains("exact archive payload contradicts"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
