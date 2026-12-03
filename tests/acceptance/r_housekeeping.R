@@ -84,9 +84,17 @@ writeLines(
 )
 writeLines(
   c(
+    "lock <- jsonlite::fromJSON('renv.lock', simplifyVector = FALSE)",
+    "lock$R$Version <- '0.0.2'",
+    "jsonlite::write_json(lock, 'renv.lock', auto_unbox = TRUE, pretty = TRUE)"
+  ),
+  file.path(root, "analysis.R")
+)
+writeLines(
+  c(
     "build:",
     "  git: false",
-    "  scripts: []",
+    "  scripts: [analysis.R]",
     "  renv: post",
     "  r: {readme: false}",
     "  hooks: {pre: [inspect-lock.R]}"
@@ -101,7 +109,10 @@ stopifnot(
     as.character(getRversion())
   )
 )
-unlink(file.path(root, c("inspect-lock.R", "snapshot-hook-version")))
+unlink(file.path(
+  root,
+  c("inspect-lock.R", "analysis.R", "snapshot-hook-version")
+))
 fence <- strrep(intToUtf8(96L), 3L)
 writeLines(
   c(
@@ -228,8 +239,22 @@ unlink(file.path(root, "reference.R"))
 writeLines("library(projclimissingfixture)", file.path(root, "missing.R"))
 writeLines("file.create('hook-ran')", file.path(root, "start.R"))
 writeLines(
-  c(config, "  renv: post", "  hooks: {pre: [start.R]}"),
+  c(
+    config,
+    "  renv: post",
+    "  hooks: {pre: [start.R]}",
+    "  dest: fixture",
+    "  restrictions: {not_behind_remote: false}",
+    "remotes:",
+    "  github:",
+    "    fixture: {repo: owner/repo, tag: fixture}"
+  ),
   file.path(root, "_projr.yml")
+)
+# If preflight regresses it would reach Release setup at this loopback origin.
+writeLines(
+  c("GITHUB_API_URL=http://127.0.0.1:1", "GITHUB_PAT=fixture-token"),
+  file.path(root, "_environment")
 )
 lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)
 missing <- run(c("build", "--patch"), success = FALSE)

@@ -166,6 +166,7 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
 }
 
 /// Check fixed paths and already installed packages before hooks or managed writes.
+/// A post-only build also checks project dependencies before any distribution setup.
 /// Missing dependencies are errors, never implicit package installation.
 pub(crate) fn preflight(
     root: &Utf8Path,
@@ -179,8 +180,7 @@ pub(crate) fn preflight(
     invoke(root, actions, env, "check")
 }
 
-/// Check dependencies and optionally snapshot before analysis. Run selected post
-/// actions after successful promotion.
+/// Run a selected pre snapshot before analysis or post actions after promotion.
 /// The post batch shares one child to avoid repeatedly activating the R project.
 pub(crate) fn run(
     root: &Utf8Path,
@@ -189,7 +189,7 @@ pub(crate) fn run(
     before: bool,
 ) -> anyhow::Result<()> {
     let needed = if before {
-        actions.uses_renv()
+        matches!(actions.renv, RenvSnapshot::Pre | RenvSnapshot::PreAndPost)
     } else {
         actions.document
             || actions.readme
@@ -266,10 +266,11 @@ fn invoke(
         // renv package at process startup, before our preflight driver runs.
         command.env("RENV_CONFIG_AUTOLOADER_ENABLED", "FALSE");
     }
-    let snapshot = match stage {
-        "pre" => matches!(actions.renv, RenvSnapshot::Pre | RenvSnapshot::PreAndPost),
-        "post" => matches!(actions.renv, RenvSnapshot::Post | RenvSnapshot::PreAndPost),
-        _ => false,
+    let snapshot = match (stage, actions.renv) {
+        ("check", RenvSnapshot::Post) => "check",
+        ("pre", RenvSnapshot::Pre | RenvSnapshot::PreAndPost)
+        | ("post", RenvSnapshot::Post | RenvSnapshot::PreAndPost) => "write",
+        _ => "skip",
     };
     let status = command
         .args(["--no-save", "--no-restore"])
@@ -279,7 +280,7 @@ fn invoke(
         .arg(if actions.document { "1" } else { "0" })
         .arg(if actions.readme { "1" } else { "0" })
         .arg(if actions.uses_renv() { "1" } else { "0" })
-        .arg(if snapshot { "1" } else { "0" })
+        .arg(snapshot)
         .arg(&receipt)
         .current_dir(root)
         .status()
@@ -311,7 +312,7 @@ root <- r_path(args[[2L]])
 document <- identical(args[[3L]], "1")
 readme <- identical(args[[4L]], "1")
 use_renv <- identical(args[[5L]], "1")
-snapshot <- identical(args[[6L]], "1")
+snapshot <- args[[6L]]
 setwd(root)
 need <- function(package) {
     if (!requireNamespace(package, quietly = TRUE))
@@ -357,8 +358,8 @@ if (identical(stage, "init")) {
         }
         if (package_readme) need("pkgbuild")
     }
-    if (stage %in% c("pre", "post", "readme")) {
-        if (snapshot || (use_renv && stage == "pre")) {
+    if (stage %in% c("check", "pre", "post", "readme")) {
+        if (snapshot != "skip") {
             # Follow the project's renv snapshot mode. Resolve the package set once
             # so the missing-dependency check and snapshot see the same selection.
             type <- renv::settings$snapshot.type(project = root)
@@ -387,7 +388,7 @@ if (identical(stage, "init")) {
                 if (length(missing)) stop("Missing renv snapshot dependencies: ",
                     paste(sort(missing), collapse = ", "), ". Install them before building.", call. = FALSE)
             }
-            if (snapshot) {
+            if (snapshot == "write") {
                 renv::snapshot(project = root, lockfile = file.path(root, "renv.lock"),
                     packages = packages, library = .libPaths(), prompt = FALSE)
             }
@@ -413,7 +414,7 @@ if (identical(stage, "init")) {
                 } else render_readme(root)
             }
         }
-    } else if (!identical(stage, "check")) stop("Invalid housekeeping stage")
+    } else stop("Invalid housekeeping stage")
 }
 connection <- file(r_path(args[[7L]]), open = "wb")
 writeBin(charToRaw("complete\n"), connection)
