@@ -4024,10 +4024,9 @@ Completed per-case observations are retained even if a later phase fails.
   renv markers with `build.renv: true`. Explicit `proj init renv` owns setup.
   The previous nested boolean key and profile precedence still work. Startup
   fingerprints retain their original YAML values. In post-only mode, projcli
-  checks dependencies before GitHub Release setup. A built-in check runs in
-  preflight so an ordinary missing dependency leaves managed files untouched.
-  A project-defined filter runs after the recovery snapshot because it can write
-  managed files.
+  checks dependencies with the captured run context after managed recovery
+  capture and before Release setup. Callable settings and filters can write
+  managed files. Early recovery preserves matching entries in place.
 - **Ponytail (full).** One resolved action carries the phase selection through
   preflight, recovery and the existing R driver. The dependency check serves
   both snapshots and the early dependency check for post-only builds.

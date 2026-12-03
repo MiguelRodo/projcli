@@ -695,8 +695,7 @@ pub fn build_project_with_policies(
                 config.output_run.unwrap_or(true),
             )?
         };
-        let deferred_renv_check =
-            crate::r_housekeeping::preflight(project_root, r_actions, &environment)?;
+        crate::r_housekeeping::preflight(project_root, r_actions, &environment)?;
 
         let sync_description = config.settings.sync_description_version.unwrap_or(true);
         crate::version::diagnose_description(project_root, sync_description)?;
@@ -1308,8 +1307,8 @@ pub fn build_project_with_policies(
                 .collect::<Vec<_>>(),
         )?;
         // Missing Releases are created before hooks and may remain after a failed
-        // build. Run any deferred custom renv filter with recovery available
-        // before Release setup, since a project-defined filter can write files.
+        // build. Check post-only dependencies with the captured run context and
+        // managed recovery. Native renv settings and filters may call project code.
         let mut prepare_releases = || {
             crate::github_publication::prepare_releases(
                 &mut github,
@@ -1317,11 +1316,11 @@ pub fn build_project_with_policies(
                 &mut created_releases,
             )
         };
-        if deferred_renv_check {
+        if r_actions.post_only() {
             let result = crate::r_housekeeping::run(project_root, r_actions, &environment, true)
                 .and_then(|()| prepare_releases());
             if let Err(error) = result {
-                return Err(backup.restore(error));
+                return Err(backup.restore_changed(error));
             }
         } else {
             prepare_releases()?;

@@ -268,3 +268,55 @@ pub(crate) fn close_owned_staging(staging: tempfile::TempDir) -> anyhow::Result<
         }
     }
 }
+
+/// Compare an existing managed path with a recovery copy by type, mode and bytes.
+/// Links and special files never match. Read errors leave recovery to the caller.
+pub(crate) fn same_managed_tree(
+    current: &std::path::Path,
+    original: &std::path::Path,
+) -> std::io::Result<bool> {
+    let current_meta = fs::symlink_metadata(current)?;
+    let original_meta = fs::symlink_metadata(original)?;
+    if current_meta.permissions() != original_meta.permissions() {
+        return Ok(false);
+    }
+    if current_meta.is_file() && original_meta.is_file() {
+        if current_meta.len() != original_meta.len() {
+            return Ok(false);
+        }
+        return same_file_bytes(current, original);
+    }
+    if current_meta.is_dir() && original_meta.is_dir() {
+        let mut remaining = fs::read_dir(current)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<std::collections::HashSet<_>>>()?;
+        for entry in fs::read_dir(original)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if !remaining.remove(&name) || !same_managed_tree(&current.join(name), &entry.path())? {
+                return Ok(false);
+            }
+        }
+        return Ok(remaining.is_empty());
+    }
+    Ok(false)
+}
+
+fn same_file_bytes(current: &std::path::Path, original: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::{BufReader, Read};
+
+    let mut current = BufReader::new(fs::File::open(current)?);
+    let mut original = BufReader::new(fs::File::open(original)?);
+    let mut left = [0; 8192];
+    let mut right = [0; 8192];
+    loop {
+        let count = original.read(&mut right)?;
+        if count == 0 {
+            return Ok(current.read(&mut left)? == 0);
+        }
+        current.read_exact(&mut left[..count])?;
+        if left[..count] != right[..count] {
+            return Ok(false);
+        }
+    }
+}

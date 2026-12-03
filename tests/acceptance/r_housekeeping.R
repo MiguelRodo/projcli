@@ -263,6 +263,13 @@ unrelated <- file.path(root, "notes.txt")
 writeLines("untouched", unrelated)
 Sys.setFileTime(unrelated, as.POSIXct("2001-01-01", tz = "UTC"))
 unrelated_mtime <- file.mtime(unrelated)
+dir.create(file.path(root, "output"))
+untouched_output <- file.path(root, "output", "untouched.txt")
+writeLines("untouched", untouched_output)
+Sys.setFileTime(untouched_output, unrelated_mtime)
+output_mtime <- file.mtime(untouched_output)
+managed <- file.path(root, "managed.txt")
+writeLines("abcd", managed)
 lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)
 missing <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
@@ -272,6 +279,7 @@ stopifnot(
   ),
   !file.exists(file.path(root, "hook-ran")),
   identical(file.mtime(unrelated), unrelated_mtime),
+  identical(file.mtime(untouched_output), output_mtime),
   identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
 )
 # The same configuration reaches Release setup when renv is disabled.
@@ -289,12 +297,15 @@ stopifnot(
 writeLines(post_config, config_path)
 # A project-defined renv dependency filter may write before it fails. Recovery
 # must be in place before running it, including in post-only builds.
-old_type <- renv::settings$snapshot.type(project = root)
-renv::settings$snapshot.type("custom", project = root)
 writeLines(
   c(
+    "options(renv.settings.snapshot.type = function(...) {",
+    "  if (!nzchar(Sys.getenv('PROJ_RUN_CONTEXT'))) return('all')",
+    "  writeLines('changed by snapshot setting', 'renv.lock')",
+    "  writeLines('wxyz', 'managed.txt')",
+    "  'custom'",
+    "})",
     "options(renv.snapshot.filter = function(project) {",
-    "  writeLines('changed by custom filter', file.path(project, 'renv.lock'))",
     "  stop('deliberate dependency filter failure')",
     "})"
   ),
@@ -310,10 +321,12 @@ if (!grepl("deliberate dependency filter failure", custom$stderr)) {
 }
 stopifnot(
   identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7)),
+  identical(readLines(managed), "abcd"),
+  identical(file.mtime(unrelated), unrelated_mtime),
+  identical(file.mtime(untouched_output), output_mtime),
   !file.exists(file.path(root, "hook-ran"))
 )
 unlink(file.path(root, ".Rprofile"))
-renv::settings$snapshot.type(old_type, project = root)
 # A redirected renv state directory must not be updated outside recovery.
 outside <- tempfile("external-renv-")
 dir.create(outside)

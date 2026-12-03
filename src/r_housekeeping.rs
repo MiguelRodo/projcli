@@ -170,15 +170,15 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Check fixed paths and installed packages before managed writes.
-/// Returns true when a custom post-only filter needs the recovery snapshot first.
+/// Check fixed paths and already installed packages before hooks or managed writes.
+/// Missing dependencies are errors, never implicit package installation.
 pub(crate) fn preflight(
     root: &Utf8Path,
     actions: Actions,
     env: &RunEnvironment,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<()> {
     if !enabled(actions) {
-        return Ok(false);
+        return Ok(());
     }
     validate(root, actions)?;
     invoke(root, actions, env, "check")
@@ -204,7 +204,7 @@ pub(crate) fn run(
         return Ok(());
     }
     validate(root, actions)?;
-    invoke(root, actions, env, if before { "pre" } else { "post" }).map(|_| ())
+    invoke(root, actions, env, if before { "pre" } else { "post" })
 }
 
 /// Render the selected README after citation updates with the preflighted R libraries.
@@ -215,7 +215,7 @@ pub(crate) fn render_readme(
 ) -> anyhow::Result<()> {
     actions.document = false;
     validate(root, actions)?;
-    invoke(root, actions, env, "readme").map(|_| ())
+    invoke(root, actions, env, "readme")
 }
 
 /// Explicit initialization is separate from snapshots and restoration.
@@ -243,7 +243,7 @@ pub(crate) fn initialize_renv(root: &Utf8Path, env: &RunEnvironment) -> anyhow::
     )?;
     let result = invoke(root, Actions::default(), env, "init");
     match result {
-        Ok(_) => Ok(()),
+        Ok(()) => Ok(()),
         Err(error) => Err(backup.restore(error)),
     }
 }
@@ -253,7 +253,7 @@ fn invoke(
     actions: Actions,
     env: &RunEnvironment,
     stage: &str,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<()> {
     let directory = tempfile::Builder::new()
         .prefix("proj-r-housekeeping-")
         .tempdir()?;
@@ -272,7 +272,6 @@ fn invoke(
         command.env("RENV_CONFIG_AUTOLOADER_ENABLED", "FALSE");
     }
     let snapshot = match (stage, actions.renv) {
-        ("check", RenvSnapshot::Post) => "early",
         ("pre", RenvSnapshot::Post) => "check",
         ("pre", RenvSnapshot::Pre | RenvSnapshot::PreAndPost)
         | ("post", RenvSnapshot::Post | RenvSnapshot::PreAndPost) => "write",
@@ -295,11 +294,11 @@ fn invoke(
         status.success(),
         "R housekeeping {stage} failed; no distribution attempted by this action"
     );
-    match fs::read(receipt).ok().as_deref() {
-        Some(b"complete\n") => Ok(false),
-        Some(b"custom-dependency-check\n") if snapshot == "early" => Ok(true),
-        _ => anyhow::bail!("R housekeeping {stage} ended without confirming all requested actions"),
-    }
+    anyhow::ensure!(
+        fs::read(receipt).ok().as_deref() == Some(b"complete\n"),
+        "R housekeeping {stage} ended without confirming all requested actions"
+    );
+    Ok(())
 }
 
 const DRIVER: &str = r#"local({
@@ -319,7 +318,6 @@ document <- identical(args[[3L]], "1")
 readme <- identical(args[[4L]], "1")
 use_renv <- identical(args[[5L]], "1")
 snapshot <- args[[6L]]
-defer_check <- FALSE
 setwd(root)
 need <- function(package) {
     if (!requireNamespace(package, quietly = TRUE))
@@ -371,8 +369,7 @@ if (identical(stage, "init")) {
             # so the missing-dependency check and snapshot see the same selection.
             type <- renv::settings$snapshot.type(project = root)
             packages <- NULL
-            defer_check <- snapshot == "early" && identical(type, "custom")
-            if (type != "all" && !defer_check) {
+            if (type != "all") {
                 desc <- file.path(root, "DESCRIPTION")
                 if (type == "custom") {
                     filter <- getOption("renv.snapshot.filter")
@@ -425,8 +422,7 @@ if (identical(stage, "init")) {
     } else stop("Invalid housekeeping stage")
 }
 connection <- file(r_path(args[[7L]]), open = "wb")
-result <- if (defer_check) "custom-dependency-check\n" else "complete\n"
-writeBin(charToRaw(result), connection)
+writeBin(charToRaw("complete\n"), connection)
 close(connection)
 })
 "#;
