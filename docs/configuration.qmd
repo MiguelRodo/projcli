@@ -1198,9 +1198,9 @@ install. Snapshot recovery covers the root `renv.lock`, `renv/activate.R` and
 `build.renv: false` and manage that snapshot explicitly.
 
 Before start hooks, preflight checks fixed inputs/outputs and installed packages.
-A post-only build checks project dependencies in preflight, before creating
-any GitHub Releases. A pre snapshot checks dependencies after managed recovery
-is captured and before start hooks. Then start hooks, input inventory and
+Once managed recovery is captured, a post-only build checks project
+dependencies before creating GitHub Releases. A selected pre snapshot checks
+dependencies before start hooks. Then start hooks, input inventory and
 analysis proceed. After post-clear, restoration
 of native artifacts and output promotion, the post snapshot runs if selected,
 followed by documentation and README. Then output inventory, history and

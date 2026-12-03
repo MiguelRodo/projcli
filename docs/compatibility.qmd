@@ -4007,11 +4007,11 @@ Completed per-case observations are retained even if a later phase fails.
   renv markers with `build.renv: true`. Explicit `proj init renv` owns setup.
   The previous nested boolean key and profile precedence still work. Startup
   fingerprints retain their original YAML values. In post-only mode, projcli
-  checks dependencies during preflight, before GitHub Release setup.
-  Bounded recovery and the existing R runner keep the lockfile and activation guards.
+  checks dependencies after capturing managed recovery and before GitHub
+  Release setup. A custom renv dependency filter can write managed files.
 - **Ponytail (full).** One resolved action carries the phase selection through
   preflight, recovery and the existing R driver. The dependency check serves
-  both snapshots and post-only preflight.
+  both snapshots and the early dependency check for post-only builds.
 - **Verification.** The compiled CLI fixture checks all four phase orders and
   the lockfile seen by the start hook. It also covers missing markers, legacy
   aliases, preview and output gating, and managed rollback. The native
@@ -4019,7 +4019,9 @@ Completed per-case observations are retained even if a later phase fails.
   post-only build presents the original lockfile to the start hook, runs an
   analysis script that writes a different version into that file, then records
   the active R version. With a missing dependency it stops before the hook or
-  GitHub Release setup and preserves the lockfile.
+  GitHub Release setup and preserves the lockfile. The native custom-filter
+  regression also verifies rollback after a callback writes the lockfile
+  and then fails.
 
 ## Production renv snapshot selection (2 December 2026)
 

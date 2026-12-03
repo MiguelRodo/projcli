@@ -1306,14 +1306,25 @@ pub fn build_project_with_policies(
                 .map(|(provider, _)| *provider)
                 .collect::<Vec<_>>(),
         )?;
-        // Every read-only preflight check and the recovery capture have passed; create
-        // missing GitHub Releases before any hook, as projr does. A later failure
-        // leaves them in place (possibly empty) and is reported with their tags.
-        crate::github_publication::prepare_releases(
-            &mut github,
-            &initial_version.to_string(true),
-            &mut created_releases,
-        )?;
+        // Missing Releases are created before hooks and may remain after a failed
+        // build. Check post-only renv dependencies first. A user-defined renv
+        // filter can write managed state, so only run it with recovery available.
+        let mut prepare_releases = || {
+            crate::github_publication::prepare_releases(
+                &mut github,
+                &initial_version.to_string(true),
+                &mut created_releases,
+            )
+        };
+        if r_actions.post_only() {
+            let result = crate::r_housekeeping::run(project_root, r_actions, &environment, true)
+                .and_then(|()| prepare_releases());
+            if let Err(error) = result {
+                return Err(backup.restore(error));
+            }
+        } else {
+            prepare_releases()?;
+        }
         diagnostic_stage = "local_build";
         let mut attempt_inventory = None;
         let mut document_stage = None;
@@ -1325,7 +1336,9 @@ pub fn build_project_with_policies(
                 // (projr `.build_pre_register_archives`); the frozen plan is not reread.
                 crate::one_off_archive::register(registration.as_ref())?;
                 // Original projr snapshots before start hooks; capture recovery first.
-                crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
+                if !r_actions.post_only() {
+                    crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
+                }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
                 let sources = crate::source::install(project_root, &source_plan)?;

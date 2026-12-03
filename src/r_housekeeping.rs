@@ -26,6 +26,11 @@ impl Default for Actions {
 }
 
 impl Actions {
+    /// Whether the early phase checks dependencies without writing a snapshot.
+    pub(crate) fn post_only(self) -> bool {
+        self.renv == RenvSnapshot::Post
+    }
+
     /// Whether snapshots or their dependency checks are required.
     pub(crate) fn uses_renv(self) -> bool {
         self.renv != RenvSnapshot::Never
@@ -166,7 +171,6 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
 }
 
 /// Check fixed paths and already installed packages before hooks or managed writes.
-/// A post-only build also checks project dependencies before any distribution setup.
 /// Missing dependencies are errors, never implicit package installation.
 pub(crate) fn preflight(
     root: &Utf8Path,
@@ -180,7 +184,8 @@ pub(crate) fn preflight(
     invoke(root, actions, env, "check")
 }
 
-/// Run a selected pre snapshot before analysis or post actions after promotion.
+/// Check post-only dependencies or take the pre snapshot before analysis.
+/// Run selected post actions after promotion.
 /// The post batch shares one child to avoid repeatedly activating the R project.
 pub(crate) fn run(
     root: &Utf8Path,
@@ -189,7 +194,7 @@ pub(crate) fn run(
     before: bool,
 ) -> anyhow::Result<()> {
     let needed = if before {
-        matches!(actions.renv, RenvSnapshot::Pre | RenvSnapshot::PreAndPost)
+        actions.uses_renv()
     } else {
         actions.document
             || actions.readme
@@ -267,7 +272,7 @@ fn invoke(
         command.env("RENV_CONFIG_AUTOLOADER_ENABLED", "FALSE");
     }
     let snapshot = match (stage, actions.renv) {
-        ("check", RenvSnapshot::Post) => "check",
+        ("pre", RenvSnapshot::Post) => "check",
         ("pre", RenvSnapshot::Pre | RenvSnapshot::PreAndPost)
         | ("post", RenvSnapshot::Post | RenvSnapshot::PreAndPost) => "write",
         _ => "skip",

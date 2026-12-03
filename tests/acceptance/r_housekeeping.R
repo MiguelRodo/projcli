@@ -9,7 +9,7 @@ root <- tempfile("R housekeeping with spaces ")
 dir.create(root)
 root <- normalizePath(root, winslash = "/", mustWork = TRUE)
 # The fixture owns only its temporary root; retained on failure.
-run <- function(args, success = TRUE) {
+run <- function(args, success = TRUE, env = character()) {
   environment <- Sys.getenv()
   environment <- environment[
     !names(environment) %in%
@@ -20,6 +20,7 @@ run <- function(args, success = TRUE) {
         "QUARTO_PROFILE"
       )
   ]
+  environment[names(env)] <- env
   result <- processx::run(
     binary,
     c("--non-interactive", "--project", root, args),
@@ -247,7 +248,9 @@ writeLines(
     "  restrictions: {not_behind_remote: false}",
     "remotes:",
     "  github:",
-    "    fixture: {repo: owner/repo, tag: fixture}"
+    "    fixture: {repo: owner/repo, tag: fixture, content: [output]}",
+    "directories:",
+    "  output: {path: output}"
   ),
   file.path(root, "_projr.yml")
 )
@@ -266,6 +269,46 @@ stopifnot(
   !file.exists(file.path(root, "hook-ran")),
   identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
 )
+# The same configuration reaches Release setup when renv is disabled.
+config_path <- file.path(root, "_projr.yml")
+post_config <- readLines(config_path)
+writeLines(
+  sub("renv: post", "renv: never", post_config, fixed = TRUE),
+  config_path
+)
+release_setup <- run(c("build", "--patch"), success = FALSE)
+stopifnot(
+  grepl("GitHub", release_setup$stderr, fixed = TRUE),
+  !file.exists(file.path(root, "hook-ran"))
+)
+writeLines(post_config, config_path)
+# A project-defined renv dependency filter may write before it fails. Recovery
+# must be in place before running it, including in post-only builds.
+old_type <- renv::settings$snapshot.type(project = root)
+renv::settings$snapshot.type("custom", project = root)
+writeLines(
+  c(
+    "options(renv.snapshot.filter = function(project) {",
+    "  writeLines('changed by custom filter', file.path(project, 'renv.lock'))",
+    "  stop('deliberate dependency filter failure')",
+    "})"
+  ),
+  file.path(root, ".Rprofile")
+)
+custom <- run(
+  c("build", "--patch"),
+  success = FALSE,
+  env = c(R_PROFILE_USER = file.path(root, ".Rprofile"))
+)
+if (!grepl("deliberate dependency filter failure", custom$stderr)) {
+  stop(custom$stderr, call. = FALSE)
+}
+stopifnot(
+  identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7)),
+  !file.exists(file.path(root, "hook-ran"))
+)
+unlink(file.path(root, ".Rprofile"))
+renv::settings$snapshot.type(old_type, project = root)
 # A redirected renv state directory must not be updated outside recovery.
 outside <- tempfile("external-renv-")
 dir.create(outside)
