@@ -2,6 +2,8 @@ pub mod build;
 pub mod build_pre;
 pub mod cas;
 pub mod cas_tree;
+/// Production citation updates for selected existing metadata files.
+pub mod citations;
 pub mod clear;
 mod directory_include;
 /// Build engine planning: project, standalone document and script order.

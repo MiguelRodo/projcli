@@ -342,10 +342,16 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   - **`both`**: Scripts executed during both `pre` and `post` phases.
 - **`pipeline`**: Named pipelines to run (see [Pipelines](#pipelines)): a name
   or glob, a list of them, or `false`/`[]` for none.
-- **`cite`**: projr's citation-file selection, `true`/`false` or a mapping of
-  `codemeta`, `cff` and `inst-citation` booleans. **Accepted and validated, not yet
-  acting:** builds do not generate citation files (see `proj init` for an explicit
-  `CITATION.cff`).
+- **`cite`** selects existing citation files for production release-version updates.
+  Use `true` for all three files or, for example,
+  `cite: {cff: true, codemeta: true, inst-citation: false}`. Omitted flags default
+  to false. The CLI updates the project version in `CITATION.cff` and
+  `codemeta.json`. A same-title software/manual CFF preferred citation and
+  CodeMeta’s matching software citation retain their authors, DOI and other metadata.
+  A single top-level R manual/software `bibentry` or `citEntry` can have a static
+  `version` or conventional `R package version …` note. Parsing that file requires
+  an installed Rscript. Dynamic expressions such as `meta$Version` continue to
+  resolve when R reads the citation. Missing citation files are skipped.
 - **`package`**: accepted and ignored. projr 0.9 lists it as a valid build key but
   has no reader for it.
 - **`git`**: An optional Git integration configuration. This can be a boolean toggle or an object mapping out detailed toggles:
@@ -1205,8 +1211,7 @@ join existing bounded build recovery, before distribution. Linked/special paths
 are rejected before launch; Unix additionally rejects multiply linked fixed
 files. Native R code, package loading/compilation, custom README output hooks and
 user-defined roxygen extensions can write elsewhere: there is no whole-project
-sandbox or rollback guarantee, and no new Windows hard-link guarantee. No citation
-generation or citation metadata update is included.
+sandbox or rollback guarantee, and no new Windows hard-link guarantee. Production citation updates have their own `build.cite` selection.
 
 
 The existing named R build/version helpers retain their M4 DESCRIPTION restriction.
