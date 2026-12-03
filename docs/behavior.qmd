@@ -1295,7 +1295,12 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   `x.y`, `x.y.z`), `cue: if-empty`, `inspect: manifest`, `strategy: sync-diff`,
   `conflict: error`. `content` defaults to every declared raw label. A label
   supplied by two remotes, or overlapping directories, is an error. A profile or
-  local layer's `build.source` replaces the lower value whole.
+  local layer's `build.source` replaces the lower value whole. Under projr 0.15
+  a source's `content` may map local raw labels to published producer labels.
+  Ordinarily configured local and GitHub sources use the producer label for
+  manifest and payload reads and the local label for installation and conflicts.
+  Discovery honors registered fetch mappings. The recorded producer label
+  (or identity for older records) participates in exact-version offline checks.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
@@ -1395,4 +1400,14 @@ MD5s. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling
-and machine results. Automated checkout, restoration and replay remain open.
+and machine results. Local `proj reproduce checkout` selects the release and code commits on a
+named Git branch. It prepares a detached clone from tracked pre-Git attempt
+evidence, checks committed VERSION and any available bound outcome receipt,
+and excludes known failures. Different build and code revisions can be
+selected together. A top-level `proj reproduce` verifies the recorded release's tracked raw
+inputs, executes its local plain scripts and hooks in a detached clone using
+the selected build version, promotes outputs and compares their file bytes.
+When production would update an existing citation file, replay stops before
+the start hooks. The caller's source tree and publication destinations remain
+separate from the replay. Legacy BUILDLOG commit selection, rendering and dependency restoration
+remain open.

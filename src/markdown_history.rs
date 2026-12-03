@@ -168,12 +168,13 @@ impl HistoryFiles {
                     .split_once(':')
                     .is_some_and(|(_, title)| log_name(title))
             {
-                inputs.insert(
-                    source.label.clone(),
-                    json!({
-                        "remote": source.remote, "version": version, "status": source.status
-                    }),
-                );
+                let mut fields = json!({
+                    "remote": source.remote, "version": version, "status": source.status
+                });
+                if let Some(from) = source.from.as_deref().filter(|from| log_name(from)) {
+                    fields["from"] = json!(from);
+                }
+                inputs.insert(source.label.clone(), fields);
             }
         }
         if !inputs.is_empty() {

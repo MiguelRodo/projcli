@@ -15,15 +15,13 @@ struct Edit {
 pub(crate) struct Citations(Vec<Edit>);
 
 impl Citations {
-    /// Parse selected files before hooks. Unselected files and missing files need no runner.
-    pub(crate) fn prepare(
+    /// Existing guarded paths selected by the production citation settings.
+    pub(crate) fn selected_paths(
         root: &Utf8Path,
         config: Option<&CiteConfig>,
-        version: &str,
-        env: &RunEnvironment,
-    ) -> Result<Self> {
+    ) -> Result<Vec<(&'static str, Utf8PathBuf)>> {
         let enabled = match config {
-            None | Some(CiteConfig::All(false)) => return Ok(Self::default()),
+            None | Some(CiteConfig::All(false)) => return Ok(Vec::new()),
             Some(CiteConfig::All(true)) => [true; 3],
             Some(CiteConfig::Files(files)) => [
                 files.cff.unwrap_or(false),
@@ -45,6 +43,20 @@ impl Citations {
             if !crate::yml::configuration_entry_exists(&path)? {
                 continue;
             }
+            files.push((name, path));
+        }
+        Ok(files)
+    }
+
+    /// Parse selected files before hooks. Unselected files and missing files need no runner.
+    pub(crate) fn prepare(
+        root: &Utf8Path,
+        config: Option<&CiteConfig>,
+        version: &str,
+        env: &RunEnvironment,
+    ) -> Result<Self> {
+        let mut files = Vec::new();
+        for (name, path) in Self::selected_paths(root, config)? {
             let original = crate::fs_utils::read_managed_text(&path)?;
             let updated = match name {
                 "CITATION.cff" => cff(&original, version),

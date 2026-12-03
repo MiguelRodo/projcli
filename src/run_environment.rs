@@ -14,6 +14,7 @@ pub(crate) struct RunEnvironment {
     values: BTreeMap<OsString, OsString>,
     working_directory: Option<std::path::PathBuf>,
     rscript: Option<std::path::PathBuf>,
+    runner_logs_to_stderr: bool,
     /// Configured `profile.quarto` names, given only to Quarto commands.
     quarto_profiles: Option<String>,
     /// Frozen standalone Quarto HTML embedding fallback.
@@ -28,6 +29,7 @@ impl RunEnvironment {
                 .collect(),
             working_directory: None,
             rscript: None,
+            runner_logs_to_stderr: false,
             quarto_profiles: None,
             self_contained_html: true,
         }
@@ -113,6 +115,22 @@ impl RunEnvironment {
         self.working_directory = Some(directory);
     }
 
+    /// Keep native replay diagnostics on stderr so stdout can hold one result.
+    pub(crate) fn replay_at(&mut self, root: &Utf8Path) {
+        self.values.retain(|key, _| {
+            !key.to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_")
+        });
+        self.set("GIT_ALLOW_PROTOCOL", "file");
+        self.set("GIT_TERMINAL_PROMPT", "0");
+        self.set(crate::NON_INTERACTIVE_ENV, "true");
+        self.set(crate::PROJECT_ROOT_ENV, root.as_str());
+        self.set("PROJR_AUTO_INSTALL", "false");
+        self.set_working_directory(root.as_std_path().to_owned());
+        self.runner_logs_to_stderr = true;
+    }
+
     pub(crate) fn set_rscript(&mut self, path: Option<std::path::PathBuf>) {
         self.rscript = path;
     }
@@ -153,6 +171,9 @@ impl RunEnvironment {
         }
         if let Some(directory) = &self.working_directory {
             command.current_dir(directory);
+        }
+        if self.runner_logs_to_stderr {
+            command.stdout(std::process::Stdio::from(std::io::stderr()));
         }
         if self.non_interactive() {
             command.stdin(std::process::Stdio::null());

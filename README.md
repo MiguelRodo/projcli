@@ -29,7 +29,7 @@ See [what works](docs/features.qmd) for supported workflows and limits.
 [Website](https://miguelrodo.github.io/projcli/) ·
 [What works](https://miguelrodo.github.io/projcli/features.html) ·
 [Build reference](docs/cli/build.qmd) ·
-[Compare build outputs (development source)](docs/cli/reproduce.qmd)
+[Reproduce a local script build (development source)](docs/cli/reproduce.qmd)
 
 ## Installation
 
