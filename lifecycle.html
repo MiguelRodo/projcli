@@ -723,9 +723,10 @@ flowchart TB
   I["Source: install fetched raw inputs&lt;br/&gt;(kept if the build later fails)"]
   F["Source: repair preview VERSION&lt;br/&gt;if it matches the last BUILDLOG release;&lt;br/&gt;[R] enumerate and capture managed&lt;br/&gt;recovery state before controlled&lt;br/&gt;writes"]
   G["[R] Run configured start hooks"]
-  R["Source: production renv snapshot&lt;br/&gt;when enabled or auto-detected"]
+  T["Source: check post-only renv&lt;br/&gt;dependencies under recovery"]
+  R["Source: pre renv snapshot&lt;br/&gt;if selected"]
   H["[R] Complete safe staging and renderer&lt;br/&gt;preparation"]
-  A --&gt; B --&gt; S --&gt; C --&gt; D --&gt; E --&gt; Q --&gt; F --&gt; P --&gt; O --&gt; R --&gt; I --&gt; G --&gt; H
+  A --&gt; B --&gt; S --&gt; C --&gt; D --&gt; E --&gt; Q --&gt; F --&gt; T --&gt; P --&gt; O --&gt; R --&gt; I --&gt; G --&gt; H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
   classDef main fill:#e7effa,stroke:#315b89,color:#183954
   classDef target fill:#fff3d8,stroke:#8a5b00,color:#342600
@@ -879,7 +880,7 @@ Figure&nbsp;4: Released post-build order with bounded publication/recovery behav
 </div>
 </div>
 </div>
-<p>Production builds run selected R maintenance at H before recording outputs. In source, <code>build.renv: auto</code> selects the pre- and post-build snapshots together when a project has a root lockfile or activation script and output is enabled. Missing snapshot dependencies stop the build before the corresponding write. Previews skip both snapshots. Preview.6 requires explicit snapshot selection.</p>
+<p>Production builds run selected R maintenance at H before recording outputs. In source, <code>build.renv</code> defaults to <code>pre-and-post</code> and also accepts <code>pre</code>, <code>post</code> and <code>never</code>. The selected phases run in a production output build with a root lockfile or activation script. With <code>post</code>, the dependency check still runs before start hooks. Previews skip both phases. Preview.6 requires explicit snapshot selection.</p>
 <p>The end-hook/next-dev adjacency is approved. The released implementation places enabled CAS export and Git commit/push <strong>before</strong> end hooks and the next-dev bump. Before publication it records the successful local release and gives up the managed recovery snapshot. Publication or later end-hook failure preserves that local release and skips the bump; partial external effects are not undone. Without publication, end-hook failure still uses bounded managed recovery. Preview runs end hooks, then restores captured managed state without a version transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.</p>
 <p>In development source, preview output and the production staging area use <code>.projr/v&lt;version&gt;/</code> by default. Before versioning, previews stage in <code>.projr/dev/</code>. Explicit <code>projr: true</code> on a cache places the same version directory under its <code>projr/</code> child. The renderer and child path queries share this captured directory.</p>
 <p>After document collection and ordinary promotion, configured output directory includes copy their source labels in dependency order. Production inventories the resulting copies. Preview and disabled promotion use the selected safe staging directory. <code>tests/test_directory_includes.rs</code> follows a nested include into a local archive and through two previews.</p>
