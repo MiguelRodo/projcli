@@ -1117,54 +1117,137 @@ fn buildlog_version(line: &str) -> Option<&str> {
     (version.starts_with('v') && check_version(version).is_ok()).then_some(version)
 }
 
+/// A dated release header and its body, up to the next such entry.
+pub(crate) struct BuildlogEntry<'a> {
+    pub(crate) header: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) body: Vec<&'a str>,
+}
+
+/// Iterate over a projr Markdown build log in its recorded order.
+pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
+    let mut lines = text.lines().peekable();
+    std::iter::from_fn(move || {
+        let (header, version) = lines
+            .by_ref()
+            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+        let mut body = Vec::new();
+        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+            body.push(line);
+        }
+        Some(BuildlogEntry {
+            header,
+            version,
+            body,
+        })
+    })
+}
+
+impl BuildlogEntry<'_> {
+    /// Generated section titles and Markdown titles in authored text outside code fences.
+    fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
+        let mut fence: Option<(char, usize)> = None;
+        self.body
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(move |(_, line)| {
+                let text = line.trim_start_matches(' ');
+                if line.len() - text.len() <= 3
+                    && let Some(marker @ ('`' | '~')) = text.chars().next()
+                {
+                    let length = text.chars().take_while(|c| *c == marker).count();
+                    if length >= 3 {
+                        match fence {
+                            None => fence = Some((marker, length)),
+                            Some((open, n))
+                                if open == marker
+                                    && length >= n
+                                    && text[length..].trim().is_empty() =>
+                            {
+                                fence = None
+                            }
+                            _ => {}
+                        }
+                        return false;
+                    }
+                }
+                fence.is_none() && line.starts_with("**") && line.ends_with("**")
+            })
+    }
+
+    /// The generated Metadata heading follows the entire free-form build description.
+    pub(crate) fn metadata_start(&self) -> Option<usize> {
+        self.headings()
+            .filter_map(|(index, line)| (line == "**Metadata**").then_some(index))
+            .last()
+    }
+
+    /// Read the fenced YAML belonging to a generated heading of this release.
+    pub(crate) fn yaml_block(&self, heading: &str) -> Result<Option<Value>> {
+        let start = self.metadata_start();
+        let mut found = None;
+        let mut description = false;
+        for (index, title) in self.headings().filter(|(i, _)| *i >= start.unwrap_or(0)) {
+            if title == "**Description**" {
+                description = true;
+            }
+            if title == heading {
+                anyhow::ensure!(
+                    found.replace(index).is_none(),
+                    "Duplicate {heading} in the build log for {}.",
+                    self.version
+                );
+            }
+        }
+        anyhow::ensure!(
+            found.is_none() || !description || start.is_some(),
+            "Cannot distinguish {heading} from the build description without its Metadata section"
+        );
+        let Some(at) = found else { return Ok(None) };
+        let mut lines = self.body[at + 1..]
+            .iter()
+            .copied()
+            .skip_while(|line| line.trim().is_empty());
+        anyhow::ensure!(
+            lines.next() == Some("```yaml"),
+            "Missing YAML for {heading} in the build log for {}.",
+            self.version
+        );
+        let mut yaml = Vec::new();
+        for line in lines {
+            if line == "```" {
+                return Ok(Some(serde_yaml::from_str(&yaml.join("\n")).with_context(
+                    || {
+                        format!(
+                            "Invalid YAML for {heading} in the build log for {}.",
+                            self.version
+                        )
+                    },
+                )?));
+            }
+            yaml.push(line);
+        }
+        anyhow::bail!("Incomplete YAML in the build log for {}.", self.version)
+    }
+}
+
 /// Reads a projr `.projr/BUILDLOG.md` entry: the newest one, or `version`'s
 /// (SATVILab/projr@5f915ef `R/get-project.R:1-48`). Its YAML blocks give the
 /// build's configuration and the destinations resolved from placeholders.
 pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Option<Record>> {
-    let lines: Vec<&str> = text.lines().collect();
-    let headers: Vec<_> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| buildlog_version(line).map(|version| (i, version.to_owned())))
-        .collect();
-    let position = match version {
-        None => 0,
-        Some(version) => match headers.iter().position(|(_, v)| v == version) {
-            Some(position) => position,
-            None => return Ok(None),
-        },
-    };
-    let Some((start, found)) = headers.get(position).cloned() else {
+    let Some(entry) =
+        buildlog_entries(text).find(|entry| version.is_none_or(|v| v == entry.version))
+    else {
         return Ok(None);
     };
-    let end = headers
-        .get(position + 1)
-        .map_or(lines.len(), |(next, _)| *next);
-    let entry = &lines[start..end];
-    let block = |heading: &str| -> Result<Option<Value>> {
-        let Some(at) = entry.iter().position(|line| *line == heading) else {
-            return Ok(None);
-        };
-        let rest = &entry[at + 1..];
-        let Some(open) = rest.iter().position(|line| *line == "```yaml") else {
-            return Ok(None);
-        };
-        let rest = &rest[open + 1..];
-        let close = rest
-            .iter()
-            .position(|line| *line == "```")
-            .with_context(|| format!("Incomplete YAML in the build log for {found}."))?;
-        Ok(Some(
-            serde_yaml::from_str(&rest[..close].join("\n"))
-                .with_context(|| format!("Invalid YAML in the build log for {found}."))?,
-        ))
-    };
+    let found = entry.version;
     let mut record = Record {
-        version: Some(found.clone()),
-        yml: block("**`projr` config**")?,
+        version: Some(found.to_owned()),
+        yml: entry.yaml_block("**`projr` config**")?,
         ..Default::default()
     };
-    if let Some(destinations) = block("**Resolved archive destinations**")? {
+    if let Some(destinations) = entry.yaml_block("**Resolved archive destinations**")? {
         let recorded = |provider: &str| -> Vec<(String, String)> {
             destinations
                 .get(provider)
@@ -1337,7 +1420,7 @@ struct Producer {
     metadata: Option<Source>,
 }
 
-const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
+pub(crate) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Reads a producer's metadata from one commit of a GitHub repository: its
 /// configuration, BUILDLOG and the manifest indexes and snapshots for the build

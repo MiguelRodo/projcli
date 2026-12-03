@@ -1,4 +1,5 @@
 //! Local production script replay in a detached checkout.
+use crate::reproduce_checkout::PipelineRecord;
 use crate::{build, get, paths::is_managed_output, yml::ValidatedConfig};
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -140,7 +141,7 @@ fn analysis(
 ) -> Result<crate::reproduce::Comparison> {
     let root = &checkout.path;
     let _claim = crate::attempt::Attempt::acquire(root)?;
-    let profile = checkout.record.profiles.join(",");
+    let profile = checkout.profiles.join(",");
     let (raw, layers) = crate::yml::get_combined_layers(Some(&profile), root)?;
     let order = crate::run_context::directory_order(&raw);
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
@@ -173,18 +174,27 @@ fn analysis(
             "Replay of citation updates is not implemented"
         );
     }
-    let selection = match &checkout.record.pipelines {
-        Some(p) => {
+    let selection = match &checkout.pipeline {
+        PipelineRecord::Projcli(Some(p)) => {
             ensure!(
                 p.omitted_names == 0,
                 "Pipeline names are incomplete in the recorded build"
             );
-            crate::pipeline::Selection::Entries(p.names.clone())
+            Some(crate::pipeline::Selection::Entries(p.names.clone()))
         }
-        None => crate::pipeline::Selection::None,
+        PipelineRecord::Projcli(None) => Some(crate::pipeline::Selection::None),
+        PipelineRecord::Projr(recorded) => recorded.clone(),
     };
-    let plan = crate::pipeline::plan(&project, &layers, false, Some(&selection), None)?;
-    if let Some(recorded) = &checkout.record.pipelines {
+    let plan = crate::pipeline::plan(&project, &layers, false, selection.as_ref(), None)?;
+    if let PipelineRecord::Projr(Some(crate::pipeline::Selection::Entries(names))) =
+        &checkout.pipeline
+    {
+        ensure!(
+            &plan.names == names,
+            "Resolved pipeline names differ from the BUILDLOG"
+        );
+    }
+    if let PipelineRecord::Projcli(Some(recorded)) = &checkout.pipeline {
         let evidence = crate::attempt_log::PipelineEvidence::from_plan(&plan)
             .context("Recorded pipeline could not be resolved")?;
         ensure!(
@@ -243,7 +253,7 @@ fn analysis(
     let ctx = crate::run_context::ContextFile::capture(
         root,
         &cfg,
-        checkout.record.profiles.clone(),
+        checkout.profiles.clone(),
         quarto,
         order,
         version.clone(),
@@ -255,7 +265,7 @@ fn analysis(
         root, &cfg, false, &sources, false, false, &env,
     )?;
     if checkout.code_commit == checkout.build_commit
-        && let Some(recorded) = &checkout.record.startup_provenance
+        && let Some(recorded) = &checkout.startup
     {
         let execution = cfg
             .settings

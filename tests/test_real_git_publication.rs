@@ -1646,6 +1646,182 @@ fn reproduce_validates_selected_source_bytes_and_promotes_empty_directories() {
 }
 
 #[test]
+fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
+    let f = Fixture::new(false);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let record = |msg| {
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", msg]);
+        f.text(&["rev-parse", "HEAD"])
+    };
+    let replay = |name: &str, checkout: bool, args: &[&str]| {
+        let mut cmd = f.command(env!("CARGO_BIN_EXE_proj"));
+        cmd.args(["--machine", "--project"])
+            .arg(&f.root)
+            .arg("reproduce");
+        if checkout {
+            cmd.arg("checkout");
+        }
+        cmd.arg("--path")
+            .arg(parent.join(name))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories:\n  output: {path: released}\nbuild: {scripts: []}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("_projr--report.yml"),
+        "build: {pipeline: report}\npipelines:\n  report: {scripts: [analysis.py]}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        "from pathlib import Path\nPath('released/done').write_bytes(b'result')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v1.2.1\n").unwrap();
+    let earlier_code = record("Snapshot pre-build");
+    fs::write(
+        f.root.join("analysis.py"),
+        "raise Exception('ordinary commit')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "Ordinary commit",
+        "-m",
+        "Snapshot pre-build",
+    ]);
+    fs::write(f.root.join("VERSION"), "v1.2.2\n").unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        "raise Exception('wrong code')\n",
+    )
+    .unwrap();
+    let log = "#### v1.2.1: 2026-12-01\n\n**Description**\n\n- `projr` profile: wrong\n\n**Metadata**\n\n- `projr` profile: \n-report\n\n";
+    fs::write(f.root.join("BUILDLOG.md"), log).unwrap();
+    fs::write(
+        f.root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,done,v1.2.1,b4a88417b3d0170d754c647c30b7216a\n",
+    )
+    .unwrap();
+    let first_record = record("Snapshot pre-build");
+    let first = replay("earlier-code", false, &[]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let result = &value["result"]["replay"];
+    assert_eq!(result["checkout"]["build_commit"], first_record);
+    assert_eq!(result["checkout"]["code_commit"], earlier_code);
+    assert_eq!(result["comparison"]["exact"], true, "{value}");
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::remove_file(f.root.join("BUILDLOG.md")).unwrap();
+    let newer = format!("### v1.2.2: 2026-12-02\n\n{log}");
+    fs::write(f.root.join(".projr/BUILDLOG.md"), &newer).unwrap();
+    let second = record("Build v1.2.2: move log to project metadata");
+    for (name, args, build, code) in [
+        ("new-release", vec![], &second, &second),
+        (
+            "moved-header",
+            vec!["--version", "1.2.1"],
+            &first_record,
+            &earlier_code,
+        ),
+        (
+            "two-selectors",
+            vec!["--version", "1.2.1", "--commit", &second],
+            &first_record,
+            &second,
+        ),
+    ] {
+        let out = replay(name, true, &args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["result"]["checkout"]["build_commit"], *build);
+        assert_eq!(value["result"]["checkout"]["code_commit"], *code);
+    }
+    fs::write(f.root.join(".projr/BUILDLOG.md"), log).unwrap();
+    record("Remove only the newest header");
+    let out = replay("partial", true, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["result"]["checkout"]["build_commit"], second);
+
+    let claimed = "## v9.0.0: native release";
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n- Attempt: attempt-000000000000000000000000\n\n{log}"),
+    )
+    .unwrap();
+    record("Attempt-marked native entry without verified native evidence");
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n{log}"),
+    )
+    .unwrap();
+    record("Remove the attempt marker");
+    assert!(
+        !replay("not-legacy", true, &["--version", "9.0.0"])
+            .status
+            .success()
+    );
+    fs::write(f.root.join(".projr/BUILDLOG.md"), log).unwrap();
+    record("Remove the native header");
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{claimed}\n\n{log}"),
+    )
+    .unwrap();
+    record("Reinsert native release without its marker");
+    assert!(
+        !replay("not-reintroduced", true, &["--version", "9.0.0"])
+            .status
+            .success()
+    );
+
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("## v3.0.0: imported\n\n{newer}"),
+    )
+    .unwrap();
+    let imported = record("Snapshot pre-build");
+    let out = replay("missing-code", true, &["--version", "3.0.0"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Supply --commit and --version"));
+    fs::remove_file(f.root.join(".projr/BUILDLOG.md")).unwrap();
+    record("Remove the log from current project");
+    let out = replay(
+        "deleted",
+        true,
+        &["--version", "3.0.0", "--commit", &second],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["result"]["checkout"]["build_commit"], imported);
+}
+
+#[test]
 fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hooks() {
     let f = Fixture::new(false);
     let config = f.root.join("_projr.yml");
@@ -1743,6 +1919,72 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(error.contains("R package housekeeping"), "{error}");
         assert!(!error.contains("replay start hook"), "{error}");
+    }
+}
+
+#[test]
+fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
+    let f = Fixture::new(false);
+    let config = r#"directories:
+  output: {path: released}
+build: {scripts: [inline.py], pipeline: default}
+pipelines:
+  default: {scripts: [configured.py]}
+  fit: {scripts: [fit.py]}
+  report: {scripts: [report.py]}
+"#;
+    fs::write(f.root.join("_projr.yml"), config).unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    for profile in ["research", "print"] {
+        fs::write(f.root.join(format!(".projr/config/{profile}.yml")), "{}\n").unwrap();
+    }
+    for script in ["inline", "configured", "fit", "report"] {
+        let code = format!(
+            "import os\nassert os.environ['PROJR_PROFILE'] == 'research,print'\nwith open('released/done', 'ab') as f: f.write(b'{script} ')\n"
+        );
+        fs::write(f.root.join(format!("{script}.py")), code).unwrap();
+    }
+    // Native Metadata follows the full description, which may quote a BUILDLOG example.
+    let description = "**Description**\n\n**Metadata**\n- `projr` profile: unrelated\n\n**Pipeline**\n\n```yaml\nname: unrelated\n```";
+    let example = "~~~~markdown\n**Metadata**\n- `projr` profile: spurious\n**Pipeline**\n```yaml\nname: spurious\n```\n~~~~";
+    let mut history = String::new();
+    let cases = [
+        (None, "inline configured "),
+        (Some("name: []"), "inline "),
+        (
+            Some(
+                "name:\n- report\n- fit\nscripts:\n- report.py\n- fit.py\nhooks: {pre: [], post: []}",
+            ),
+            "inline report fit ",
+        ),
+        (Some("name: fit"), "inline fit "),
+    ];
+    for (index, (pipeline, expected)) in cases.into_iter().enumerate() {
+        let version = format!("v2.0.{index}");
+        let section = pipeline
+            .map(|yaml| format!("**Pipeline**\n\n```yaml\n{yaml}\n```\n"))
+            .unwrap_or_default();
+        history = format!(
+            "#### {version}: Completed\n\n{description}\n\n**Metadata**\n\n- `projr` profile:\nresearch\nprint\n\n{section}\n{example}\n{history}"
+        );
+        fs::write(f.root.join(".projr/BUILDLOG.md"), &history).unwrap();
+        let hash = md5::compute(expected);
+        let manifest = format!("label,fn,version,hash\noutput,done,{version},{hash:x}\n");
+        fs::write(f.root.join("manifest.csv"), manifest).unwrap();
+        fs::write(f.root.join("VERSION"), format!("{version}\n")).unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", &format!("Record {version}")]);
+        let result = f.replay(&format!("history-{index}"), &["--version", &version]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(
+            report["result"]["replay"]["comparison"]["exact"], true,
+            "{report}"
+        );
     }
 }
 
