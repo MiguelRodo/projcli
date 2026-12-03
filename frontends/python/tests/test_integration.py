@@ -152,9 +152,8 @@ class NativeIntegration(unittest.TestCase):
         mutate = {**extra, "MUTATE_VERSION": "1"}
         self.assertTrue(projcli.build_dev(execution_dir="project", env=mutate, **options))
         observed = json.loads((self.project / "observed.json").read_text())
-        # Preview output goes to the captured safe cache, not the final folder.
-        cache = os.path.realpath(self.project / "_tmp")
-        self.assertTrue(os.path.realpath(observed["out"]).startswith(cache + os.sep))
+        expected = self.project / ".projr" / "v0.1.0-1" / "output" / "result.json"
+        self.assertEqual(Path(observed["out"]).resolve(), expected.resolve())
         self.assertFalse((self.project / "released" / "result.json").exists())
         self.assertEqual(observed["token"], "dummy-token")
         self.assertEqual(observed["pollution"], "absent")

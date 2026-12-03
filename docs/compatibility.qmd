@@ -572,7 +572,9 @@ Amended exact-head CI and independent re-review remain required.
   `temp/projr/v2.1.0` with an explicit cache. Its configured docs path
   `reports` staged under `reports/`. Rust logical-path and real-Git
   fixtures cover version precedence, inherited paths, the cache selector,
-  control-directory preservation, and Git handling of staging neighbors.
+  control-directory preservation, and Git handling of staging neighbors. The
+  Python frontend’s native round trip checks the exact staged file after the
+  script changes directory and edits VERSION.
   Native engine order, path, M1, M2, mixed-render retry and grouped-site
   acceptance drivers exercise the captured paths. The real-Git replay fixture
   renders a release without a declared cache. A second, opt-in fixture runs an
