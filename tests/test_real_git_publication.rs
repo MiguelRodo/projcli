@@ -1820,3 +1820,86 @@ fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["result"]["checkout"]["build_commit"], imported);
 }
+
+#[test]
+fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hooks() {
+    let f = Fixture::new(false);
+    let config = f.root.join("_projr.yml");
+    let mut base = fs::read_to_string(&config).unwrap().replace(
+        "  scripts: [analysis.py]",
+        "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
+    );
+    base.push_str(
+        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+    );
+    fs::write(&config, base).unwrap();
+    fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
+    fs::write(f.root.join("start.Py"), "print('replay start hook')\n").unwrap();
+    fs::write(
+        f.root.join("other.py"),
+        "raise Exception('wrong pipeline')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("README.Rmd"), "README opt-out fixture\n").unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    let profile = f.root.join(".projr/config/plain.yml");
+    fs::write(&profile, "build:\n  r: {readme: false}\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "tracked script-only profile and pipeline override",
+    ]);
+    let built = f
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args([
+            "--non-interactive",
+            "build",
+            "--profile",
+            "plain",
+            "--pipeline",
+            "selected",
+            "--description",
+            "pipeline override",
+        ])
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = f.replay("successful", &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("replay start hook"));
+    let result_dir = f
+        .root
+        .parent()
+        .unwrap()
+        .join("successful/released/results.csv");
+    assert_eq!(fs::read(result_dir).unwrap(), b"result\n84\n");
+
+    for name in ["automatic-readme", "automatic-renv"] {
+        if name == "automatic-readme" {
+            fs::write(&profile, "{}\n").unwrap();
+        } else {
+            fs::remove_file(f.root.join("README.Rmd")).unwrap();
+            fs::create_dir(f.root.join("renv")).unwrap();
+            fs::write(f.root.join("renv/activate.R"), "# fixture\n").unwrap();
+        }
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", name]);
+        let head = f.text(&["rev-parse", "HEAD"]);
+        let result = f.replay(name, &["--version", "1.2.4", "--commit", &head]);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("R package housekeeping"), "{error}");
+        assert!(!error.contains("replay start hook"), "{error}");
+    }
+}

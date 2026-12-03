@@ -154,8 +154,13 @@ fn analysis(
         !root.join("renv.lock").try_exists()? && !root.join("DESCRIPTION").try_exists()?,
         "Dependency reconstruction for renv or DESCRIPTION is not implemented"
     );
+    let actions = crate::r_housekeeping::production_actions(
+        root,
+        &project.build,
+        cfg.output_run.unwrap_or(true),
+    )?;
     ensure!(
-        project.build.r == Default::default(),
+        !crate::r_housekeeping::enabled(actions),
         "Replay of R package housekeeping is not implemented"
     );
     let selection = match &checkout.pipeline {
@@ -209,7 +214,9 @@ fn analysis(
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
-            path.is_file() && matches!(path.extension(), Some("py" | "R" | "r")),
+            path.is_file()
+                && crate::script_selection::supported(&path)
+                && !crate::engines::is_document(&path),
             "Local replay supports plain R and Python scripts and hooks"
         );
     }
