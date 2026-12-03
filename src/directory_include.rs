@@ -146,17 +146,13 @@ impl Includes {
         root: &Utf8Path,
         config: &ValidatedConfig,
         order: Vec<(String, Vec<String>)>,
-        staged: Option<&Utf8Path>,
+        staged: &Utf8Path,
         production: bool,
     ) -> Result<Self> {
         let mut plan = Self::default();
         if order.is_empty() {
             return Ok(plan);
         }
-        ensure!(
-            production || staged.is_some(),
-            "Directory includes in previews or output_run: false require an eligible cache"
-        );
         for (target, labels) in order {
             let final_root = config.get_path(root, &target)?;
             // Guard portable aliases of logical roots, including absent paths.
@@ -184,21 +180,19 @@ impl Includes {
                 } else {
                     directory(&final_dest)?;
                 }
-                if let Some(staged) = staged {
-                    let safe_dest = staged.join(&target).join(&label);
-                    let source = if !production {
-                        let from = if crate::paths::is_managed_output(&label) {
-                            staged.join(&label)
-                        } else {
-                            final_source
-                        };
-                        directory(&from)?;
-                        Some(from)
+                let safe_dest = staged.join(&target).join(&label);
+                let source = if !production {
+                    let from = if crate::paths::is_managed_output(&label) {
+                        staged.join(&label)
                     } else {
-                        None
+                        final_source
                     };
-                    plan.reserve(root, staged.join(".includes"), safe_dest, source, false)?;
-                }
+                    directory(&from)?;
+                    Some(from)
+                } else {
+                    None
+                };
+                plan.reserve(root, staged.join(".includes"), safe_dest, source, false)?;
             }
         }
         Ok(plan)
@@ -285,7 +279,7 @@ impl Includes {
             path_safety::resolve_path(parent.as_std_path(), true)?;
             let source = if directory(source)? { source } else { &empty };
             fs::create_dir_all(parent)?;
-            crate::local_remote::install_directory(root, source, dest, true)?;
+            crate::local_remote::install_build_include(root, source, dest)?;
             let digest = observe(dest)?.context("Installed directory include disappeared")?;
             path_safety::resolve_path(entry.record.as_std_path(), true)?;
             let parent = entry

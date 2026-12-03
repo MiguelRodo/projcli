@@ -318,7 +318,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             expected
         );
         assert_eq!(
-            fs::read(self.root.join("cache/projr/v1.2.4/output/results.csv")).unwrap(),
+            fs::read(self.root.join(".projr/v1.2.4/output/results.csv")).unwrap(),
             expected
         );
         let root = self.root.canonicalize().unwrap();
@@ -641,7 +641,7 @@ fn analysis_failure_is_not_publication_failure_and_changes_neither_git_reference
     );
     assert!(!fixture.root.join("released/results.csv").exists());
     assert_eq!(
-        fs::read(fixture.root.join("cache/projr/v1.2.4/output/results.csv")).unwrap(),
+        fs::read(fixture.root.join(".projr/v1.2.4/output/results.csv")).unwrap(),
         b"result\n84\n"
     );
     assert_eq!(fixture.text(&["status", "--porcelain"]), "");
@@ -806,11 +806,32 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
 #[test]
 fn successful_git_build_never_commits_live_writer_claim() {
     let fixture = Fixture::new(false);
+    let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
+    fs::write(fixture.root.join("analysis.py"), analysis +
+        "\nPath('.projr/v1.2.4-notes').mkdir()\nPath('.projr/v1.2.4-notes/review').write_text('authored')\n").unwrap();
+    fixture.git(&["add", "analysis.py"]);
+    fixture.git(&["commit", "-m", "inspect non-staging neighbors"]);
     let result = fixture.build(false);
     assert!(
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/v1.2.4-notes/review"]),
+        b"authored"
+    );
+    assert!(
+        fixture
+            .git(&[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "HEAD",
+                "--",
+                ".projr/v1.2.4"
+            ])
+            .is_empty()
     );
     assert!(!fixture.root.join(".projr/build.lock").exists());
     let paths = fixture.git(&["ls-tree", "-r", "--name-only", "HEAD"]);
@@ -912,27 +933,23 @@ fn sibling_project_claims_are_preserved_but_never_staged() {
 }
 
 #[test]
-fn tracked_sibling_claim_is_rejected_before_analysis() {
-    let fixture = Fixture::new(false);
-    fs::create_dir_all(fixture.root.join("sibling/.projr")).unwrap();
-    fs::write(
-        fixture.root.join("sibling/.projr/build.lock"),
-        b"tracked reserved claim",
-    )
-    .unwrap();
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-m", "invalid tracked claim"]);
-    let before = fs::read(fixture.root.join("VERSION")).unwrap();
-    let result = fixture.build(false);
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("must not be tracked"));
-    assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), before);
-    assert_eq!(
-        fs::read(fixture.root.join("sibling/.projr/build.lock")).unwrap(),
-        b"tracked reserved claim"
-    );
-    assert!(!fixture.root.join(".projr/build.lock").exists());
-    assert!(!fixture.root.join("released/results.csv").exists());
+fn tracked_sibling_control_files_are_rejected_before_analysis() {
+    for path in ["sibling/.projr/build.lock", "sibling/.projr/v1.2.4/forced"] {
+        let fixture = Fixture::new(false);
+        let reserved = fixture.root.join(path);
+        fs::create_dir_all(reserved.parent().unwrap()).unwrap();
+        fs::write(&reserved, b"tracked control file").unwrap();
+        fixture.git(&["add", "-f", path]);
+        fixture.git(&["commit", "-m", "invalid tracked control file"]);
+        let before = fs::read(fixture.root.join("VERSION")).unwrap();
+        let result = fixture.build(false);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("must not be tracked"));
+        assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), before);
+        assert_eq!(fs::read(reserved).unwrap(), b"tracked control file");
+        assert!(!fixture.root.join(".projr/build.lock").exists());
+        assert!(!fixture.root.join("released/results.csv").exists());
+    }
 }
 
 #[test]
@@ -1396,6 +1413,124 @@ fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone(
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!parent.join("broken").exists());
+}
+
+#[test]
+#[ignore = "requires PROJCLI_TEST_PRE_STAGING_BINARY built from the parent of #947"]
+fn reproduce_preserves_implicit_and_explicit_cache_for_an_older_recorded_build() {
+    let binary = std::env::var_os("PROJCLI_TEST_PRE_STAGING_BINARY").unwrap();
+    for marker in ["", ", safe: true", ", safe: false"] {
+        let f = Fixture::new(false);
+        let file = f.root.join("_projr.yml");
+        let cache = if marker == ", safe: false" {
+            "alternative"
+        } else {
+            "cache"
+        };
+        let yaml = fs::read_to_string(&file).unwrap().replace(
+            "  cache: {path: cache}",
+            &format!("  cache: {{path: cache{marker}}}\n  cache-extra: {{path: alternative}}"),
+        );
+        fs::write(file, yaml).unwrap();
+        fs::write(f.root.join(".gitignore"), "cache/\nalternative/\n").unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "historical staging selection"]);
+
+        let built = f
+            .command(&binary)
+            .args(["--non-interactive", "build"])
+            .env("PROJCLI_TEST_BINARY", &binary)
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let old_stage = format!("{cache}/projr/v1.2.4/output/results.csv");
+        assert_eq!(fs::read(f.root.join(&old_stage)).unwrap(), b"result\n84\n");
+        let result = f.replay("older-cache", &["--version", "1.2.4"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let clone = f.root.parent().unwrap().join("older-cache");
+        assert_eq!(fs::read(clone.join(&old_stage)).unwrap(), b"result\n84\n");
+        assert_eq!(
+            fs::read(clone.join("released/results.csv")).unwrap(),
+            b"result\n84\n"
+        );
+        assert!(!clone.join(".projr/v1.2.4").exists());
+    }
+}
+
+#[test]
+fn a_published_build_with_an_invalid_end_hook_stage_marker_retains_the_release_version() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {post: [marker.py]}\n  scripts:"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("marker.py"),
+        "from pathlib import Path\nPath('.projr/v1.2.4/.gitignore').write_text('!')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "invalid marker left by end hook"]);
+    let built = f.build(false);
+    assert!(!built.status.success());
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("Internal staging .gitignore was modified")
+    );
+    assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
+    assert_eq!(fs::read(f.root.join("VERSION")).unwrap(), b"v1.2.4\n");
+}
+
+#[test]
+fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_cache() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("  cache: {path: cache}\n", "")
+        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+    fs::write(path, config).unwrap();
+    let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
+    fs::write(
+        f.root.join("prepare.py"),
+        format!("{locate}p.parent.mkdir()\np.mkdir()\n(p/'input').write_text('from hook')\n"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        format!("{locate}(p/'result').write_bytes((p/'input').read_bytes())\n"),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "stage input from start hook"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let replay = f.replay("from-hook", &["--version", "1.2.4"]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(
+        fs::read(f.root.parent().unwrap().join("from-hook/released/result")).unwrap(),
+        b"from hook"
+    );
 }
 
 #[test]
@@ -2214,6 +2349,7 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             "  cache:",
             "  scripts-reports: {path: reports}\n  docs: {path: site, ignore: []}\n  cache:",
         )
+        .replace("  cache: {path: cache}\n", "")
         .replace(
             "scripts: [analysis.py]",
             "scripts: [scripts-reports, scratch.py]",
@@ -2298,12 +2434,7 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             b"original native output"
         );
         assert_eq!(
-            fs::read(
-                checkout
-                    .join("cache/projr/v1.2.4/docs/reports")
-                    .join(&filename)
-            )
-            .unwrap(),
+            fs::read(checkout.join(".projr/v1.2.4/docs/reports").join(&filename)).unwrap(),
             fs::read(result).unwrap()
         );
         let path = format!("reports/{}", filename.display());

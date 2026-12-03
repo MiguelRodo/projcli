@@ -109,7 +109,7 @@ knitr::include_graphics(image)
     assert bool(result.returncode == 0) == (failure is None), result.stderr[-6000:]
     assert envelope['ok'] == (failure is None)
     expected_key = 'v1.2.4' if mode == 'build' else 'v1.2.3-4'
-    cache = root / 'cache/projr' / expected_key
+    cache = root / '.projr' / expected_key
     assert (cache / 'output/python.txt').is_file()
     if failure != 'python':
         assert (cache / 'output/r.txt').is_file()
@@ -161,7 +161,7 @@ def notebook_preservation(binary: Path, container: Path) -> dict:
     assert (root / 'analysis/report_files/sentinel').read_bytes() == b'preexisting ordinary assets'
     assert (root / 'analysis/report.nb.html').read_bytes() == b'preexisting notebook html'
     assert (root / 'analysis/report.html').read_bytes() == b'preexisting intermediate html'
-    cached = root / 'cache/projr/v1.2.3-4/docs/report.nb.html'
+    cached = root / '.projr/v1.2.3-4/docs/report.nb.html'
     assert cached.is_file() and cached.stat().st_size > 0
     return {'case': 'real-html-notebook-preservation', 'exit_code': result.returncode,
             'native_notebook_intermediate_and_ordinary_asset_sentinels_preserved': True, 'fresh_cached_notebook': True}
@@ -273,7 +273,7 @@ def embedding_policy_cases(binary: Path, container: Path) -> list[dict]:
         if late_metadata:
             if name == 'project-late-local-create':
                 assert not (root / dependency).exists()
-            assert not list((root / 'cache/projr/v1.2.3-4/docs').rglob('report.html'))
+            assert not list((root / '.projr/v1.2.3-4/docs').rglob('report.html'))
             cases.append({'case':name,'exit_code':result.returncode,'changed_inherited_false_rejected_before_render':True,
                           'source_and_internal_metadata_bytes_preserved':True})
             continue
@@ -281,7 +281,7 @@ def embedding_policy_cases(binary: Path, container: Path) -> list[dict]:
             prepared_formats = json.loads((root / 'cache/prepared-formats.json').read_text())['formats']
             assert list(prepared_formats) == list(native_formats), 'native format choices/default order changed'
             assert all(prepared_formats[key]['pandoc'].get('toc') == native_formats[key]['pandoc'].get('toc') for key in native_formats)
-            produced = root / 'cache/projr/v1.2.3-4/docs'
+            produced = root / '.projr/v1.2.3-4/docs'
             assert sorted(p.suffix for p in produced.rglob('report.*') if p.suffix in ['.docx','.html']) == native_outputs
             html = list(produced.rglob('report.html'))
             if html:
@@ -290,13 +290,13 @@ def embedding_policy_cases(binary: Path, container: Path) -> list[dict]:
                           'format_choices_order_and_options_preserved':True,'source_bytes_preserved':True})
             continue
         if name == 'project-docx':
-            assert list((root / 'cache/projr/v1.2.3-4/docs').rglob('report.docx'))
+            assert list((root / '.projr/v1.2.3-4/docs').rglob('report.docx'))
             cases.append({'case': name, 'native_nonhtml_success': True, 'source_bytes_preserved': True})
             continue
         if name == 'project-mixed-alias':
-            other = list((root / 'cache/projr/v1.2.3-4/docs').rglob('other.html'))
+            other = list((root / '.projr/v1.2.3-4/docs').rglob('other.html'))
             assert len(other) == 1 and base64.b64encode(image).decode() in other[0].read_text()
-        files = list((root / 'cache/projr/v1.2.3-4/docs').rglob('report.html'))
+        files = list((root / '.projr/v1.2.3-4/docs').rglob('report.html'))
         assert len(files) == 1, (name, files)
         content = files[0].read_text()
         payloads = re.findall(r'data:image/png;base64,([^\s"\'<>]+)', content)

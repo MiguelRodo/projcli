@@ -124,7 +124,7 @@ fn promotion_rejects_symlink_and_fifo_sources_before_publication() {
             "  dest: [archive]\nremotes:\n  local:\n    archive:\n      path: archive\n      structure: cas\n      inspect: manifest\n      content: [output]\n",
         );
         fs::write(root.join("external"), "external sentinel").unwrap();
-        fs::write(root.join("analysis.py"),format!("import os\nfrom pathlib import Path\np=Path('cache/projr/v1.2.4/output');p.mkdir(parents=True)\n{}\n",if kind=="symlink" {"(p/'artifact').symlink_to(Path('external').resolve())"}else{"os.mkfifo(p/'artifact')"})).unwrap();
+        fs::write(root.join("analysis.py"),format!("import os\nfrom pathlib import Path\np=Path('.projr/v1.2.4/output');p.mkdir(parents=True)\n{}\n",if kind=="symlink" {"(p/'artifact').symlink_to(Path('external').resolve())"}else{"os.mkfifo(p/'artifact')"})).unwrap();
         let result = run(&root, "build");
         assert!(!result.status.success());
         assert_eq!(

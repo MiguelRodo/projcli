@@ -48,7 +48,10 @@ fn builtin_lookup_never_activates_or_creates_data() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
     assert_eq!(result_path(query(&root, "final")), root.join("data"));
-    assert!(!query(&root, "safe").status.success());
+    assert_eq!(
+        result_path(query(&root, "safe")),
+        root.join(".projr/dev/output-r-data")
+    );
     fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
     fs::write(
         root.join("_projr.yml"),
@@ -57,7 +60,7 @@ fn builtin_lookup_never_activates_or_creates_data() {
     .unwrap();
     assert_eq!(
         result_path(query(&root, "safe")),
-        root.join("cache/projr/v1.2.3-4/output-r-data")
+        root.join(".projr/v1.2.3-4/output-r-data")
     );
     let combined =
         proj::get_combined_yml(Some(""), camino::Utf8Path::from_path(&root).unwrap()).unwrap();
@@ -228,7 +231,7 @@ raise SystemExit({exit})
             };
             assert_eq!(
                 fs::read(
-                    root.join("cache/projr")
+                    root.join(".projr")
                         .join(version)
                         .join("output-r-data/generated.rda")
                 )

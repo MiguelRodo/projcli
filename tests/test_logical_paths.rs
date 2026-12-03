@@ -37,8 +37,8 @@ fn path(output: std::process::Output) -> std::path::PathBuf {
 }
 
 #[test]
-fn safe_roles_preserve_exact_labels_first_cache_order_and_external_final_paths_without_creating_directories()
- {
+fn safe_roles_use_internal_staging_and_preserve_external_final_paths_without_creating_directories()
+{
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let external = tempfile::tempdir().unwrap();
@@ -54,7 +54,7 @@ fn safe_roles_preserve_exact_labels_first_cache_order_and_external_final_paths_w
         let expected = root
             .canonicalize()
             .unwrap()
-            .join("first-cache/projr/v1.2.3-4")
+            .join(".projr/v1.2.3-4")
             .join(label)
             .join("figures/sentinel.png");
         assert_eq!(result, expected);
@@ -63,7 +63,7 @@ fn safe_roles_preserve_exact_labels_first_cache_order_and_external_final_paths_w
         path(query(root, "OUTPUT-MODEL", "safe", &[])),
         root.canonicalize()
             .unwrap()
-            .join("first-cache/projr/v1.2.3-4/output-model")
+            .join(".projr/v1.2.3-4/output-model")
     );
     assert_eq!(
         path(query(root, "output-model", "final", &[]))
@@ -102,7 +102,10 @@ fn fragments_cannot_replace_or_escape_role_roots_and_missing_inputs_fail_without
     }
     assert!(!query(root, "output-extra", "safe", &[]).status.success());
     fs::remove_file(root.join("VERSION")).unwrap();
-    assert!(!query(root, "output", "safe", &[]).status.success());
+    assert_eq!(
+        path(query(root, "output", "safe", &[])),
+        root.canonicalize().unwrap().join(".projr/dev/output")
+    );
     assert!(query(root, "output", "final", &[]).status.success());
     fs::write(
         root.join("_projr.yml"),
@@ -110,7 +113,10 @@ fn fragments_cannot_replace_or_escape_role_roots_and_missing_inputs_fail_without
     )
     .unwrap();
     fs::write(root.join("VERSION"), "v1.2.3").unwrap();
-    assert!(!query(root, "output", "safe", &[]).status.success());
+    assert_eq!(
+        path(query(root, "output", "safe", &[])),
+        root.canonicalize().unwrap().join(".projr/v1.2.3/output")
+    );
     assert!(!root.join("cache").exists());
 }
 
@@ -187,12 +193,12 @@ target.write_text('inspectable cache artifact')
 }
 
 #[test]
-fn profile_and_local_updates_preserve_first_cache_position_and_only_append_new_keys() {
+fn profile_and_local_updates_keep_an_explicitly_selected_cache() {
     for local in [false, true] {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         fs::write(root.join("VERSION"), "v1.2.3-4").unwrap();
-        fs::write(root.join("_projr.yml"),"directories:\n  cache-z:\n    path: initial-first\n  cache-a:\n    path: second\n  output:\n    path: released\n").unwrap();
+        fs::write(root.join("_projr.yml"),"directories:\n  cache-z:\n    path: initial-first\n    projr: true\n  cache-a:\n    path: second\n  output:\n    path: released\n").unwrap();
         fs::write(
             root.join("_projr-analysis.yml"),
             "directories:\n  cache-z:\n    path: profile-first\n  cache-new:\n    path: appended\n",
@@ -343,7 +349,7 @@ raise SystemExit({exit_code})
                     "v1.2.4"
                 };
                 let artifact = root
-                    .join("cache/projr")
+                    .join(".projr")
                     .join(key)
                     .join("output-generated/artifact.txt");
                 assert!(
@@ -404,12 +410,7 @@ target=Path(value['result']['path']);target.parent.mkdir(parents=True,exist_ok=T
                     String::from_utf8_lossy(&output.stderr)
                 );
                 assert_eq!(
-                    fs::read_to_string(root.join(if literal {
-                        "other-cache/projr/v0.0.1-1/output/result.txt"
-                    } else {
-                        "state/cache/projr/v0.0.1-1/output/result.txt"
-                    }))
-                    .unwrap(),
+                    fs::read_to_string(root.join(".projr/dev/output/result.txt")).unwrap(),
                     "safe cache retained"
                 );
             } else {
@@ -430,9 +431,9 @@ fn safe_role_lookup_rejects_linked_version_leaves_without_touching_external_byte
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let outside = tempfile::tempdir().unwrap();
-    fs::create_dir_all(root.join("cache/projr")).unwrap();
+    fs::create_dir_all(root.join(".projr")).unwrap();
     fs::write(outside.path().join("sentinel"), "external").unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.join("cache/projr/v1.2.3")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join(".projr/v1.2.3")).unwrap();
     fs::write(root.join("VERSION"), "v1.2.3").unwrap();
     fs::write(
         root.join("_projr.yml"),
@@ -555,23 +556,20 @@ for label in ['output-Ä','output-ä']:
 }
 
 #[test]
-fn safe_cache_selection_honors_explicit_choice_exact_cache_exclusion_and_merged_order() {
-    for (flags, expected) in [("", "named"), ("    safe: false\n", "first")] {
+fn only_explicit_cache_selection_overrides_the_internal_default() {
+    for flags in ["", "    projr: false\n"] {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         fs::write(root.join("VERSION"), "v1.2.3-4").unwrap();
         fs::write(root.join("_projr.yml"),format!("directories:\n  cache-z:\n    path: first\n  cache:\n    path: named\n{flags}  cache-selected:\n    path: selected\n  output:\n    path: released\n")).unwrap();
         assert_eq!(
             path(query(root, "output", "safe", &[])),
-            root.canonicalize()
-                .unwrap()
-                .join(expected)
-                .join("projr/v1.2.3-4/output")
+            root.canonicalize().unwrap().join(".projr/v1.2.3-4/output")
         );
         // A profile's explicit choice outranks eligible literal cache and earlier entries.
         fs::write(
             root.join("_projr-analysis.yml"),
-            "directories:\n  cache-selected:\n    safe: true\n",
+            "directories:\n  cache-selected:\n    projr: true\n",
         )
         .unwrap();
         let run = || {
@@ -611,10 +609,7 @@ fn safe_cache_selection_honors_explicit_choice_exact_cache_exclusion_and_merged_
         .unwrap();
         assert_eq!(
             path(run()),
-            root.canonicalize()
-                .unwrap()
-                .join(expected)
-                .join("projr/v1.2.3-4/output")
+            root.canonicalize().unwrap().join(".projr/v1.2.3-4/output")
         );
         assert!(!root.join("first").exists());
         assert!(!root.join("selected").exists());
@@ -625,7 +620,7 @@ fn safe_cache_selection_honors_explicit_choice_exact_cache_exclusion_and_merged_
 fn contradictory_or_non_boolean_safe_cache_settings_fail_before_analysis_and_mutations() {
     for directories in [
         "  cache-a: {path: a, safe: true}\n  cache-b: {path: b, safe: true}\n",
-        "  cache-a: {path: a, safe: false}\n  cache-b: {path: b, safe: false}\n",
+        "  cache-a: {path: a, safe: true, projr: true}\n",
         "  cache: {path: a, safe: null}\n",
         "  cache: {path: a, safe: 'true'}\n",
         "  cache: {path: a, safe: 1}\n",
@@ -736,5 +731,174 @@ fn explicit_null_safe_markers_in_profile_or_local_cannot_inherit_a_base_boolean(
                 "v1.2.3\n"
             );
         }
+    }
+}
+
+#[test]
+fn first_preview_freezes_dev_staging_before_a_hook_can_create_a_version_or_move_the_cache() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let config = "directories:\n  cache: {path: ordinary}\n  output: {path: final}\nbuild:\n  scripts: [analysis.py]\n";
+    fs::write(root.join("_projr.yml"), config).unwrap();
+    let binary = serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap();
+    fs::write(root.join("analysis.py"), format!(r#"import json, subprocess
+from pathlib import Path
+Path('VERSION').write_text('v9.9.9\n')
+Path('_projr.yml').write_text('directories:\n  cache: {{path: elsewhere, projr: true}}\n  output: {{path: final}}\n')
+result = subprocess.check_output([{binary}, '--machine', 'path', 'get', '--label', 'output', '--format', 'absolute'])
+target = Path(json.loads(result)['result']['path'])
+target.mkdir(parents=True)
+(target/'proof').write_text('first preview')
+"#)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_proj"))
+        .args(["build-dev", "--non-interactive"])
+        .current_dir(root)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove("PROJR_PROFILE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read(root.join(".projr/dev/output/proof")).unwrap(),
+        b"first preview"
+    );
+    assert_eq!(
+        fs::read(root.join(".projr/dev/.gitignore")).unwrap(),
+        b"*\n"
+    );
+    assert!(!root.join("VERSION").exists());
+    assert_eq!(fs::read_to_string(root.join("_projr.yml")).unwrap(), config);
+    assert!(!root.join("elsewhere").exists());
+    fs::write(root.join("DESCRIPTION"), "Imports: knitr\n").unwrap();
+    assert_eq!(
+        path(query(root, "output", "safe", &[])),
+        root.canonicalize().unwrap().join(".projr/dev/output")
+    );
+    fs::write(root.join("DESCRIPTION"), "Version: not-a-version\n").unwrap();
+    assert!(!query(root, "output", "safe", &[]).status.success());
+    fs::write(
+        root.join("DESCRIPTION"),
+        "Package: sample\nVersion: 1.4.2\n",
+    )
+    .unwrap();
+    assert_eq!(
+        path(query(root, "output", "safe", &[])),
+        root.canonicalize().unwrap().join(".projr/v1.4.2/output")
+    );
+}
+
+#[test]
+fn cleaning_internal_staging_preserves_control_state_and_similar_directory_names() {
+    let project = tempfile::tempdir().unwrap();
+    let canonical = project.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&canonical).unwrap();
+    let config = proj::ProjConfig::default()
+        .validate_and_resolve(root, false)
+        .unwrap();
+    for name in [
+        "v1.2.3",
+        "v1.2.3-2",
+        "dev",
+        "attempts",
+        "config",
+        "v1.2.3-notes",
+        "logs",
+    ] {
+        fs::create_dir_all(root.join(".projr").join(name)).unwrap();
+        fs::write(root.join(".projr").join(name).join("keep"), name).unwrap();
+    }
+    assert!(proj::clear_pre(root, "attempts", &config, Some("pre")).is_err());
+    proj::clear_old(root, &config, "v2.0.0", false, Some(true)).unwrap();
+    for name in ["attempts", "config", "logs", "v1.2.3-notes"] {
+        assert_eq!(
+            fs::read_to_string(root.join(".projr").join(name).join("keep")).unwrap(),
+            name
+        );
+    }
+    for name in ["dev", "v1.2.3", "v1.2.3-2"] {
+        assert!(!root.join(".projr").join(name).exists());
+    }
+}
+
+fn build_without_inherited_context(root: &Path, mode: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", mode])
+        .current_dir(root)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        .env_remove("PROJR_PROFILE")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn upload_only_build_rejects_a_file_at_the_stage_before_running_hooks() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {git: false, scripts: [], hooks: {pre: [hook.py]}}\n",
+    )
+    .unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "from pathlib import Path\nPath('hook-started').touch()\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join(".projr")).unwrap();
+    fs::write(root.join(".projr/v1.2.4"), "keep").unwrap();
+    let result = build_without_inherited_context(root, "build");
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Build staging path is not a directory")
+    );
+    assert!(!root.join("hook-started").exists());
+    assert_eq!(
+        fs::read_to_string(root.join(".projr/v1.2.4")).unwrap(),
+        "keep"
+    );
+}
+
+#[test]
+fn first_nonpromoting_release_and_preview_end_hooks_use_and_ignore_their_stage() {
+    for (mode, fails) in [("build", false), ("build-dev", false), ("build-dev", true)] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let preview = mode == "build-dev";
+        let config = if preview {
+            fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+            "build: {git: false}\ndev: {scripts: [], hooks: {post: [observe.py]}}"
+        } else {
+            "build: {git: false, output_run: false, scripts: [], hooks: {post: [observe.py]}}"
+        };
+        fs::write(
+            root.join("_projr.yml"),
+            format!("directories: {{output: {{path: final}}}}\n{config}\n"),
+        )
+        .unwrap();
+        let binary = serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap();
+        fs::write(root.join("observe.py"), format!("from pathlib import Path\nimport json, subprocess\np = Path(json.loads(subprocess.check_output([{binary}, '--machine', 'path', 'get', '--label', 'output', '--format', 'absolute']))['result']['path'])\np.mkdir(parents=True, exist_ok=True)\n(p/'proof').write_text(p.parent.name)\nraise SystemExit({})\n",i32::from(fails))).unwrap();
+        let result = build_without_inherited_context(root, mode);
+        assert_eq!(
+            result.status.success(),
+            !fails,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stage = if preview { "v1.2.3-4" } else { "v0.0.2" };
+        assert_eq!(
+            fs::read_to_string(root.join(".projr").join(stage).join("output/proof")).unwrap(),
+            stage
+        );
+        assert_eq!(
+            fs::read(root.join(".projr").join(stage).join(".gitignore")).unwrap(),
+            b"*\n"
+        );
     }
 }

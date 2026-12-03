@@ -337,12 +337,11 @@ pub fn build_project_with_policies(
                 "Automatic old development-cache removal is unsupported with safe routing; disable dev.old_dev_remove"
             );
         }
-        let selected_cache = crate::paths::select_safe_cache(
+        let selected_cache = crate::paths::selected_cache(
             config
                 .directories
                 .iter()
                 .map(|(label, directory)| (label.as_str(), directory.safe)),
-            &directory_order,
         )?;
         environment.set(
             "PROJCLI_GIT_TOKEN_OVERRIDE",
@@ -599,10 +598,6 @@ pub fn build_project_with_policies(
             );
         }
 
-        let cache_root = selected_cache
-            .as_deref()
-            .map(|label| config.get_path(project_root, label))
-            .transpose()?;
         let has_document_analysis =
             quarto_exists || bookdown_exists || !standalone_documents.is_empty();
         if has_document_analysis {
@@ -706,39 +701,13 @@ pub fn build_project_with_policies(
         crate::version::diagnose_description(project_root, sync_description)?;
 
         // 4. VERSION Initialization Check
-        let original_version = match version_get_from(project_root) {
-            Some(v) => v,
-            None => {
-                let desc_path = project_root.join("DESCRIPTION");
-                if desc_path.exists() {
-                    let content = fs::read_to_string(&desc_path)
-                        .context("Failed to read DESCRIPTION file")?;
-                    let mut found_ver = None;
-                    for line in content.lines() {
-                        if line.starts_with("Version:") {
-                            let ver_str = line.trim_start_matches("Version:").trim();
-                            if let Some(v) = crate::version::ProjVersion::parse(ver_str) {
-                                found_ver = Some(v);
-                                break;
-                            }
-                        }
-                    }
-                    found_ver.context("Could not extract a valid Version from DESCRIPTION file")?
-                } else {
-                    let v = crate::version::ProjVersion {
-                        major: 0,
-                        minor: 0,
-                        patch: 1,
-                        dev: 0,
-                    };
-                    v
-                }
-            }
-        };
-
-        if project_root.join("VERSION").exists() && version_get_from(project_root).is_none() {
-            anyhow::bail!("VERSION exists but is invalid");
-        }
+        let checkout_version = crate::version::checkout_version(project_root)?;
+        let original_version = checkout_version.clone().unwrap_or(crate::ProjVersion {
+            major: 0,
+            minor: 0,
+            patch: 1,
+            dev: 0,
+        });
 
         let version_before = original_version.to_string(true);
         let seed_preview_version = is_dev
@@ -867,12 +836,27 @@ pub fn build_project_with_policies(
             &source_targets,
             crate::get::ReadCredentials::Registered(&environment),
         )?;
+        let output_build = !is_dev && config.output_run.unwrap_or(true);
+        let staging_version = if !is_dev || checkout_version.is_some() {
+            Some(initial_version.clone())
+        } else {
+            None
+        };
+        let version_stage = crate::paths::version_stage(
+            &config.build_root(project_root)?,
+            staging_version.as_ref(),
+        );
+        crate::path_safety::resolve_path(version_stage.as_std_path(), true)?;
+        anyhow::ensure!(
+            !version_stage.try_exists()? || version_stage.is_dir(),
+            "Build staging path is not a directory: {version_stage}"
+        );
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
             profiles,
             quarto_profiles,
-            directory_order,
+            staging_version,
             initial_version.clone(),
             is_dev,
         )?;
@@ -888,26 +872,16 @@ pub fn build_project_with_policies(
             &environment,
         )?;
         let mut staged_outputs = Vec::new();
-        if !is_dev && run_analysis && config.output_run.unwrap_or(true) && cache_root.is_some() {
+        if output_build && run_analysis {
             for label in config
                 .directories
                 .keys()
                 .filter(|label| crate::paths::is_generated_output(label))
             {
-                let cache = cache_root.as_ref().unwrap();
-                let staged = cache
-                    .join("projr")
-                    .join(initial_version.cache_key())
-                    .join(label);
+                let staged = version_stage.join(label);
                 crate::path_safety::resolve_path(staged.as_std_path(), true)?;
                 staged_outputs.push((staged, config.get_path(project_root, label)?));
             }
-        }
-        if has_document_analysis {
-            anyhow::ensure!(
-                cache_root.is_some(),
-                "Document rendering requires an eligible cache directory"
-            );
         }
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
@@ -973,15 +947,11 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
-        let safe_version = cache_root
-            .as_ref()
-            .map(|cache| cache.join("projr").join(initial_version.cache_key()));
-        let output_build = !is_dev && config.output_run.unwrap_or(true);
         let includes = crate::directory_include::Includes::capture(
             project_root,
             &config,
             include_order,
-            safe_version.as_deref(),
+            &version_stage,
             output_build,
         )?;
         if run_analysis {
@@ -1415,17 +1385,12 @@ pub fn build_project_with_policies(
                     )?;
                 }
                 if has_document_analysis {
-                    let cache = cache_root
-                        .as_ref()
-                        .context("Document rendering requires cache")?;
-                    crate::path_safety::resolve_path(cache.as_std_path(), true)?;
-                    let versioned_cache = cache.join("projr").join(initial_version.cache_key());
-                    crate::path_safety::resolve_path(versioned_cache.as_std_path(), true)?;
-                    fs::create_dir_all(&versioned_cache)?;
+                    crate::path_safety::resolve_path(version_stage.as_std_path(), true)?;
+                    fs::create_dir_all(&version_stage)?;
                     document_stage = Some(
                         tempfile::Builder::new()
                             .prefix(".proj-render-")
-                            .tempdir_in(&versioned_cache)?,
+                            .tempdir_in(&version_stage)?,
                     );
                     let staging =
                         camino::Utf8Path::from_path(document_stage.as_ref().unwrap().path())
@@ -1571,12 +1536,9 @@ pub fn build_project_with_policies(
                         &initial_version.to_string(true),
                         true,
                     )?;
-                    if let Some(cache) = &cache_root {
-                        let directory = cache.join("projr").join(initial_version.cache_key());
-                        crate::path_safety::resolve_path(directory.as_std_path(), true)?;
-                        fs::create_dir_all(&directory)?;
-                        crate::manifest::write(&directory.join("manifest.csv"), &rows)?;
-                    }
+                    crate::path_safety::resolve_path(version_stage.as_std_path(), true)?;
+                    fs::create_dir_all(&version_stage)?;
+                    crate::manifest::write(&version_stage.join("manifest.csv"), &rows)?;
                     rows
                 } else {
                     Vec::new()
@@ -1659,12 +1621,7 @@ pub fn build_project_with_policies(
                         .keys()
                         .find(|label| label.eq_ignore_ascii_case("docs"))
                         .context("Document rendering requires the exact docs role")?;
-                    let cached_docs = cache_root
-                        .as_ref()
-                        .unwrap()
-                        .join("projr")
-                        .join(initial_version.cache_key())
-                        .join(docs_label);
+                    let cached_docs = version_stage.join(docs_label);
                     crate::fs_utils::copy_dir_recursive(staging, &cached_docs)?;
                 }
                 if let Some(native) = native_backup.take() {
@@ -1746,14 +1703,27 @@ pub fn build_project_with_policies(
         if let Some(embedding) = project_embedding.take() {
             local_result = embedding.restore_result(local_result);
         }
-        if let Err(restore_error) = restore_engines() {
+        if let Err(error) = restore_engines() {
             local_result = Err(match local_result {
                 Err(primary) => primary.context(format!(
-                    "Renderer configuration restoration also failed: {restore_error:#}"
+                    "Renderer configuration restoration also failed: {error:#}"
                 )),
-                Ok(()) => restore_error,
+                Ok(()) => error,
             });
         }
+        let mark_stage = |result: anyhow::Result<()>| match crate::ignore::mark_internal_stage(
+            project_root,
+            &version_stage,
+        ) {
+            Ok(()) => result,
+            Err(error) => Err(match result {
+                Err(primary) => {
+                    primary.context(format!("Build staging ignore setup also failed: {error:#}"))
+                }
+                Ok(()) => error,
+            }),
+        };
+        let local_result = mark_stage(local_result);
         if let Err(mut error) = local_result {
             if let Some(stage) = document_stage.take() {
                 let retained = stage.keep();
@@ -1765,7 +1735,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
+        let run_end_hooks = || -> anyhow::Result<()> {
             for hooks in [&hooks_config.post, &hooks_config.both]
                 .into_iter()
                 .flatten()
@@ -1782,15 +1752,29 @@ pub fn build_project_with_policies(
                     )?;
                 }
             }
-            // End hooks are immediately before the next development-version bump.
-            if !is_dev {
-                crate::path_safety::resolve_path(project_root.join("VERSION").as_std_path(), true)?;
-                if let Some(transition) = transition {
-                    crate::git::record_dev_transition(project_root, &environment, transition)?;
-                }
-                version_set_at_with_sync(project_root, &next_version, sync_description)?;
-            }
             Ok(())
+        };
+        let end_hooks = |transition: Option<&crate::git::DevTransition>| {
+            let finish = || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
+                mark_stage(result)?;
+                // End hooks are immediately before the next development-version bump.
+                if !is_dev {
+                    crate::path_safety::resolve_path(
+                        project_root.join("VERSION").as_std_path(),
+                        true,
+                    )?;
+                    if let Some(transition) = transition {
+                        crate::git::record_dev_transition(project_root, &environment, transition)?;
+                    }
+                    version_set_at_with_sync(project_root, &next_version, sync_description)?;
+                }
+                Ok(())
+            };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(finish)).unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("Build finalization panicked unexpectedly"))
+            })
         };
         let prepare_log = || {
             crate::attempt_log::AttemptLog::prepare(
@@ -2647,7 +2631,10 @@ fn validate_implicit_quarto_roots(
     root: &camino::Utf8Path,
     config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<()> {
-    let mut excluded = Vec::new();
+    let mut excluded = vec![crate::path_safety::resolve_path(
+        root.join(".projr").as_std_path(),
+        true,
+    )?];
     for label in config.directories.keys() {
         let directory = config.get_path(root, label)?;
         excluded.push(crate::path_safety::resolve_path(

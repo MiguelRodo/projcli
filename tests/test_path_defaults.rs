@@ -49,7 +49,7 @@ fn safe_auto_defaults_keep_one_target_and_explicit_final_absolute_overrides() {
     assert!(!relative.is_absolute());
     assert_eq!(
         caller.join(relative),
-        caller.join("../project/scratch/projr/v1.2.3-4/output/figures/result.png")
+        caller.join("../project/.projr/v1.2.3-4/output/figures/result.png")
     );
     let absolute = returned(query(
         &root,
@@ -65,7 +65,7 @@ fn safe_auto_defaults_keep_one_target_and_explicit_final_absolute_overrides() {
     ));
     assert_eq!(
         absolute,
-        root.join("scratch/projr/v1.2.3-4/output/figures/result.png")
+        root.join(".projr/v1.2.3-4/output/figures/result.png")
     );
     assert_eq!(
         returned(query(
@@ -100,7 +100,7 @@ fn merged_representation_settings_and_explicit_cli_obey_precedence() {
     .unwrap();
     assert_eq!(
         returned(query(&root, &root, &["--label", "output"])),
-        Path::new("cache/projr/v1.2.3-4/output")
+        Path::new(".projr/v1.2.3-4/output")
     );
     assert!(
         returned(query(
@@ -116,7 +116,7 @@ fn merged_representation_settings_and_explicit_cli_obey_precedence() {
             &root,
             &["--label", "output", "--relative-to", "project"]
         )),
-        Path::new("cache/projr/v1.2.3-4/output")
+        Path::new(".projr/v1.2.3-4/output")
     );
 }
 
@@ -182,7 +182,7 @@ for cwd in [Path.cwd(),root/'raw']:
             );
             assert_eq!(fs::read_to_string(root.join("_projr.yml")).unwrap(), config);
             assert_eq!(
-                fs::read_to_string(root.join("cache/projr/v1.2.3-4/output/retained.txt")).unwrap(),
+                fs::read_to_string(root.join(".projr/v1.2.3-4/output/retained.txt")).unwrap(),
                 "retained safe output"
             );
             assert!(!root.join("released").exists());

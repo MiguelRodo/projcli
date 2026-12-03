@@ -40,7 +40,10 @@ The CLI keeps a requested checkout directory for inspection after execution fail
 With no `--path`, a successful replay keeps its clone under the temporary directory
 and reports its path. Inside the clone it restores the code
 revision's VERSION after execution. Standalone documents require their local
-renderer, a selected cache and a declared docs directory. Replay restores native
+renderer, a selected cache and a declared docs directory. Replay stages under the recorded version in `.projr/` or the explicitly
+selected cache. When earlier projcli startup evidence requires an implicitly
+selected cache, same-code replay retains the recorded policy and the historical
+selection order. Other cache contents remain available. Replay restores native
 products beside the source documents and compares the newly rendered files under
 the configured docs path. Rendered HTML may differ byte-for-byte between runs.
 Project-wide Quarto and Bookdown documents, enabled R housekeeping (including

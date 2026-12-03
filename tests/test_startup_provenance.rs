@@ -128,7 +128,7 @@ fn actual_python_build_binds_startup_sources_dependencies_policy_and_sanitized_r
     );
     assert_eq!(configuration["policy"]["git_commit"], false);
     assert_eq!(configuration["policy"]["declared_directories"], 2);
-    assert_eq!(configuration["policy"]["cache_selected"], true);
+    assert_eq!(configuration["policy"]["cache_selected"], false);
     assert_eq!(
         configuration["policy_blake3"],
         digest(&serde_json::to_vec(&configuration["policy"]).unwrap())

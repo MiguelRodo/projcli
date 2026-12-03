@@ -128,10 +128,8 @@ the directory initializer) when no base or active profile file exists, as projr'
 `projr_init` does, without the build's Git adjustments, and never overwrites an
 existing configuration.
 
-Production state and project-render staging require a declared `cache` directory.
-Framework version/staging children are derived inside that declared cache; this
-is distinct from inventing undeclared resource labels. Storage `content` labels
-must be declared and relative storage paths use the captured project root.
+Generated files have a framework staging directory even without a configured
+cache. Storage content labels still require explicit declarations.
 
 ## Including directories in an output
 
@@ -162,29 +160,26 @@ included results. Preview ownership records live in the version stage's
 `.includes/` directory. Cycles, undeclared sources, cache sources and the package data role
 are invalid. An explicit include also runs with `build.scripts: []`.
 
-## Selecting the safe cache
+## Build staging location
 
-Each cache-class directory may include boolean `safe`. One explicit `safe: true`
-selects that cache; otherwise an eligible exact `cache` label wins, then the first
-eligible cache in merged declaration order. `safe: false` excludes a candidate.
-Profile/local overrides retain existing declaration positions. For example:
+The default staging directory is `.projr/v<version>/`. Before the project has
+a VERSION or DESCRIPTION version, previews and path queries use `.projr/dev/`.
+Production builds use the planned release version. A cache declaration can
+override the location:
 
 ```yaml
 directories:
-  cache:
-    path: _tmp
   cache-analysis:
     path: _analysis_cache
-    safe: true
+    projr: true
 ```
 
-This selects `_analysis_cache` for explicit safe logical output lookup. Multiple
-true selections, non-boolean values (including null), selection flags on non-cache
-roles, and all declared cache candidates excluded are validation errors. Each
-layer's explicit values are checked before merging; null cannot inherit a previous
-boolean. Cache-free queries and operations that do not consume a cache remain
-valid. The chosen safe cache is frozen in child run context. Cleanup, safe lookup and renderer staging consume that same selected mapping;
-no literal `cache` label is required when another eligible cache is selected.
+This selects `_analysis_cache/projr/v<version>/` for safe generated output,
+renderer scratch and build manifest staging. Ordinary cache labels remain
+available at their configured paths. An omitted or false selector leaves the
+default in effect. Multiple true selectors, non-boolean values and selectors on
+non-cache labels fail validation. The explicit older spelling `safe` is accepted
+as an alias. The selected root and version stay frozen through analysis.
 
 ## Configuration errors
 
@@ -474,7 +469,7 @@ implementation already computes, and hashing stays sequential whatever `cores` s
 
 The built-in output-r-data lookup has fixed final destination project/data, even
 without YAML. Querying never activates build management or creates directories.
-Safe lookup needs the selected declared cache and active version.
+Safe lookup uses the captured staging directory.
 
 To collect staged package datasets on successful production builds:
 

@@ -150,6 +150,34 @@ pub fn version_get_from(root: &Utf8Path) -> Option<ProjVersion> {
     ProjVersion::parse(&content)
 }
 
+/// Read the checkout version for staging before a build starts. VERSION takes
+/// precedence over the optional Version field in DESCRIPTION.
+pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
+    for name in ["VERSION", "DESCRIPTION"] {
+        let path = root.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        let content = crate::fs_utils::read_managed_text(path)?;
+        let value = if name == "VERSION" {
+            Some(content.as_str())
+        } else {
+            content
+                .lines()
+                .find_map(|line| line.strip_prefix("Version:").map(str::trim))
+        };
+        return value
+            .map(|value| {
+                ProjVersion::parse(value)
+                    .with_context(|| format!("{name} exists but is invalid: expected a version"))
+            })
+            .transpose();
+    }
+    Ok(None)
+}
+
 /// Thin production wrapper: Retrieves the current project version from the `VERSION` file using implicit system environment to find root.
 ///
 /// # Errors
