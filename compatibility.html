@@ -553,6 +553,7 @@ ul.task-list li input[type="checkbox"] {
   <ul class="collapse">
   <li><a href="#named-credentials-for-configured-github-release-operations" id="toc-named-credentials-for-configured-github-release-operations" class="nav-link" data-scroll-target="#named-credentials-for-configured-github-release-operations">Named credentials for configured GitHub Release operations</a></li>
   <li><a href="#reference-baselines" id="toc-reference-baselines" class="nav-link" data-scroll-target="#reference-baselines">Reference baselines</a></li>
+  <li><a href="#manifest-snapshot-paths-on-upstream-main-after-0.15.0" id="toc-manifest-snapshot-paths-on-upstream-main-after-0.15.0" class="nav-link" data-scroll-target="#manifest-snapshot-paths-on-upstream-main-after-0.15.0">Manifest snapshot paths on upstream main after 0.15.0</a></li>
   <li><a href="#credential-file-exclusions-on-upstream-main-after-0.15.0" id="toc-credential-file-exclusions-on-upstream-main-after-0.15.0" class="nav-link" data-scroll-target="#credential-file-exclusions-on-upstream-main-after-0.15.0">Credential file exclusions on upstream main after 0.15.0</a></li>
   <li><a href="#project-version-file-projr-0.12.0" id="toc-project-version-file-projr-0.12.0" class="nav-link" data-scroll-target="#project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</a></li>
   <li><a href="#pr123-development-preview-mutation-gates" id="toc-pr123-development-preview-mutation-gates" class="nav-link" data-scroll-target="#pr123-development-preview-mutation-gates">PR123: development-preview mutation gates</a></li>
@@ -759,6 +760,13 @@ ul.task-list li input[type="checkbox"] {
 <li>Rust pre-migration baseline: <a href="https://github.com/MiguelRodo/projcli/tree/024589bbb6d471c3b1430057f76f5b2149444fac">024589b</a>.</li>
 </ul>
 <p>New comparisons must pin source commits and relevant files, record the decision and rationale, link executed tests, and distinguish approved, implemented and unverified behavior. Changing a reference baseline does not silently change the product contract.</p>
+</section>
+<section id="manifest-snapshot-paths-on-upstream-main-after-0.15.0" class="level2">
+<h2 class="anchored" data-anchor-id="manifest-snapshot-paths-on-upstream-main-after-0.15.0">Manifest snapshot paths on upstream main after 0.15.0</h2>
+<ul>
+<li><strong>Same.</strong> Manifest reads reject unsafe relative filenames before installing files. Projcli verifies the snapshot checksum and validates each expanded row. A library caller passing an index entry directly to <code>manifest_store::expand</code> now gets label and digest validation before opening the snapshot. <a href="https://github.com/SATVILab/projr/commit/3dd76dc56cc78f4e93659475fee28cd2535a3273">projr manifest validation</a></li>
+<li><strong>Verification.</strong> The manifest-store, configured-restore, restore/get and ordinary local manifest suites passed locally (43 tests). The library fixture checks digest and label rejection before a lookup. The local restore fixture supplies a checksum-valid snapshot with a malformed filename and verifies the existing input bytes survive. The new checks reuse the index validator and existing row validation. Ponytail review kept the change in the shared reader with no new validation layer. The raw CSV decoder remains available for syntax-only inspection. New provider transports need their own validation and test evidence.</li>
+</ul>
 </section>
 <section id="credential-file-exclusions-on-upstream-main-after-0.15.0" class="level2">
 <h2 class="anchored" data-anchor-id="credential-file-exclusions-on-upstream-main-after-0.15.0">Credential file exclusions on upstream main after 0.15.0</h2>
