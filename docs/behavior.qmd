@@ -1340,10 +1340,19 @@ also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.
 
+Local `remotes.project` registrations with `stage: dev` let builds and
+`proj source` read the producer's current preview directory under its own
+profile. The reader observes an MD5 inventory, stages and checks each needed
+copy and refuses an active producer claim before or after planning. Producer
+staging stays within that checkout. The resulting fetch follows the same
+consumer conflict handling and staged installation. A development directory
+has no completion manifest. Release-stage producers and automatic post-clone
+reads from local producers are outside this slice.
+
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `sync-purge` behaves as `sync-diff`, as in projr.
-`build.source` and every local or GitHub remote's `get` settings (used or not) are part of the
+`build.source`, local/GitHub `get` settings and configured producer-project routing are part of the
 analysis-configuration fingerprint (remote locations are not); the fetched files
 are recorded as build inputs.
 

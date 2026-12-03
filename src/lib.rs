@@ -74,6 +74,7 @@ pub mod get;
 
 /// Raw-input sources: `build.source`, `proj source` and `proj restore-repo`.
 pub mod source;
+mod source_project;
 
 /// Replay a recorded local production analysis.
 pub mod replay;

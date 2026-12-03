@@ -588,6 +588,12 @@ Production builds fetch before start hooks; development builds only with
 `.projr/source/<label>.json`, projr's format; a file changed locally since then
 is a conflict. See [proj source](cli/source.qmd).
 
+Local development sources use `remotes.project.<title>` with `path`, optional
+producer `profile`, `stage: dev` and ordinary `get` settings. Select them by
+title or `project:<title>` in `build.source`. Use `content` to map consumer raw
+labels to the producer's declared staged output or docs labels. Reads stay
+inside the producer checkout. See the [producer preview example](cli/source.qmd#local-producer-development-outputs).
+
 ## Restore sources
 
 `proj restore` reads the checkout's manifest store and a registered remote: a

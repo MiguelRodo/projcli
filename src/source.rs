@@ -14,6 +14,7 @@
 //! undoes the earlier changes and unchanged files are never touched.
 use crate::get::{self, Files, Provider, ReadCredentials};
 use crate::run_environment::RunEnvironment;
+use crate::source_project::{self, Producer};
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -175,6 +176,7 @@ pub(crate) struct Target {
     /// Labels fetched from this remote.
     content: Vec<String>,
     from: BTreeMap<String, String>,
+    project: Option<source_project::Definition>,
     /// Whether the labels were named (a label missing at the remote is then an error).
     explicit: bool,
     settings: Settings,
@@ -229,8 +231,19 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             !result.iter().any(|target| target.id() == id),
             "build.source names remote {id} more than once"
         );
+        let project = if provider == "project" {
+            let definition =
+                source_project::Definition::parse(&config.remotes.registry.project[&title])?;
+            anyhow::ensure!(
+                definition.is_dev(),
+                "{id} requires stage: dev for producer-project sources in this version"
+            );
+            Some(definition)
+        } else {
+            None
+        };
         anyhow::ensure!(
-            ordinary(config, provider, &title),
+            project.is_some() || ordinary(config, provider, &title),
             "build.source names {id}, which is a CAS or Xet store; raw inputs come from ordinary local or GitHub archives"
         );
         let get = crate::remote_registry::definition_of(config, provider, &title)
@@ -250,6 +263,10 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
         check_fetch(&merged, &key)?;
         let mut settings = Settings::default();
         settings.apply(&merged);
+        anyhow::ensure!(
+            project.is_none() || settings.version == "latest",
+            "{key}.version must be latest for a producer dev source"
+        );
         let value = merged.get("content").filter(|value| !value.is_null());
         let (content, from) = if let Some(value) = value {
             let pairs = content_labels(value, &key)?;
@@ -276,6 +293,7 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             content,
             explicit: value.is_some(),
             from,
+            project,
             settings,
         });
     }
@@ -506,6 +524,7 @@ struct Planning<'a> {
     config: &'a crate::yml::ValidatedConfig,
     profile: Option<&'a str>,
     workspace: &'a Utf8Path,
+    destinations: &'a [Utf8PathBuf],
 }
 
 fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
@@ -541,6 +560,16 @@ fn plan_remote(
             staging: None,
         })
     };
+    if target.project.is_some() {
+        anyhow::ensure!(
+            matches!(context.credentials, ReadCredentials::Registered(_)),
+            "An automatic fetch from a newly cloned project cannot read a local producer"
+        );
+        anyhow::ensure!(
+            settings.version == "latest",
+            "A producer dev source only supports version latest"
+        );
+    }
     if settings.cue == "if-empty" {
         // Folders with files are left alone, so the remote is skipped (works offline).
         let mut present = true;
@@ -553,6 +582,38 @@ fn plan_remote(
             }
             return Ok(());
         }
+    }
+    if let Some(definition) = &target.project {
+        let root = source_project::root(context.root, definition, context.destinations)?;
+        let producer = Producer::open(root, definition)?;
+        let version = producer.version();
+        let mut directories = Vec::new();
+        for label in &target.content {
+            if settings.cue == "if-empty" && !local_files(context, label)?.1.is_empty() {
+                plans.push(bare(label, Status::Present)?);
+                continue;
+            }
+            let from = target.producer_label(label);
+            let directory = producer.directory(from)?.with_context(|| {
+                format!("{id} has no dev build of {from}. Run a preview in the producer first.")
+            })?;
+            let plan = plan_label(
+                context,
+                target,
+                label,
+                &version,
+                Payload::Producer(&directory),
+            )?;
+            if let Some(conflict) = plan.1 {
+                conflicts.push(conflict);
+            }
+            plans.push(plan.0);
+            directories.push(directory);
+        }
+        for directory in &directories {
+            source_project::require_directory(directory)?;
+        }
+        return producer.finish();
     }
     let requested = &settings.version;
     if requested.split('.').count() == 3 && settings.cue != "always" {
@@ -623,7 +684,7 @@ fn plan_remote(
         if at != version {
             eprintln!("{id} last published {from} in {at}; using it for build {version}.");
         }
-        let plan = plan_label(context, target, label, &at, &resolved)?;
+        let plan = plan_label(context, target, label, &at, Payload::Archive(&resolved))?;
         if let Some(conflict) = plan.1 {
             conflicts.push(conflict);
         }
@@ -632,12 +693,17 @@ fn plan_remote(
     Ok(())
 }
 
+enum Payload<'a> {
+    Archive(&'a get::Resolved),
+    Producer(&'a Utf8Path),
+}
+
 fn plan_label(
     context: &Planning<'_>,
     target: &Target,
     label: &str,
     version: &str,
-    resolved: &get::Resolved,
+    payload: Payload<'_>,
 ) -> Result<(LabelPlan, Option<String>)> {
     let settings = &target.settings;
     let id = target.id();
@@ -665,36 +731,59 @@ fn plan_label(
         plan.previous = None;
         return Ok((plan, None));
     }
-    let store = &resolved.sources[0];
     let from = target.producer_label(label);
-    let snapshot = get::snapshot(&store.store, &store.csv, from, version)?
-        .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
-    plan.snapshot = snapshot.id.clone();
+    let (snapshot_id, expected) = match payload {
+        Payload::Archive(resolved) => {
+            let store = &resolved.sources[0];
+            let snapshot = get::snapshot(&store.store, &store.csv, from, version)?
+                .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
+            (snapshot.id, snapshot.files)
+        }
+        Payload::Producer(directory) => {
+            let files = crate::manifest::inventory_required(directory, false)?;
+            (Some(get::snapshot_id(&files)), Some(files))
+        }
+    };
+    plan.snapshot = snapshot_id;
     let staging = context.workspace.join("files").join(label);
     let mut downloaded = false;
     let download = |downloaded: &mut bool| -> Result<()> {
         if !*downloaded {
             fs::create_dir_all(context.workspace.join("files"))?;
-            get::install(
-                get::Install {
-                    sources: &resolved.sources,
-                    labels: &[from.to_owned()],
-                    paths: std::slice::from_ref(&staging),
-                    version,
-                    overwrite: true,
-                    option: "--conflict remote",
-                },
-                &get::Transfer {
-                    workspace: context.workspace,
-                },
-            )?;
+            match payload {
+                Payload::Archive(resolved) => {
+                    get::install(
+                        get::Install {
+                            sources: &resolved.sources,
+                            labels: &[from.to_owned()],
+                            paths: std::slice::from_ref(&staging),
+                            version,
+                            overwrite: true,
+                            option: "--conflict remote",
+                        },
+                        &get::Transfer {
+                            workspace: context.workspace,
+                        },
+                    )?;
+                }
+                Payload::Producer(directory) => {
+                    source_project::stage(
+                        directory,
+                        &staging,
+                        from,
+                        expected
+                            .as_ref()
+                            .context("Missing observed producer inventory")?,
+                    )?;
+                }
+            }
             *downloaded = true;
         }
         Ok(())
     };
-    // inspect: file confirms even an empty build from the remote's own files.
-    let remote = match (&snapshot.files, settings.inspect.as_str()) {
-        (Some(files), "manifest") => files.clone(),
+    // A dev source observes physical files even when manifest inspection was requested.
+    let remote = match (&expected, settings.inspect.as_str(), &payload) {
+        (Some(files), "manifest", _) | (Some(files), _, Payload::Producer(_)) => files.clone(),
         _ => {
             download(&mut downloaded)?;
             get::hash_dir(&staging, from)?
@@ -811,7 +900,10 @@ pub(crate) fn plan(
 ) -> Result<Plan> {
     let targets: Vec<&Target> = targets
         .iter()
-        .filter(|target| target.settings.cue != "never")
+        .filter(|target| {
+            target.settings.cue != "never"
+                && (target.project.is_none() || !target.content.is_empty())
+        })
         .collect();
     if targets.is_empty() {
         return Ok(Plan::empty());
@@ -820,6 +912,10 @@ pub(crate) fn plan(
     let mut labels: Vec<&String> = Vec::new();
     for target in &targets {
         for label in &target.content {
+            anyhow::ensure!(
+                target.project.is_none() || get::is_raw(label),
+                "A producer dev source can only fetch to a declared raw directory: {label}"
+            );
             anyhow::ensure!(
                 !labels.contains(&label),
                 "build.source selects {label} from more than one remote."
@@ -842,11 +938,22 @@ pub(crate) fn plan(
         config,
         profile,
         workspace: &workspace,
+        destinations: &paths,
     };
     let mut plans = Vec::new();
     let mut conflicts = Vec::new();
-    for target in targets {
+    for target in &targets {
         plan_remote(&context, target, &mut plans, &mut conflicts)?;
+    }
+    let installs = plans
+        .iter()
+        .filter(|label| label.status == Status::Update)
+        .map(|label| label.path.clone())
+        .collect::<Vec<_>>();
+    if !installs.is_empty() {
+        for definition in targets.iter().filter_map(|target| target.project.as_ref()) {
+            source_project::protect(root, definition, &installs)?;
+        }
     }
     if !conflicts.is_empty() {
         return Err(Conflict(format!(
@@ -1036,11 +1143,37 @@ fn discover(
             ids.push(("github", title.clone()));
         }
     }
+    if matches!(credentials, ReadCredentials::Registered(_)) {
+        for (title, value) in &config.remotes.registry.project {
+            if source_project::Definition::parse(value)?.is_dev() {
+                ids.push(("project", title.clone()));
+            }
+        }
+    }
     anyhow::ensure!(!ids.is_empty(), "No remotes are registered under remotes.");
     let (_guard, workspace) = get::workspace()?;
     let mut holders: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (provider, title) in ids {
         let id = format!("{provider}:{title}");
+        let target = targets(config, &Value::String(id.clone()))?
+            .pop()
+            .context("Missing registered source")?;
+        if let Some(definition) = &target.project {
+            if !target.content.iter().any(|label| wanted.contains(label)) {
+                continue;
+            }
+            let producer =
+                Producer::open(source_project::root(root, definition, &[])?, definition)?;
+            for local in &target.content {
+                if wanted.contains(local)
+                    && producer.directory(target.producer_label(local))?.is_some()
+                {
+                    holders.entry(local.clone()).or_default().push(id.clone());
+                }
+            }
+            producer.finish()?;
+            continue;
+        }
         let directory = tempfile::Builder::new()
             .prefix("discover-")
             .tempdir_in(&workspace)?;
@@ -1069,9 +1202,6 @@ fn discover(
         )
         .with_context(|| format!("Cannot list {id}"))?;
         let published = resolved.map(|resolved| resolved.labels).unwrap_or_default();
-        let target = targets(config, &Value::String(id.clone()))?
-            .pop()
-            .context("Missing registered source")?;
         for local in &target.content {
             if wanted.contains(local)
                 && published
@@ -1324,6 +1454,9 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
         None => "archive".to_owned(),
         Some(remote) => match crate::remote_registry::resolve(config, remote, "--remote")? {
             ("github", title) => title,
+            ("project", _) => {
+                anyhow::bail!("Producer dev sources cannot restore a recorded release")
+            }
             (_, title) => format!("local:{title}"),
         },
     };

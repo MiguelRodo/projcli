@@ -136,6 +136,269 @@ fn record(root: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn source_reads_the_selected_producer_preview_profile_and_keeps_consumer_conflicts() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let producer = base.join("producer");
+    let consumer = base.join("consumer");
+    fs::create_dir_all(&producer).unwrap();
+    fs::create_dir_all(&consumer).unwrap();
+    fs::write(producer.join("VERSION"), "v1.2.3\n").unwrap();
+    fs::write(
+        producer.join("_projr.yml"),
+        "directories:\n  output-sample: {path: final}\nbuild: {git: false, scripts: [analysis.py]}\n",
+    ).unwrap();
+    fs::write(
+        producer.join("_projr-sample.yml"),
+        "directories:\n  cache-sample: {path: scratch, projr: true}\n",
+    )
+    .unwrap();
+    fs::write(
+        producer.join("analysis.py"),
+        r#"
+import json, os, subprocess
+from pathlib import Path
+
+query = subprocess.check_output([
+    os.environ["PRODUCER_FIXTURE_BIN"], "--machine", "path", "get",
+    "--label", "output-sample", "value.txt"
+])
+destination = Path(json.loads(query)["result"]["path"])
+destination.parent.mkdir(parents=True, exist_ok=True)
+destination.write_bytes(Path("fixture-input").read_bytes())
+"#,
+    )
+    .unwrap();
+    fs::write(producer.join("fixture-input"), b"first").unwrap();
+    fs::create_dir(producer.join("final")).unwrap();
+    fs::write(producer.join("final/value.txt"), b"never copied").unwrap();
+    fs::write(
+        consumer.join("_projr.yml"),
+        "directories:\n  raw-data: {path: input}\nbuild:\n  scripts: []\n  git: false\n  hooks: {pre: [see-input.py]}\n  source: sample\nremotes:\n  project:\n    sample:\n      path: ../producer\n      profile: [sample]\n      stage: dev\n      get: {content: {raw-data: output-sample}, cue: if-change}\n",
+    ).unwrap();
+    fs::write(
+        consumer.join("see-input.py"),
+        "from pathlib import Path\nPath('seen.txt').write_bytes(Path('input/value.txt').read_bytes())\n",
+    ).unwrap();
+
+    assert!(failure(proj(&consumer, &["source"])).contains("no dev build of output-sample"));
+    assert!(!consumer.join("input").exists());
+    let preview = || {
+        success(
+            command(&producer)
+                .args(["--non-interactive", "build-dev", "--profile", "sample"])
+                .env("PRODUCER_FIXTURE_BIN", env!("CARGO_BIN_EXE_proj"))
+                .output()
+                .unwrap(),
+        );
+    };
+    preview();
+    let staged = producer.join("scratch/projr/v1.2.3-1/output-sample/value.txt");
+    assert_eq!(fs::read(&staged).unwrap(), b"first");
+    let before = files(&producer);
+    success(proj(&consumer, &["build"]));
+    assert_eq!(fs::read(consumer.join("seen.txt")).unwrap(), b"first");
+    assert_eq!(files(&producer), before);
+    let saved = record(&consumer);
+    assert_eq!(saved["remote"], "project:sample");
+    assert_eq!(saved["version"], "v1.2.3-1");
+    assert_eq!(saved["from"], "output-sample");
+
+    fs::write(consumer.join("input/value.txt"), b"local edit").unwrap();
+    fs::write(producer.join("fixture-input"), b"second").unwrap();
+    preview();
+    let occupied = producer.join(".projr/build.lock");
+    fs::create_dir_all(occupied.parent().unwrap()).unwrap();
+    fs::write(&occupied, b"producer writer").unwrap();
+    assert!(failure(proj(&consumer, &["source"])).contains("Producer has an active build claim"));
+    assert_eq!(fs::read(&occupied).unwrap(), b"producer writer");
+    fs::remove_file(occupied).unwrap();
+    assert!(failure(proj(&consumer, &["source"])).contains("local changes would be overwritten"));
+    assert_eq!(
+        fs::read(consumer.join("input/value.txt")).unwrap(),
+        b"local edit"
+    );
+    assert_eq!(record(&consumer), saved);
+
+    success(proj(
+        &consumer,
+        &[
+            "source",
+            "--remote",
+            "project:sample",
+            "--conflict",
+            "remote",
+        ],
+    ));
+    assert_eq!(
+        fs::read(consumer.join("input/value.txt")).unwrap(),
+        b"second"
+    );
+    assert_eq!(
+        fs::read(producer.join("final/value.txt")).unwrap(),
+        b"never copied"
+    );
+}
+
+#[test]
+fn dev_producer_rejects_external_staging_and_read_only_destination_roles() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let producer = base.join("producer");
+    let consumer = base.join("consumer");
+    fs::create_dir_all(&producer).unwrap();
+    fs::create_dir_all(&consumer).unwrap();
+    fs::create_dir_all(base.join("other/projr/dev/output")).unwrap();
+    fs::write(
+        base.join("other/projr/dev/output/unrelated.txt"),
+        b"untouched",
+    )
+    .unwrap();
+    fs::write(producer.join("_projr.yml"),
+        "directories: {output: {path: final}, cache: {path: ../other, projr: true}}\nbuild: {git: false, scripts: []}\n").unwrap();
+    let config = "directories: {raw: {path: input}}\nbuild: {git: false, scripts: []}\nremotes:\n  project:\n    sample: {path: ../producer, stage: dev, get: {content: {raw: output}}}\n";
+    fs::write(consumer.join("_projr.yml"), config).unwrap();
+    let before = files(&base.join("other"));
+    assert!(
+        failure(proj(&consumer, &["source"]))
+            .contains("Producer dev staging must be inside its checkout")
+    );
+    assert!(!consumer.join("input").exists());
+    assert_eq!(files(&base.join("other")), before);
+    let publishing = config.replace("scripts: []", "scripts: [], dest: sample");
+    fs::write(consumer.join("_projr.yml"), publishing).unwrap();
+    assert!(
+        failure(proj(&consumer, &["build"])).contains("cannot publish to a read-only producer")
+    );
+}
+
+#[test]
+fn producer_dev_accepts_native_release_version_staging_and_protects_all_destinations() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let producer = base.join("producer");
+    let consumer = base.join("consumer");
+    let staged = producer.join(".projr/v1.2.3/reports");
+    fs::create_dir_all(&staged).unwrap();
+    fs::create_dir_all(&consumer).unwrap();
+    fs::write(staged.join("value.txt"), b"native stage").unwrap();
+    fs::write(producer.join("VERSION"), b"v1.2.3\n").unwrap();
+    fs::write(
+        producer.join("_projr.yml"),
+        "directories: {docs: {path: ../producer/reports}}\n",
+    )
+    .unwrap();
+    let config = "
+directories:
+  raw: {path: input}
+  raw-other: {path: ../producer/input}
+  docs: {path: docs}
+build:
+  source: [first, second]
+remotes:
+  project:
+    first: {path: ../producer, stage: dev, get: {content: {raw: docs}}}
+    second: {path: ../other, stage: dev, get: {content: {raw-other: docs}}}
+";
+    fs::write(consumer.join("_projr.yml"), config).unwrap();
+    let before = files(&producer);
+    assert!(failure(proj(&consumer, &["source"])).contains("destination overlaps the producer"));
+    assert_eq!(files(&producer), before);
+    assert!(!consumer.join("input").exists());
+    assert!(
+        failure(proj(
+            &consumer,
+            &["source", "--remote", "first", "--label", "docs"]
+        ))
+        .contains("only fetch to a declared raw directory")
+    );
+    success(proj(&consumer, &["source", "--remote", "first"]));
+    assert_eq!(
+        fs::read(consumer.join("input/value.txt")).unwrap(),
+        b"native stage"
+    );
+    assert_eq!(files(&producer), before);
+    let other = base.join("other");
+    let other_stage = other.join(".projr/v2.0.0-1/docs");
+    fs::create_dir_all(&other_stage).unwrap();
+    fs::write(other.join("VERSION"), b"v2.0.0-1\n").unwrap();
+    fs::write(
+        other.join("_projr.yml"),
+        "directories: {docs: {path: docs}}\n",
+    )
+    .unwrap();
+    fs::write(other_stage.join("other.txt"), b"other source").unwrap();
+    let error = failure(proj(&consumer, &["source", "--cue", "if-empty"]));
+    assert!(
+        error.contains("destination overlaps the producer"),
+        "{error}"
+    );
+    assert_eq!(files(&producer), before);
+
+    let original_config = fs::read(producer.join("_projr.yml")).unwrap();
+    fs::write(
+        producer.join("_projr.yml"),
+        "directories: {docs: {path: output}, output: {path: results}}\n",
+    )
+    .unwrap();
+    fs::create_dir(producer.join(".projr/v1.2.3/output")).unwrap();
+    assert!(
+        failure(proj(&consumer, &["source", "--remote", "first"]))
+            .contains("native docs path overlaps another staged output")
+    );
+    fs::write(producer.join("_projr.yml"), original_config).unwrap();
+    #[cfg(unix)]
+    {
+        let unused = base.join("unused");
+        std::os::unix::fs::symlink(&unused, producer.join("reports")).unwrap();
+        success(proj(&consumer, &["source", "--remote", "first"]));
+        assert!(!unused.exists());
+
+        let parked = base.join("producer-offline");
+        fs::rename(&producer, &parked).unwrap();
+        std::os::unix::fs::symlink(&unused, &producer).unwrap();
+        let disjoint = config.replace("../producer/input", "other-input");
+        fs::write(consumer.join("_projr.yml"), &disjoint).unwrap();
+        success(proj(&consumer, &["source", "--cue", "if-empty"]));
+        assert_eq!(
+            fs::read(consumer.join("other-input/other.txt")).unwrap(),
+            b"other source"
+        );
+        assert!(!unused.exists());
+        fs::remove_file(&producer).unwrap();
+        fs::rename(parked, &producer).unwrap();
+
+        let child = producer.join("child");
+        fs::create_dir(&child).unwrap();
+        std::os::unix::fs::symlink(child, base.join("producer-alias")).unwrap();
+        let linked = config.replace(
+            "path: ../producer, stage",
+            "path: ../producer-alias/.., stage",
+        );
+        fs::write(consumer.join("_projr.yml"), linked).unwrap();
+        assert!(
+            failure(proj(&consumer, &["source", "--cue", "if-empty"]))
+                .contains("destination overlaps the producer")
+        );
+        assert!(!producer.join("input").exists());
+        fs::write(consumer.join("_projr.yml"), &disjoint).unwrap();
+
+        let external = base.join("external.yml");
+        fs::rename(producer.join("_projr.yml"), &external).unwrap();
+        std::os::unix::fs::symlink(external, producer.join("_projr.yml")).unwrap();
+        success(proj(
+            &consumer,
+            &["source", "--remote", "first", "--cue", "if-empty"],
+        ));
+        assert!(
+            failure(proj(&consumer, &["source", "--remote", "first"]))
+                .to_ascii_lowercase()
+                .contains("symlink")
+        );
+    }
+}
+
+#[test]
 fn production_builds_fetch_before_hooks_and_keep_inputs_after_a_failure() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();
