@@ -957,7 +957,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">source</span><span class="kw">:</span></span>
 <span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">cue</span><span class="kw">:</span><span class="at"> if-change</span><span class="co">            # global option for every source</span></span>
 <span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="at">    github</span><span class="fu">:survey-team</span><span class="kw">:</span></span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">content</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">raw-survey</span><span class="kw">]</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">content</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">raw-survey</span><span class="kw">:</span><span class="at"> output</span><span class="kw">}</span></span>
 <span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">archive</span><span class="kw">:</span></span>
 <span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">content</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">raw-lab</span><span class="kw">]</span></span>
 <span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">version</span><span class="kw">:</span><span class="at"> </span><span class="st">"1.2.3"</span><span class="co">        # pin an exact build</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -978,7 +978,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tbody>
 <tr class="odd">
 <td><code>content</code></td>
-<td>raw labels</td>
+<td>a raw label, list of raw labels, or mapping of local raw labels to producer labels</td>
 <td>every declared raw label</td>
 </tr>
 <tr class="even">
@@ -1008,6 +1008,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 </tbody>
 </table>
+<p>The survey example installs the producer’s <code>output</code> snapshot under this project’s <code>raw-survey</code> path. A sequence can mix identity labels and mappings, for example <code>[raw-lab, {raw-survey: output}]</code>. A per-remote <code>content</code> replaces the entire global setting, which in turn overrides <code>remotes.&lt;type&gt;.&lt;title&gt;.get.content</code>. Consumer labels must be declared raw directories. Producer labels must be safe single directory names.</p>
 <p><code>latest</code> is the remote’s advertised project version; <code>x</code> and <code>x.y</code> follow the newest completed build within that major or minor version. A label the selected build did not resend comes from its newest earlier build. With <code>if-empty</code>, a folder that has files is left alone, without network access. <code>inspect: manifest</code> compares the remote’s recorded MD5s; <code>file</code> downloads and hashes. <code>sync-diff</code> (and <code>sync-purge</code>, which behaves the same) writes changed files and removes files the remote lacks; <code>download-all</code> writes changed files and keeps extras; <code>download-missing</code> only adds absent files.</p>
 <p>Validation errors: a remote not under <code>remotes</code>, an ambiguous title (use <code>local:&lt;title&gt;</code> or <code>github:&lt;title&gt;</code>), a remote named twice, options in a list (<code>build.source options belong in a mapping, not a list</code>), other keys in a per-remote entry, unquoted or malformed versions, values outside the table, a <code>content</code> label that is not a declared raw directory, and CAS or Xet stores. A label supplied by two remotes, or two overlapping directories, fails when the fetch is planned. A profile or local layer’s <code>build.source</code> replaces the lower value whole.</p>
 <p>Production builds fetch before start hooks; development builds only with <code>dev.source: true</code>. The last fetch of each label is recorded in the Git-ignored <code>.projr/source/&lt;label&gt;.json</code>, projr’s format; a file changed locally since then is a conflict. See <a href="./cli/source.html">proj source</a>.</p>
