@@ -1401,6 +1401,33 @@ fn reproduce_preserves_implicit_and_explicit_cache_for_an_older_recorded_build()
 }
 
 #[test]
+fn a_published_build_with_an_invalid_end_hook_stage_marker_retains_the_release_version() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {post: [marker.py]}\n  scripts:"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("marker.py"),
+        "from pathlib import Path\nPath('.projr/v1.2.4/.gitignore').write_text('!')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "invalid marker left by end hook"]);
+    let built = f.build(false);
+    assert!(!built.status.success());
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("Internal staging .gitignore was modified")
+    );
+    assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
+    assert_eq!(fs::read(f.root.join("VERSION")).unwrap(), b"v1.2.4\n");
+}
+
+#[test]
 fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_cache() {
     let f = Fixture::new(false);
     let path = f.root.join("_projr.yml");

@@ -1730,7 +1730,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let run_end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
+        let run_end_hooks = || -> anyhow::Result<()> {
             for hooks in [&hooks_config.post, &hooks_config.both]
                 .into_iter()
                 .flatten()
@@ -1747,6 +1747,12 @@ pub fn build_project_with_policies(
                     )?;
                 }
             }
+            Ok(())
+        };
+        let end_hooks = |transition: Option<&crate::git::DevTransition>| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
+            mark_stage(result)?;
             // End hooks are immediately before the next development-version bump.
             if !is_dev {
                 crate::path_safety::resolve_path(project_root.join("VERSION").as_std_path(), true)?;
@@ -1756,13 +1762,6 @@ pub fn build_project_with_policies(
                 version_set_at_with_sync(project_root, &next_version, sync_description)?;
             }
             Ok(())
-        };
-        let end_hooks = |transition: Option<&crate::git::DevTransition>| {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_end_hooks(transition)
-            }))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
-            mark_stage(result)
         };
         let prepare_log = || {
             crate::attempt_log::AttemptLog::prepare(

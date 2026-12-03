@@ -536,6 +536,7 @@ Amended exact-head CI and independent re-review remain required.
   before hooks, and check the ignore marker when production or preview end hooks
   first create the stage, including a failed preview. Real-Git replay lets a
   start hook create an absent stage and analysis consume the file it writes.
+  A Git-published release retains its version if end-hook stage marking fails.
   Native implicit Quarto selection skips a retained stage with its own project
   metadata. Historical fingerprint checks accept the original selector spelling
   while still binding all configuration fields to the recorded policy.
