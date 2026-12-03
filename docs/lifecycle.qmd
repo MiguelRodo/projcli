@@ -92,7 +92,7 @@ flowchart TB
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
-  F["[R] Enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
+  F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
   R["Source: production renv snapshot<br/>when enabled or auto-detected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
