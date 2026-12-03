@@ -829,8 +829,13 @@ pub fn build_project_with_policies(
         // Plan raw-input fetches before any project or remote change, as projr does:
         // verified downloads go to private staging only, and local edits since the
         // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
-        let source_plan =
-            crate::source::plan(project_root, &config, Some(&profile_text), &source_targets)?;
+        let source_plan = crate::source::plan(
+            project_root,
+            &config,
+            Some(&profile_text),
+            &source_targets,
+            crate::get::ReadCredentials::Registered(&environment),
+        )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
         let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())

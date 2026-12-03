@@ -389,6 +389,72 @@ fn actual_push_uses_only_the_configured_non_main_upstream_and_remains_optional()
 }
 
 #[test]
+fn production_git_commit_ignores_untracked_credential_files() {
+    let fixture = Fixture::new(false);
+    fs::create_dir(fixture.root.join("nested")).unwrap();
+    let script = fixture.root.join("analysis.py");
+    fs::write(
+        &script,
+        fs::read_to_string(&script).unwrap()
+            + "\nfor name in ['.Renviron', '.env', '.env.local', '.httr-oauth', 'nested/.env', '.env.example']:\n    Path(name).write_bytes(b'fixture')\n",
+    )
+    .unwrap();
+    fs::write(fixture.root.join(".env.local"), "already tracked").unwrap();
+    fixture.git(&["add", "analysis.py", ".env.local"]);
+    fixture.git(&["commit", "-m", "configure fixture outputs"]);
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let tracked = fixture.text(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    for name in [".Renviron", ".env", ".httr-oauth", "nested/.env"] {
+        assert!(fixture.root.join(name).is_file(), "{name}");
+        assert!(!tracked.lines().any(|line| line == name), "{name}");
+    }
+    for name in [".env.local", ".env.example"] {
+        assert_eq!(fixture.git(&["show", &format!("HEAD:{name}")]), b"fixture");
+    }
+}
+
+#[test]
+fn existing_project_refreshes_ignores_before_a_git_build_with_credentials_present() {
+    let fixture = Fixture::new(false);
+    let head = fixture.text(&["rev-parse", "HEAD"]);
+    fs::write(fixture.root.join(".env"), "# fixture").unwrap();
+    let result = fixture.build(false);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("repository already contains changes")
+    );
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), head);
+
+    let result = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "--project"])
+        .arg(&fixture.root)
+        .args(["init", "directories"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fixture.git(&["add", ".gitignore"]);
+    fixture.git(&["commit", "-m", "refresh project ignore rules"]);
+    let build = fixture.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert_eq!(fs::read(fixture.root.join(".env")).unwrap(), b"# fixture");
+    assert!(fixture.git(&["ls-files", "--", ".env"]).is_empty());
+}
+
+#[test]
 fn no_remote_allows_local_commit_but_requested_push_fails_before_analysis() {
     for push in [false, true] {
         let fixture = Fixture::new(push);

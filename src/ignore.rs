@@ -200,6 +200,9 @@ pub(crate) fn update_ignores_for_generated(
         ]
         .map(str::to_owned),
     );
+    // These are ordinary Git basename rules, including in existing managed blocks.
+    const CREDENTIAL_FILES: [&str; 4] = [".Renviron", ".env", ".env.local", ".httr-oauth"];
+    git_ignores.extend(CREDENTIAL_FILES.map(str::to_owned));
     // Local configuration files, matched by profile (`R/ignore-auto.R:134-142`).
     for file in crate::profile::config_files(project_root)? {
         if crate::profile::config_file_profile(&file) == "local" {
@@ -213,6 +216,9 @@ pub(crate) fn update_ignores_for_generated(
         }
     }
     if project_root.join("DESCRIPTION").exists() {
+        // Only dots in these four basenames need escaping in projr's glob2rx output.
+        rbuild_ignores
+            .extend(CREDENTIAL_FILES.map(|name| format!("^{}$", name.replace('.', r"\."))));
         // projr's conditional R-build rules (`R/ignore-auto.R:59-160`).
         for directory in [
             "_extensions",

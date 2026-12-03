@@ -85,7 +85,10 @@ Without `--label`, the labels recorded for the build are copied. Without
   default branch), then its registered GitHub remotes and `archive`.
 - `--tag` reads one Release directly; with `--remote` it replaces that remote's
   own tag.
-- `--remote` names a remote registered in the current project.
+- `--remote` names a remote registered in the current project. For GitHub,
+  its active registration can select a named credential even when a historical
+  BUILDLOG supplies the tag. With `--repo`, reads use the caller’s default
+  credentials throughout producer discovery and download.
 
 `--overwrite` allows replacing changed or extra files in the selected output
 directories; matching files are kept either way. A destination inside the source

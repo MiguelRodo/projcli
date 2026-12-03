@@ -191,7 +191,7 @@ fn prepare_inputs(
                 &record,
                 &templates,
                 destination.unwrap_or("archive"),
-                &env,
+                get::ReadCredentials::Default(&env),
                 &transfer,
             ) {
                 Err(error)

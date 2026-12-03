@@ -29,7 +29,11 @@ pub(crate) fn definition(value: &Value) -> Result<crate::cas_remote::Definition>
         value.get("manifest-style").is_some(),
         "GitHub CAS currently requires explicit manifest-style: tree or flat"
     );
+    crate::git::configured_token_name(value)?;
     let mut wire = value.clone();
+    wire.as_object_mut()
+        .context("Invalid GitHub remote")?
+        .remove("token");
     wire["path"] = Value::String("unused-github-store".into());
     let policy = crate::cas_remote::Definition::parse(&wire)?;
     anyhow::ensure!(
@@ -174,7 +178,12 @@ pub(crate) fn capture(
         if preview {
             continue;
         }
-        let (repository, client) = crate::github_publication::connection(root, environment, None)?;
+        let (repository, client) = crate::github_publication::connection(
+            root,
+            environment,
+            None,
+            crate::git::configured_token_name(value)?,
+        )?;
         let api = environment
             .text("GITHUB_API_URL")
             .unwrap_or("https://api.github.com")
@@ -327,6 +336,7 @@ fn raw(
     crate::yml::ValidatedConfig,
     crate::run_environment::RunEnvironment,
     String,
+    Option<String>,
 )> {
     let profiles = crate::run_context::select_profiles(profile, root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
@@ -340,7 +350,12 @@ fn raw(
     definition(remote)?;
     let environment =
         crate::run_environment::RunEnvironment::resolve(Some(&profiles.join(",")), root)?;
-    Ok((config, environment, tag(title)?))
+    Ok((
+        config,
+        environment,
+        tag(title)?,
+        crate::git::configured_token_name(remote)?.map(str::to_owned),
+    ))
 }
 /// Whether an explicit named snapshot selects the GitHub CAS transport.
 pub fn selected(root: &Utf8Path, title: &str, profile: Option<&str>) -> Result<bool> {
@@ -367,7 +382,7 @@ fn recover(
     SnapshotVerification,
 )> {
     crate::cas::validate_digest(id)?;
-    let (config, environment, tag) = raw(root, title, profile)?;
+    let (config, environment, tag, token) = raw(root, title, profile)?;
     let path = crate::cas_tree::native(
         &namespace(root, title)?,
         &format!("snapshots/{}/{}.json", &id[..2], &id[2..]),
@@ -375,8 +390,12 @@ fn recover(
     let binding: Binding = serde_json::from_slice(&optional(&path)?.context(
         "Trusted project snapshot locator is missing; recover it from project Git history",
     )?)?;
-    let (repository, client) =
-        crate::github_publication::connection(root, &environment, Some(&binding.repository))?;
+    let (repository, client) = crate::github_publication::connection(
+        root,
+        &environment,
+        Some(&binding.repository),
+        token.as_deref(),
+    )?;
     let api = environment
         .text("GITHUB_API_URL")
         .unwrap_or("https://api.github.com");

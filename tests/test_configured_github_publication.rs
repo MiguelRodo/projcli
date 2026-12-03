@@ -75,7 +75,11 @@ impl Server {
                     .collect::<BTreeMap<_, _>>();
                 assert_eq!(
                     headers.get("authorization").map(String::as_str),
-                    Some("Bearer fixture-token")
+                    Some(if path.ends_with("/tags/second-account") {
+                        "Bearer second-fixture"
+                    } else {
+                        "Bearer fixture-token"
+                    })
                 );
                 let length = headers
                     .get("content-length")
@@ -85,7 +89,10 @@ impl Server {
                 stream.read_exact(&mut body).unwrap();
                 let mut data = captured.lock().unwrap();
                 let mut status = 200;
-                let response = if path.starts_with("/repos/owner/repo/releases/tags/") {
+                let response = if path.ends_with("/tags/second-account") {
+                    status = 403;
+                    b"{}".to_vec()
+                } else if path.starts_with("/repos/owner/repo/releases/tags/") {
                     if data.exists {
                         json!({"id":1,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
                     } else {
@@ -293,6 +300,60 @@ fn assert_manifest_zip(bytes: &[u8], root: &Path) {
         }
     }
 }
+#[test]
+fn registered_token_name_selects_publication_and_restore_credentials() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    let yml = root.join("_projr.yml");
+    let original = fs::read_to_string(&yml).unwrap();
+    let configured = original.replace("    data:\n", "    data:\n      token: research-lab\n");
+    fs::write(&yml, &configured).unwrap();
+    let run = |args: &[&str]| {
+        command(&root, env!("CARGO_BIN_EXE_proj"))
+            .env("GITHUB_API_URL", &server.base)
+            .env("GITHUB_PAT", "wrong-fixture-account")
+            .env("GITHUB_PAT_RESEARCH_LAB", "fixture-token")
+            .env("GITHUB_PAT_SECOND_ACCOUNT", "second-fixture")
+            .args(["--project"])
+            .arg(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    success(run(&["build", "--non-interactive"]));
+    fs::write(root.join("results/result.csv"), b"damaged").unwrap();
+    success(run(&[
+        "restore",
+        "--label",
+        "output",
+        "--destination",
+        "github:data",
+        "--clear",
+    ]));
+    assert_eq!(
+        fs::read(root.join("results/result.csv")).unwrap(),
+        b"actual fixture bytes\n"
+    );
+    let both = configured.replace("dest: [data]", "dest: [data, second-account]")
+        + "    second-account: {content: [output], token: second-account}\n";
+    fs::write(&yml, both).unwrap();
+    let denied = run(&["build", "--non-interactive"]);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("403"),
+        "{}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    let secret = "ghp_synthetic_for_validation";
+    fs::write(&yml, configured.replace("research-lab", secret)).unwrap();
+    let rejected = run(&["build", "--non-interactive"]);
+    assert!(!rejected.status.success());
+    let message = String::from_utf8_lossy(&rejected.stderr);
+    assert!(message.contains("token must be"), "{message}");
+    assert!(!message.contains(secret));
+    server.finish();
+}
+
 #[test]
 fn actual_build_creates_release_data_and_metadata_then_restores_and_retains_old_archives() {
     let server = Server::start();

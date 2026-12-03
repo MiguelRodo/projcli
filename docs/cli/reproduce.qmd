@@ -62,6 +62,7 @@ GitHub `archive` Release if those sources lack matching files. Relative local
 archive paths start at the original repository. Build-time recorded destinations
 take precedence over templates, including `@uuid`. A recorded relative path keeps a literal leading `~`. With `--destination` you
 can choose a registered local or GitHub title or a concrete Release tag.
+GitHub requests use the caller's API endpoint and default credential.
 
 ```bash
 proj --project ./study reproduce --version 1.2.4 --destination local:saved

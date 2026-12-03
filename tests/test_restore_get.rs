@@ -460,7 +460,16 @@ impl Server {
                 let path = first.next().unwrap().to_owned();
                 assert_eq!(method, "GET", "restore and get are read-only");
                 seen.lock().unwrap().push(path.clone());
-                let (status, body) = routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()));
+                let authorization = text
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+                    .map(|(_, value)| value.trim());
+                let (status, body) = if authorization == Some("Bearer fixture-token") {
+                    routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()))
+                } else {
+                    (401, b"{}".to_vec())
+                };
                 write!(
                     stream,
                     "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -590,6 +599,7 @@ fn github(server: &Server, root: &Path, args: &[&str]) -> Output {
     command(root)
         .env("GITHUB_API_URL", &server.base)
         .env("GITHUB_PAT", "fixture-token")
+        .env("GITHUB_PAT_FOREIGN", "foreign-fixture")
         .args(["--project"])
         .arg(root)
         .args(args)
@@ -707,7 +717,7 @@ fn get_github_reads_a_tag_and_a_branch_without_a_local_project() {
     );
     routes.insert(
         format!("/repos/owner/repo/contents/_projr.yml?ref={sha}"),
-        (200, b"directories:\n  raw-data: {path: input}\n".to_vec()),
+        (200, b"directories:\n  raw-data: {path: input}\nremotes:\n  github:\n    archive: {token: foreign}\n".to_vec()),
     );
     routes.insert(
         format!("/repos/owner/repo/contents/VERSION?ref={sha}"),
@@ -1084,9 +1094,14 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
         &cfg,
         fs::read_to_string(&cfg)
             .unwrap()
-            .replace("scripts: []", "scripts: [analysis.py]"),
+            .replace("scripts: []", "scripts: [analysis.py]")
+            + "remotes:\n  github:\n    archive: {token: foreign}\n",
     )
     .unwrap();
+    // The checkout cannot choose the API endpoint or use a named caller credential.
+    let historical_environment = "GITHUB_API_URL=http://127.0.0.1:1\n";
+    fs::write(root.join("_environment.local"), historical_environment).unwrap();
+    fixture_git(&root, &["add", "-f", "_environment.local"]);
     fs::write(
         root.join(".projr/BUILDLOG.md"),
         "#### v1.2.4: original release\n",
@@ -1110,6 +1125,7 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
     let index = proj::manifest_store::read_index(&manifests, Some("raw-data")).unwrap();
     fs::remove_file(manifests.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
     commit_replay_release(&root);
+    fixture_git(&root, &["show", "HEAD:_environment.local"]);
     let payload = tempfile::tempdir().unwrap();
     let raw = payload.path().join("data.csv");
     fs::write(&raw, "recorded").unwrap();
@@ -1180,6 +1196,10 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
     assert_eq!(
         fs::read(root.parent().unwrap().join("automatic/input/data.csv")).unwrap(),
         b"recorded"
+    );
+    assert_eq!(
+        fs::read_to_string(root.parent().unwrap().join("automatic/_environment.local")).unwrap(),
+        historical_environment
     );
     fs::write(&raw, "damaged").unwrap();
     let error = failure(run("chosen", "corrupt", &["--destination", "chosen"]));
