@@ -5865,3 +5865,28 @@ transport; the CLI validates values and owns the workflow.
 - **Ponytail (full).** Both spellings converge during the existing layer read.
   The shared resolver remains the only place that selects a clearing stage.
   Old dev-folder cleanup is a separate setting.
+
+
+## Ordinary local and GitHub source label mappings (projr 0.15.0)
+
+- **Same.** `build.source` and `remotes.<type>.<title>.get.content` accept a
+  mapping from declared local raw labels to remote labels. A more specific
+  content selection replaces a lower mapping whole. Version lookup, manifest
+  verification and download use the producer label. Local edits, installation
+  and the fetch record are keyed by the consumer label. Nonidentity mappings
+  record `from`. [Upstream configuration](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/yml-dest.R#L765-L824)
+  and [source planner](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/source.R#L487-L550).
+- **Different.** Automatic discovery checks the registered mapping when assigning
+  a consumer label. An offline pin additionally requires that the saved producer
+  label matches. This makes changing the mapping at a fixed version fetch the
+  newly selected files. Legacy records without `from` use identity.
+- **Evidence.** `tests/test_source.rs` builds a two-label local archive, fetches a
+  mapped output into a raw directory through discovery and explicit CLI
+  selection, checks a disconnected pin, changes mappings across all three
+  configuration levels and inspects the production BUILDLOG. A loopback Release
+  fixture verifies mapped ZIP installation alongside an added identity CLI label.
+  A mixed YAML sequence was also checked with projr’s pinned R reader. Invalid or nonportable remote names
+  fail before hooks. Project, URL, Zenodo and other provider work is separate.
+- **Ponytail review (full).** The source planner translates labels before
+  calling the existing get resolver and verified installer. The same path
+  handles identity and mapped transfers.

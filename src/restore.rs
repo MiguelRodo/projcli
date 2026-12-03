@@ -106,10 +106,6 @@ pub(crate) fn definition(value: &Value) -> anyhow::Result<Definition> {
     if let Some(get) = &parsed.get {
         // projr 0.9 fetch settings, used by build.source and proj source.
         let get = get.as_object().context("get must be a mapping")?;
-        anyhow::ensure!(
-            !get.contains_key("content"),
-            "get accepts version, cue, inspect, strategy and conflict"
-        );
         crate::source::check_fetch(get, "get")?;
     }
     // Restore does not execute upload policy. Keep those nodes typed but do not

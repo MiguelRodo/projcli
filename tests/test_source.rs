@@ -730,6 +730,44 @@ fn github_sources_are_verified_and_listing_failures_propagate() {
     assert_eq!(label["remote"], "github:archive");
     assert_eq!(label["version"], "v1.2.4");
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    // A different consumer label reads the same verified upstream manifest row and ZIP.
+    let yaml = root.join("_projr.yml");
+    let original = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        &yaml,
+        original
+            .replace(
+                "raw-data: {path: input}",
+                "raw-data: {path: input}\n  raw-model: {path: model}",
+            )
+            .replace(
+                "archive: {repo: owner/repo}",
+                "archive: {repo: owner/repo, get: {content: {raw-model: raw-data}}}",
+            ),
+    )
+    .unwrap();
+    let mapped = success(
+        command(&root)
+            .env("GITHUB_API_URL", &server.base)
+            .env("GITHUB_PAT", "fixture-token")
+            .args(["--machine", "--project"])
+            .arg(&root)
+            .args([
+                "source",
+                "--remote",
+                "github:archive",
+                "--label",
+                "raw-model,raw-data",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(mapped["result"]["source"]["labels"][0]["from"], "raw-data");
+    assert_eq!(fs::read(root.join("model/data.csv")).unwrap(), b"abc");
+    let extra = &mapped["result"]["source"]["labels"][1];
+    assert_eq!(extra["label"], "raw-data");
+    assert!(extra.get("from").is_none());
+    fs::write(yaml, original).unwrap();
     drop(server);
 
     // Discovery: a Release listing that fails is an error (decision D5).
@@ -843,4 +881,124 @@ fn fetched_inputs_under_changelog_are_rejected_before_install_or_hooks() {
     assert!(!root.join("CHANGELOG.md").exists());
     assert!(!root.join(".projr/source/raw-data.json").exists());
     assert!(!root.join("seen.txt").exists());
+}
+
+#[test]
+fn source_maps_consumer_labels_to_archived_labels_and_rechecks_changed_pins() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &["raw-source"]);
+    let archive_config = producer.join("_projr.yml");
+    let config = fs::read_to_string(&archive_config)
+        .unwrap()
+        .replace("content: [raw-data]", "content: [raw-data, output]");
+    fs::write(archive_config, config).unwrap();
+    fs::create_dir_all(producer.join("results")).unwrap();
+    fs::write(producer.join("results/model.csv"), b"model").unwrap();
+    success(proj(&producer, &["build"]));
+
+    let root = consumer(&base, &store, "");
+    let yaml = root.join("_projr.yml");
+    let original = fs::read_to_string(&yaml).unwrap();
+    let registration = original.replace(
+        &format!("arch: {{path: {}}}", yaml_path(&store)),
+        &format!("arch: {{path: {}, get: {{content: {{raw-data: output}}, version: '1.2.5', cue: if-change}}}}", yaml_path(&store)),
+    );
+    assert_ne!(registration, original);
+    fs::write(&yaml, &registration).unwrap();
+
+    // Discovery matches consumer names against the mapped producer names.
+    let value = success(proj(&root, &["--machine", "source", "--label", "raw-data"]));
+    let label = &value["result"]["source"]["labels"][0];
+    assert_eq!(label["label"], "raw-data");
+    assert_eq!(label["from"], "output");
+    assert_eq!(record(&root)["from"], "output");
+    assert_eq!(fs::read(root.join("input/model.csv")).unwrap(), b"model");
+
+    // With a known remote and matching recorded mapping, the pin works offline.
+    let moved = base.join("offline");
+    fs::rename(&store, &moved).unwrap();
+    let value = success(proj(
+        &root,
+        &[
+            "--machine",
+            "source",
+            "--remote",
+            "arch",
+            "--label",
+            "raw-data",
+        ],
+    ));
+    assert_eq!(value["result"]["source"]["labels"][0]["status"], "pinned");
+    assert_eq!(value["result"]["source"]["labels"][0]["from"], "output");
+    fs::rename(&moved, &store).unwrap();
+
+    // The global identity list replaces the registration mapping as a whole.
+    // Old bytes and the same pinned version must not bypass the remote read.
+    let global = registration.replace(
+        "  scripts:",
+        "  source:\n    content: [raw-data]\n    arch: {}\n  scripts:",
+    );
+    fs::write(&yaml, &global).unwrap();
+    success(proj(&root, &["build"]));
+    assert_eq!(
+        fs::read(root.join("input/data.csv")).unwrap(),
+        b"raw-source"
+    );
+    assert!(!root.join("input/model.csv").exists());
+    assert!(record(&root).get("from").is_none());
+
+    // A per-remote mapping overrides global and writes the producer into BUILDLOG.
+    fs::write(
+        &yaml,
+        global.replace("    arch: {}", "    arch: {content: {raw-data: output}}"),
+    )
+    .unwrap();
+    success(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/model.csv")).unwrap(), b"model");
+    assert!(
+        fs::read_to_string(root.join(".projr/BUILDLOG.md"))
+            .unwrap()
+            .contains("\"from\": \"output\"")
+    );
+    assert!(!root.join("input/data.csv").exists());
+
+    // The R reader accepts a mixed YAML sequence of identity and mapped labels.
+    let mixed = registration
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace(
+            "content: {raw-data: output}",
+            "content: [raw-data, {raw-copy: output}]",
+        );
+    fs::write(&yaml, mixed).unwrap();
+    success(proj(&root, &["source", "--remote", "arch"]));
+    assert_eq!(
+        fs::read(root.join("input/data.csv")).unwrap(),
+        b"raw-source"
+    );
+    assert_eq!(fs::read(root.join("copy/model.csv")).unwrap(), b"model");
+}
+
+#[test]
+fn source_rejects_invalid_producer_names_before_build_hooks() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = consumer(&base, &base.join("absent"), "");
+    let yaml = root.join("_projr.yml");
+    let original = fs::read_to_string(&yaml).unwrap();
+    for value in [
+        "'../outside'",
+        "'output/'",
+        "'\\\\host'",
+        "CON.txt",
+        "'.git'",
+        "[output]",
+        "false",
+    ] {
+        let policy = format!("  source:\n    arch: {{content: {{raw-data: {value}}}}}\n  scripts:");
+        fs::write(&yaml, original.replace("  scripts:", &policy)).unwrap();
+        failure(proj(&root, &["build"]));
+        assert!(!root.join("seen.txt").exists());
+        assert!(!root.join(".projr/source/raw-data.json").exists());
+    }
 }
