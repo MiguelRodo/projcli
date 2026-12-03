@@ -533,8 +533,9 @@ Amended exact-head CI and independent re-review remain required.
   selectors, then verifies the original cache routes and replayed final bytes.
 - **Independent review.** The staging tests check the planned version on an
   unversioned release with output promotion disabled, reject a file at the stage
-  before hooks, and check the ignore marker after successful and failing preview
-  end hooks. Real-Git replay consumes a start-hook file in the same stage.
+  before hooks, and check the ignore marker when production or preview end hooks
+  first create the stage, including a failed preview. Real-Git replay lets a
+  start hook create an absent stage and analysis consume the file it writes.
   Native implicit Quarto selection skips a retained stage with its own project
   metadata. Historical fingerprint checks accept the original selector spelling
   while still binding all configuration fields to the recorded policy.

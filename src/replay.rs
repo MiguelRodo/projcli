@@ -451,8 +451,11 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
-        empty(root, &staged)?;
+        if staged.try_exists()? {
+            fs::remove_dir_all(checked_path(root, &staged)?)?;
+        }
         hooks(&pre)?;
+        fs::create_dir_all(checked_path(root, &staged)?)?;
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
             ensure!(

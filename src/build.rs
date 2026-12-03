@@ -1698,20 +1698,27 @@ pub fn build_project_with_policies(
         if let Some(embedding) = project_embedding.take() {
             local_result = embedding.restore_result(local_result);
         }
-        for (action, result) in [
-            ("Renderer configuration restoration", restore_engines()),
-            (
-                "Build staging ignore setup",
-                crate::ignore::mark_internal_stage(project_root, &version_stage),
-            ),
-        ] {
-            if let Err(error) = result {
-                local_result = Err(match local_result {
-                    Err(primary) => primary.context(format!("{action} also failed: {error:#}")),
-                    Ok(()) => error,
-                });
-            }
+        if let Err(error) = restore_engines() {
+            local_result = Err(match local_result {
+                Err(primary) => primary.context(format!(
+                    "Renderer configuration restoration also failed: {error:#}"
+                )),
+                Ok(()) => error,
+            });
         }
+        let mark_stage = |result: anyhow::Result<()>| match crate::ignore::mark_internal_stage(
+            project_root,
+            &version_stage,
+        ) {
+            Ok(()) => result,
+            Err(error) => Err(match result {
+                Err(primary) => {
+                    primary.context(format!("Build staging ignore setup also failed: {error:#}"))
+                }
+                Ok(()) => error,
+            }),
+        };
+        let local_result = mark_stage(local_result);
         if let Err(mut error) = local_result {
             if let Some(stage) = document_stage.take() {
                 let retained = stage.keep();
@@ -1723,7 +1730,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
+        let run_end_hooks = |transition: Option<&crate::git::DevTransition>| -> anyhow::Result<()> {
             for hooks in [&hooks_config.post, &hooks_config.both]
                 .into_iter()
                 .flatten()
@@ -1749,6 +1756,13 @@ pub fn build_project_with_policies(
                 version_set_at_with_sync(project_root, &next_version, sync_description)?;
             }
             Ok(())
+        };
+        let end_hooks = |transition: Option<&crate::git::DevTransition>| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_end_hooks(transition)
+            }))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
+            mark_stage(result)
         };
         let prepare_log = || {
             crate::attempt_log::AttemptLog::prepare(
@@ -1815,14 +1829,6 @@ pub fn build_project_with_policies(
                 Err(_) => Err(anyhow::anyhow!("End hook panicked unexpectedly")),
             };
             return if is_dev {
-                let marked = crate::ignore::mark_internal_stage(project_root, &version_stage);
-                let finish = match (finish, marked) {
-                    (Err(primary), Err(marker)) => Err(primary.context(format!(
-                        "Build staging ignore setup also failed: {marker:#}"
-                    ))),
-                    (finish, Ok(())) => finish,
-                    (Ok(()), failure) => failure,
-                };
                 backup.restore_result(finish)
             } else {
                 match finish {

@@ -1412,9 +1412,7 @@ fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_ca
     let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
     fs::write(
         f.root.join("prepare.py"),
-        format!(
-            "{locate}p.mkdir(parents=True, exist_ok=True)\n(p/'input').write_text('from hook')\n"
-        ),
+        format!("{locate}p.parent.mkdir()\np.mkdir()\n(p/'input').write_text('from hook')\n"),
     )
     .unwrap();
     fs::write(

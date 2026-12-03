@@ -875,7 +875,7 @@ fn first_nonpromoting_release_and_preview_end_hooks_use_and_ignore_their_stage()
             fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
             "build: {git: false}\ndev: {scripts: [], hooks: {post: [observe.py]}}"
         } else {
-            "build: {git: false, output_run: false, scripts: [observe.py]}"
+            "build: {git: false, output_run: false, scripts: [], hooks: {post: [observe.py]}}"
         };
         fs::write(
             root.join("_projr.yml"),
