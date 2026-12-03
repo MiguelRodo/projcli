@@ -720,11 +720,32 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
 #[test]
 fn successful_git_build_never_commits_live_writer_claim() {
     let fixture = Fixture::new(false);
+    let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
+    fs::write(fixture.root.join("analysis.py"), analysis +
+        "\nPath('.projr/v1.2.4-notes').mkdir()\nPath('.projr/v1.2.4-notes/review').write_text('authored')\n").unwrap();
+    fixture.git(&["add", "analysis.py"]);
+    fixture.git(&["commit", "-m", "inspect non-staging neighbors"]);
     let result = fixture.build(false);
     assert!(
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/v1.2.4-notes/review"]),
+        b"authored"
+    );
+    assert!(
+        fixture
+            .git(&[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "HEAD",
+                "--",
+                ".projr/v1.2.4"
+            ])
+            .is_empty()
     );
     assert!(!fixture.root.join(".projr/build.lock").exists());
     let paths = fixture.git(&["ls-tree", "-r", "--name-only", "HEAD"]);
@@ -826,27 +847,23 @@ fn sibling_project_claims_are_preserved_but_never_staged() {
 }
 
 #[test]
-fn tracked_sibling_claim_is_rejected_before_analysis() {
-    let fixture = Fixture::new(false);
-    fs::create_dir_all(fixture.root.join("sibling/.projr")).unwrap();
-    fs::write(
-        fixture.root.join("sibling/.projr/build.lock"),
-        b"tracked reserved claim",
-    )
-    .unwrap();
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-m", "invalid tracked claim"]);
-    let before = fs::read(fixture.root.join("VERSION")).unwrap();
-    let result = fixture.build(false);
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("must not be tracked"));
-    assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), before);
-    assert_eq!(
-        fs::read(fixture.root.join("sibling/.projr/build.lock")).unwrap(),
-        b"tracked reserved claim"
-    );
-    assert!(!fixture.root.join(".projr/build.lock").exists());
-    assert!(!fixture.root.join("released/results.csv").exists());
+fn tracked_sibling_control_files_are_rejected_before_analysis() {
+    for path in ["sibling/.projr/build.lock", "sibling/.projr/v1.2.4/forced"] {
+        let fixture = Fixture::new(false);
+        let reserved = fixture.root.join(path);
+        fs::create_dir_all(reserved.parent().unwrap()).unwrap();
+        fs::write(&reserved, b"tracked control file").unwrap();
+        fixture.git(&["add", "-f", path]);
+        fixture.git(&["commit", "-m", "invalid tracked control file"]);
+        let before = fs::read(fixture.root.join("VERSION")).unwrap();
+        let result = fixture.build(false);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("must not be tracked"));
+        assert_eq!(fs::read(fixture.root.join("VERSION")).unwrap(), before);
+        assert_eq!(fs::read(reserved).unwrap(), b"tracked control file");
+        assert!(!fixture.root.join(".projr/build.lock").exists());
+        assert!(!fixture.root.join("released/results.csv").exists());
+    }
 }
 
 #[test]

@@ -57,7 +57,9 @@ VERSION nor a DESCRIPTION version, standalone queries and previews use
 `.projr/dev/<declared-label>`. A release build uses its planned release version.
 To select an external staging directory, set `projr: true` on exactly one
 cache label. Its `<cache>/projr/` then replaces `.projr/` as the staging base.
-Build children inherit the selected location and version. A development version
+When both files specify a version, VERSION wins. The safe docs path uses the
+declared label even when its final directory has a different name. Build
+children inherit the selected location and version. A development version
 such as `v1.2.3-4` uses the same spelling in the filesystem.
 
 `--target final` addresses the explicitly configured destination, including an

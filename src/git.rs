@@ -84,11 +84,16 @@ impl SystemGit {
     }
 
     // Keep whole-repository scope, excluding reserved live claims at every depth.
-    fn writer_exclusion(&self) -> anyhow::Result<[&'static str; 4]> {
-        let tracked = git_command_in(Some(&self.repo_path), &self.environment)?
+    fn writer_exclusion(&self) -> anyhow::Result<Vec<String>> {
+        let listed = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)
             .args([
                 "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--full-name",
+                "-t",
                 "-z",
                 "--",
                 ":(top,glob)**/.projr/build.lock",
@@ -98,15 +103,43 @@ impl SystemGit {
             ])
             .output()?;
         anyhow::ensure!(
-            tracked.status.success() && tracked.stdout.is_empty(),
-            "Build writer claims, local failure diagnostics and disposable build staging must not be tracked by Git"
+            listed.status.success(),
+            "Cannot inspect Git writer exclusions"
         );
-        Ok([
-            ":(top,exclude,glob)**/.projr/build.lock",
-            ":(top,exclude,glob)**/.projr/logs/local-failures/**",
-            ":(top,exclude,glob)**/.projr/dev/**",
-            ":(top,exclude,glob)**/.projr/v[0-9]*/**",
-        ])
+        let mut exclusions = std::collections::BTreeSet::from([
+            ":(top,exclude,glob)**/.projr/build.lock".to_owned(),
+            ":(top,exclude,glob)**/.projr/logs/local-failures/**".to_owned(),
+            ":(top,exclude,glob)**/.projr/dev/**".to_owned(),
+        ]);
+        for row in listed
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|row| !row.is_empty())
+        {
+            let (kind, path) = row
+                .split_first_chunk::<2>()
+                .context("Invalid git ls-files entry")?;
+            let path = String::from_utf8_lossy(path);
+            let components: Vec<_> = path.split('/').collect();
+            for (index, component) in components.iter().enumerate() {
+                if *component != ".projr" {
+                    continue;
+                }
+                let protected = match &components[index + 1..] {
+                    ["build.lock"] | ["logs", "local-failures", _, ..] => true,
+                    [version, _, ..] if crate::paths::is_stage_name(version) => {
+                        exclusions.insert(format!(":(top,exclude,glob)**/.projr/{version}/**"));
+                        true
+                    }
+                    _ => false,
+                };
+                anyhow::ensure!(
+                    !protected || kind == b"? ",
+                    "Build writer claims, local failure diagnostics and disposable build staging must not be tracked by Git"
+                );
+            }
+        }
+        Ok(exclusions.into_iter().collect())
     }
 
     fn network_command(
@@ -181,7 +214,7 @@ impl GitProvider for SystemGit {
     fn commit_all(&self, message: &str) -> anyhow::Result<()> {
         let exclusion = self.writer_exclusion()?;
         let mut args = vec!["add", "-A", "--", ":/"];
-        args.extend(exclusion);
+        args.extend(exclusion.iter().map(String::as_str));
         self.run_cmd(&args)?;
         let output = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)

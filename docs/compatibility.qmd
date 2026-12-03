@@ -502,28 +502,36 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
-## Build staging (projr 0.12.0)
+## Build staging (projr 0.15.0)
 
 - **Same.** Builds and safe output queries default to `.projr/v<version>/`.
-  Previews and standalone queries before versioning use `.projr/dev/`. A single
-  cache with `projr: true` moves staging to `<cache>/projr/`. See
-  [directory routing](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/dir-get.R)
-  and [version context](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R).
-- **Different.** `safe` is retained as an explicit selector alias. Disposable
-  internal staging has its own Git ignore rule, including after restoring the
-  project's prior ignore file. Git publication rejects tracked staging files.
-  Cleanup recognizes only `dev` and canonical version-directory names. Generic
-  downloads still reject destinations in project control state.
-- **Evidence.** Logical-path fixtures check a first preview, a DESCRIPTION-only
-  checkout, profile overrides and frozen child queries after script changes.
-  Cleanup tests preserve neighboring control state. Renderer, directory include,
-  package data, real Git and manifest fixtures exercise the captured stage.
-  The native acceptance drivers target the updated staging paths. Comparative
-  execution against installed projr remains unverified.
-- **Ponytail (full).** Standalone queries and build startup share the staging
-  selector, version reader and directory formatter. Normal cache roles keep
-  their existing mappings. The build captures the version directory once for
-  promotion, renderer output, include copying and manifest staging.
+  Previews and standalone queries use `.projr/dev/` before versioning,
+  including when DESCRIPTION has no Version field. Selecting a cache with
+  `projr: true` moves staging to `<cache>/projr/`. The built-in
+  `project` label addresses the captured project directory.
+  [Directory routing](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/dir-get.R)
+  · [Version lookup](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/version.R)
+- **Different.** Projcli gives VERSION precedence over a differing DESCRIPTION,
+  retains the declared label for staged docs (upstream uses the configured docs
+  subpath), and accepts the existing `safe` selector alias. Projcli validates
+  that only one cache is selected. Cleanup and Git publication recognize only
+  `dev` and canonical version directory names. Git rejects tracked staging
+  files and preserves ordinary tracking of similarly named directories.
+  Generic downloads still reject destinations in project control state.
+- **Evidence.** Using an isolated installation of the tagged R package,
+  `projr_path_get_cache_build_dir()` and `projr_path_get_dir()` returned
+  `.projr/dev` with no version, `.projr/v1.2.3-4` with only VERSION,
+  `.projr/v2.1.0` when DESCRIPTION also specified 2.1.0, and
+  `temp/projr/v2.1.0` with an explicit cache. Its configured docs path
+  `reports` staged under `reports/`. Rust logical-path and real-Git
+  fixtures cover version precedence, inherited paths, the cache selector,
+  control-directory preservation, and Git handling of staging neighbors.
+  Native engine order, path, M1, M2, mixed-render retry and grouped-site
+  acceptance drivers exercise the captured paths.
+- **Ponytail (full).** Build startup and standalone queries share the selector,
+  version reader and folder formatter. Cleanup and Git use the same test for a
+  canonical stage name. The build captures the directory once for promotion,
+  renderer output, includes and manifests.
 
 ## Receiver-side directory includes (projr 0.12.0)
 

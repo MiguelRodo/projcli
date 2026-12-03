@@ -196,7 +196,6 @@ pub(crate) fn update_ignores_for_generated(
             "/.projr/manifests/.versions.lock",
             "/.projr/logs/**",
             "/.projr/source/**",
-            "/.projr/v[0-9]*/",
             "/.projr/dev/",
         ]
         .map(str::to_owned),

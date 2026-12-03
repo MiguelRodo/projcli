@@ -774,6 +774,13 @@ target.mkdir(parents=True)
     assert!(!root.join("VERSION").exists());
     assert_eq!(fs::read_to_string(root.join("_projr.yml")).unwrap(), config);
     assert!(!root.join("elsewhere").exists());
+    fs::write(root.join("DESCRIPTION"), "Imports: knitr\n").unwrap();
+    assert_eq!(
+        path(query(root, "output", "safe", &[])),
+        root.canonicalize().unwrap().join(".projr/dev/output")
+    );
+    fs::write(root.join("DESCRIPTION"), "Version: not-a-version\n").unwrap();
+    assert!(!query(root, "output", "safe", &[]).status.success());
     fs::write(
         root.join("DESCRIPTION"),
         "Package: sample\nVersion: 1.4.2\n",

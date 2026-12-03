@@ -12,7 +12,7 @@ def run(root):
     assert result.returncode==0,result.stderr[-5000:]+result.stdout[-1000:]
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def source_bytes(root, output_names=("docs","_tmp")):
-    return {str(path.relative_to(root)):path.read_bytes() for path in root.rglob("*") if path.is_file() and (path.suffix in (".qmd",".svg") or path.name=="_quarto.yml") and not any(part in output_names for part in path.relative_to(root).parts)}
+    return {str(path.relative_to(root)):path.read_bytes() for path in root.rglob("*") if path.is_file() and (path.suffix in (".qmd",".svg") or path.name=="_quarto.yml") and path.relative_to(root).parts[0] != ".projr" and not any(part in output_names for part in path.relative_to(root).parts)}
 def local_links(root):
     checked=0
     for html in root.rglob("*.html"):

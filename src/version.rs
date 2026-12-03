@@ -151,7 +151,7 @@ pub fn version_get_from(root: &Utf8Path) -> Option<ProjVersion> {
 }
 
 /// Read the checkout version for staging before a build starts. VERSION takes
-/// precedence over DESCRIPTION. Only physical absence selects the dev folder.
+/// precedence over the optional Version field in DESCRIPTION.
 pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
     for name in ["VERSION", "DESCRIPTION"] {
         let path = root.join(name);
@@ -168,9 +168,12 @@ pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVer
                 .lines()
                 .find_map(|line| line.strip_prefix("Version:").map(str::trim))
         };
-        return Ok(Some(value.and_then(ProjVersion::parse).with_context(
-            || format!("{name} exists but is invalid: expected a version"),
-        )?));
+        return value
+            .map(|value| {
+                ProjVersion::parse(value)
+                    .with_context(|| format!("{name} exists but is invalid: expected a version"))
+            })
+            .transpose();
     }
     Ok(None)
 }
