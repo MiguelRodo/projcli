@@ -33,11 +33,12 @@ proj source --conflict remote                 # replace local changes without as
 Which remotes are used:
 
 - With `--remote`, that remote, with its `build.source` settings when it is
-  listed there and its `get` settings otherwise. `--label` replaces its content.
+  listed there and its `get` settings otherwise. `--label` selects consumer labels.
+  A mapped label retains its producer name, and an additional label uses its own name.
 - Otherwise the remotes under `build.source`; `--label` narrows them, and a label
   none of them supplies is an error ("Name a remote").
 - Without `build.source`, each label comes from the one registered ordinary
-  remote (local or GitHub) that has published it at its latest version. A label
+  remote (local or GitHub) that has published its mapped producer label at its latest version. A label
   published by two remotes needs `--remote`. A remote that has not published a
   manifest (a missing Release or archive folder) is skipped; a remote that cannot
   be listed or read is an error (decision D5; projr treats it as unpublished).
@@ -46,6 +47,11 @@ Arguments override the configured settings for this call. Every selected label i
 checked before anything changes: the remote's metadata is read, the label's
 newest build at or before the selected version is chosen, and the files needed
 are downloaded into private staging and checked against that build's MD5s.
+
+With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
+`output` directory. The machine result and fetch record include `from: output`.
+An exact-version pin can run offline when the record also matches the producer
+label and local bytes. Older records without `from` refer to the local label.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that

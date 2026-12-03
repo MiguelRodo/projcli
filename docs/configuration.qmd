@@ -539,7 +539,7 @@ build:
   source:
     cue: if-change            # global option for every source
     github:survey-team:
-      content: [raw-survey]
+      content: {raw-survey: output}
     archive:
       content: [raw-lab]
       version: "1.2.3"        # pin an exact build
@@ -550,12 +550,19 @@ its `remotes.<type>.<title>.get`, then the defaults:
 
 | Key | Values | Default |
 |---|---|---|
-| `content` | raw labels | every declared raw label |
+| `content` | a raw label, list of raw labels, or mapping of local raw labels to producer labels | every declared raw label |
 | `version` | `latest`, `x`, `x.y`, `x.y.z` (quoted) | `latest` |
 | `cue` | `if-empty`, `if-change`, `always`, `never` | `if-empty` |
 | `inspect` | `manifest`, `file`, `none` | `manifest` |
 | `strategy` | `sync-diff`, `sync-purge`, `download-all`, `download-missing` | `sync-diff` |
 | `conflict` | `error`, `local`, `remote` | `error` |
+
+The survey example installs the producer's `output` snapshot under this
+project's `raw-survey` path. A sequence can mix identity labels and mappings,
+for example `[raw-lab, {raw-survey: output}]`.
+A per-remote `content` replaces the entire global setting, which in turn
+overrides `remotes.<type>.<title>.get.content`. Consumer labels must be declared
+raw directories. Producer labels must be safe single directory names.
 
 `latest` is the remote's advertised project version; `x` and `x.y` follow the
 newest completed build within that major or minor version. A label the selected
