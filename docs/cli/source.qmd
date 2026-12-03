@@ -102,6 +102,9 @@ proj restore-repo analysis                    # a repository of the token's user
 The clone uses the installed `git` and its own credential configuration, from
 `<GITHUB_SERVER_URL>/<owner>/<repo>.git` (default `https://github.com`). With
 `--non-interactive`, Git is told not to prompt for credentials. In the clone,
-`proj source` then runs with `cue: always` and `conflict: error`. A failure exits
+`proj source` then runs with `cue: always` and `conflict: error`. This
+automatic fetch uses the caller’s default GitHub credentials. To fetch with a
+named credential after reviewing the clone’s registration, run `proj source`
+from the clone. A failure exits
 non-zero with the reason (projr returns `FALSE`); a completed clone stays in
 place. With `--machine` the result is under `result.restore_repo`.

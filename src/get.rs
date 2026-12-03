@@ -20,6 +20,7 @@ use crate::github_release::{GithubReleaseClient, ReleaseAsset};
 use crate::github_zip::{GithubStructure, directory_asset_name};
 use crate::manifest::ManifestRow;
 use crate::manifest_store;
+use crate::run_environment::RunEnvironment;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -354,18 +355,18 @@ pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
 pub(crate) fn github_client(
     repository: &str,
     name: Option<&str>,
-    environment: &crate::run_environment::RunEnvironment,
+    environment: &RunEnvironment,
 ) -> Result<GithubReleaseClient> {
-    let api = environment
-        .text("GITHUB_API_URL")
-        .unwrap_or("https://api.github.com");
+    let api = github_api(environment);
     let token = crate::git::github_api_token(environment, api, name, false)?;
     GithubReleaseClient::new(repository, api, token)
 }
 
 /// `GITHUB_API_URL`, else the public API.
-pub(crate) fn github_api() -> String {
-    std::env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into())
+pub(crate) fn github_api(environment: &RunEnvironment) -> &str {
+    environment
+        .text("GITHUB_API_URL")
+        .unwrap_or("https://api.github.com")
 }
 
 /// A GitHub Release target before any network request.
@@ -385,7 +386,7 @@ pub(crate) struct GithubTarget {
 pub(crate) fn github_source(
     target: GithubTarget,
     transfer: &Transfer<'_>,
-    environment: &crate::run_environment::RunEnvironment,
+    environment: &RunEnvironment,
 ) -> Result<Option<Source>> {
     let client = github_client(&target.repository, target.token.as_deref(), environment)?;
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
@@ -1076,7 +1077,6 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
 /// fields get needs, so another tool's extra keys do not block a download.
 #[derive(Default)]
 pub(crate) struct RemoteView {
-    pub(crate) token: Option<Value>,
     pub(crate) path: Option<String>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
@@ -1091,7 +1091,6 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let value = yml.get("remotes")?.get(provider)?.get(title)?;
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
-        token: value.get("token").cloned(),
         path: text("path"),
         tag: text("tag"),
         title: text("title"),
@@ -1701,8 +1700,14 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
         sources,
         version,
         labels,
-    } = resolve(root, provider, request, &transfer)?
-        .context("No published manifest found for the selected source.")?;
+    } = resolve(
+        root,
+        provider,
+        request,
+        &transfer,
+        ReadCredentials::Registered(&RunEnvironment::inherited()),
+    )?
+    .context("No published manifest found for the selected source.")?;
     anyhow::ensure!(!labels.is_empty(), "No published labels for {version}.");
     let out = physical(&request.out)?;
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
@@ -1747,14 +1752,27 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
+/// Caller environment used by GitHub reads. Only an active registration in
+/// the caller's project can choose a named credential.
+#[derive(Clone, Copy)]
+pub(crate) enum ReadCredentials<'a> {
+    /// Use the token name from an active remote registration.
+    Registered(&'a RunEnvironment),
+    /// Allow only the caller's default credentials when fetching a foreign project.
+    Default(&'a RunEnvironment),
+}
+
 /// Resolves a `proj get` request without installing anything. None when no
 /// selected source has published a manifest (a missing Release or local
-/// archive); listing, download and parse failures are errors.
+/// archive); listing, download and parse failures are errors. A trusted project
+/// supplies its credential environment. An automatic fetch from a fresh clone
+/// uses only the caller’s default credentials.
 pub(crate) fn resolve(
     root: &Utf8Path,
     provider: Provider,
     request: &GetRequest,
     transfer: &Transfer<'_>,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Option<Resolved>> {
     let direct_flag = if provider == Provider::Local {
         "--path"
@@ -1881,6 +1899,9 @@ pub(crate) fn resolve(
         }
         titles
     };
+    let environment = match credentials {
+        ReadCredentials::Registered(env) | ReadCredentials::Default(env) => env,
+    };
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
@@ -1939,17 +1960,19 @@ pub(crate) fn resolve(
                     None => crate::restore::repository_in(
                         root,
                         None,
-                        &github_api(),
-                        &crate::run_environment::RunEnvironment::inherited(),
+                        github_api(environment),
+                        environment,
                     )?,
                 };
                 anyhow::ensure!(
                     repository_name(&repository),
                     "Invalid GitHub repository: {repository}"
                 );
-                let selected = serde_json::json!({"token":view.token});
-                let token = if request.remote.is_some() {
-                    crate::git::configured_token_name(&selected)?.map(str::to_owned)
+                let token = if matches!(credentials, ReadCredentials::Registered(_))
+                    && request.remote.is_some()
+                {
+                    let active = &producer.yml["remotes"][provider_key][&title];
+                    crate::git::configured_token_name(active)?.map(str::to_owned)
                 } else {
                     None
                 };
@@ -1964,7 +1987,7 @@ pub(crate) fn resolve(
                         direct_tag: request.tag.is_some() && request.remote.is_none(),
                     },
                     transfer,
-                    &crate::run_environment::RunEnvironment::inherited(),
+                    environment,
                 )? {
                     sources.push(source);
                 }

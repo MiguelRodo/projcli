@@ -485,9 +485,15 @@ fn remote_source(
         Some(title) => (title, true),
         None => (destination, false),
     };
-    let api = crate::get::github_api();
     let environment = crate::run_environment::RunEnvironment::inherited();
-    let origin = || repository_in(root, None, &api, &environment);
+    let origin = || {
+        repository_in(
+            root,
+            None,
+            crate::get::github_api(&environment),
+            &environment,
+        )
+    };
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let target = match registered("github", title) {

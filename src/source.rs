@@ -12,7 +12,8 @@
 //! files beside its directory and applies every label's writes and deletions
 //! file by file with the shared [`crate::get`] commit, so a failure part-way
 //! undoes the earlier changes and unchanged files are never touched.
-use crate::get::{self, Files, Provider};
+use crate::get::{self, Files, Provider, ReadCredentials};
+use crate::run_environment::RunEnvironment;
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -452,6 +453,7 @@ fn label_version(source: &get::Source, label: &str, version: &str) -> Result<Opt
 }
 
 struct Planning<'a> {
+    credentials: ReadCredentials<'a>,
     root: &'a Utf8Path,
     config: &'a crate::yml::ValidatedConfig,
     profile: Option<&'a str>,
@@ -544,6 +546,7 @@ fn plan_remote(
             profile: context.profile.map(str::to_owned),
         },
         &transfer,
+        context.credentials,
     )?
     .with_context(|| format!("build.source: {id} has not published a manifest."))?;
     let store = &resolved.sources[0];
@@ -737,12 +740,14 @@ fn plan_label(
 /// label and downloads what is needed into a private workspace, verified
 /// against the remote's build snapshot. Nothing local changes. Labels supplied
 /// by two remotes, or overlapping directories, are errors; so are local edits
-/// under `conflict: error` (a [`Conflict`]).
+/// under `conflict: error` (a [`Conflict`]). The caller supplies the credential
+/// policy for its own project or the automatic fetch of a newly cloned producer.
 pub(crate) fn plan(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     profile: Option<&str>,
     targets: &[Target],
+    credentials: ReadCredentials<'_>,
 ) -> Result<Plan> {
     let targets: Vec<&Target> = targets
         .iter()
@@ -772,6 +777,7 @@ pub(crate) fn plan(
         .context("build.source selects overlapping or protected directories")?;
     let (guard, workspace) = get::workspace()?;
     let context = Planning {
+        credentials,
         root,
         config,
         profile,
@@ -947,6 +953,7 @@ fn discover(
     config: &ProjConfig,
     labels: &[String],
     profile: Option<&str>,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Vec<Target>> {
     let wanted = if labels.is_empty() {
         raw_labels(config)
@@ -994,6 +1001,7 @@ fn discover(
                 profile: profile.map(str::to_owned),
             },
             &transfer,
+            credentials,
         )
         .with_context(|| format!("Cannot list {id}"))?;
         for label in resolved.map(|resolved| resolved.labels).unwrap_or_default() {
@@ -1057,6 +1065,7 @@ fn request_targets(
     root: &Utf8Path,
     config: &ProjConfig,
     request: &SourceRequest,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Vec<Target>> {
     let configured = configured(config)?;
     if let Some(remote) = &request.remote {
@@ -1101,7 +1110,13 @@ fn request_targets(
         );
         return Ok(result);
     }
-    discover(root, config, &request.labels, request.profile.as_deref())
+    discover(
+        root,
+        config,
+        &request.labels,
+        request.profile.as_deref(),
+        credentials,
+    )
 }
 
 fn check_choice(value: &Option<String>, name: &str) -> Result<()> {
@@ -1155,6 +1170,20 @@ pub fn source(
     request: &SourceRequest,
     interactive: bool,
 ) -> Result<SourceOutcome> {
+    source_with_credentials(
+        root,
+        request,
+        interactive,
+        ReadCredentials::Registered(&RunEnvironment::inherited()),
+    )
+}
+
+fn source_with_credentials(
+    root: &Utf8Path,
+    request: &SourceRequest,
+    interactive: bool,
+    credentials: ReadCredentials<'_>,
+) -> Result<SourceOutcome> {
     if let Some(version) = &request.version {
         anyhow::ensure!(
             version == "current" || version_request(version),
@@ -1177,7 +1206,7 @@ pub fn source(
     }
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot fetch sources while another build or restore owns this project")?;
-    let mut targets = request_targets(root, &config, request)?;
+    let mut targets = request_targets(root, &config, request, credentials)?;
     for target in &mut targets {
         let settings = &mut target.settings;
         if let Some(version) = &request.version {
@@ -1194,7 +1223,8 @@ pub fn source(
             }
         }
     }
-    let plan = match plan(root, &validated, Some(&profile), &targets) {
+    let prepare = |targets: &[Target]| plan(root, &validated, Some(&profile), targets, credentials);
+    let plan = match prepare(&targets) {
         Err(error) if error.is::<Conflict>() && request.conflict.is_none() && interactive => {
             let Some(choice) = ask(&error.to_string())? else {
                 anyhow::bail!("Cancelled. No files were changed.");
@@ -1202,7 +1232,7 @@ pub fn source(
             for target in &mut targets {
                 target.settings.conflict = choice.clone();
             }
-            plan(root, &validated, Some(&profile), &targets)?
+            prepare(&targets)?
         }
         other => other?,
     };
@@ -1288,6 +1318,7 @@ pub struct RestoreRepoOutcome {
 /// Git's own credential configuration applies. A failure is reported, not
 /// turned into a `FALSE` return as in projr; a completed clone is left in place.
 pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> {
+    let environment = RunEnvironment::inherited();
     let repo = if request.repo.contains('/') {
         request.repo.clone()
     } else {
@@ -1298,7 +1329,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
         // The client needs a repository; /user does not use it.
         let login = crate::github_release::GithubReleaseClient::new(
             "user/login",
-            &get::github_api(),
+            get::github_api(&environment),
             Some(token),
         )?
         .login()?;
@@ -1326,7 +1357,6 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "https://github.com".into());
     let url = format!("{}/{repo}.git", server.trim_end_matches('/'));
-    let environment = crate::run_environment::RunEnvironment::inherited();
     let mut command = crate::git::git_command_in(None, &environment)?;
     if crate::is_non_interactive() {
         // A noninteractive call never waits for a credential prompt.
@@ -1346,7 +1376,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
     anyhow::ensure!(status.success(), "git clone of {repo} failed");
     let root =
         Utf8PathBuf::try_from(fs::canonicalize(&path)?).context("Clone path must be UTF-8")?;
-    let outcome = source(
+    let outcome = source_with_credentials(
         &root,
         &SourceRequest {
             labels: request.labels.clone(),
@@ -1356,6 +1386,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
             ..Default::default()
         },
         false,
+        ReadCredentials::Default(&environment),
     )
     .with_context(|| format!("Cloned into {path}, but fetching its inputs failed"))?;
     Ok(RestoreRepoOutcome {

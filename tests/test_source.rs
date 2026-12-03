@@ -555,6 +555,28 @@ fn restore_repo_clones_then_fetches_every_input() {
         files(&clones.join("copy/input")),
         files(&producer.join("input"))
     );
+    // The fresh clone's discovery and subsequent download use the caller's
+    // default credential, even when its YAML asks for another available one.
+    let api = Server::with_token(release("archive", &github_assets()), Some("caller-fixture"));
+    fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nremotes:\n  github:\n    archive: {repo: owner/repo, token: private}\n").unwrap();
+    work(&["add", "_projr.yml"]);
+    work(&["commit", "--quiet", "-m", "named remote in producer"]);
+    work(&["push", "--quiet", &yaml_path(&bare), "HEAD:refs/heads/main"]);
+    success(
+        command(&clones)
+            .env("GITHUB_SERVER_URL", yaml_path(&server))
+            .env("GITHUB_API_URL", &api.base)
+            .env("GITHUB_PAT", "caller-fixture")
+            .env("GITHUB_PAT_PRIVATE", "private-fixture")
+            .args(["restore-repo", "owner/analysis", "foreign"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        fs::read(clones.join("foreign/input/data.csv")).unwrap(),
+        b"abc"
+    );
+
     // An existing destination is an honest failure.
     let output = command(&clones)
         .env("GITHUB_SERVER_URL", yaml_path(&server))
@@ -580,6 +602,10 @@ struct Server {
 }
 impl Server {
     fn start(routes: BTreeMap<String, (u16, Vec<u8>)>) -> Self {
+        Self::with_token(routes, None)
+    }
+
+    fn with_token(routes: BTreeMap<String, (u16, Vec<u8>)>, token: Option<&'static str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -606,7 +632,19 @@ impl Server {
                 let mut first = text.lines().next().unwrap().split_whitespace();
                 assert_eq!(first.next().unwrap(), "GET", "sources are read-only");
                 let path = first.next().unwrap().to_owned();
-                let (status, body) = routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()));
+                let authorized = token.is_none_or(|token| {
+                    text.lines().any(|line| {
+                        line.split_once(':').is_some_and(|(name, value)| {
+                            name.eq_ignore_ascii_case("authorization")
+                                && value.trim() == format!("Bearer {token}")
+                        })
+                    })
+                });
+                let (status, body) = if authorized {
+                    routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()))
+                } else {
+                    (401, b"{}".to_vec())
+                };
                 write!(
                     stream,
                     "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -708,6 +746,89 @@ fn github_consumer(temporary: &Path) -> PathBuf {
     )
     .unwrap();
     root
+}
+
+#[test]
+fn registered_get_reads_historical_tag_with_the_active_token() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = github_consumer(temporary.path());
+    fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nremotes:\n  github:\n    archive: {repo: owner/repo, tag: live-tag, token: current}\n").unwrap();
+    fs::create_dir(root.join(".projr")).unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        r#"## v1.2.4: Release
+
+**Metadata**
+
+**`projr` config**
+
+```yaml
+remotes:
+  github:
+    archive: {repo: owner/repo, tag: recorded-tag, token: retired}
+```
+"#,
+    )
+    .unwrap();
+    let api = Server::with_token(
+        release("recorded-tag", &github_assets()),
+        Some("current-fixture"),
+    );
+    let out = temporary.path().join("fetched");
+    success(
+        command(&root)
+            .env("GITHUB_API_URL", &api.base)
+            .env("GITHUB_PAT_CURRENT", "current-fixture")
+            .env("GITHUB_PAT_RETIRED", "retired-fixture")
+            .env("GITHUB_PAT", "default-fixture")
+            .args([
+                "get",
+                "github",
+                "--remote",
+                "archive",
+                "--version",
+                "v1.2.4",
+                "--out",
+            ])
+            .arg(&out)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(out.join("raw-data/data.csv")).unwrap(), b"abc");
+}
+
+#[test]
+fn build_source_uses_the_frozen_api_origin_and_named_credential() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = github_consumer(temporary.path());
+    git(&root, &["init", "--quiet"]);
+    git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://127.0.0.1/owner/repo.git",
+        ],
+    );
+    fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nbuild:\n  scripts: []\n  git: false\n  source: archive\n  restrictions: {not_behind_remote: false}\nremotes:\n  github:\n    archive: {token: research-lab}\n").unwrap();
+    let api = Server::with_token(release("archive", &github_assets()), Some("scoped-fixture"));
+    fs::write(
+        root.join("_environment.local"),
+        format!(
+            "GITHUB_API_URL={}\nGITHUB_PAT_RESEARCH_LAB=scoped-fixture\n",
+            api.base
+        ),
+    )
+    .unwrap();
+    success(
+        command(&root)
+            .env("GITHUB_PAT", "default-fixture")
+            .args(["build", "--non-interactive"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
 }
 
 #[test]
