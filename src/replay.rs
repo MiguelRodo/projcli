@@ -451,6 +451,7 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
+        empty(root, &staged)?;
         hooks(&pre)?;
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
@@ -467,7 +468,6 @@ fn analysis(
                 empty(root, path)?;
             }
         }
-        empty(root, &staged)?;
         for path in &sources {
             checked_path(root, path)?;
         }

@@ -832,7 +832,7 @@ pub fn build_project_with_policies(
         let source_plan =
             crate::source::plan(project_root, &config, Some(&profile_text), &source_targets)?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
-        let staging_version = if output_build || checkout_version.is_some() {
+        let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())
         } else {
             None
@@ -842,6 +842,10 @@ pub fn build_project_with_policies(
             staging_version.as_ref(),
         );
         crate::path_safety::resolve_path(version_stage.as_std_path(), true)?;
+        anyhow::ensure!(
+            !version_stage.try_exists()? || version_stage.is_dir(),
+            "Build staging path is not a directory: {version_stage}"
+        );
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
@@ -1811,6 +1815,14 @@ pub fn build_project_with_policies(
                 Err(_) => Err(anyhow::anyhow!("End hook panicked unexpectedly")),
             };
             return if is_dev {
+                let marked = crate::ignore::mark_internal_stage(project_root, &version_stage);
+                let finish = match (finish, marked) {
+                    (Err(primary), Err(marker)) => Err(primary.context(format!(
+                        "Build staging ignore setup also failed: {marker:#}"
+                    ))),
+                    (finish, Ok(())) => finish,
+                    (Ok(()), failure) => failure,
+                };
                 backup.restore_result(finish)
             } else {
                 match finish {
@@ -2601,7 +2613,10 @@ fn validate_implicit_quarto_roots(
     root: &camino::Utf8Path,
     config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<()> {
-    let mut excluded = Vec::new();
+    let mut excluded = vec![crate::path_safety::resolve_path(
+        root.join(".projr").as_std_path(),
+        true,
+    )?];
     for label in config.directories.keys() {
         let directory = config.get_path(root, label)?;
         excluded.push(crate::path_safety::resolve_path(

@@ -824,3 +824,81 @@ fn cleaning_internal_staging_preserves_control_state_and_similar_directory_names
         assert!(!root.join(".projr").join(name).exists());
     }
 }
+
+fn build_without_inherited_context(root: &Path, mode: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", mode])
+        .current_dir(root)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        .env_remove("PROJR_PROFILE")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn upload_only_build_rejects_a_file_at_the_stage_before_running_hooks() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {git: false, scripts: [], hooks: {pre: [hook.py]}}\n",
+    )
+    .unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "from pathlib import Path\nPath('hook-started').touch()\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join(".projr")).unwrap();
+    fs::write(root.join(".projr/v1.2.4"), "keep").unwrap();
+    let result = build_without_inherited_context(root, "build");
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Build staging path is not a directory")
+    );
+    assert!(!root.join("hook-started").exists());
+    assert_eq!(
+        fs::read_to_string(root.join(".projr/v1.2.4")).unwrap(),
+        "keep"
+    );
+}
+
+#[test]
+fn first_nonpromoting_release_and_preview_end_hooks_use_and_ignore_their_stage() {
+    for (mode, fails) in [("build", false), ("build-dev", false), ("build-dev", true)] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let preview = mode == "build-dev";
+        let config = if preview {
+            fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+            "build: {git: false}\ndev: {scripts: [], hooks: {post: [observe.py]}}"
+        } else {
+            "build: {git: false, output_run: false, scripts: [observe.py]}"
+        };
+        fs::write(
+            root.join("_projr.yml"),
+            format!("directories: {{output: {{path: final}}}}\n{config}\n"),
+        )
+        .unwrap();
+        let binary = serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap();
+        fs::write(root.join("observe.py"), format!("from pathlib import Path\nimport json, subprocess\np = Path(json.loads(subprocess.check_output([{binary}, '--machine', 'path', 'get', '--label', 'output', '--format', 'absolute']))['result']['path'])\np.mkdir(parents=True, exist_ok=True)\n(p/'proof').write_text(p.parent.name)\nraise SystemExit({})\n",i32::from(fails))).unwrap();
+        let result = build_without_inherited_context(root, mode);
+        assert_eq!(
+            result.status.success(),
+            !fails,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stage = if preview { "v1.2.3-4" } else { "v0.0.2" };
+        assert_eq!(
+            fs::read_to_string(root.join(".projr").join(stage).join("output/proof")).unwrap(),
+            stage
+        );
+        assert_eq!(
+            fs::read(root.join(".projr").join(stage).join(".gitignore")).unwrap(),
+            b"*\n"
+        );
+    }
+}

@@ -331,6 +331,7 @@ impl Snapshot {
                     .is_none_or(|recorded| {
                         Some(recorded) == policy.effective.as_ref()
                             || recorded.matches_pre_renv(combined, &policy.policy_blake3)
+                            || recorded.matches_legacy_staging(combined, &policy.policy_blake3)
                     }),
             "Effective configuration differs from the recorded build"
         );

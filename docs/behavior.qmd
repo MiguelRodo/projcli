@@ -336,7 +336,8 @@ The framework defaults to `.projr/v<version>/` and uses `.projr/dev/` before
 a checkout has a version. One explicitly selected cache (`projr: true`, also
 accepted as `safe: true`) moves the staging base to `<cache>/projr/`. Without
 an override, named cache directories keep their own configured roles. A
-production build stages under its planned release version. Run context freezes
+production build stages under its planned release version, including when
+output promotion is disabled. Run context freezes
 the base and version before hooks and scripts, including an unversioned preview.
 Private version staging is disposable. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.

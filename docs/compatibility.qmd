@@ -529,8 +529,15 @@ Amended exact-head CI and independent re-review remain required.
   Native engine order, path, M1, M2, mixed-render retry and grouped-site
   acceptance drivers exercise the captured paths. The real-Git replay fixture
   renders a release without a declared cache. A second, opt-in fixture runs an
-  earlier CLI to produce an actual release record, then verifies the original
-  implicit cache route and the replayed final bytes.
+  earlier CLI to produce release records with implicit and explicit `safe`
+  selectors, then verifies the original cache routes and replayed final bytes.
+- **Independent review.** The staging tests check the planned version on an
+  unversioned release with output promotion disabled, reject a file at the stage
+  before hooks, and check the ignore marker after successful and failing preview
+  end hooks. Real-Git replay consumes a start-hook file in the same stage.
+  Native implicit Quarto selection skips a retained stage with its own project
+  metadata. Historical fingerprint checks accept the original selector spelling
+  while still binding all configuration fields to the recorded policy.
 - **Ponytail (full).** Build startup and standalone queries share the selector,
   version reader and folder formatter. Cleanup and Git use the same test for a
   canonical stage name. The build captures the directory once for promotion,

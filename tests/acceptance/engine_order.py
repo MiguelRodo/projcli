@@ -68,12 +68,16 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-auto-") as temporary:
     root = Path(temporary)
     setup(root, "")
     (root / "_quarto.yml").write_text("project:\n  type: default\n")
+    retained = root / ".projr/v1.1.0/output/copied-site/_quarto.yml"
+    retained.parent.mkdir(parents=True)
+    retained.write_text("project: {type: website}\n")
     script(root, "z.R")
     script(root, "_helper.R")
     document(root, "index.qmd", "Home")
     run(root)
     assert order(root) == ["index", "z"], order(root)
-    evidence["automatic_project_then_scripts"] = {"order": order(root)}
+    assert retained.read_text() == "project: {type: website}\n"
+    evidence["automatic_project_then_scripts"] = {"order": order(root), "retained_stage_excluded": True}
 
 with tempfile.TemporaryDirectory(prefix="proj-engine-profile-") as temporary:
     root = Path(temporary)

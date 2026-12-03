@@ -1351,36 +1351,95 @@ fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone(
 
 #[test]
 #[ignore = "requires PROJCLI_TEST_PRE_STAGING_BINARY built from the parent of #947"]
-fn reproduce_preserves_the_implicit_cache_for_an_older_recorded_build() {
-    let f = Fixture::new(false);
+fn reproduce_preserves_implicit_and_explicit_cache_for_an_older_recorded_build() {
     let binary = std::env::var_os("PROJCLI_TEST_PRE_STAGING_BINARY").unwrap();
-    let built = f
-        .command(&binary)
-        .args(["--non-interactive", "build"])
-        .env("PROJCLI_TEST_BINARY", &binary)
-        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
-        .output()
-        .unwrap();
+    for marker in ["", ", safe: true", ", safe: false"] {
+        let f = Fixture::new(false);
+        let file = f.root.join("_projr.yml");
+        let cache = if marker == ", safe: false" {
+            "alternative"
+        } else {
+            "cache"
+        };
+        let yaml = fs::read_to_string(&file).unwrap().replace(
+            "  cache: {path: cache}",
+            &format!("  cache: {{path: cache{marker}}}\n  cache-extra: {{path: alternative}}"),
+        );
+        fs::write(file, yaml).unwrap();
+        fs::write(f.root.join(".gitignore"), "cache/\nalternative/\n").unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "historical staging selection"]);
+
+        let built = f
+            .command(&binary)
+            .args(["--non-interactive", "build"])
+            .env("PROJCLI_TEST_BINARY", &binary)
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let old_stage = format!("{cache}/projr/v1.2.4/output/results.csv");
+        assert_eq!(fs::read(f.root.join(&old_stage)).unwrap(), b"result\n84\n");
+        let result = f.replay("older-cache", &["--version", "1.2.4"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let clone = f.root.parent().unwrap().join("older-cache");
+        assert_eq!(fs::read(clone.join(&old_stage)).unwrap(), b"result\n84\n");
+        assert_eq!(
+            fs::read(clone.join("released/results.csv")).unwrap(),
+            b"result\n84\n"
+        );
+        assert!(!clone.join(".projr/v1.2.4").exists());
+    }
+}
+
+#[test]
+fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_cache() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("  cache: {path: cache}\n", "")
+        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+    fs::write(path, config).unwrap();
+    let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
+    fs::write(
+        f.root.join("prepare.py"),
+        format!(
+            "{locate}p.mkdir(parents=True, exist_ok=True)\n(p/'input').write_text('from hook')\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        format!("{locate}(p/'result').write_bytes((p/'input').read_bytes())\n"),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "stage input from start hook"]);
+    let built = f.build(false);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let old_stage = "cache/projr/v1.2.4/output/results.csv";
-    assert_eq!(fs::read(f.root.join(old_stage)).unwrap(), b"result\n84\n");
-    let result = f.replay("older-cache", &["--version", "1.2.4"]);
+    let replay = f.replay("from-hook", &["--version", "1.2.4"]);
     assert!(
-        result.status.success(),
+        replay.status.success(),
         "{}",
-        String::from_utf8_lossy(&result.stderr)
+        String::from_utf8_lossy(&replay.stderr)
     );
-    let clone = f.root.parent().unwrap().join("older-cache");
-    assert_eq!(fs::read(clone.join(old_stage)).unwrap(), b"result\n84\n");
     assert_eq!(
-        fs::read(clone.join("released/results.csv")).unwrap(),
-        b"result\n84\n"
+        fs::read(f.root.parent().unwrap().join("from-hook/released/result")).unwrap(),
+        b"from hook"
     );
-    assert!(!clone.join(".projr/v1.2.4").exists());
 }
 
 #[test]
