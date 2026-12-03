@@ -12,7 +12,8 @@
 //! files beside its directory and applies every label's writes and deletions
 //! file by file with the shared [`crate::get`] commit, so a failure part-way
 //! undoes the earlier changes and unchanged files are never touched.
-use crate::get::{self, Files, Provider};
+use crate::get::{self, Files, Provider, ReadCredentials};
+use crate::run_environment::RunEnvironment;
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -50,15 +51,50 @@ fn version_request(text: &str) -> bool {
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
 }
 
+/// Ordered consumer labels and their exact producer labels. Lists preserve identity.
+fn content_labels(value: &Value, key: &str) -> Result<Vec<(String, String)>> {
+    let mut pairs = Vec::new();
+    let text = |item: &Value| {
+        item.as_str()
+            .map(str::to_owned)
+            .with_context(|| format!("{key}.content must contain directory label strings"))
+    };
+    for item in value
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(std::slice::from_ref(value))
+    {
+        if let Some(map) = item.as_object() {
+            for (ours, remote) in map {
+                pairs.push((ours.clone(), text(remote)?));
+            }
+        } else {
+            let label = text(item)?;
+            pairs.push((label.clone(), label));
+        }
+    }
+    let local: Vec<_> = pairs.iter().map(|(ours, _)| ours.clone()).collect();
+    get::check_labels(&local)?;
+    let mut remote: Vec<_> = pairs.iter().map(|(_, from)| from.clone()).collect();
+    remote.sort();
+    remote.dedup();
+    get::check_labels(&remote)?;
+    for label in &remote {
+        crate::path_safety::portable_relative(label)?;
+    }
+    Ok(pairs)
+}
+
 /// Validates fetch settings (`remotes.<type>.<title>.get` or one `build.source`
 /// remote): `version` is `latest` or an `x`, `x.y` or `x.y.z` version; the others
 /// take projr's values (SATVILab/projr@5f915ef `R/yml-check.R:437-456`).
 pub(crate) fn check_fetch(settings: &Map<String, Value>, key: &str) -> Result<()> {
     for (name, value) in settings {
-        if name == "content" {
+        if value.is_null() {
             continue;
         }
-        if value.is_null() {
+        if name == "content" {
+            content_labels(value, key)?;
             continue;
         }
         let text = value.as_str().with_context(|| {
@@ -138,12 +174,17 @@ pub(crate) struct Target {
     title: String,
     /// Labels fetched from this remote.
     content: Vec<String>,
+    from: BTreeMap<String, String>,
     /// Whether the labels were named (a label missing at the remote is then an error).
     explicit: bool,
     settings: Settings,
 }
 
 impl Target {
+    fn producer_label<'a>(&'a self, local: &'a str) -> &'a str {
+        self.from.get(local).map(String::as_str).unwrap_or(local)
+    }
+
     fn id(&self) -> String {
         format!("{}:{}", self.provider, self.title)
     }
@@ -209,22 +250,19 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
         check_fetch(&merged, &key)?;
         let mut settings = Settings::default();
         settings.apply(&merged);
-        let (content, explicit) = match merged.get("content") {
-            None | Some(Value::Null) => (raw.clone(), false),
-            Some(Value::String(label)) => (vec![label.clone()], true),
-            Some(Value::Array(labels)) => (
-                labels
-                    .iter()
-                    .map(|label| {
-                        label
-                            .as_str()
-                            .map(str::to_owned)
-                            .with_context(|| format!("{key}.content must list label names"))
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-                true,
-            ),
-            Some(_) => anyhow::bail!("{key}.content must list label names"),
+        let value = merged.get("content").filter(|value| !value.is_null());
+        let (content, from) = if let Some(value) = value {
+            let pairs = content_labels(value, &key)?;
+            let labels = pairs.iter().map(|(ours, _)| ours.clone()).collect();
+            (
+                labels,
+                pairs
+                    .into_iter()
+                    .filter(|(ours, theirs)| ours != theirs)
+                    .collect(),
+            )
+        } else {
+            (raw.clone(), BTreeMap::new())
         };
         for label in &content {
             anyhow::ensure!(
@@ -236,7 +274,8 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             provider,
             title,
             content,
-            explicit,
+            explicit: value.is_some(),
+            from,
             settings,
         });
     }
@@ -254,6 +293,7 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 /// projr's fetch record, `.projr/source/<label>.json` (Git-ignored).
 #[derive(Default)]
 struct Record {
+    from: Option<String>,
     remote: Option<String>,
     version: Option<String>,
     files: Option<Files>,
@@ -292,6 +332,11 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(_) => anyhow::bail!(invalid()),
     };
     Ok(Record {
+        from: match value.get("from") {
+            Some(Value::String(from)) => Some(from.clone()),
+            None | Some(Value::Null) => None,
+            Some(_) => anyhow::bail!(invalid()),
+        },
         remote: value
             .get("remote")
             .and_then(Value::as_str)
@@ -315,7 +360,7 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
         .flatten()
         .map(|(name, hash)| (name.clone(), Value::String(hash.clone())))
         .collect();
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "label": plan.label,
         "remote": plan.remote,
         "version": plan.version,
@@ -324,6 +369,9 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
         "kept": if plan.kept.is_empty() { Value::Null } else { serde_json::to_value(&plan.kept)? },
         "files": files,
     });
+    if let Some(from) = &plan.from {
+        record["from"] = Value::String(from.clone());
+    }
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');
     crate::fs_utils::write_managed_file(record_path(root, &plan.label), bytes)
@@ -355,6 +403,7 @@ impl Status {
 
 struct LabelPlan {
     label: String,
+    from: Option<String>,
     remote: String,
     path: Utf8PathBuf,
     version: Option<String>,
@@ -452,6 +501,7 @@ fn label_version(source: &get::Source, label: &str, version: &str) -> Result<Opt
 }
 
 struct Planning<'a> {
+    credentials: ReadCredentials<'a>,
     root: &'a Utf8Path,
     config: &'a crate::yml::ValidatedConfig,
     profile: Option<&'a str>,
@@ -476,6 +526,7 @@ fn plan_remote(
         let (path, local) = local_files(context, label)?;
         Ok(LabelPlan {
             label: label.to_owned(),
+            from: target.from.get(label).cloned(),
             remote: id.clone(),
             path,
             version: None,
@@ -509,7 +560,8 @@ fn plan_remote(
         let mut current = true;
         for label in &target.content {
             let record = read_record(context.root, label)?;
-            current &= record.remote.as_deref() == Some(id.as_str())
+            current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
+                && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
                 && record.files.as_ref() == Some(&local_files(context, label)?.1);
         }
@@ -530,6 +582,13 @@ fn plan_remote(
     } else {
         Provider::Github
     };
+    let mut producer_labels = target
+        .content
+        .iter()
+        .map(|label| target.producer_label(label).to_owned())
+        .collect::<Vec<_>>();
+    producer_labels.sort();
+    producer_labels.dedup();
     let resolved = get::resolve(
         context.root,
         provider,
@@ -537,13 +596,14 @@ fn plan_remote(
             direct: None,
             remote: Some(id.clone()),
             tag: None,
-            labels: target.content.clone(),
+            labels: producer_labels,
             version: None,
             out: Utf8PathBuf::new(),
             overwrite: false,
             profile: context.profile.map(str::to_owned),
         },
         &transfer,
+        context.credentials,
     )?
     .with_context(|| format!("build.source: {id} has not published a manifest."))?;
     let store = &resolved.sources[0];
@@ -553,14 +613,15 @@ fn plan_remote(
         version_match(store, requested, &id)?
     };
     for label in &target.content {
-        let Some(at) = label_version(store, label, &version)? else {
-            let message = format!("{id} has no {label} in build {version}.");
+        let from = target.producer_label(label);
+        let Some(at) = label_version(store, from, &version)? else {
+            let message = format!("{id} has no {from} in build {version}.");
             anyhow::ensure!(!target.explicit, "build.source: {message}");
             eprintln!("Skipping {label}: {message}");
             continue;
         };
         if at != version {
-            eprintln!("{id} last published {label} in {at}; using it for build {version}.");
+            eprintln!("{id} last published {from} in {at}; using it for build {version}.");
         }
         let plan = plan_label(context, target, label, &at, &resolved)?;
         if let Some(conflict) = plan.1 {
@@ -584,6 +645,7 @@ fn plan_label(
     let record = read_record(context.root, label)?;
     let mut plan = LabelPlan {
         label: label.to_owned(),
+        from: target.from.get(label).cloned(),
         remote: id.clone(),
         path,
         version: Some(version.to_owned()),
@@ -604,8 +666,9 @@ fn plan_label(
         return Ok((plan, None));
     }
     let store = &resolved.sources[0];
-    let snapshot = get::snapshot(&store.store, &store.csv, label, version)?
-        .with_context(|| format!("{id} has no {label} snapshot at {version}."))?;
+    let from = target.producer_label(label);
+    let snapshot = get::snapshot(&store.store, &store.csv, from, version)?
+        .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
     plan.snapshot = snapshot.id.clone();
     let staging = context.workspace.join("files").join(label);
     let mut downloaded = false;
@@ -615,7 +678,7 @@ fn plan_label(
             get::install(
                 get::Install {
                     sources: &resolved.sources,
-                    labels: &[label.to_owned()],
+                    labels: &[from.to_owned()],
                     paths: std::slice::from_ref(&staging),
                     version,
                     overwrite: true,
@@ -634,7 +697,7 @@ fn plan_label(
         (Some(files), "manifest") => files.clone(),
         _ => {
             download(&mut downloaded)?;
-            get::hash_dir(&staging, label)?
+            get::hash_dir(&staging, from)?
         }
     };
     plan.files = Some(remote.clone());
@@ -737,12 +800,14 @@ fn plan_label(
 /// label and downloads what is needed into a private workspace, verified
 /// against the remote's build snapshot. Nothing local changes. Labels supplied
 /// by two remotes, or overlapping directories, are errors; so are local edits
-/// under `conflict: error` (a [`Conflict`]).
+/// under `conflict: error` (a [`Conflict`]). The caller supplies the credential
+/// policy for its own project or the automatic fetch of a newly cloned producer.
 pub(crate) fn plan(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     profile: Option<&str>,
     targets: &[Target],
+    credentials: ReadCredentials<'_>,
 ) -> Result<Plan> {
     let targets: Vec<&Target> = targets
         .iter()
@@ -772,6 +837,7 @@ pub(crate) fn plan(
         .context("build.source selects overlapping or protected directories")?;
     let (guard, workspace) = get::workspace()?;
     let context = Planning {
+        credentials,
         root,
         config,
         profile,
@@ -798,6 +864,9 @@ pub(crate) fn plan(
 /// One label's fetch outcome.
 #[derive(Debug, Serialize)]
 pub struct LabelOutcome {
+    /// Producer directory label when mapped from a differently named local label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Directory label.
     pub label: String,
     /// The remote, `<type>:<title>`.
@@ -883,6 +952,7 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
             );
         }
         outcomes.push(LabelOutcome {
+            from: label.from.clone(),
             label: label.label.clone(),
             remote: label.remote.clone(),
             version: label.version.clone(),
@@ -947,6 +1017,7 @@ fn discover(
     config: &ProjConfig,
     labels: &[String],
     profile: Option<&str>,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Vec<Target>> {
     let wanted = if labels.is_empty() {
         raw_labels(config)
@@ -994,11 +1065,20 @@ fn discover(
                 profile: profile.map(str::to_owned),
             },
             &transfer,
+            credentials,
         )
         .with_context(|| format!("Cannot list {id}"))?;
-        for label in resolved.map(|resolved| resolved.labels).unwrap_or_default() {
-            if wanted.contains(&label) {
-                holders.entry(label).or_default().push(id.clone());
+        let published = resolved.map(|resolved| resolved.labels).unwrap_or_default();
+        let target = targets(config, &Value::String(id.clone()))?
+            .pop()
+            .context("Missing registered source")?;
+        for local in &target.content {
+            if wanted.contains(local)
+                && published
+                    .iter()
+                    .any(|label| label == target.producer_label(local))
+            {
+                holders.entry(local.clone()).or_default().push(id.clone());
             }
         }
     }
@@ -1041,11 +1121,10 @@ fn discover(
     }
     let mut result = Vec::new();
     for (id, content) in assigned {
-        let mut entry = Map::new();
-        entry.insert(id, serde_json::json!({ "content": content }));
-        let mut target = targets(config, &Value::Object(entry))?
+        let mut target = targets(config, &Value::String(id))?
             .pop()
             .context("Missing discovered source")?;
+        target.content = content;
         target.explicit = !labels.is_empty();
         result.push(target);
     }
@@ -1057,6 +1136,7 @@ fn request_targets(
     root: &Utf8Path,
     config: &ProjConfig,
     request: &SourceRequest,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Vec<Target>> {
     let configured = configured(config)?;
     if let Some(remote) = &request.remote {
@@ -1101,7 +1181,13 @@ fn request_targets(
         );
         return Ok(result);
     }
-    discover(root, config, &request.labels, request.profile.as_deref())
+    discover(
+        root,
+        config,
+        &request.labels,
+        request.profile.as_deref(),
+        credentials,
+    )
 }
 
 fn check_choice(value: &Option<String>, name: &str) -> Result<()> {
@@ -1155,6 +1241,20 @@ pub fn source(
     request: &SourceRequest,
     interactive: bool,
 ) -> Result<SourceOutcome> {
+    source_with_credentials(
+        root,
+        request,
+        interactive,
+        ReadCredentials::Registered(&RunEnvironment::inherited()),
+    )
+}
+
+fn source_with_credentials(
+    root: &Utf8Path,
+    request: &SourceRequest,
+    interactive: bool,
+    credentials: ReadCredentials<'_>,
+) -> Result<SourceOutcome> {
     if let Some(version) = &request.version {
         anyhow::ensure!(
             version == "current" || version_request(version),
@@ -1177,7 +1277,7 @@ pub fn source(
     }
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot fetch sources while another build or restore owns this project")?;
-    let mut targets = request_targets(root, &config, request)?;
+    let mut targets = request_targets(root, &config, request, credentials)?;
     for target in &mut targets {
         let settings = &mut target.settings;
         if let Some(version) = &request.version {
@@ -1194,7 +1294,8 @@ pub fn source(
             }
         }
     }
-    let plan = match plan(root, &validated, Some(&profile), &targets) {
+    let prepare = |targets: &[Target]| plan(root, &validated, Some(&profile), targets, credentials);
+    let plan = match prepare(&targets) {
         Err(error) if error.is::<Conflict>() && request.conflict.is_none() && interactive => {
             let Some(choice) = ask(&error.to_string())? else {
                 anyhow::bail!("Cancelled. No files were changed.");
@@ -1202,7 +1303,7 @@ pub fn source(
             for target in &mut targets {
                 target.settings.conflict = choice.clone();
             }
-            plan(root, &validated, Some(&profile), &targets)?
+            prepare(&targets)?
         }
         other => other?,
     };
@@ -1241,6 +1342,7 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
             .labels
             .into_iter()
             .map(|installed| LabelOutcome {
+                from: None,
                 remote: outcome
                     .source
                     .clone()
@@ -1288,6 +1390,7 @@ pub struct RestoreRepoOutcome {
 /// Git's own credential configuration applies. A failure is reported, not
 /// turned into a `FALSE` return as in projr; a completed clone is left in place.
 pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> {
+    let environment = RunEnvironment::inherited();
     let repo = if request.repo.contains('/') {
         request.repo.clone()
     } else {
@@ -1298,7 +1401,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
         // The client needs a repository; /user does not use it.
         let login = crate::github_release::GithubReleaseClient::new(
             "user/login",
-            &get::github_api(),
+            get::github_api(&environment),
             Some(token),
         )?
         .login()?;
@@ -1326,7 +1429,6 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "https://github.com".into());
     let url = format!("{}/{repo}.git", server.trim_end_matches('/'));
-    let environment = crate::run_environment::RunEnvironment::inherited();
     let mut command = crate::git::git_command_in(None, &environment)?;
     if crate::is_non_interactive() {
         // A noninteractive call never waits for a credential prompt.
@@ -1346,7 +1448,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
     anyhow::ensure!(status.success(), "git clone of {repo} failed");
     let root =
         Utf8PathBuf::try_from(fs::canonicalize(&path)?).context("Clone path must be UTF-8")?;
-    let outcome = source(
+    let outcome = source_with_credentials(
         &root,
         &SourceRequest {
             labels: request.labels.clone(),
@@ -1356,6 +1458,7 @@ pub fn restore_repo(request: &RestoreRepoRequest) -> Result<RestoreRepoOutcome> 
             ..Default::default()
         },
         false,
+        ReadCredentials::Default(&environment),
     )
     .with_context(|| format!("Cloned into {path}, but fetching its inputs failed"))?;
     Ok(RestoreRepoOutcome {

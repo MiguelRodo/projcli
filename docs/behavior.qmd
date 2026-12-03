@@ -1295,7 +1295,12 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   `x.y`, `x.y.z`), `cue: if-empty`, `inspect: manifest`, `strategy: sync-diff`,
   `conflict: error`. `content` defaults to every declared raw label. A label
   supplied by two remotes, or overlapping directories, is an error. A profile or
-  local layer's `build.source` replaces the lower value whole.
+  local layer's `build.source` replaces the lower value whole. Under projr 0.15
+  a source's `content` may map local raw labels to published producer labels.
+  Ordinarily configured local and GitHub sources use the producer label for
+  manifest and payload reads and the local label for installation and conflicts.
+  Discovery honors registered fetch mappings. The recorded producer label
+  (or identity for older records) participates in exact-version offline checks.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
