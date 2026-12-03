@@ -5537,6 +5537,10 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 
 ## Native local script replay (projr 0.12.0)
 
+- **Current integration.** Script replay rejects production citation updates
+  before hooks when a selected file exists. Missing selected files still permit
+  replay. Build and replay share guarded path selection, and the real-Git
+  profile and pipeline fixture exercises both cases without starting R.
 - **Rechecked against 0.15.0.** The real-Git test runs a recorded profile with
   README rendering disabled, a one-build pipeline override and mixed-case Python
   script and hook suffixes. Alternate revisions with automatic README or renv

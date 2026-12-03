@@ -1667,7 +1667,11 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
     fs::write(f.root.join("README.Rmd"), "README opt-out fixture\n").unwrap();
     fs::create_dir_all(f.root.join(".projr/config")).unwrap();
     let profile = f.root.join(".projr/config/plain.yml");
-    fs::write(&profile, "build:\n  r: {readme: false}\n").unwrap();
+    fs::write(
+        &profile,
+        "build:\n  r: {readme: false}\n  cite: {cff: true}\n",
+    )
+    .unwrap();
     f.git(&["add", "-A"]);
     f.git(&[
         "commit",
@@ -1709,6 +1713,20 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         .join("successful/released/results.csv");
     assert_eq!(fs::read(result_dir).unwrap(), b"result\n84\n");
 
+    // Selecting an absent file above is a no-op; an existing citation must be
+    // rejected before the replay hook, even when its version is already current.
+    fs::write(f.root.join("CITATION.cff"), "version: '1.2.4'\n").unwrap();
+    f.git(&["add", "CITATION.cff"]);
+    f.git(&["commit", "-m", "select an authored citation"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay(
+        "selected-citation",
+        &["--version", "1.2.4", "--commit", &head],
+    );
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("Replay of citation updates"), "{error}");
+    assert!(!error.contains("replay start hook"), "{error}");
     for name in ["automatic-readme", "automatic-renv"] {
         if name == "automatic-readme" {
             fs::write(&profile, "{}\n").unwrap();
