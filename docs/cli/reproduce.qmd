@@ -44,7 +44,7 @@ renderer, a selected cache and a declared docs directory. Replay restores native
 products beside the source documents and compares the newly rendered files under
 the configured docs path. Rendered HTML may differ byte-for-byte between runs.
 Project-wide Quarto and Bookdown documents, enabled R housekeeping (including
-detected README and renv actions), directory includes and dependency reconstruction for DESCRIPTION/renv.lock
+detected README and renv actions), existing selected citation files, directory includes and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. Script output
 streams to stderr in human and machine modes.

@@ -296,6 +296,15 @@ impl Fingerprint {
                     path == "/parameters",
                 )?;
             }
+            if let Some(cite) = combined.pointer("/build/cite")
+                && (cite.as_bool() == Some(true)
+                    || cite.as_object().is_some_and(|settings| {
+                        settings.values().any(|v| v.as_bool() == Some(true))
+                    }))
+            {
+                writer.string("/build/cite")?;
+                writer.value(cite, 0, false)?;
+            }
             // Only an opt-out changes the pre-existing effective HTML policy.
             if combined.pointer("/settings/self-contained-html") == Some(&Value::Bool(false)) {
                 writer.string("/settings/self-contained-html")?;
@@ -435,6 +444,21 @@ mod tests {
         for changed in [body, selection, reordered] {
             assert_ne!(hash(&base), hash(&changed));
         }
+    }
+
+    #[test]
+    fn enabled_citation_files_bind_the_effective_policy() {
+        let absent = hash(&serde_json::json!({}));
+        for off in [serde_json::json!(false), serde_json::json!({"cff":false})] {
+            assert_eq!(
+                hash(&serde_json::json!({"build":{"cite":off}})).as_ref(),
+                absent.as_ref()
+            );
+        }
+        assert_ne!(
+            hash(&serde_json::json!({"build":{"cite":{"cff":true}}})).as_ref(),
+            absent.as_ref()
+        );
     }
 
     #[test]

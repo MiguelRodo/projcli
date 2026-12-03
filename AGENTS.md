@@ -913,5 +913,8 @@ Framework state lives in projr's `.projr/`: `build.lock`, tracked attempt record
 `.projr/attempts/`, local-only diagnostics in `.projr/logs/local-failures/` (projr
 Git-ignores `.projr/logs/`) and CAS/Xet references in `.projr/remotes/`. Never write
 inside projr-owned `.projr/manifests`, `.projr/config`, `.projr/source` or
-`.projr/BUILDLOG.md` except through their own codecs. `settings.hashing`,
-`build.cite`, `build.package` and `git.add-untracked` are validated but not acting.
+`.projr/BUILDLOG.md` except through their own codecs. `settings.hashing`, `build.package` and
+`git.add-untracked` are validated but not acting. `build.cite` updates selected
+existing citation files on production output builds. Preserve authored citation
+metadata and dynamic R code, verify originals before writing, and recover the
+exact prior files on a pre-distribution failure.

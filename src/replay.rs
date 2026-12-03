@@ -253,6 +253,13 @@ fn analysis(
         !crate::r_housekeeping::enabled(actions),
         "Replay of R package housekeeping is not implemented"
     );
+    if cfg.output_run.unwrap_or(true) {
+        ensure!(
+            crate::citations::Citations::selected_paths(root, project.build.cite.as_ref())?
+                .is_empty(),
+            "Replay of citation updates is not implemented"
+        );
+    }
     let selection = match &checkout.pipeline {
         PipelineRecord::Projcli(Some(p)) => {
             ensure!(
