@@ -240,7 +240,7 @@ fn docs_suffix(path: &Utf8Path, root: &Utf8Path) -> Result<Option<Utf8PathBuf>> 
     let suffix = parts.as_path();
     if !suffix.as_str().is_empty()
         && path_safety::portable_path_key(&prefix) == path_safety::portable_path_key(root_path)
-        && physical(&prefix)? == root
+        && physical(&prefix).is_ok_and(|path| path == root)
     {
         return Ok(Some(suffix.to_owned()));
     }
