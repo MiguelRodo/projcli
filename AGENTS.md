@@ -759,8 +759,10 @@ without `projr_`. Never download/install proj or publish to PyPI without approva
 
 ## Optional R maintenance candidate (26 October)
 
-User request: build.r.document and build.r.readme select independent actions
-and default to false. config.r.rscript/session select how R runs.
+build.r.document and build.r.readme select independent actions. Documentation
+defaults off. The 1 December 0.12 parity decision (#952) selects README.Rmd
+automatically for production output builds, with an explicit false override.
+config.r.rscript/session select how R runs.
 For renv, the 25 November decision supersedes the
 earlier opt-in default: build.renv defaults to automatic detection in production
 output builds. Normalise the earlier build.r.renv-snapshot spelling per layer.
