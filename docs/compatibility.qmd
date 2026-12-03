@@ -3395,23 +3395,28 @@ destination clearing.
 ## Local tree CAS destination claims (projr 0.13–0.15)
 
 - **Same format.** Existing file, tree and snapshot objects keep their original
-  IDs and locations. Older stores without a version record are checked for
-  full snapshots in the destination and current project.
-  [Upstream local snapshots](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/cas-store.R)
+  IDs and locations. Both tools claim `.projr/build.lock` exclusively and keep it
+  through publication. Full snapshots in the destination and current project
+  are checked even when a reservation already exists.
+  [Upstream claim](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-lock.R)
+  and [upstream local snapshots](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/cas-store.R)
 - **Different.** Configured local tree publication honours the same
   `.projr/build.lock` used by ordinary local publication. It reserves the verified
   version-to-snapshot mapping in the store before publishing full references,
   including when full metadata goes into the project. Existing project-only
   snapshots in a different checkout have no historical record visible in the
-  store. The check protects cooperating writers and requires byte-identical
-  recovery after a partial publication.
+  store, and projr does not consult the projcli reservation for future writes.
+  Projcli's complete-store export preserves the reservation. Retry a partial
+  publication with an identical snapshot.
 - **Verification.** Configured tree, explicit tree and configured restore
   suites passed locally. The CLI fixtures cover an occupied store, exact local
   rollback, different checkouts targeting one version, remote metadata written
-  before version records, project-only metadata and a matching retry.
+  before version records, project-only metadata, a matching retry, concurrently
+  started checkouts, an inconsistent reservation and an export/import round trip.
 - **Ponytail (full).** Reuse the ordinary local writer claim, tree identity
-  calculation and immutable object writer. No separate lock protocol, migration
-  or change to explicit CAS storage or restore is required.
+  calculation and immutable object writer. The full-reference check scans
+  visible metadata one reference at a time; add an index if measured history
+  size warrants it.
 
 ## Configured CAS tree publisher
 

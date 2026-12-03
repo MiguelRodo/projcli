@@ -303,32 +303,29 @@ pub(crate) struct PreparedTree {
 
 fn prepare_tree(root: &Utf8Path, target: &Target, version: &str) -> Result<PreparedTree> {
     let version = crate::ProjVersion::parse(version).context("Invalid CAS build version")?;
-    let relative = format!(".projr/cas-tree-versions/{}", version.cache_key());
+    let key = version.cache_key();
+    let relative = format!("{}{key}", crate::cas_tree::VERSION_RECORDS);
     crate::cas_tree::native(&target.base, &relative)?;
     fs::create_dir_all(&target.base)?;
     let claim = crate::attempt::Attempt::acquire(&target.base)
         .context("Cannot claim the local tree CAS destination")?;
     let version_path = crate::cas_tree::native(&target.base, &relative)?;
-    let previous = if version_path.try_exists()? {
-        let bytes = crate::fs_utils::read_managed_bounded(&version_path, 65)?;
-        let id = std::str::from_utf8(&bytes)?
-            .strip_suffix('\n')
-            .context("Invalid CAS destination version record")?;
-        crate::cas::validate_digest(id)?;
-        Some(id.to_owned())
+    let mut previous = if version_path.try_exists()? {
+        Some(crate::cas_tree::read_version_record(&version_path, &key)?)
     } else {
-        let remote = crate::cas_tree::published_version(&target.base, &target.base, &version)?;
-        let project =
-            crate::cas_tree::published_version(&target.base, &target.project_metadata, &version)?;
-        if let (Some(remote), Some(project)) = (&remote, &project) {
-            anyhow::ensure!(
-                remote == project,
-                "Conflicting CAS snapshots for version {}",
-                version.cache_key()
-            );
-        }
-        remote.or(project)
+        None
     };
+    for metadata in [&target.base, &target.project_metadata] {
+        if let Some(published) =
+            crate::cas_tree::published_version(&target.base, metadata, &version)?
+        {
+            anyhow::ensure!(
+                previous.as_ref().is_none_or(|id| id == &published),
+                "Conflicting CAS snapshots for version {key}"
+            );
+            previous = Some(published);
+        }
+    }
     if let Some(previous) = &previous {
         let roots = target
             .labels
@@ -469,6 +466,9 @@ pub(crate) fn publish(
     let result = (|| -> Result<()> {
         for location in target.metadata.iter().skip(1) {
             crate::cas_tree::copy_graph(root, &target.base, primary, location, &snapshot)?;
+        }
+        for location in &target.metadata {
+            crate::cas_tree::verify_prepared(&target.base, location, &snapshot)?;
         }
         // Reserve the verified identity before either full reference is advertised.
         let record = format!("{id}\n");

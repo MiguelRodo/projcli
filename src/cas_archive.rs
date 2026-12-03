@@ -66,6 +66,7 @@ fn persistent(name: &str) -> bool {
         "tree-snapshots/v1/",
         "flat-snapshots/v1/",
         "manifests/",
+        crate::cas_tree::VERSION_RECORDS,
     ]
     .iter()
     .any(|prefix| name.starts_with(prefix))
@@ -107,7 +108,9 @@ fn snapshots(root: &Utf8Path, files: &BTreeMap<String, File>) -> Result<BTreeMap
             persistent(name),
             "Unknown CAS store file; no silent archive omission"
         );
-        if let Some(relative) = name.strip_prefix("objects/") {
+        if let Some(key) = name.strip_prefix(crate::cas_tree::VERSION_RECORDS) {
+            crate::cas_tree::read_version_record(&root.join(name), key)?;
+        } else if let Some(relative) = name.strip_prefix("objects/") {
             let (first, rest) = relative
                 .split_once('/')
                 .context("Malformed CAS object path")?;
@@ -206,7 +209,7 @@ pub fn export(project: &Utf8Path, store: &Utf8Path) -> Result<Export> {
     {
         let _claim = crate::attempt::Attempt::acquire(store)?;
         for (name, file) in inventory(store)? {
-            if name.starts_with(".projr/") {
+            if name.starts_with(".projr/") && !name.starts_with(crate::cas_tree::VERSION_RECORDS) {
                 continue;
             }
             anyhow::ensure!(

@@ -732,7 +732,34 @@ pub fn read_snapshot(content: &Utf8Path, metadata: &Utf8Path, id: &str) -> Resul
     Ok(snapshot)
 }
 
-/// Look up a version in an older local tree store that has no version record.
+/// Persistent version identities, stored separately from the tree-v1 codec.
+pub(crate) const VERSION_RECORDS: &str = ".projr/cas-tree-versions/";
+
+/// Read one canonical destination version reservation.
+pub(crate) fn read_version_record(path: &Utf8Path, key: &str) -> Result<String> {
+    anyhow::ensure!(
+        crate::ProjVersion::parse(key).is_some_and(|version| version.cache_key() == key),
+        "Invalid CAS destination version record name"
+    );
+    let bytes = crate::fs_utils::read_managed_bounded(path, 65)?;
+    let id = std::str::from_utf8(&bytes)?
+        .strip_suffix('\n')
+        .context("Invalid CAS destination version record")?;
+    crate::cas::validate_digest(id)?;
+    Ok(id.to_owned())
+}
+
+/// Verify a prepared graph before writing the destination version reservation.
+pub(crate) fn verify_prepared(
+    content: &Utf8Path,
+    metadata: &Utf8Path,
+    snapshot: &TreeSnapshot,
+) -> Result<()> {
+    verify_roots(&layout(content, metadata)?, snapshot)?;
+    Ok(())
+}
+
+/// Check visible full snapshots for an existing binding for this version.
 pub(crate) fn published_version(
     content: &Utf8Path,
     metadata: &Utf8Path,
@@ -743,8 +770,10 @@ pub(crate) fn published_version(
         return Ok(None);
     }
     let mut published = None;
-    let mut count = 0;
-    let mut read_bytes = 0;
+    let key = version.cache_key();
+    let dotted = version.to_string(false);
+    // ponytail: scan legacy and out-of-band references in bounded memory. Add
+    // an index if measured history size makes the linear scan a bottleneck.
     for shard in fs::read_dir(&store.snapshots)? {
         let shard = shard?;
         let name = shard.file_name();
@@ -765,24 +794,18 @@ pub(crate) fn published_version(
             if crate::cas::validate_digest(&id).is_err() {
                 continue;
             }
-            count += 1;
-            anyhow::ensure!(
-                count <= MAX_RECORDS,
-                "CAS snapshot version lookup exceeds its record budget"
-            );
             let path = snapshot_path(&store, &id)?;
             let bytes = metadata_bytes(&path, "snapshot reference")?;
-            read_bytes += bytes.len();
-            anyhow::ensure!(
-                read_bytes <= GRAPH_METADATA_BYTES,
-                "CAS snapshot version lookup exceeds its byte budget"
-            );
             let snapshot = TreeSnapshot::parse(&bytes)?;
             anyhow::ensure!(
                 snapshot.identity()? == id,
                 "Corrupt CAS snapshot-reference identity"
             );
-            if crate::ProjVersion::parse(&snapshot.version).as_ref() == Some(version) {
+            let text = snapshot
+                .version
+                .strip_prefix('v')
+                .unwrap_or(&snapshot.version);
+            if text == dotted || text == &key[1..] {
                 anyhow::ensure!(
                     published.is_none(),
                     "Conflicting CAS snapshots for version {}",

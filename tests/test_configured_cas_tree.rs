@@ -191,6 +191,87 @@ fn two_checkouts_cannot_publish_different_trees_for_the_same_version() {
 }
 
 #[test]
+fn concurrent_tree_publishers_choose_one_snapshot_and_keep_version_reservations_in_exports() {
+    let (_temp, first, config) = setup("remote");
+    let store = first.parent().unwrap().join("store");
+    let second = first.parent().unwrap().join("second checkout");
+    fs::create_dir_all(&second).unwrap();
+    proj::fs_utils::copy_dir_recursive(upath(&first), upath(&second)).unwrap();
+    fs::write(second.join("input/value.txt"), b"different data").unwrap();
+    save(&second, &config);
+
+    let launch = |root: &Path| {
+        command(root)
+            .arg("build")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = launch(&first);
+    let two = launch(&second);
+    let results = [
+        one.wait_with_output().unwrap(),
+        two.wait_with_output().unwrap(),
+    ];
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| result.status.success())
+            .count(),
+        1
+    );
+    let failure = results
+        .iter()
+        .find(|result| !result.status.success())
+        .unwrap();
+    let error = String::from_utf8_lossy(&failure.stderr);
+    assert!(
+        error.contains("Cannot claim the local tree CAS destination")
+            || error.contains("Different CAS snapshot already recorded"),
+        "{error}"
+    );
+    let id = ids(&store, "tree-snapshots/v1");
+    assert_eq!(id.len(), 1);
+    assert!(!store.join(".projr/build.lock").exists());
+    let reservation = ".projr/cas-tree-versions/v1.2.4";
+    assert_eq!(
+        fs::read_to_string(store.join(reservation)).unwrap().trim(),
+        id[0]
+    );
+
+    let exported = proj::cas_archive::export(upath(&first), upath(&store)).unwrap();
+    let imported = proj::cas_archive::import(
+        exported.path(),
+        &exported.hash,
+        exported.length,
+        4 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(imported.path().join(reservation))
+            .unwrap()
+            .trim(),
+        id[0]
+    );
+
+    // A well-formed but inconsistent reservation cannot supersede an older full snapshot.
+    fs::write(store.join(reservation), format!("{}\n", "a".repeat(64))).unwrap();
+    let loser = if results[0].status.success() {
+        &second
+    } else {
+        &first
+    };
+    let before = files(&store);
+    let failure = command(loser).arg("build").output().unwrap();
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("Conflicting CAS snapshots for version")
+    );
+    assert_eq!(files(&store), before);
+}
+
+#[test]
 fn actual_build_places_full_metadata_as_selected_and_keeps_a_small_project_reference() {
     for placement in ["auto", "project", "remote", "both"] {
         let (_temp, root, _config) = setup(placement);

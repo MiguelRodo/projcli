@@ -687,10 +687,14 @@ flowchart TB
   D -->|Legacy raw JSON| LC["Claim store and shared lookup; exact-row retry"]
   LC --> G
   LC --> X
-  D -->|Tree| T["Save file bytes and directory fingerprints"]
+  D -->|Tree| TC["Claim local store and check saved version identity"]
+  TC --> T["Record possible distribution; save file and tree bytes"]
+  TC --> X
+  T --> TV["Verify required graphs and reserve version identity"]
+  TV --> X
   D -->|Flat| H["Save file bytes; claim writer and preserve earlier rows"]
   D -->|No CAS| G["Existing optional Git and finalization"]
-  T --> E["Save required full metadata, then snapshot records"]
+  TV --> E["Publish required full snapshot records"]
   H --> E
   E --> F["Write lightweight project root reference"]
   F --> G
