@@ -324,6 +324,14 @@ CSV/version selection is not a byte-integrity guarantee.
 
 ## Configured local publication
 
+In development source each successful ordinary local publication updates
+`VERSION-history.csv` with per-directory status and `BUILD-history.csv` with
+the completed build. `VERSION` lists recent releases and ends with legacy
+`Project:` and directory advertisements. A malformed history stops the build
+before scripts. A history changed during analysis prevents its replacement.
+Local payload writes already made before a later failure may remain visible.
+
+
 Configured local latest/archive publication includes all four strategies, both
 cues and file/manifest/none inspection, namespace preflight and shared
 CSV/VERSION/changelog updates. The [control matrix](cli/remote.qmd#configured-local-publication-candidate)

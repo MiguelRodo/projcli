@@ -49,19 +49,6 @@ stopifnot(identical(
   readLines(file.path(root, "README.md")),
   "Preserve plain README"
 ))
-fence <- strrep(intToUtf8(96L), 3L)
-writeLines(
-  c(
-    "---",
-    "output: md_document",
-    "---",
-    "",
-    paste0(fence, "{r}"),
-    "cat('Housekeeping result: ', 6 * 7)",
-    fence
-  ),
-  file.path(root, "README.Rmd")
-)
 # Explicit bare setup, not restoration; no broad installs in this fixture.
 run(c("init", "renv"))
 stopifnot(
@@ -82,6 +69,23 @@ run(c("build", "--patch"))
 stopifnot(!dir.exists(file.path(root, "renv/library")))
 # The following mixed-task fixture uses the provisioned renderer library.
 unlink(file.path(root, ".Rprofile"))
+fence <- strrep(intToUtf8(96L), 3L)
+writeLines(
+  c(
+    "---",
+    "output: md_document",
+    "---",
+    "",
+    paste0(fence, "{r}"),
+    "library(",
+    "    housekeepingfixture",
+    ")",
+    "cat('Housekeeping result: ', answer())",
+    "writeLines(find.package('housekeepingfixture'), 'readme-library')",
+    fence
+  ),
+  file.path(root, "README.Rmd")
+)
 dir.create(file.path(root, "R"))
 writeLines(
   c(
@@ -118,7 +122,7 @@ config <- c(
   "build:",
   "  scripts: []",
   "  git: false",
-  "  r: {document: true, readme: true}"
+  "  r: {document: true}"
 )
 writeLines(config, file.path(root, "_projr.yml"))
 prior <- readBin(file.path(root, "README.md"), "raw", n = 1e6)
@@ -130,6 +134,7 @@ stopifnot(
 run(c("build", "--patch"))
 stopifnot(
   file.exists(file.path(root, "man/answer.Rd")),
+  !dir.exists(readLines(file.path(root, "readme-library"))),
   any(grepl(
     "export(answer)",
     readLines(file.path(root, "NAMESPACE")),
@@ -174,6 +179,7 @@ after <- lapply(file.path(root, paths), function(path) {
   readBin(path, "raw", n = 1e7)
 })
 stopifnot(identical(before, after))
+unlink(file.path(root, "README.Rmd"))
 # An uninstalled project package follows the installed renv's own self policy.
 # renv 1.1.5 and 1.2.2 ignore self by default, even with this field.
 cat(
@@ -215,5 +221,20 @@ stopifnot(
   !file.exists(file.path(root, "hook-ran"))
 )
 unlink(outside, recursive = TRUE)
+# A dotted dependency name alone does not select a project package build.
+writeLines(
+  c("build:", "  git: false", "  renv: false", "  scripts: []"),
+  file.path(root, "_projr.yml")
+)
+writeLines(
+  c(
+    "A usage example in another package: R.housekeepingfixture::value().",
+    paste0(fence, "{r}"),
+    "stopifnot(!length(find.package('housekeepingfixture', quiet = TRUE)))",
+    fence
+  ),
+  file.path(root, "README.Rmd")
+)
+run(c("build", "--patch"))
 cat("R housekeeping native acceptance passed\n")
 unlink(root, recursive = TRUE)

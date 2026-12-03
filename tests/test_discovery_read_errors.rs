@@ -196,7 +196,7 @@ fn projr_discovery_skips_readme_helpers_and_hooks_and_dev_runs_only_dev_hooks() 
         } else {
             selection
         };
-        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  hooks:\n    pre: ['prod_*.PY']\n{dev}")).unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  r: {{readme: false}}\n  hooks:\n    pre: ['prod_*.PY']\n{dev}")).unwrap();
         for (name, label) in [
             ("b.py", "b"),
             ("a.py", "a"),

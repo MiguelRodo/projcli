@@ -1121,7 +1121,13 @@ build:
   renv: auto
 ~~~
 
-`build.r.document` and `build.r.readme` default to false. Documenting requires
+`build.r.document` defaults to false. In current source, production builds with
+output enabled render a root `README.Rmd` automatically. `build.r.readme: false`
+skips it, and `true` requires the file. If the README uses the project's own
+package through `pkg::` or a literal library, require or requireNamespace call,
+proj builds the checked-out package with an installed pkgbuild, installs it into
+a temporary library, and renders with that library first in a fresh R process.
+Other README renders need only rmarkdown and its rendering tools. Documenting requires
 DESCRIPTION and R/ and runs devtools::document(). Rendering requires README.Rmd
 and writes README.md using rmarkdown's md_document format.
 
