@@ -5543,6 +5543,24 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   codec, Git checkout selection and output comparison. Added no package
   installation or new workflow dependency.
 
+## R frontend failure diagnostics (2 December 2026)
+
+- **New.** A failed CLI invocation displays the last 16 KiB of stderr on R's
+  error connection, including in GUI sessions. Success stays quiet. Progress
+  and worker text remain separate from the condition and machine response.
+  Issue #957 compares the two adapters. [0.12 reference](https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R)
+- **Different.** Python streams all diagnostics live. R polls stdout and stderr together, retaining up to
+  8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs
+  no temporary file, including during timeout cleanup on Windows. Display
+  errors preserve the CLI condition.
+  Arbitrary diagnostics can contain user-supplied text.
+- **Evidence.** R subprocess fixtures verify visible failure details, truncated
+  large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and
+  rejection of NUL and invalid UTF-8 on either side of a valid reply. The
+  published preview.4 CLI exercised the complete R transport fixture on Linux.
+- **Ponytail (full).** Kept the existing processx transport, timeout, tree
+  cleanup, response-size check and machine error decoding.
+
 ## Python subprocess frontend (29 November 2026)
 
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
