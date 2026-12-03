@@ -923,6 +923,7 @@ fn owned_dev_transition_matches(
     description_dirty: bool,
 ) -> anyhow::Result<bool> {
     let mut path = transition_path(root, git)?;
+    crate::path_safety::resolve_path(&path, true)?;
     if !path.try_exists()? {
         // Earlier releases used a single witness, bound internally to the root and HEAD.
         path.set_file_name("projcli-dev-transition.json");
