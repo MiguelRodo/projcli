@@ -20,6 +20,7 @@ use crate::github_release::{GithubReleaseClient, ReleaseAsset};
 use crate::github_zip::{GithubStructure, directory_asset_name};
 use crate::manifest::ManifestRow;
 use crate::manifest_store;
+use crate::run_environment::RunEnvironment;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -351,20 +352,27 @@ pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
 }
 
 /// The GitHub API base and environment token used by restore and get.
-pub(crate) fn github_client(repository: &str) -> Result<GithubReleaseClient> {
-    let token = ["GITHUB_PAT", "GH_TOKEN", "GITHUB_TOKEN"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|v| !v.trim().is_empty()));
-    GithubReleaseClient::new(repository, &github_api(), token)
+pub(crate) fn github_client(
+    repository: &str,
+    name: Option<&str>,
+    environment: &RunEnvironment,
+) -> Result<GithubReleaseClient> {
+    let api = github_api(environment);
+    let token = crate::git::github_api_token(environment, api, name, false)?;
+    GithubReleaseClient::new(repository, api, token)
 }
 
 /// `GITHUB_API_URL`, else the public API.
-pub(crate) fn github_api() -> String {
-    std::env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into())
+pub(crate) fn github_api(environment: &RunEnvironment) -> &str {
+    environment
+        .text("GITHUB_API_URL")
+        .unwrap_or("https://api.github.com")
 }
 
 /// A GitHub Release target before any network request.
 pub(crate) struct GithubTarget {
+    /// Selected remote credential name.
+    pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
     pub(crate) prefix: Option<String>,
@@ -378,8 +386,9 @@ pub(crate) struct GithubTarget {
 pub(crate) fn github_source(
     target: GithubTarget,
     transfer: &Transfer<'_>,
+    environment: &RunEnvironment,
 ) -> Result<Option<Source>> {
-    let client = github_client(&target.repository)?;
+    let client = github_client(&target.repository, target.token.as_deref(), environment)?;
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
@@ -1432,7 +1441,11 @@ fn github_producer(
     labels: &[String],
     workspace: &Utf8Path,
 ) -> Result<Producer> {
-    let client = github_client(repository)?;
+    let client = github_client(
+        repository,
+        None,
+        &crate::run_environment::RunEnvironment::inherited(),
+    )?;
     let branch = match branch {
         Some(branch) => branch.to_owned(),
         None => client.default_branch()?,
@@ -1770,8 +1783,14 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
         sources,
         version,
         labels,
-    } = resolve(root, provider, request, &transfer)?
-        .context("No published manifest found for the selected source.")?;
+    } = resolve(
+        root,
+        provider,
+        request,
+        &transfer,
+        ReadCredentials::Registered(&RunEnvironment::inherited()),
+    )?
+    .context("No published manifest found for the selected source.")?;
     anyhow::ensure!(!labels.is_empty(), "No published labels for {version}.");
     let out = physical(&request.out)?;
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
@@ -1816,14 +1835,27 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
+/// Caller environment used by GitHub reads. Only an active registration in
+/// the caller's project can choose a named credential.
+#[derive(Clone, Copy)]
+pub(crate) enum ReadCredentials<'a> {
+    /// Use the token name from an active remote registration.
+    Registered(&'a RunEnvironment),
+    /// Allow only the caller's default credentials when fetching a foreign project.
+    Default(&'a RunEnvironment),
+}
+
 /// Resolves a `proj get` request without installing anything. None when no
 /// selected source has published a manifest (a missing Release or local
-/// archive); listing, download and parse failures are errors.
+/// archive); listing, download and parse failures are errors. A trusted project
+/// supplies its credential environment. An automatic fetch from a fresh clone
+/// uses only the caller’s default credentials.
 pub(crate) fn resolve(
     root: &Utf8Path,
     provider: Provider,
     request: &GetRequest,
     transfer: &Transfer<'_>,
+    credentials: ReadCredentials<'_>,
 ) -> Result<Option<Resolved>> {
     let direct_flag = if provider == Provider::Local {
         "--path"
@@ -1950,6 +1982,9 @@ pub(crate) fn resolve(
         }
         titles
     };
+    let environment = match credentials {
+        ReadCredentials::Registered(env) | ReadCredentials::Default(env) => env,
+    };
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
@@ -2008,16 +2043,25 @@ pub(crate) fn resolve(
                     None => crate::restore::repository_in(
                         root,
                         None,
-                        &github_api(),
-                        &crate::run_environment::RunEnvironment::inherited(),
+                        github_api(environment),
+                        environment,
                     )?,
                 };
                 anyhow::ensure!(
                     repository_name(&repository),
                     "Invalid GitHub repository: {repository}"
                 );
+                let token = if matches!(credentials, ReadCredentials::Registered(_))
+                    && request.remote.is_some()
+                {
+                    let active = &producer.yml["remotes"][provider_key][&title];
+                    crate::git::configured_token_name(active)?.map(str::to_owned)
+                } else {
+                    None
+                };
                 if let Some(source) = github_source(
                     GithubTarget {
+                        token,
                         repository,
                         tag: target,
                         prefix: view.path.clone(),
@@ -2026,6 +2070,7 @@ pub(crate) fn resolve(
                         direct_tag: request.tag.is_some() && request.remote.is_none(),
                     },
                     transfer,
+                    environment,
                 )? {
                     sources.push(source);
                 }

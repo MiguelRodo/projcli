@@ -460,7 +460,16 @@ impl Server {
                 let path = first.next().unwrap().to_owned();
                 assert_eq!(method, "GET", "restore and get are read-only");
                 seen.lock().unwrap().push(path.clone());
-                let (status, body) = routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()));
+                let authorization = text
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+                    .map(|(_, value)| value.trim());
+                let (status, body) = if authorization == Some("Bearer fixture-token") {
+                    routes.get(&path).cloned().unwrap_or((404, b"{}".to_vec()))
+                } else {
+                    (401, b"{}".to_vec())
+                };
                 write!(
                     stream,
                     "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -575,6 +584,7 @@ fn github(server: &Server, root: &Path, args: &[&str]) -> Output {
     command(root)
         .env("GITHUB_API_URL", &server.base)
         .env("GITHUB_PAT", "fixture-token")
+        .env("GITHUB_PAT_FOREIGN", "foreign-fixture")
         .args(["--project"])
         .arg(root)
         .args(args)
@@ -692,7 +702,7 @@ fn get_github_reads_a_tag_and_a_branch_without_a_local_project() {
     );
     routes.insert(
         format!("/repos/owner/repo/contents/_projr.yml?ref={sha}"),
-        (200, b"directories:\n  raw-data: {path: input}\n".to_vec()),
+        (200, b"directories:\n  raw-data: {path: input}\nremotes:\n  github:\n    archive: {token: foreign}\n".to_vec()),
     );
     routes.insert(
         format!("/repos/owner/repo/contents/VERSION?ref={sha}"),

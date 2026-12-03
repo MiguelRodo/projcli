@@ -9,6 +9,34 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Named credentials for configured GitHub Release operations
+
+- **Same.** A configured GitHub token name selects its normalised
+  `GITHUB_PAT_<NAME>` variable or a matching Git credential for github.com.
+  The default credential remains a fallback.
+  [projr 0.15.0 credential lookup](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/auth.R)
+- **Different.** Non-public API origins only use explicit environment
+  credentials. The public fallback keeps the CLI’s existing default environment
+  precedence. A remote registration in the caller’s project can select a named
+  credential. Direct GitHub producer reads and the automatic fetch after
+  `restore-repo` clones a producer use the caller’s default credentials.
+  Historical BUILDLOG configuration can supply the tag, while the active
+  registration supplies the credential name. `build.source` uses the build’s
+  captured environment.
+- **Evidence.** The configured GitHub CLI fixture exercises named-token
+  publication and restore on loopback with a different default credential and
+  checks distinct credential selection for two Release tags in the same repo.
+  The existing non-public API fixture checks that public credential helpers
+  stay unused. Command-level fixtures in `test_source` exercise an active
+  credential with a historical tag, a named credential and API endpoint in
+  `_environment.local` during a build, and default-only discovery and download
+  from a fresh clone. The branch-read fixture in `test_restore_get` checks
+  default credentials when the remote producer names a different account.
+  These checks use disposable credentials and a mock API.
+- **Ponytail (full).** Publication preflight and transfer share the API client
+  resolver. The connection cache includes the credential name. Interactive
+  token installation and probing live credentials are separate setup work.
+
 ## Reference baselines
 
 - R baseline: [SATVILab/projr at 3ac2959](https://github.com/SATVILab/projr/tree/3ac29595d0e39552495d863661b99ea015d59d3d).
