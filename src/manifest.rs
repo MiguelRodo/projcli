@@ -161,7 +161,7 @@ fn inventory(
                 return Ok(());
             }
             Err(error) => {
-                return Err(error).with_context(|| format!("Cannot inspect manifest source {path}"));
+                return Err(error).with_context(|| format!("Cannot inspect source {path}"));
             }
         };
         anyhow::ensure!(
