@@ -792,7 +792,7 @@ flowchart TB
   N["[R/T] No analysis: skip renderer&lt;br/&gt;setup, analysis cleanup and&lt;br/&gt;execution"]
   X["Failure branch: stop success-only&lt;br/&gt;work and use bounded recovery"]
   A --&gt;|"Yes"| B
-  A --&gt;|"Explicit empty list"| N --&gt; G
+  A --&gt;|"Empty selection or all inputs excluded"| N --&gt; G
   B --&gt;|"Yes"| C --&gt; D
   B --&gt;|"No"| D
   D --&gt;|"Success"| E
@@ -813,7 +813,7 @@ Figure&nbsp;3: Released clearing order. Development source preserves curated pac
 </div>
 <p>Preview skips both final-output clear operations, even if an output setting asks for them. With <code>scripts: []</code>, hooks can still run and an output build may export existing artifacts; that is not proof of complete analysis-free retry identity.</p>
 <p>The target routes eligible safe output/data roles and rendered docs through an explicitly selected versioned cache, keeping configured final destinations separate. Inputs retain their declared meaning; no undeclared <code>docs</code> or cache mapping is invented. Ordinary scripts can still write elsewhere: path helpers and staging are <strong>not automatic isolation of every write</strong>.</p>
-<p>The selected execution order must follow the supported plan. Within the execute step, a selected Quarto or Bookdown project renders once, at the position of its last selected document; other documents render standalone where listed, and an automatic project build runs the top-level scripts after the project (projr 0.9 <code>R/engines.R</code>). Do not infer other mixed-renderer ordering or RStudio/Quarto R API parity from this figure.</p>
+<p>The selected execution order must follow the supported plan. Within the execute step, a selected Quarto or Bookdown project renders once, at the position of its last selected document; other documents render standalone where listed, and an automatic project build runs the top-level scripts after the project (projr 0.9 <code>R/engines.R</code>). A Quarto exclusion-only list filters both the native project inputs and the top-level scripts. Selection preparation verifies the effective book structure and inputs before execution. The renderer checks them again at launch. Do not infer other mixed-renderer ordering or RStudio/Quarto R API parity from this figure.</p>
 </div>
 </div>
 </div>
