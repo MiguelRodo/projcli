@@ -48,6 +48,23 @@ and rationale, link executed tests, and distinguish approved, implemented and
 unverified behavior. Changing a reference baseline does not silently change the
 product contract.
 
+## Manifest snapshot paths on upstream main after 0.15.0
+
+- **Same.** Manifest reads reject unsafe relative filenames before installing
+  files. Projcli verifies the snapshot checksum and validates each expanded row.
+  A library caller passing an index entry directly to `manifest_store::expand`
+  now gets label and digest validation before opening the snapshot.
+  [projr manifest validation](https://github.com/SATVILab/projr/commit/3dd76dc56cc78f4e93659475fee28cd2535a3273)
+- **Verification.** The manifest-store, configured-restore, restore/get and
+  ordinary local manifest suites passed locally (43 tests). The library fixture
+  checks digest and label rejection before a lookup. The local restore fixture
+  supplies a checksum-valid snapshot with a malformed filename and verifies
+  the existing input bytes survive. The new
+  checks reuse the index validator and existing row validation. Ponytail review
+  kept the change in the shared reader with no new validation layer. The raw CSV
+  decoder remains available for syntax-only inspection. New provider transports
+  need their own validation and test evidence.
+
 ## Credential file exclusions on upstream main after 0.15.0
 
 **Same in source.** projr adds four conventional credential filenames to its

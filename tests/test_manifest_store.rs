@@ -33,6 +33,27 @@ fn versions(store_dir: &Utf8Path, label: &str) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
+fn expansion_checks_constructed_entries_before_looking_for_files() {
+    let (_temp, root) = temp();
+    let mut entry = store::IndexEntry {
+        label: "output".into(),
+        version: "v1.2.0".into(),
+        directory_version: "v1.2.0".into(),
+        snapshot: "not-a-snapshot".into(),
+    };
+    let error = store::expand(&root, std::slice::from_ref(&entry)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Invalid directory manifest snapshot identifier")
+    );
+    entry.snapshot = store::sha256_hex(b"");
+    entry.label.clear();
+    let error = store::expand(&root, &[entry]).unwrap_err();
+    assert!(error.to_string().contains("Directory label"), "{error:#}");
+}
+
+#[test]
 fn version_map_reuses_snapshots_and_records_first_versions() {
     let (_dir, root) = temp();
     let s = root.join("manifests");

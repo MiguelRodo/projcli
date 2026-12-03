@@ -161,6 +161,7 @@ fn decode_csv<const N: usize>(
 }
 
 /// Decodes a snapshot's `fn,hash` rows without reordering them.
+/// Use [`expand`] to verify the file and validate its inventory rows.
 pub fn decode_files(bytes: &[u8]) -> anyhow::Result<Vec<(String, String)>> {
     Ok(decode_csv(bytes, FILE_COLUMNS)?
         .into_iter()
@@ -209,6 +210,13 @@ pub fn order_index(entries: Vec<IndexEntry>) -> anyhow::Result<Vec<IndexEntry>> 
         .collect())
 }
 
+fn valid_snapshot_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// Decodes and validates one label's `versions.csv`, whose directory name is
 /// `directory`. A header-only index is empty. Every row must share one
 /// nonempty label encoding to `directory`, versions must be unique and
@@ -234,11 +242,7 @@ pub fn decode_index(bytes: &[u8], directory: &str) -> anyhow::Result<Vec<IndexEn
                 entry.label == first.label
                     && !entry.version.is_empty()
                     && versions.insert(entry.version.as_str())
-                    && entry.snapshot.len() == 64
-                    && entry
-                        .snapshot
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    && valid_snapshot_id(&entry.snapshot)
             }),
         "Invalid directory manifest index in {directory}/{INDEX}"
     );
@@ -439,6 +443,8 @@ pub fn read_index(store: &Utf8Path, label: Option<&str>) -> anyhow::Result<Vec<I
 }
 
 /// Relative path of an entry's immutable snapshot inside its store.
+/// Pass entries from [`read_index`] or [`decode_index`]. [`expand`] accepts
+/// directly constructed entries and validates them before it opens files.
 pub fn snapshot_path(entry: &IndexEntry) -> String {
     format!(
         "{}/files-{}.csv",
@@ -449,10 +455,16 @@ pub fn snapshot_path(entry: &IndexEntry) -> String {
 
 /// Reads and checksum-verifies the snapshot of each entry, expanding them to
 /// four-column rows. An empty snapshot yields one blank-file marker row.
+/// Invalid labels, snapshot identifiers, checksums and inventory rows are errors.
 pub fn expand(store: &Utf8Path, entries: &[IndexEntry]) -> anyhow::Result<Vec<ManifestRow>> {
     let mut snapshots: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let mut rows = Vec::new();
     for entry in entries {
+        crate::path_safety::validate_directory_label(&entry.label)?;
+        anyhow::ensure!(
+            valid_snapshot_id(&entry.snapshot),
+            "Invalid directory manifest snapshot identifier"
+        );
         let relative = snapshot_path(entry);
         if !snapshots.contains_key(&relative) {
             let path = store.join(&relative);
