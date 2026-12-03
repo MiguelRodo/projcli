@@ -92,7 +92,7 @@ flowchart TB
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
-  F["[R] Enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
+  F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
   R["Source: production renv snapshot<br/>when enabled or auto-detected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
@@ -232,7 +232,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
-  H["Source, production only:<br/>selected renv snapshot and documentation;<br/>render existing README, then capture output inventory"]
+  H["Source, production only:<br/>selected renv snapshot and documentation;<br/>update citations, render README,<br/>then capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;<br/>close managed recovery boundary"]
   S["[R] Export configured local CAS<br/>destinations, if selected"]
@@ -441,7 +441,7 @@ flowchart TB
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]
-  E --> F["Capture output/docs and write manifest history<br/>Prepend BUILDLOG and CHANGELOG entries"]
+  E --> F["Update selected citation files and render README<br/>Capture output/docs and write manifest history<br/>Prepend BUILDLOG and CHANGELOG entries"]
   F --> G["Existing optional publication<br/>End hooks then next-dev"]
 ```
 

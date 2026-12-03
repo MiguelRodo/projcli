@@ -726,6 +726,10 @@ pub fn build_project_with_policies(
         });
 
         let version_before = original_version.to_string(true);
+        let seed_preview_version = is_dev
+            && original_version.dev == 0
+            && project_root.join("VERSION").try_exists()?
+            && crate::get::buildlog_base(project_root)?.as_deref() == Some(version_before.as_str());
         let (initial_version, next_version) =
             crate::run_context::version_plan(original_version.clone(), mode)?;
         // projr placeholders resolve once, before hooks, and stay frozen for the build.
@@ -864,6 +868,16 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        let citations = crate::citations::Citations::prepare(
+            project_root,
+            if publishing {
+                build.cite.as_ref()
+            } else {
+                None
+            },
+            &initial_version.to_string(false),
+            &environment,
+        )?;
         let mut staged_outputs = Vec::new();
         if output_build && run_analysis {
             for label in config
@@ -919,6 +933,12 @@ pub fn build_project_with_policies(
                     !crate::path_safety::portable_paths_overlap(&changelog, base),
                     "Managed destination overlaps project CHANGELOG.md"
                 );
+                for path in citations.paths() {
+                    anyhow::ensure!(
+                        !crate::path_safety::portable_paths_overlap(path, base),
+                        "Managed destination overlaps citation file {path}"
+                    );
+                }
             }
         }
         if r_actions.readme == Some(true) {
@@ -1065,6 +1085,7 @@ pub fn build_project_with_policies(
         ] {
             managed.push(project_root.join(name).into_std_path_buf());
         }
+        managed.extend(citations.paths().map(|path| path.as_std_path().to_owned()));
         if markdown.is_some() {
             managed.push(project_root.join("CHANGELOG.md").into_std_path_buf());
             managed.push(project_root.join(".projr/BUILDLOG.md").into_std_path_buf());
@@ -1206,6 +1227,17 @@ pub fn build_project_with_policies(
                     .map(|path| path.into_std_path_buf())
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
+        // A clone of a recorded release may lack its post-build development bump.
+        // Its repaired version is the baseline restored by a subsequent preview failure.
+        if seed_preview_version {
+            crate::git::repair_preview_version(
+                project_root,
+                &environment,
+                &original_version,
+                &initial_version,
+                sync_description,
+            )?;
+        }
         if let Some(plan) = &restricted {
             managed.extend(
                 plan.dependencies()
@@ -1624,7 +1656,19 @@ pub fn build_project_with_policies(
                     }
                 }
                 includes.install(project_root)?;
-                crate::r_housekeeping::run(project_root, r_actions, &environment, false)?;
+                // README may consume citation metadata. Keep the existing post batch
+                // when no citation file is selected.
+                let separate_readme =
+                    r_actions.readme == Some(true) && citations.paths().next().is_some();
+                let mut housekeeping = r_actions;
+                if separate_readme {
+                    housekeeping.readme = Some(false);
+                }
+                crate::r_housekeeping::run(project_root, housekeeping, &environment, false)?;
+                citations.apply()?;
+                if separate_readme {
+                    crate::r_housekeeping::render_readme(project_root, r_actions, &environment)?;
+                }
                 if let Some(markdown) = &markdown {
                     let outputs = crate::manifest::capture_build(
                         project_root,
@@ -1994,6 +2038,7 @@ pub fn build_project_with_policies(
                         &initial_version,
                         &next_version,
                         sync_description,
+                        false,
                     )?
                 } else {
                     None
