@@ -83,9 +83,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="../site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -669,7 +669,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="development-preview" class="level2">
 <h2 class="anchored" data-anchor-id="development-preview">Development preview</h2>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> build-dev</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Development runs execute the existing script selection with development Git settings disabled. The CLI does not create or update VERSION, update ignore files, clear released output or previous caches, promote rendered documents into <code>docs</code>, or export to configured local archives. These rules apply on success and failure, even when production configuration enables cleanup, commits or export.</p>
+<p>Development runs execute the existing script selection with development Git settings disabled. When an existing release VERSION matches the newest completed release in the project BUILDLOG, development source writes its dev successor before hooks and updates DESCRIPTION if synchronization is enabled. For example, <code>v4.0.1</code> becomes <code>v4.0.1-1</code>. This repair survives a later preview failure. Other previews retain the previous VERSION bytes or absence. The CLI does not update ignore files, clear released output or previous caches, promote rendered documents into <code>docs</code>, or export to configured local archives. These rules apply on success and failure, even when production configuration enables cleanup, commits or export.</p>
 <p>Scripts should explicitly write preview artefacts into their declared cache or staging locations. A subprocess is not a filesystem sandbox: scripts, hooks and renderers can still write where their own code/configuration directs them. Renderer configuration rewriting and script working-directory behavior retain their existing semantics. This change does not introduce automatic output redirection, recursive discovery or a new project-root policy.</p>
 </section>
 <section id="explicit-empty-script-lists" class="level2">
