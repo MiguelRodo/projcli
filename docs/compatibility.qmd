@@ -5355,14 +5355,15 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   error connection, including in GUI sessions. Success stays quiet. Progress
   and worker text remain separate from the condition and machine response.
   Issue #957 compares the two adapters. [0.12 reference](https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R)
-- **Different.** Python streams all diagnostics live. R uses a private
-  temporary directory for the protocol response. Stderr is drained in chunks
-  with a 16 KiB in-memory tail. Display errors preserve the CLI condition.
-  The parent waits for worker termination before removing its response file,
-  including when Windows still holds it open after a timeout.
+- **Different.** Python streams all diagnostics live. R polls stdout and stderr together, retaining up to
+  8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs
+  no temporary file, including during timeout cleanup on Windows. Display
+  errors preserve the CLI condition.
   Arbitrary diagnostics can contain user-supplied text.
 - **Evidence.** R subprocess fixtures verify visible failure details, truncated
-  large logs, and no child text in the structured condition.
+  large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and
+  rejection of NUL and invalid UTF-8 on either side of a valid reply. The
+  published preview.4 CLI exercised the complete R transport fixture on Linux.
 - **Ponytail (full).** Kept the existing processx transport, timeout, tree
   cleanup, response-size check and machine error decoding.
 

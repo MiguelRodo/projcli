@@ -34,8 +34,7 @@ Raw command output, stderr and machine error text are withheld from conditions:
 arbitrary child logs cannot be reliably secret-redacted. On a failed command,
 the last 16 KiB of child stderr are printed to the R error console. Successful
 calls remain quiet. Result data remains the requested data.
-The response read is bounded to 8 MiB; subprocess output file size and execution
-side effects are not a resource or transaction guarantee.
+The adapter reads both subprocess pipes and retains responses up to 8 MiB.
 On timeout or interruption effects may already have occurred; never blindly
 retry publication. Global transport/project/help flags cannot override the
 adapter before a literal argument separator.

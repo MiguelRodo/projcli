@@ -219,14 +219,17 @@
   }
 }
 
-.proj_run <- function(binary, args, env, timeout, output) {
+.proj_run <- function(binary, args, env, timeout) {
   started <- proc.time()[["elapsed"]]
   child <- processx::process$new(
     binary,
     args,
     env = env,
     stdin = NULL,
-    stdout = output,
+    stdout = "|",
+    # processx returns text. A one-byte encoding lets us recover the original
+    # bytes, including split UTF-8 sequences, before interpreting the protocol.
+    encoding = "latin1",
     stderr = "|",
     windows_hide_window = TRUE,
     cleanup_tree = TRUE
@@ -241,54 +244,76 @@
     },
     add = TRUE
   )
+  output <- rawConnection(raw(), "wb")
+  on.exit(close(output), add = TRUE)
   buffer <- new.env(parent = emptyenv())
   buffer$tail <- raw()
   buffer$omitted <- FALSE
-  drain <- function() {
-    chunk <- charToRaw(child$read_error(16384L))
-    data <- c(buffer$tail, chunk)
-    if (length(data) > 16384L) {
-      buffer$omitted <- TRUE
-      data <- utils::tail(data, 16384L)
-    }
-    buffer$tail <- data
+  buffer$oversized <- FALSE
+  bytes <- function(text) {
+    iconv(text, from = "UTF-8", to = "latin1", toRaw = TRUE)[[1L]]
   }
-  while (child$is_alive()) {
+  drain <- function(polled) {
+    if (polled[["output"]] == "ready") {
+      chunk <- tryCatch(
+        bytes(child$read_output(16384L)),
+        error = function(e) {
+          .proj_error("invalid_protocol", "The CLI response could not be read.")
+        }
+      )
+      if (seek(output) + length(chunk) > 8 * 1024^2) {
+        buffer$oversized <- TRUE
+      }
+      if (!buffer$oversized) writeBin(chunk, output)
+    }
+    if (polled[["error"]] == "ready") {
+      data <- c(buffer$tail, bytes(child$read_error(16384L)))
+      if (length(data) > 16384L) {
+        buffer$omitted <- TRUE
+        data <- utils::tail(data, 16384L)
+      }
+      buffer$tail <- data
+    }
+  }
+  finished <- FALSE
+  repeat {
+    if (!finished && !child$is_alive()) {
+      child$wait()
+      child$kill_tree(close_connections = FALSE)
+      finished <- TRUE
+    }
+    if (
+      finished && !child$is_incomplete_output() && !child$is_incomplete_error()
+    ) {
+      break
+    }
     remaining <- timeout - (proc.time()[["elapsed"]] - started)
     if (remaining <= 0) {
       return(list(timeout = TRUE))
     }
     polled <- child$poll_io(as.integer(min(200, ceiling(1000 * remaining))))
-    if (polled[["error"]] == "ready") drain()
-  }
-  child$wait()
-  # Close inherited writers before draining any bytes left by the worker.
-  child$kill_tree(close_connections = FALSE)
-  while (
-    child$is_incomplete_error() && child$poll_io(0)[["error"]] == "ready"
-  ) {
-    drain()
+    # An unrelated descendant may still hold an idle writer after CLI exit.
+    if (finished && !any(polled == "ready")) {
+      break
+    }
+    drain(polled)
   }
   list(
     status = child$get_exit_status(),
+    output = rawConnectionValue(output),
+    oversized = buffer$oversized,
     diagnostics = buffer$tail,
     omitted = buffer$omitted
   )
 }
 
 .proj_capture <- function(binary, args, env, timeout) {
-  workspace <- tempfile("projcli-response-")
-  if (!dir.create(workspace, mode = "0700")) {
-    .proj_error(
-      "transport_failed",
-      "Cannot prepare the CLI response directory."
-    )
-  }
-  on.exit(unlink(workspace, recursive = TRUE), add = TRUE)
-  output <- file.path(workspace, "stdout")
   result <- tryCatch(
-    suppressWarnings(.proj_run(binary, args, env, timeout, output)),
+    suppressWarnings(.proj_run(binary, args, env, timeout)),
     error = function(e) {
+      if (inherits(e, "projcli_error")) {
+        stop(e)
+      }
       .proj_error(
         "transport_failed",
         paste0(
@@ -326,16 +351,17 @@
       error = function(e) NULL
     )
   }
-  size <- file.info(output)$size
-  if (is.na(size) || size > 8 * 1024^2) {
+  if (result$oversized) {
     .proj_error(
       "invalid_protocol",
       "The CLI response exceeds the supported size."
     )
   }
-  bytes <- readBin(output, "raw", n = as.integer(size))
-  text <- tryCatch(rawToChar(bytes), error = function(e) "")
+  text <- rawToChar(result$output)
   Encoding(text) <- "UTF-8"
+  if (!validUTF8(text)) {
+    .proj_error("invalid_protocol", "The CLI response contains invalid UTF-8.")
+  }
   list(text = text, status = result[["status"]])
 }
 
