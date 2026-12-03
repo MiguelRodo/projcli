@@ -590,7 +590,20 @@ fn project_pdf_artifacts_succeed_with_document_or_inherited_project_format() {
         fs::write(root.join("_projr.yml"), "directories:\n  cache:\n    path: cache\n  docs:\n    path: published\nconfig:\n  git:\n    use_proj_cred_helper: false\nbuild:\n  scripts: [report.qmd]\n  git: false\n  restrictions:\n    not_behind: false\n").unwrap();
         fs::create_dir(root.join("bin")).unwrap();
         fs::write(root.join("bin/Rscript"), "#!/bin/sh\nexit 0\n").unwrap();
-        fs::write(root.join("bin/quarto"), "#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\nif sys.argv[1:2]==['inspect']: print('{\"files\":{\"input\":[]}}'); raise SystemExit(0)\nif sys.argv[1:2] == ['render']:\n root=Path(os.environ['PROJ_PROJECT_ROOT'])\n line=next(line for line in (root/'_quarto.yml').read_text().splitlines() if line.strip().startswith('output-dir:'))\n p=Path(line.split(':',1)[1].strip().strip(chr(34)).strip(chr(39)))\n p.mkdir(parents=True,exist_ok=True)\n (p/'report.pdf').write_bytes(b'%PDF-fresh-document')\n").unwrap();
+        let quarto = r#"#!/usr/bin/env python3
+import os, sys, json
+from pathlib import Path
+root=Path(os.environ['PROJ_PROJECT_ROOT'])
+if sys.argv[1:2] == ['inspect']:
+    project={'config':{'project':{'type':'default'}},'files':{'input':['report.qmd'],'config':['_quarto.yml']}}
+    print(json.dumps(project if Path(sys.argv[2]).is_dir() else {'formats': {'pdf': {}}}))
+if sys.argv[1:2] == ['render']:
+    line=next(line for line in (root/'_quarto.yml').read_text().splitlines() if line.strip().startswith('output-dir:'))
+    p=Path(line.split(':',1)[1].strip().strip(chr(34)).strip(chr(39)))
+    p.mkdir(parents=True,exist_ok=True)
+    (p/'report.pdf').write_bytes(b'%PDF-fresh-document')
+"#;
+        fs::write(root.join("bin/quarto"), quarto).unwrap();
         for name in ["quarto", "Rscript"] {
             fs::set_permissions(
                 root.join("bin").join(name),
