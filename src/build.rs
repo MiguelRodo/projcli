@@ -1238,11 +1238,10 @@ pub fn build_project_with_policies(
                     .map(|path| path.as_std_path().to_owned()),
             );
         }
-        let preview_claims = crate::cas_remote::preview_claims(preview_stores)?;
         let backup = crate::build_state::BuildState::capture_with_claims(
             &recovery_caches,
             &managed,
-            preview_claims,
+            || crate::cas_remote::preview_claims(preview_stores),
         )?;
         // Native tools may emit beside their input. Restore those original compiled
         // artifacts after staging on success too, so Git never sweeps up scratch output.

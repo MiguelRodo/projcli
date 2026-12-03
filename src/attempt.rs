@@ -32,13 +32,7 @@ impl Attempt {
 
     /// Whether the claim still holds the exact bytes written by this attempt.
     pub(crate) fn owns_claim(&self) -> bool {
-        self.directory
-            .parent()
-            .and_then(camino::Utf8Path::from_path)
-            .is_some_and(|root| {
-                crate::path_safety::validate_native_names(root, ".projr/build.lock", false).is_ok()
-            })
-            && crate::path_safety::resolve_path(&self.claim, true).is_ok()
+        crate::path_safety::resolve_path(&self.claim, true).is_ok()
             && fs::symlink_metadata(&self.claim).is_ok_and(|metadata| metadata.is_file())
             && fs::read(&self.claim).is_ok_and(|bytes| bytes == self.bytes)
     }

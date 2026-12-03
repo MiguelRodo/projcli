@@ -15,14 +15,14 @@ pub(crate) struct BuildState {
 
 impl BuildState {
     pub(crate) fn capture(caches: &[PathBuf], paths: &[PathBuf]) -> anyhow::Result<Self> {
-        Self::capture_with_claims(caches, paths, Vec::new())
+        Self::capture_with_claims(caches, paths, || Ok(Vec::new()))
     }
 
     /// Capture destination contents while retaining exclusive ownership through recovery.
     pub(crate) fn capture_with_claims(
         caches: &[PathBuf],
         paths: &[PathBuf],
-        claims: Vec<DestinationClaim>,
+        acquire_claims: impl FnOnce() -> anyhow::Result<Vec<DestinationClaim>>,
     ) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
         let system_temp = fs::canonicalize(std::env::temp_dir())
@@ -41,11 +41,6 @@ impl BuildState {
                 anyhow::bail!("Private recovery storage overlaps disposable project cache");
             }
         }
-        let mut state = Self {
-            backup,
-            entries: Vec::new(),
-            claims,
-        };
         // Callers provide the concrete managed files/directories, not a whole-project copy.
         let mut selected: Vec<(PathBuf, PathBuf)> = paths
             .iter()
@@ -90,7 +85,16 @@ impl BuildState {
             if recovery_paths_overlap(&target, &recovery)? {
                 anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
             }
-            roots.push((identity, target.clone()));
+            roots.push((identity, target));
+        }
+        // Validate the originally absent parents against caches before claims
+        // create a store. Then capture only while the store claims are live.
+        let mut state = Self {
+            backup,
+            entries: Vec::new(),
+            claims: acquire_claims()?,
+        };
+        for (_, target) in roots {
             let saved = state.backup.path().join(state.entries.len().to_string());
             let original = match fs::symlink_metadata(&target) {
                 Ok(_) => {
@@ -154,7 +158,7 @@ impl BuildState {
     pub(crate) fn restore_result(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         let mut failures = Vec::new();
         for (target, saved) in &self.entries {
-            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims, false) {
+            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims) {
                 failures.push(format!("{}: {error:#}", target.display()));
             }
         }
@@ -270,73 +274,126 @@ fn restore_entry(
     target: &Path,
     saved: Option<&Path>,
     claims: &[DestinationClaim],
-    inside_claimed_directory: bool,
 ) -> anyhow::Result<()> {
-    let mut contains_claim = false;
+    let parent = target.parent().context("Managed state has no parent")?;
+    crate::path_safety::resolve_path(parent, true)?;
+    if claims
+        .iter()
+        .any(|claim| claim.attempt().claim_path().starts_with(target))
+    {
+        return restore_claimed(target, saved, claims);
+    }
+    // Stage every recovery byte before replacing the current entry.
+    if let Some(saved) = saved {
+        fs::create_dir_all(parent)?;
+        let staged = tempfile::Builder::new()
+            .prefix(".proj-restore-")
+            .tempdir_in(parent)?;
+        let entry = staged.path().join("entry");
+        copy_exact(saved, &entry, &[])?;
+        install_recovery(target, Some(&entry), false)
+    } else {
+        install_recovery(target, None, false)
+    }
+}
+
+fn restore_claimed(
+    target: &Path,
+    saved: Option<&Path>,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
+    let under_claim = |path: &Path| {
+        claims
+            .iter()
+            .any(|claim| claim.attempt().claim_path().starts_with(path))
+    };
     for claim in claims {
         let attempt = claim.attempt();
-        if attempt.claim_path().starts_with(target) {
+        let path = attempt.claim_path();
+        if path.starts_with(target) {
             anyhow::ensure!(
                 attempt.owns_claim(),
                 "CAS destination claim changed during preview"
             );
-            if attempt.claim_path() == target {
+            let root_parent = path
+                .ancestors()
+                .nth(3)
+                .context("Missing CAS destination parent")?;
+            crate::path_safety::validate_native_names(
+                camino::Utf8Path::from_path(root_parent)
+                    .context("CAS destination must be UTF-8")?,
+                path.strip_prefix(root_parent)?
+                    .to_str()
+                    .context("CAS claim must be UTF-8")?,
+                false,
+            )?;
+            if path == target {
                 return Ok(());
             }
-            contains_claim = true;
         }
     }
-    if contains_claim {
-        let saved = saved.context("Missing recovery copy of claimed directory")?;
-        let names = |path: &Path| -> std::io::Result<std::collections::BTreeSet<_>> {
-            fs::read_dir(path)?
-                .map(|entry| entry.map(|entry| entry.file_name()))
-                .collect()
+
+    let saved = saved.context("Missing recovery copy of claimed directory")?;
+    let names = |path: &Path| -> std::io::Result<std::collections::BTreeSet<_>> {
+        fs::read_dir(path)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect()
+    };
+    let current = names(target)?;
+    let original = names(saved)?;
+    let staged = tempfile::Builder::new()
+        .prefix(".proj-restore-")
+        .tempdir_in(target.parent().context("Managed store has no parent")?)?;
+    for name in &original {
+        if !under_claim(&target.join(name)) {
+            copy_exact(&saved.join(name), &staged.path().join(name), &[])?;
+        }
+    }
+
+    // Remove new spellings after staging the originals so case aliases cannot
+    // delete freshly restored bytes on a case-insensitive filesystem.
+    let mut failures = Vec::new();
+    for name in current.difference(&original) {
+        let path = target.join(name);
+        if !under_claim(&path)
+            && let Err(error) = install_recovery(&path, None, true)
+        {
+            failures.push(format!("{name:?}: {error:#}"));
+        }
+    }
+    for name in original {
+        let path = target.join(&name);
+        let result = if under_claim(&path) {
+            restore_entry(&path, Some(&saved.join(&name)), claims)
+        } else {
+            install_recovery(&path, Some(&staged.path().join(&name)), true)
         };
-        let current = names(target)?;
-        let original = names(saved)?;
-        let mut failures = Vec::new();
-        // Remove new spellings first on filesystems where two names can alias.
-        for name in current.difference(&original) {
-            if let Err(error) = restore_entry(&target.join(name), None, claims, true) {
-                failures.push(format!("{name:?}: {error:#}"));
-            }
+        if let Err(error) = result {
+            failures.push(format!("{name:?}: {error:#}"));
         }
-        for name in original {
-            if let Err(error) =
-                restore_entry(&target.join(&name), Some(&saved.join(&name)), claims, true)
-            {
-                failures.push(format!("{name:?}: {error:#}"));
-            }
-        }
-        anyhow::ensure!(
-            failures.is_empty(),
-            "Cannot restore claimed directory entries: {}",
-            failures.join(", ")
-        );
-        fs::set_permissions(target, fs::metadata(saved)?.permissions())?;
-        return Ok(());
     }
+    anyhow::ensure!(
+        failures.is_empty(),
+        "Cannot restore claimed directory entries: {}",
+        failures.join(", ")
+    );
+    fs::set_permissions(target, fs::metadata(saved)?.permissions())?;
+    Ok(())
+}
+
+fn install_recovery(
+    target: &Path,
+    prepared: Option<&Path>,
+    allow_link_removal: bool,
+) -> anyhow::Result<()> {
     let parent = target.parent().context("Managed state has no parent")?;
     crate::path_safety::resolve_path(parent, true)?;
-    // Prepare and validate all recovery bytes before removing the current target.
-    // A missing/corrupt backup must never turn recovery into further data loss.
-    let prepared = if let Some(saved) = saved {
-        fs::create_dir_all(parent)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".proj-restore-")
-            .tempdir_in(parent)?;
-        copy_exact(saved, &staging.path().join("entry"), &[])?;
-        Some(staging)
-    } else {
-        None
-    };
     match fs::symlink_metadata(target) {
         Ok(metadata) => {
             // Refuse substituted links, including directory junctions, rather than following them.
             if metadata.file_type().is_symlink() {
                 anyhow::ensure!(
-                    inside_claimed_directory,
+                    allow_link_removal,
                     "Managed state was replaced with a symlink"
                 );
                 #[cfg(windows)]
@@ -362,7 +419,7 @@ fn restore_entry(
         Err(error) => return Err(error.into()),
     }
     if let Some(prepared) = prepared {
-        fs::rename(prepared.path().join("entry"), target)?;
+        fs::rename(prepared, target)?;
     }
     Ok(())
 }

@@ -3408,15 +3408,16 @@ destination clearing.
   store, and projr does not consult the projcli reservation for future writes.
   Projcli's complete-store export verifies and preserves the reservation.
   Tree, flat and legacy CAS previews hold the same store claim through capture
-  and recovery. A retry
-  requires the same version baseline and identical snapshot. From a checkout
+  and recovery. Cache-overlap checks use the original destination paths before
+  claim creation can introduce missing parents. A retry requires the same version baseline and identical snapshot. From a checkout
   left at the failed release, a normal build advances the version.
 - **Verification.** Configured tree, explicit tree and configured restore
   suites passed locally. The CLI fixtures cover an occupied store, exact local
   rollback, different checkouts targeting one version, remote metadata written
   before version records, project-only metadata, a matching retry, concurrently
   started checkouts, flat preview contention, preview link and rename recovery,
-  inconsistent reservations and an export/import round trip.
+  inconsistent reservations, an export/import round trip and cache overlap
+  through an initially absent directory.
 - **Ponytail (full).** Reuse the ordinary local writer claim, tree identity
   calculation and immutable object writer. The full-reference check scans
   visible metadata one reference at a time; add an index if measured history
