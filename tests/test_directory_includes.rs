@@ -53,7 +53,7 @@ const PREVIEW: &[&str] = &["build-dev", "--non-interactive"];
 
 #[test]
 fn nested_includes_refresh_in_preview_production_inventory_and_archive() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let root = tmp.path();
     fs::create_dir_all(root.join("input/nested/empty")).unwrap();
     fs::write(root.join("input/.sample"), "raw content").unwrap();
