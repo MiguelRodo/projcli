@@ -1755,18 +1755,26 @@ pub fn build_project_with_policies(
             Ok(())
         };
         let end_hooks = |transition: Option<&crate::git::DevTransition>| {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
-            mark_stage(result)?;
-            // End hooks are immediately before the next development-version bump.
-            if !is_dev {
-                crate::path_safety::resolve_path(project_root.join("VERSION").as_std_path(), true)?;
-                if let Some(transition) = transition {
-                    crate::git::record_dev_transition(project_root, &environment, transition)?;
+            let finish = || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("End hook panicked unexpectedly")));
+                mark_stage(result)?;
+                // End hooks are immediately before the next development-version bump.
+                if !is_dev {
+                    crate::path_safety::resolve_path(
+                        project_root.join("VERSION").as_std_path(),
+                        true,
+                    )?;
+                    if let Some(transition) = transition {
+                        crate::git::record_dev_transition(project_root, &environment, transition)?;
+                    }
+                    version_set_at_with_sync(project_root, &next_version, sync_description)?;
                 }
-                version_set_at_with_sync(project_root, &next_version, sync_description)?;
-            }
-            Ok(())
+                Ok(())
+            };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(finish)).unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("Build finalization panicked unexpectedly"))
+            })
         };
         let prepare_log = || {
             crate::attempt_log::AttemptLog::prepare(
