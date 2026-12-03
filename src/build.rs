@@ -401,6 +401,7 @@ pub fn build_project_with_policies(
         .flatten()
         .cloned()
         .collect();
+        let include_order = crate::directory_include::ordered(&project_config.directories)?;
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -419,18 +420,23 @@ pub fn build_project_with_policies(
         }
 
         // Pre-flight Environment Verification
+        let exclusions_only = build_scripts.as_ref().is_some_and(|scripts| {
+            !scripts.is_empty() && scripts.iter().all(|item| item.starts_with('!'))
+        });
+        let quarto_exclusions = exclusions_only && quarto_exists && !bookdown_exists;
         let mut resolved_files = if let Some(scripts) = &build_scripts {
             // An exclusion-only list means automatic discovery minus the exclusions.
-            if (quarto_exists || bookdown_exists)
-                && !scripts.is_empty()
-                && scripts.iter().all(|script| script.starts_with('!'))
-            {
+            if bookdown_exists && exclusions_only {
                 anyhow::bail!(
-                    "Exclusion-only script lists are not yet supported with a Quarto or Bookdown project; list the selected scripts and documents explicitly"
+                    "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
                 );
             }
             crate::script_selection::resolve(project_root, scripts, &config, || {
-                resolve_fallback_scripts(project_root, &all_hooks)
+                let mut files = resolve_fallback_scripts(project_root, &all_hooks)?;
+                if quarto_exclusions {
+                    files.retain(|file| !crate::engines::is_document(file));
+                }
+                Ok(files)
             })?
         } else if !quarto_exists && !bookdown_exists {
             resolve_fallback_scripts(project_root, &all_hooks)?
@@ -441,6 +447,42 @@ pub fn build_project_with_policies(
                 .into_iter()
                 .filter(|file| !crate::engines::is_document(file))
                 .collect()
+        };
+        let (native_inspection, native_chapters) = if quarto_exclusions {
+            // Selecting the effective profile can change which project inputs exist.
+            // Validate the complete engine options once the surviving steps are known.
+            if let Some(profile) = selection.args_engine.as_ref().and_then(|options| {
+                options
+                    .get("quarto_project")
+                    .unwrap_or(options)
+                    .get("profile")
+            }) {
+                let project = Some(crate::engines::ProjectEngine::Quarto);
+                let args = crate::engines::EngineArgs::resolve(
+                    &serde_json::json!({"profile": profile}),
+                    &[crate::engines::Step::Project],
+                    project,
+                )?;
+                if let Some(profiles) = args.quarto_profile() {
+                    environment.set_quarto_profiles(profiles);
+                }
+            }
+            let inspection = crate::embedding::inspect(project_root, project_root, &environment)?;
+            let chapters = crate::script_selection::resolve(
+                project_root,
+                build_scripts.as_deref().unwrap(),
+                &config,
+                || {
+                    let mut inputs =
+                        crate::embedding::project_paths(project_root, &inspection, "input")?;
+                    let readme = project_root.join("README.Rmd");
+                    inputs.retain(|p| p != &readme);
+                    Ok(inputs)
+                },
+            )?;
+            (Some(inspection), Some(chapters))
+        } else {
+            (None, None)
         };
         // The root README.Rmd is never analysis, even when selected (projr).
         resolved_files.retain(|file| {
@@ -506,9 +548,12 @@ pub fn build_project_with_policies(
 
         // An explicit empty list selects no analysis; it never enables discovery or
         // renderer setup. Hooks are still validated and executed independently.
-        let run_analysis = build_scripts
-            .as_ref()
-            .is_none_or(|_| !resolved_files.is_empty());
+        let run_analysis = build_scripts.as_ref().is_none_or(|_| {
+            !resolved_files.is_empty()
+                || native_chapters
+                    .as_ref()
+                    .is_some_and(|chapters| !chapters.is_empty())
+        });
         if quarto_exists
             && bookdown_exists
             && run_analysis
@@ -531,13 +576,19 @@ pub fn build_project_with_policies(
         };
         let project_engine = present_project.filter(|project| {
             run_analysis
-                && (build_scripts.is_none() || resolved_files.iter().any(|file| project.owns(file)))
+                && (build_scripts.is_none()
+                    || native_chapters
+                        .as_ref()
+                        .is_some_and(|chapters| !chapters.is_empty())
+                    || resolved_files.iter().any(|file| project.owns(file)))
         });
-        let chapters: Vec<camino::Utf8PathBuf> = resolved_files
-            .iter()
-            .filter(|file| project_engine.is_some_and(|project| project.owns(file)))
-            .cloned()
-            .collect();
+        let chapters: Vec<camino::Utf8PathBuf> = native_chapters.unwrap_or_else(|| {
+            resolved_files
+                .iter()
+                .filter(|file| project_engine.is_some_and(|project| project.owns(file)))
+                .cloned()
+                .collect()
+        });
         let standalone_documents: Vec<camino::Utf8PathBuf> = resolved_files
             .iter()
             .filter(|file| crate::engines::is_document(file) && !chapters.contains(file))
@@ -545,7 +596,11 @@ pub fn build_project_with_policies(
             .collect();
         let quarto_exists = project_engine == Some(crate::engines::ProjectEngine::Quarto);
         let bookdown_exists = project_engine == Some(crate::engines::ProjectEngine::Bookdown);
-        let steps = crate::engines::plan(&resolved_files, build_scripts.is_some(), project_engine);
+        let steps = crate::engines::plan(
+            &resolved_files,
+            build_scripts.is_some() && !quarto_exclusions,
+            project_engine,
+        );
         let engine_args = match &selection.args_engine {
             Some(value) => crate::engines::EngineArgs::resolve(value, &steps, project_engine)?,
             None => crate::engines::EngineArgs::default(),
@@ -597,6 +652,19 @@ pub fn build_project_with_policies(
         if quarto_exists && build_scripts.is_none() {
             validate_implicit_quarto_roots(project_root, &config)?;
         }
+        let restricted = if quarto_exists && build_scripts.is_some() {
+            let inspection = match native_inspection {
+                Some(info) => info,
+                None => crate::embedding::inspect(project_root, project_root, &environment)?,
+            };
+            Some(crate::quarto_selection::Selection::capture(
+                project_root,
+                &inspection,
+                &chapters,
+            )?)
+        } else {
+            None
+        };
         if !standalone_documents.is_empty() {
             let docs = config.get_path(project_root, "docs")?;
             for file in &standalone_documents {
@@ -850,7 +918,17 @@ pub fn build_project_with_policies(
         }
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
-        let mut protected_inputs = validation_files.clone();
+        let mut selected_sources = validation_files.clone();
+        if quarto_exclusions {
+            for input in &chapters {
+                validate_quarto_input(project_root, input)?;
+            }
+            selected_sources.extend(chapters.iter().cloned());
+        }
+        let mut protected_inputs = selected_sources.clone();
+        if let Some(plan) = &restricted {
+            protected_inputs.extend(plan.dependencies().cloned());
+        }
         if publishing {
             let changelog = project_root.join("CHANGELOG.md");
             for base in ordinary
@@ -902,6 +980,17 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
+        let safe_version = cache_root
+            .as_ref()
+            .map(|cache| cache.join("projr").join(initial_version.cache_key()));
+        let output_build = !is_dev && config.output_run.unwrap_or(true);
+        let includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            safe_version.as_deref(),
+            output_build,
+        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
@@ -969,7 +1058,7 @@ pub fn build_project_with_policies(
         let startup_provenance = if !is_dev {
             Some(crate::provenance::Snapshot::capture(
                 project_root,
-                &validation_files,
+                &selected_sources,
                 (quarto_exists || bookdown_exists) && build_scripts.is_none(),
                 observed_head.clone().filter(|_| config.git.commit),
                 config.git.commit,
@@ -1000,6 +1089,9 @@ pub fn build_project_with_policies(
             .map(|uuid| crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github));
         // Capture exact local state before the first controlled project mutation.
         let mut managed = vec![];
+        if includes.manages_final() {
+            managed.push(project_root.join(".projr/includes").into_std_path_buf());
+        }
         let mut native_artifacts = Vec::new();
         let mut native_layouts = Vec::new();
         let frozen_book_assets = if bookdown_exists {
@@ -1057,7 +1149,7 @@ pub fn build_project_with_policies(
             }
         }
         let root_identity = crate::path_safety::resolve_path(project_root.as_std_path(), false)?;
-        for input in &validation_files {
+        for input in &selected_sources {
             // Reject links along the original path before canonicalizing its namespace.
             let identity = crate::path_safety::resolve_path(input.as_std_path(), true)?;
             if is_dev || identity.starts_with(&root_identity) {
@@ -1165,6 +1257,13 @@ pub fn build_project_with_policies(
                     .map(|path| path.into_std_path_buf())
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
+        if let Some(plan) = &restricted {
+            managed.extend(
+                plan.dependencies()
+                    .filter(|path| path.starts_with(project_root))
+                    .map(|path| path.as_std_path().to_owned()),
+            );
+        }
         let backup = crate::build_state::BuildState::capture(&recovery_caches, &managed)?;
         // Native tools may emit beside their input. Restore those original compiled
         // artifacts after staging on success too, so Git never sweeps up scratch output.
@@ -1193,12 +1292,35 @@ pub fn build_project_with_policies(
                 engine_originals.push((path, bytes));
             }
         }
+        if let Some(plan) = &restricted {
+            engine_originals.extend(
+                plan.originals(project_root)
+                    .filter(|(path, _)| *path != project_root.join("_quarto.yml"))
+                    .map(|(path, original)| (path.to_owned(), original.as_bytes().to_vec())),
+            );
+        }
         let restore_engines = || -> anyhow::Result<()> {
             for (path, bytes) in &engine_originals {
                 crate::path_safety::resolve_path(path.as_std_path(), true)?;
-                crate::fs_utils::write_managed_file(path, bytes).with_context(|| {
-                    format!("Cannot restore exact renderer configuration {path}")
-                })?;
+                match fs::symlink_metadata(path) {
+                    Ok(meta) => {
+                        anyhow::ensure!(
+                            meta.is_file(),
+                            "Cannot restore non-file renderer configuration {path}"
+                        );
+                        if fs::read(path)? != *bytes {
+                            crate::fs_utils::replace_managed_file(path, bytes)?;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        std::io::Write::write_all(&mut fs::File::create_new(path)?, bytes)?
+                    }
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("Cannot restore exact renderer configuration {path}")
+                        });
+                    }
+                }
             }
             Ok(())
         };
@@ -1305,6 +1427,9 @@ pub fn build_project_with_policies(
                         camino::Utf8Path::from_path(document_stage.as_ref().unwrap().path())
                             .context("Render staging path must be UTF-8")?;
                     if quarto_exists {
+                        if let Some(plan) = &restricted {
+                            plan.apply()?;
+                        }
                         let excluded = config
                             .directories
                             .keys()
@@ -1330,16 +1455,18 @@ pub fn build_project_with_policies(
                         )?;
                     }
                 }
-                if build_scripts.is_some() && !chapters.is_empty() {
-                    if quarto_exists {
-                        rewrite_quarto_yml(project_root.as_std_path(), &chapters)?;
-                    } else if bookdown_exists {
-                        rewrite_bookdown_yml(project_root.as_std_path(), &chapters)?;
-                    }
+                if bookdown_exists && build_scripts.is_some() && !chapters.is_empty() {
+                    rewrite_bookdown_yml(project_root.as_std_path(), &chapters)?;
                 }
                 if quarto_exists && has_document_analysis {
+                    let inspection =
+                        crate::embedding::inspect(project_root, project_root, &environment)?;
+                    if let Some(plan) = &restricted {
+                        plan.verify(project_root, &inspection)?;
+                    }
                     project_embedding = Some(crate::embedding::ProjectEmbedding::capture(
                         project_root,
+                        &inspection,
                         &environment,
                         &recovery_caches,
                     )?);
@@ -1398,6 +1525,9 @@ pub fn build_project_with_policies(
                                 validate_quarto_input(project_root, file)?;
                             }
                         }
+                        if let Some(embedding) = &project_embedding {
+                            embedding.verify_sources(project_root)?;
+                        }
                         for (path, expected) in &prepared_engines {
                             anyhow::ensure!(
                                 crate::fs_utils::read_managed_text(path)? == *expected,
@@ -1405,7 +1535,15 @@ pub fn build_project_with_policies(
                             );
                         }
                         if let Some(embedding) = &project_embedding {
-                            embedding.verify(project_root, &environment)?;
+                            let inspection = crate::embedding::inspect(
+                                project_root,
+                                project_root,
+                                &environment,
+                            )?;
+                            embedding.verify_inputs(project_root, &inspection)?;
+                            if let Some(plan) = &restricted {
+                                plan.verify(project_root, &inspection)?;
+                            }
                         }
                         if let Some(assets) = &frozen_book_assets {
                             remove_native_artifact(assets)?;
@@ -1460,12 +1598,22 @@ pub fn build_project_with_policies(
                     config.config.r.session,
                     &before_render,
                 )?;
-                if !is_dev
-                    && run_analysis
-                    && config.output_run.unwrap_or(true)
-                    && clear_stage == crate::yml::OutputClearStage::Post
+                if output_build && run_analysis && clear_stage == crate::yml::OutputClearStage::Post
                 {
-                    crate::clear::clear_post(project_root, false, &config, Some("post"), false)?;
+                    crate::clear::clear_post_checked(
+                        project_root,
+                        false,
+                        &config,
+                        Some("post"),
+                        false,
+                        || includes.check_script_outputs(false),
+                    )?;
+                } else {
+                    includes.check_script_outputs(
+                        output_build
+                            && run_analysis
+                            && clear_stage == crate::yml::OutputClearStage::Pre,
+                    )?;
                 }
                 if let Some(embedding) = project_embedding.take() {
                     embedding.restore_result(Ok(()))?;
@@ -1539,6 +1687,7 @@ pub fn build_project_with_policies(
                         crate::fs_utils::copy_dir_recursive(staging, &docs)?;
                     }
                 }
+                includes.install(project_root)?;
                 // README may consume citation metadata. Keep the existing post batch
                 // when no citation file is selected.
                 let separate_readme =
@@ -2222,56 +2371,6 @@ fn resolve_hook_patterns(
     // Keep the relative order of elements provided in build.scripts roughly based on include pattern order.
     // As multiple patterns might overlap, we just filter unique ordered by first match.
     Ok(final_files)
-}
-
-/// Dynamically modifies the `project.render` array in `_quarto.yml`.
-fn rewrite_quarto_yml(
-    project_root: &Path,
-    qmd_files: &[camino::Utf8PathBuf],
-) -> anyhow::Result<()> {
-    let qmd_paths: Vec<String> = qmd_files
-        .iter()
-        .map(|p| {
-            p.strip_prefix(project_root.to_string_lossy().to_string())
-                .unwrap_or(p)
-                .to_string()
-        })
-        .collect();
-
-    let quarto_path = project_root.join("_quarto.yml");
-    let content =
-        crate::fs_utils::read_managed_text(&quarto_path).context("Failed to read _quarto.yml")?;
-
-    let mut yaml: serde_yaml::Value =
-        serde_yaml::from_str(&content).context("Failed to parse _quarto.yml")?;
-
-    if let serde_yaml::Value::Mapping(ref mut map) = yaml {
-        let proj_key = serde_yaml::Value::String("project".to_string());
-        if !map.contains_key(&proj_key) {
-            map.insert(
-                proj_key.clone(),
-                serde_yaml::Value::Mapping(serde_yaml::Mapping::new()),
-            );
-        }
-
-        if let Some(serde_yaml::Value::Mapping(proj_map)) = map.get_mut(&proj_key) {
-            let render_key = serde_yaml::Value::String("render".to_string());
-
-            let seq: Vec<serde_yaml::Value> = qmd_paths
-                .into_iter()
-                .map(serde_yaml::Value::String)
-                .collect();
-            proj_map.insert(render_key, serde_yaml::Value::Sequence(seq));
-        }
-    }
-
-    let out_content = serde_yaml::to_string(&yaml).context("Failed to serialize _quarto.yml")?;
-    crate::fs_utils::replace_managed_file(
-        camino::Utf8Path::from_path(&quarto_path).context("Quarto path must be UTF-8")?,
-        out_content,
-    )
-    .context("Failed to write _quarto.yml")?;
-    Ok(())
 }
 
 /// Dynamically rewrites the output directory for external engines (`_quarto.yml` or `_bookdown.yml`).
