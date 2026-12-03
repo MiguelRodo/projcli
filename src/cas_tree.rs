@@ -325,25 +325,39 @@ fn scan(directory: &Utf8Path, relative: &str, work: &mut Expansion) -> Result<Pl
     entries.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
     Ok(Plan { entries })
 }
-fn store_file(store: &Layout, path: &Utf8Path) -> Result<String> {
+fn open_source_file(path: &Utf8Path) -> Result<fs::File> {
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     anyhow::ensure!(
         fs::symlink_metadata(path)?.is_file(),
         "CAS source file changed type"
     );
-    let mut file = fs::File::open(path).context("Cannot open current CAS source file")?;
+    let file = fs::File::open(path).context("Cannot open current CAS source file")?;
     anyhow::ensure!(
         file.metadata()?.is_file(),
         "CAS source handle is not regular"
     );
-    crate::cas::store_object(&mut file, &store.objects)
+    Ok(file)
 }
-fn store_plan(store: &Layout, plan: &Plan) -> Result<String> {
+fn store_file(store: &Layout, path: &Utf8Path) -> Result<String> {
+    crate::cas::store_object(&mut open_source_file(path)?, &store.objects)
+}
+
+fn tree_plan(store: Option<&Layout>, plan: &Plan) -> Result<String> {
     let mut entries = Vec::new();
     for entry in &plan.entries {
         let (kind, hash) = match &entry.content {
-            PlannedContent::Tree(child) => (EntryKind::Tree, store_plan(store, child)?),
-            PlannedContent::File(path) => (EntryKind::File, store_file(store, path)?),
+            PlannedContent::Tree(child) => (EntryKind::Tree, tree_plan(store, child)?),
+            PlannedContent::File(path) => {
+                let hash = match store {
+                    Some(store) => store_file(store, path)?,
+                    None => blake3::Hasher::new()
+                        .update_reader(open_source_file(path)?)?
+                        .finalize()
+                        .to_hex()
+                        .to_string(),
+                };
+                (EntryKind::File, hash)
+            }
         };
         entries.push(TreeEntry {
             name: entry.name.clone(),
@@ -351,7 +365,11 @@ fn store_plan(store: &Layout, plan: &Plan) -> Result<String> {
             hash,
         });
     }
-    publish_tree(store, &DirectoryTree::new(entries)?)
+    let tree = DirectoryTree::new(entries)?;
+    match store {
+        Some(store) => publish_tree(store, &tree),
+        None => tree.identity(),
+    }
 }
 fn store_flat_plan(
     store: Option<&Layout>,
@@ -506,7 +524,19 @@ pub fn ingest_directory(
     let source = source_path(project_root, &store, source)?;
     anyhow::ensure!(source.is_dir(), "CAS source must be an existing directory");
     let plan = scan(&source, "", &mut Expansion::default())?;
-    store_plan(&store, &plan)
+    tree_plan(Some(&store), &plan)
+}
+
+/// Compute the root identity without writing into the store.
+pub(crate) fn observe_tree(
+    project_root: &Utf8Path,
+    content: &Utf8Path,
+    metadata: &Utf8Path,
+    source: &Utf8Path,
+) -> Result<String> {
+    let store = layout(content, metadata)?;
+    let source = source_path(project_root, &store, source)?;
+    tree_plan(None, &scan(&source, "", &mut Expansion::default())?)
 }
 
 #[derive(Default)]
@@ -700,6 +730,69 @@ pub fn read_snapshot(content: &Utf8Path, metadata: &Utf8Path, id: &str) -> Resul
         "Corrupt CAS snapshot-reference identity: expected {id}, observed {actual}"
     );
     Ok(snapshot)
+}
+
+/// Look up a version in an older local tree store that has no version record.
+pub(crate) fn published_version(
+    content: &Utf8Path,
+    metadata: &Utf8Path,
+    version: &crate::ProjVersion,
+) -> Result<Option<String>> {
+    let store = layout(content, metadata)?;
+    if !store.snapshots.try_exists()? {
+        return Ok(None);
+    }
+    let mut published = None;
+    let mut count = 0;
+    let mut read_bytes = 0;
+    for shard in fs::read_dir(&store.snapshots)? {
+        let shard = shard?;
+        let name = shard.file_name();
+        let Some(prefix) = name.to_str().filter(|name| name.len() == 2) else {
+            continue;
+        };
+        if crate::cas::validate_digest(&format!("{prefix}{}", "0".repeat(62))).is_err() {
+            continue;
+        }
+        anyhow::ensure!(shard.file_type()?.is_dir(), "Invalid CAS snapshot shard");
+        for entry in fs::read_dir(shard.path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(suffix) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+                continue;
+            };
+            let id = format!("{prefix}{suffix}");
+            if crate::cas::validate_digest(&id).is_err() {
+                continue;
+            }
+            count += 1;
+            anyhow::ensure!(
+                count <= MAX_RECORDS,
+                "CAS snapshot version lookup exceeds its record budget"
+            );
+            let path = snapshot_path(&store, &id)?;
+            let bytes = metadata_bytes(&path, "snapshot reference")?;
+            read_bytes += bytes.len();
+            anyhow::ensure!(
+                read_bytes <= GRAPH_METADATA_BYTES,
+                "CAS snapshot version lookup exceeds its byte budget"
+            );
+            let snapshot = TreeSnapshot::parse(&bytes)?;
+            anyhow::ensure!(
+                snapshot.identity()? == id,
+                "Corrupt CAS snapshot-reference identity"
+            );
+            if crate::ProjVersion::parse(&snapshot.version).as_ref() == Some(version) {
+                anyhow::ensure!(
+                    published.is_none(),
+                    "Conflicting CAS snapshots for version {}",
+                    version.cache_key()
+                );
+                published = Some(id);
+            }
+        }
+    }
+    Ok(published)
 }
 
 /// Verify an explicitly selected v1 snapshot's tree identities, names and actual file bytes.

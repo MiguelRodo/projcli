@@ -118,6 +118,79 @@ fn upath(path: &Path) -> &Utf8Path {
     Utf8Path::from_path(path).unwrap()
 }
 #[test]
+fn occupied_tree_cas_destination_preserves_the_other_writers_claim_and_store() {
+    let (_temp, root, _) = setup("remote");
+    let store = root.parent().unwrap().join("store");
+    let claim = store.join(".projr/build.lock");
+    fs::create_dir_all(claim.parent().unwrap()).unwrap();
+    fs::write(&claim, b"other writer").unwrap();
+    fs::write(store.join("retained"), b"unrelated bytes").unwrap();
+    let before = files(&store);
+    let version = fs::read(root.join("VERSION")).unwrap();
+
+    let output = command(&root).arg("build").output().unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Cannot claim the local tree CAS destination"),
+        "{error}"
+    );
+    assert_eq!(files(&store), before);
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
+    assert!(!metadata(&root).exists());
+
+    fs::remove_file(&claim).unwrap();
+    success(command(&root).arg("build").output().unwrap());
+    assert!(!claim.exists());
+    assert_eq!(ids(&store, "tree-snapshots/v1").len(), 1);
+}
+
+#[test]
+fn two_checkouts_cannot_publish_different_trees_for_the_same_version() {
+    for placement in ["remote", "project"] {
+        let (_temp, first, config) = setup(placement);
+        let store = first.parent().unwrap().join("store");
+        let second = first.parent().unwrap().join("second checkout");
+        fs::create_dir_all(&second).unwrap();
+        proj::fs_utils::copy_dir_recursive(upath(&first), upath(&second)).unwrap();
+        fs::write(second.join("input/value.txt"), b"different data").unwrap();
+        save(&second, &config);
+
+        success(command(&first).arg("build").output().unwrap());
+        let record = store.join(".projr/cas-tree-versions/v1.2.4");
+        let published_id = fs::read_to_string(&record).unwrap();
+        // Remote full snapshots made by older versions, before version records,
+        // still prevent a conflicting publish.
+        if placement == "remote" {
+            fs::remove_file(&record).unwrap();
+        }
+        let before = files(&store);
+        let output = command(&second).arg("build").output().unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("Different CAS snapshot already recorded for version v1.2.4"),
+            "{error}"
+        );
+        assert_eq!(files(&store), before);
+        assert!(!metadata(&second).exists());
+        assert!(!store.join(".projr/build.lock").exists());
+
+        fs::copy(
+            first.join("input/value.txt"),
+            second.join("input/value.txt"),
+        )
+        .unwrap();
+        success(command(&second).arg("build").output().unwrap());
+        assert_eq!(fs::read_to_string(record).unwrap(), published_id);
+        assert_eq!(
+            ids(&metadata(&second), "references/v1"),
+            [published_id.trim().to_owned()]
+        );
+    }
+}
+
+#[test]
 fn actual_build_places_full_metadata_as_selected_and_keeps_a_small_project_reference() {
     for placement in ["auto", "project", "remote", "both"] {
         let (_temp, root, _config) = setup(placement);
@@ -254,7 +327,7 @@ fn preview_restores_selected_store_and_project_metadata_bytes_without_publicatio
 }
 
 #[test]
-fn second_full_reference_failure_reports_partial_publication_without_a_project_success_reference() {
+fn corrupt_existing_snapshot_fails_before_local_tree_cas_publication() {
     let (_temp, root, _config) = setup("both");
     let store = root.parent().unwrap().join("store");
     let project = metadata(&root);
@@ -290,9 +363,9 @@ fn second_full_reference_failure_reports_partial_publication_without_a_project_s
     fs::hard_link(&outside, &conflict).unwrap();
     let output = command(&root).arg("build").output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("partially published"));
-    assert_eq!(ids(&store, "tree-snapshots/v1"), [id.clone()]);
-    cas_tree::verify_snapshot(upath(&store), upath(&store), &id).unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("snapshot"));
+    assert!(ids(&store, "tree-snapshots/v1").is_empty());
+    assert!(files(&store).is_empty());
     assert_eq!(
         fs::read(&outside).unwrap(),
         b"retained conflicting metadata"
@@ -304,7 +377,7 @@ fn second_full_reference_failure_reports_partial_publication_without_a_project_s
     assert!(ids(&project, "references/v1").is_empty());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "v1.2.4"
+        "v1.2.3"
     );
 }
 #[test]

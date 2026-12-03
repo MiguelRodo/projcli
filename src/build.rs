@@ -1969,7 +1969,7 @@ pub fn build_project_with_policies(
                     }
                 }
                 for target in &cas_trees {
-                    crate::cas_remote::prepare(
+                    let preparation = crate::cas_remote::prepare(
                         project_root,
                         target,
                         &initial_version.to_string(true),
@@ -1984,6 +1984,7 @@ pub fn build_project_with_policies(
                                 project_root,
                                 target,
                                 &initial_version.to_string(true),
+                                preparation,
                             )
                         },
                         |_| None,

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::{collections::HashSet, fs};
 
 /// Full metadata placement, independent of file-object storage and manifest style.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -294,8 +294,77 @@ pub(crate) fn configured(
     }
     Ok(targets)
 }
-/// Source validation remains before actual provider entry and never creates store paths.
-pub(crate) fn prepare(root: &Utf8Path, target: &Target, version: &str) -> Result<()> {
+/// Exclusive destination coordination retained through configured tree publication.
+pub(crate) struct PreparedTree {
+    _claim: crate::attempt::Attempt,
+    version_path: Utf8PathBuf,
+    previous: Option<String>,
+}
+
+fn prepare_tree(root: &Utf8Path, target: &Target, version: &str) -> Result<PreparedTree> {
+    let version = crate::ProjVersion::parse(version).context("Invalid CAS build version")?;
+    let relative = format!(".projr/cas-tree-versions/{}", version.cache_key());
+    crate::cas_tree::native(&target.base, &relative)?;
+    fs::create_dir_all(&target.base)?;
+    let claim = crate::attempt::Attempt::acquire(&target.base)
+        .context("Cannot claim the local tree CAS destination")?;
+    let version_path = crate::cas_tree::native(&target.base, &relative)?;
+    let previous = if version_path.try_exists()? {
+        let bytes = crate::fs_utils::read_managed_bounded(&version_path, 65)?;
+        let id = std::str::from_utf8(&bytes)?
+            .strip_suffix('\n')
+            .context("Invalid CAS destination version record")?;
+        crate::cas::validate_digest(id)?;
+        Some(id.to_owned())
+    } else {
+        let remote = crate::cas_tree::published_version(&target.base, &target.base, &version)?;
+        let project =
+            crate::cas_tree::published_version(&target.base, &target.project_metadata, &version)?;
+        if let (Some(remote), Some(project)) = (&remote, &project) {
+            anyhow::ensure!(
+                remote == project,
+                "Conflicting CAS snapshots for version {}",
+                version.cache_key()
+            );
+        }
+        remote.or(project)
+    };
+    if let Some(previous) = &previous {
+        let roots = target
+            .labels
+            .iter()
+            .map(|(label, path)| {
+                Ok(DirectoryRoot {
+                    label: label.clone(),
+                    tree: crate::cas_tree::observe_tree(
+                        root,
+                        &target.base,
+                        &target.metadata[0],
+                        path,
+                    )?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let snapshot = TreeSnapshot::new(version.to_string(true), None, roots)?;
+        anyhow::ensure!(
+            snapshot.identity()? == *previous,
+            "Different CAS snapshot already recorded for version {}",
+            version.cache_key()
+        );
+    }
+    Ok(PreparedTree {
+        _claim: claim,
+        version_path,
+        previous,
+    })
+}
+
+/// Validate source paths before provider entry and claim a selected tree destination.
+pub(crate) fn prepare(
+    root: &Utf8Path,
+    target: &Target,
+    version: &str,
+) -> Result<Option<PreparedTree>> {
     TreeSnapshot::new(
         version.into(),
         None,
@@ -336,8 +405,13 @@ pub(crate) fn prepare(root: &Utf8Path, target: &Target, version: &str) -> Result
             target.format,
         )?;
     }
-    Ok(())
+    if target.style == Style::Tree {
+        Ok(Some(prepare_tree(root, target, version)?))
+    } else {
+        Ok(None)
+    }
 }
+
 /// Static evidence provider name; never copied remote titles, physical paths or credentials.
 pub(crate) fn provider(target: &Target) -> &'static str {
     if target.style == Style::Flat {
@@ -349,7 +423,12 @@ pub(crate) fn provider(target: &Target) -> &'static str {
 /// Add immutable file/tree objects, then required full references, then the lightweight project ref.
 /// Snapshot metadata has no inferred clock; identical supplied version/roots are retry-idempotent.
 /// Copy/reference failure may leave partial effects; no cross-location rollback or GC is attempted.
-pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result<String> {
+pub(crate) fn publish(
+    root: &Utf8Path,
+    target: &Target,
+    version: &str,
+    preparation: Option<PreparedTree>,
+) -> Result<String> {
     if target.style == Style::Flat {
         let directories = target
             .labels
@@ -369,6 +448,7 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
             target.format,
         );
     }
+    let preparation = preparation.context("Missing local tree CAS destination claim")?;
     let primary = &target.metadata[0];
     let mut roots = Vec::new();
     for (label, path) in &target.labels {
@@ -379,10 +459,26 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
     }
     let snapshot = TreeSnapshot::new(version.into(), None, roots)?;
     let id = snapshot.identity()?;
+    anyhow::ensure!(
+        preparation
+            .previous
+            .as_ref()
+            .is_none_or(|previous| previous == &id),
+        "CAS source changed after destination version verification"
+    );
     let result = (|| -> Result<()> {
         for location in target.metadata.iter().skip(1) {
             crate::cas_tree::copy_graph(root, &target.base, primary, location, &snapshot)?;
         }
+        // Reserve the verified identity before either full reference is advertised.
+        let record = format!("{id}\n");
+        crate::cas_tree::publish_metadata(&preparation.version_path, record.as_bytes(), |bytes| {
+            anyhow::ensure!(
+                bytes == record.as_bytes(),
+                "CAS destination version record changed"
+            );
+            Ok(())
+        })?;
         for location in &target.metadata {
             crate::cas_tree::publish_snapshot(root, &target.base, location, &snapshot)?;
         }
