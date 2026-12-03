@@ -302,6 +302,37 @@ fn restore_falls_back_to_an_identical_snapshot_and_restores_several_labels() {
 }
 
 #[test]
+fn restore_rejects_a_checksum_valid_snapshot_with_an_invalid_file_row() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let store = Utf8Path::from_path(&root).unwrap().join("store/manifests");
+    let mut entries = proj::manifest_store::read_index(&store, Some("raw-data")).unwrap();
+    assert_eq!(entries.len(), 1);
+    let invalid =
+        proj::manifest_store::encode_files(&[("directory/", "900150983cd24fb0d6963f7d28e17f72")]);
+    entries[0].snapshot = proj::manifest_store::sha256_hex(&invalid);
+    fs::write(
+        store.join(proj::manifest_store::snapshot_path(&entries[0])),
+        invalid,
+    )
+    .unwrap();
+    fs::write(
+        store.join("raw-data/versions.csv"),
+        proj::manifest_store::encode_index(&entries),
+    )
+    .unwrap();
+
+    let input = root.join("input/data.csv");
+    fs::write(&input, b"local change").unwrap();
+    let error = failure(proj(
+        &root,
+        &["restore", "--destination", "local:arch", "--clear"],
+    ));
+    assert!(error.contains("Unsafe manifest filename"), "{error}");
+    assert_eq!(fs::read(&input).unwrap(), b"local change");
+}
+
+#[test]
 fn get_local_copies_verified_directories_from_another_analysis() {
     let (temporary, root) = project("store");
     build(&root);

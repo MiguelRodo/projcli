@@ -58,6 +58,8 @@ When the exact version's archive is missing, an archive of an earlier version
 with the identical file list is used. A remote's own `manifests/` (or
 `manifest.zip`) must agree with the checkout's snapshot ("Sources disagree"
 otherwise); a Release without a manifest relies on the checkout's snapshot alone.
+Snapshot identifiers and file rows are validated before installation. A valid
+snapshot checksum still requires a safe relative filename on every file row.
 A snapshot found only at the remote is added to the checkout's manifest store. A
 missing `VERSION` is written. Nothing else in the project changes.
 
