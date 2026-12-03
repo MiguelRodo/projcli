@@ -1206,10 +1206,14 @@ flowchart TB
   D --&gt;|Legacy raw JSON| LC["Claim store and shared lookup; exact-row retry"]
   LC --&gt; G
   LC --&gt; X
-  D --&gt;|Tree| T["Save file bytes and directory fingerprints"]
+  D --&gt;|Tree| TC["Claim local store and check saved version identity"]
+  TC --&gt; T["Record possible distribution; save file and tree bytes"]
+  TC --&gt; X
+  T --&gt; TV["Verify required graphs and reserve version identity"]
+  TV --&gt; X
   D --&gt;|Flat| H["Save file bytes; claim writer and preserve earlier rows"]
   D --&gt;|No CAS| G["Existing optional Git and finalization"]
-  T --&gt; E["Save required full metadata, then snapshot records"]
+  TV --&gt; E["Publish required full snapshot records"]
   H --&gt; E
   E --&gt; F["Write lightweight project root reference"]
   F --&gt; G
@@ -1233,6 +1237,7 @@ Figure&nbsp;11: Development source: ordinary and content-addressed storage metad
 </div>
 </div>
 </div>
+<p>A preview holds the same destination claim from capture through store recovery. Recovery keeps the live claim in place until restored paths are ready.</p>
 <p>Preparation errors before any provider entry retain the pre-distribution recovery contract. Once a provider may have changed state, no cross-location rollback is claimed. Preview captures selected local stores and project remote metadata.</p>
 </section>
 <section id="explicit-snapshot-verification-and-recovery" class="level2">
