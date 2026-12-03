@@ -69,8 +69,10 @@ the newest recorded build. A copied or edited native entry retains its original
 attempt identity. Some older projects committed the previous build's record at the
 next pre-build snapshot. Replay selects the earlier pre-build code whose
 VERSION matches that release. If its code snapshot is missing, supply both
-`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section and uses the
-code checkout's production pipeline, following projr.
+`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section in their recorded order.
+A projr Pipeline YAML block selects its recorded names, including an explicit
+empty list. Older entries without that block use the code checkout's configured
+production pipeline.
 
 This operation prepares the source tree. It leaves the source repository's
 worktree, refs and index in place. It uses the installed Git with local file

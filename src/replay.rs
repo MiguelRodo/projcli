@@ -172,9 +172,17 @@ fn analysis(
             Some(crate::pipeline::Selection::Entries(p.names.clone()))
         }
         PipelineRecord::Projcli(None) => Some(crate::pipeline::Selection::None),
-        PipelineRecord::Projr => None,
+        PipelineRecord::Projr(recorded) => recorded.clone(),
     };
     let plan = crate::pipeline::plan(&project, &layers, false, selection.as_ref(), None)?;
+    if let PipelineRecord::Projr(Some(crate::pipeline::Selection::Entries(names))) =
+        &checkout.pipeline
+    {
+        ensure!(
+            &plan.names == names,
+            "Resolved pipeline names differ from the BUILDLOG"
+        );
+    }
     if let PipelineRecord::Projcli(Some(recorded)) = &checkout.pipeline {
         let evidence = crate::attempt_log::PipelineEvidence::from_plan(&plan)
             .context("Recorded pipeline could not be resolved")?;

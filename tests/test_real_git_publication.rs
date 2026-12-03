@@ -1903,3 +1903,69 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         assert!(!error.contains("replay start hook"), "{error}");
     }
 }
+
+#[test]
+fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
+    let f = Fixture::new(false);
+    let config = r#"directories:
+  output: {path: released}
+build: {scripts: [inline.py], pipeline: default}
+pipelines:
+  default: {scripts: [configured.py]}
+  fit: {scripts: [fit.py]}
+  report: {scripts: [report.py]}
+"#;
+    fs::write(f.root.join("_projr.yml"), config).unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    for profile in ["research", "print"] {
+        fs::write(f.root.join(format!(".projr/config/{profile}.yml")), "{}\n").unwrap();
+    }
+    for script in ["inline", "configured", "fit", "report"] {
+        let code = format!(
+            "import os\nassert os.environ['PROJR_PROFILE'] == 'research,print'\nwith open('released/done', 'ab') as f: f.write(b'{script} ')\n"
+        );
+        fs::write(f.root.join(format!("{script}.py")), code).unwrap();
+    }
+    // Native Metadata follows the full description, which may quote a BUILDLOG example.
+    let description = "**Description**\n\n**Metadata**\n- `projr` profile: unrelated\n\n**Pipeline**\n\n```yaml\nname: unrelated\n```";
+    let example = "~~~~markdown\n**Metadata**\n- `projr` profile: spurious\n**Pipeline**\n```yaml\nname: spurious\n```\n~~~~";
+    let mut history = String::new();
+    let cases = [
+        (None, "inline configured "),
+        (Some("name: []"), "inline "),
+        (
+            Some(
+                "name:\n- report\n- fit\nscripts:\n- report.py\n- fit.py\nhooks: {pre: [], post: []}",
+            ),
+            "inline report fit ",
+        ),
+        (Some("name: fit"), "inline fit "),
+    ];
+    for (index, (pipeline, expected)) in cases.into_iter().enumerate() {
+        let version = format!("v2.0.{index}");
+        let section = pipeline
+            .map(|yaml| format!("**Pipeline**\n\n```yaml\n{yaml}\n```\n"))
+            .unwrap_or_default();
+        history = format!(
+            "#### {version}: Completed\n\n{description}\n\n**Metadata**\n\n- `projr` profile:\nresearch\nprint\n\n{section}\n{example}\n{history}"
+        );
+        fs::write(f.root.join(".projr/BUILDLOG.md"), &history).unwrap();
+        let hash = md5::compute(expected);
+        let manifest = format!("label,fn,version,hash\noutput,done,{version},{hash:x}\n");
+        fs::write(f.root.join("manifest.csv"), manifest).unwrap();
+        fs::write(f.root.join("VERSION"), format!("{version}\n")).unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", &format!("Record {version}")]);
+        let result = f.replay(&format!("history-{index}"), &["--version", &version]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(
+            report["result"]["replay"]["comparison"]["exact"], true,
+            "{report}"
+        );
+    }
+}
