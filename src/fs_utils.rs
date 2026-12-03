@@ -270,7 +270,8 @@ pub(crate) fn close_owned_staging(staging: tempfile::TempDir) -> anyhow::Result<
 }
 
 /// Compare an existing managed path with a recovery copy by type, mode and bytes.
-/// Links and special files never match. Read errors leave recovery to the caller.
+/// Symbolic links and special files never match. On Unix, a hard-linked
+/// regular file also needs recovery. Read errors leave recovery to the caller.
 pub(crate) fn same_managed_tree(
     current: &std::path::Path,
     original: &std::path::Path,
@@ -281,6 +282,13 @@ pub(crate) fn same_managed_tree(
         return Ok(false);
     }
     if current_meta.is_file() && original_meta.is_file() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if current_meta.nlink() != 1 {
+                return Ok(false);
+            }
+        }
         if current_meta.len() != original_meta.len() {
             return Ok(false);
         }

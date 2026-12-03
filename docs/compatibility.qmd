@@ -4026,7 +4026,9 @@ Completed per-case observations are retained even if a later phase fails.
   fingerprints retain their original YAML values. In post-only mode, projcli
   checks dependencies with the captured run context after managed recovery
   capture and before Release setup. Callable settings and filters can write
-  managed files. Early recovery preserves matching entries in place.
+  managed files. Early recovery preserves matching regular files and trees
+  in place and replaces newly linked files on Unix. Native renderer package
+  probes retain their existing startup semantics.
 - **Ponytail (full).** One resolved action carries the phase selection through
   preflight, recovery and the existing R driver. The dependency check serves
   both snapshots and the early dependency check for post-only builds.

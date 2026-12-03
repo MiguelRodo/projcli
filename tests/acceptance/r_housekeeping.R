@@ -20,6 +20,7 @@ run <- function(args, success = TRUE, env = character()) {
         "QUARTO_PROFILE"
       )
   ]
+  environment <- environment[!toupper(names(environment)) %in% names(env)]
   environment[names(env)] <- env
   result <- processx::run(
     binary,
@@ -295,6 +296,9 @@ stopifnot(
   !file.exists(file.path(root, "hook-ran"))
 )
 writeLines(post_config, config_path)
+activation_path <- file.path(root, "renv", "activate.R")
+activation_copy <- file.path(root, "activation-copy")
+stopifnot(file.copy(activation_path, activation_copy, copy.mode = TRUE))
 # A project-defined renv dependency filter may write before it fails. Recovery
 # must be in place before running it, including in post-only builds.
 writeLines(
@@ -303,6 +307,10 @@ writeLines(
     "  if (!nzchar(Sys.getenv('PROJ_RUN_CONTEXT'))) return('all')",
     "  writeLines('changed by snapshot setting', 'renv.lock')",
     "  writeLines('wxyz', 'managed.txt')",
+    "  if (.Platform$OS.type == 'unix') {",
+    "    unlink('renv/activate.R')",
+    "    stopifnot(file.link('activation-copy', 'renv/activate.R'))",
+    "  }",
     "  'custom'",
     "})",
     "options(renv.snapshot.filter = function(project) {",
@@ -326,6 +334,12 @@ stopifnot(
   identical(file.mtime(untouched_output), output_mtime),
   !file.exists(file.path(root, "hook-ran"))
 )
+if (.Platform$OS.type == "unix") {
+  original_activation <- readLines(activation_copy)
+  writeLines("# disposable activation edit", activation_path)
+  stopifnot(identical(readLines(activation_copy), original_activation))
+  stopifnot(file.copy(activation_copy, activation_path, overwrite = TRUE))
+}
 unlink(file.path(root, ".Rprofile"))
 # A redirected renv state directory must not be updated outside recovery.
 outside <- tempfile("external-renv-")
