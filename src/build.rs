@@ -1148,7 +1148,13 @@ pub fn build_project_with_policies(
         // A clone of a recorded release may lack its post-build development bump.
         // Its repaired version is the baseline restored by a subsequent preview failure.
         if seed_preview_version {
-            version_set_at_with_sync(project_root, &initial_version, sync_description)?;
+            crate::git::repair_preview_version(
+                project_root,
+                &environment,
+                &original_version,
+                &initial_version,
+                sync_description,
+            )?;
         }
         let backup = crate::build_state::BuildState::capture(&recovery_caches, &managed)?;
         // Native tools may emit beside their input. Restore those original compiled
@@ -1862,6 +1868,7 @@ pub fn build_project_with_policies(
                         &initial_version,
                         &next_version,
                         sync_description,
+                        false,
                     )?
                 } else {
                     None

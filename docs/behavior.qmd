@@ -250,7 +250,9 @@ persistent credentials. Local build success remains distinct from publication fa
 When an existing release VERSION matches the most recent completed BUILDLOG
 heading, development source restores its development successor before capturing
 the preview baseline. Hooks and analysis see that version. DESCRIPTION follows
-the configured synchronization policy. Other preview starts retain their on-disk
+the configured synchronization policy. On a tracked release, the repair requires
+clean version files and records the transition in worktree-local Git metadata
+so the next production build can recognise those exact edits. Other preview starts retain their on-disk
 version bytes or absence.
 
 Preview captures managed root files/config/VERSION, selected inputs, declared

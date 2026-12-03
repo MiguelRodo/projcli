@@ -689,9 +689,12 @@ authoritative writes; complete Unicode assignment-key support is not claimed.
   and keeps this repaired version as the baseline for managed recovery.
 - **Evidence.** `test_preview_release_version` invokes an actual child script
   on success and failure, verifies the version visible to hooks and asserts
-  exact resulting bytes for recorded, unrecorded and absent versions.
+  exact resulting bytes for recorded, unrecorded and absent versions. The real-Git
+  test `repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build`
+  exercises a preview followed by a production commit and preserves existing
+  edits to tracked VERSION or DESCRIPTION when repair refuses to proceed.
 - **Ponytail (full).** Reused the bounded BUILDLOG reader, existing version
-  plan and guarded paired-file writer. No additional metadata is introduced.
+  plan, guarded paired-file writer and worktree-local Git transition record.
 
 ## Captured-root execution and explicit renderer layouts
 

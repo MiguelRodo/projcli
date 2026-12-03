@@ -1192,3 +1192,63 @@ fn crlf_description_survives_git_lf_normalization_across_two_builds() {
         );
     }
 }
+
+#[test]
+fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
+    for dirty in [None, Some("VERSION"), Some("DESCRIPTION")] {
+        let f = Fixture::new(false);
+        fs::create_dir_all(f.root.join(".projr")).unwrap();
+        fs::write(f.root.join(".projr/BUILDLOG.md"), "## v1.2.3: release\n").unwrap();
+        fs::write(f.root.join("VERSION"), "Version: v1.2.3\n").unwrap();
+        fs::write(
+            f.root.join("DESCRIPTION"),
+            "Package: fixture\nVersion: 1.2.3\nTitle: Original\n",
+        )
+        .unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "Recorded release checkout"]);
+        let head = f.text(&["rev-parse", "HEAD"]);
+        let changed = if dirty == Some("VERSION") {
+            "1.2.3\n"
+        } else {
+            "Package: fixture\nVersion: 1.2.3\nTitle: Hand edited\n"
+        };
+        if let Some(path) = dirty {
+            fs::write(f.root.join(path), changed).unwrap();
+        }
+        let out = f
+            .command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--non-interactive", "build-dev"])
+            .current_dir(&f.root)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            dirty.is_none(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let witness = f.root.join(".git/projcli-dev-transition.json");
+        assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
+        if let Some(path) = dirty {
+            assert!(!witness.exists());
+            assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), changed);
+            assert!(!f.build(false).status.success());
+        } else {
+            assert!(witness.is_file());
+            assert_eq!(
+                fs::read_to_string(f.root.join("VERSION")).unwrap(),
+                "v1.2.3-1\n"
+            );
+            let build = f.build(false);
+            assert!(
+                build.status.success(),
+                "{}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+            assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
+        }
+    }
+}
