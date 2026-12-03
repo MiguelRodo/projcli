@@ -303,6 +303,10 @@ writeLines(post_config, config_path)
 activation_path <- file.path(root, "renv", "activate.R")
 activation_copy <- file.path(root, "activation-copy")
 stopifnot(file.copy(activation_path, activation_copy, copy.mode = TRUE))
+readme_path <- file.path(root, "README.Rmd")
+readme_copy <- file.path(root, "readme-copy")
+writeLines(c("---", "output: md_document", "---"), readme_path)
+stopifnot(file.copy(readme_path, readme_copy, copy.mode = TRUE))
 # A project-defined renv dependency filter may write before it fails. Recovery
 # must be in place before running it, including in post-only builds.
 writeLines(
@@ -314,6 +318,8 @@ writeLines(
     "  if (.Platform$OS.type == 'unix') {",
     "    unlink('renv/activate.R')",
     "    stopifnot(file.link('activation-copy', 'renv/activate.R'))",
+    "    unlink('README.Rmd')",
+    "    stopifnot(file.link('readme-copy', 'README.Rmd'))",
     "  }",
     "  'custom'",
     "})",
@@ -345,8 +351,11 @@ if (.Platform$OS.type == "unix") {
   writeLines("# disposable activation edit", activation_path)
   stopifnot(identical(readLines(activation_copy), original_activation))
   stopifnot(file.copy(activation_copy, activation_path, overwrite = TRUE))
+  original_readme <- readLines(readme_copy)
+  writeLines("disposable README edit", readme_path)
+  stopifnot(identical(readLines(readme_copy), original_readme))
 }
-unlink(file.path(root, ".Rprofile"))
+unlink(c(file.path(root, ".Rprofile"), readme_path, readme_copy))
 # A redirected renv state directory must not be updated outside recovery.
 outside <- tempfile("external-renv-")
 dir.create(outside)

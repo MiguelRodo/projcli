@@ -101,6 +101,19 @@ pub(crate) fn managed_paths(root: &Utf8Path, actions: Actions) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Paths for which housekeeping preflight requires every regular file to have
+/// a single link. Recovery applies the same rule to any captured entries here.
+pub(crate) fn checked_paths(root: &Utf8Path, actions: Actions) -> Vec<PathBuf> {
+    let mut paths = managed_paths(root, actions);
+    if actions.document {
+        paths.push(root.join("R").into_std_path_buf());
+    }
+    if actions.readme {
+        paths.extend(["DESCRIPTION", "README.Rmd"].map(|name| root.join(name).into_std_path_buf()));
+    }
+    paths
+}
+
 // Native R tools write their own outputs. Check their fixed inputs/outputs before
 // launch, not merely while capturing recovery. This is not a sandbox for R code.
 fn check_tree(path: &Utf8Path) -> anyhow::Result<()> {
@@ -142,11 +155,7 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
             );
         }
     }
-    for path in managed_paths(root, actions) {
-        check_tree(Utf8Path::from_path(&path).context("Non-UTF-8 R housekeeping path")?)?;
-    }
     if actions.document {
-        check_tree(&root.join("R"))?;
         anyhow::ensure!(
             root.join("DESCRIPTION").is_file() && root.join("R").is_dir(),
             "build.r.document requires DESCRIPTION and an R directory"
@@ -159,13 +168,14 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
                 fs::symlink_metadata(&description)?.is_file(),
                 "R housekeeping requires a regular DESCRIPTION"
             );
-            check_tree(&description)?;
         }
-        check_tree(&root.join("README.Rmd"))?;
         anyhow::ensure!(
             root.join("README.Rmd").is_file(),
             "build.r.readme requires README.Rmd; create it explicitly with proj init readme --rmd"
         );
+    }
+    for path in checked_paths(root, actions) {
+        check_tree(Utf8Path::from_path(&path).context("Non-UTF-8 R housekeeping path")?)?;
     }
     Ok(())
 }

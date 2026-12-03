@@ -1083,8 +1083,10 @@ pub fn build_project_with_policies(
             managed.push(project_root.join("CHANGELOG.md").into_std_path_buf());
             managed.push(project_root.join(".projr/BUILDLOG.md").into_std_path_buf());
         }
-        let r_managed_paths = crate::r_housekeeping::managed_paths(project_root, r_actions);
-        managed.extend(r_managed_paths.iter().cloned());
+        managed.extend(crate::r_housekeeping::managed_paths(
+            project_root,
+            r_actions,
+        ));
         for entry in fs::read_dir(project_root)
             .with_context(|| format!("Cannot enumerate managed project state at {project_root}"))?
         {
@@ -1318,7 +1320,8 @@ pub fn build_project_with_policies(
             let result = crate::r_housekeeping::run(project_root, r_actions, &environment, true)
                 .and_then(|()| prepare_releases());
             if let Err(error) = result {
-                return Err(backup.restore_changed(error, &r_managed_paths));
+                let unlinked_paths = crate::r_housekeeping::checked_paths(project_root, r_actions);
+                return Err(backup.restore_changed(error, &unlinked_paths));
             }
         } else {
             prepare_releases()?;
