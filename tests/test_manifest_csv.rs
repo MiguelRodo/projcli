@@ -20,7 +20,7 @@ fn invoke(root: &Path, mode: &str) -> std::process::Output {
 }
 fn fixture(root: &Path, extra: &str) {
     fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
-    fs::write(root.join("_projr.yml"), format!("directories:\n  raw: {{path: input}}\n  cache: {{path: cache}}\n  output: {{path: released}}\n  docs: {{path: docs}}\nbuild:\n  scripts: []\n  git: false\n{extra}")).unwrap();
+    fs::write(root.join("_projr.yml"), format!("directories:\n  raw: {{path: input}}\n  cache: {{path: cache, projr: true}}\n  output: {{path: released}}\n  docs: {{path: docs}}\nbuild:\n  scripts: []\n  git: false\n{extra}")).unwrap();
     fs::create_dir(root.join("input")).unwrap();
     fs::write(root.join("input/a.csv"), b"abc").unwrap();
     fs::create_dir(root.join("released")).unwrap();
@@ -165,7 +165,10 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
     let config = fs::read_to_string(root.join("_projr.yml"))
         .unwrap()
         .replace("raw: {path: input}", "raw: {path: input, hash: false}")
-        .replace("cache: {path: cache}", "cache: {path: cache, hash: true}");
+        .replace(
+            "cache: {path: cache, projr: true}",
+            "cache: {path: cache, projr: true, hash: true}",
+        );
     fs::write(root.join("_projr.yml"), config).unwrap();
     fs::create_dir_all(root.join("cache/projr/v0.1.0")).unwrap();
     fs::write(root.join("cache/projr/v0.1.0/private"), b"framework").unwrap();

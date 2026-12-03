@@ -66,7 +66,8 @@ while not Path('continue').exists():
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("project build writer"));
     assert_eq!(fs::read(root.join(".projr/build.lock")).unwrap(), claim);
-    assert_eq!(fs::read_dir(root.join(".projr")).unwrap().count(), 1);
+    assert!(root.join(".projr/v1.2.4/manifest.csv").is_file());
+    assert_eq!(fs::read_dir(root.join(".projr")).unwrap().count(), 2);
     assert_eq!(fs::read(root.join("VERSION")).unwrap(), during);
     fs::write(root.join("continue"), b"release").unwrap();
     assert!(first.wait().unwrap().success());

@@ -316,11 +316,10 @@ Old-version renderer staging remains a known gap until the routing slice.
 
 ## Explicit logical resource lookup
 
-Safe output/data/docs-class lookup uses the selected eligible cache-class mapping,
-the captured active version and exact configured label. Final lookup preserves
+Safe output/data/docs-class lookup uses the captured build staging directory
+and the exact configured label. Final lookup preserves
 the physical mapping, including external paths. The later R-package data section defines the bounded output-r-data built-in;
-other generated labels must be declared. Directory insertion order is retained
-through configuration merging and the child snapshot. File fragments are relative
+other generated labels must be declared. Directory insertion order is retained through configuration merging. File fragments are relative
 and cannot replace/escape the role root. Queries never create directories.
 The CLI now defaults to safe lookup, integrated with captured-version consumers.
 Preview safe artifacts remain inspectable in cache and are not promoted.
@@ -331,20 +330,17 @@ included results alongside their safe outputs. Configuring an include requests
 the copy even when the script selection is empty.
 
 
-### Confirmed safe-cache selection
+### Build staging in development source
 
-Within `directories`, one cache-class mapping with boolean `safe: true` selects
-the safe cache. Otherwise an eligible exact `cache` label wins, then the first
-eligible cache-class mapping in merged declaration order. `safe: false` excludes
-a candidate. Overrides retain existing key positions. Multiple explicit selections,
-non-boolean flags, flags on non-cache roles, or all declared caches excluded are
-validation errors before build mutations. A genuinely cache-free operation remains
-valid without any cache mapping. The effective selected label is frozen with the
-run context; children do not recompute it from subsequently changed YAML.
-
-Legacy R `data` is package-generated output, not a generic input role. Its
-replacement/legacy normalization belongs to the separate `output-r-data` slice;
-this cache-selection change does not silently rename existing mappings.
+The framework defaults to `.projr/v<version>/` and uses `.projr/dev/` before
+a checkout has a version. One explicitly selected cache (`projr: true`, also
+accepted as `safe: true`) moves the staging base to `<cache>/projr/`. Without
+an override, named cache directories keep their own configured roles. A
+production build stages under its planned release version, including when
+output promotion is disabled. Run context freezes
+the base and version before hooks and scripts, including an unversioned preview.
+Private version staging is disposable. Control state such as manifest history,
+attempt records, logs and the live claim stays outside the version directory.
 
 ## Explicit path representation
 
@@ -377,7 +373,7 @@ bridge or literal Markdown resource rewriting is implied.
 ## Output lifecycle and runtime settings
 
 This source slice wires output consumers to the captured active version and
-selected eligible cache; CLI lookup defaults are now safe/auto. `settings` is runtime policy, `build` selects
+selected staging directory. CLI lookup defaults are safe/auto. `settings` is runtime policy, `build` selects
 actions, and parameters remain analytical data. `settings.output-clear-stage` is
 `none` (default), `pre` or `post`. Explicit `--output-clear-stage` wins over merged
 settings. Next comes a nonempty `PROJR_CLEAR_OUTPUT`, then `build.clear-output`
@@ -394,13 +390,12 @@ Output actions disabled by output_run:false also skip final-output clearing.
 An empty analysis selection remains upload-only and skips analysis-related clearing.
 Docs finalization is a separate fresh-document operation, not ordinary output clearing.
 
-Fresh renderer artifacts are copied to selected-cache/projr/v<active-version>/docs
+Fresh renderer artifacts are copied to the captured version staging directory beneath `docs/`
 in previews and releases. Individual render source location is preserved for native
 resource semantics. Versioned cache files remain inspectable; failed renderer scratch
 is retained there too. Generic safe output trees are copied to configured final
 destinations only on release, respecting final-output clearing policy. Unrelated
-existing final files remain under none. No cache is synthesized. Unused cache-free
-script operations remain valid; a safe path query without eligible cache fails.
+existing final files remain under none. Safe lookup uses internal staging when no cache is selected.
 Automatic old-cache removal is rejected for production until it has a bounded policy.
 
 Local finalization completes before end hooks, which immediately precede the next
@@ -455,8 +450,7 @@ Remote exact-head evidence and independent review are required before shipment.
 This supersedes earlier blanket requirements for declared data-class labels:
 output-r-data is the canonical built-in R-package data lookup, with fixed final
 target project/data even without YAML. Safe lookup derives
-<selected-cache>/projr/<active-version>/output-r-data and requires an eligible
-declared cache and valid version. Lookup never creates or activates this role.
+`output-r-data/` under the captured staging directory. Lookup never creates or activates this role.
 
 Only an explicit directories.output-r-data: {} declaration or normalized legacy
 data declaration activates managed recovery, promotion and explicitly configured

@@ -196,6 +196,7 @@ pub(crate) fn update_ignores_for_generated(
             "/.projr/manifests/.versions.lock",
             "/.projr/logs/**",
             "/.projr/source/**",
+            "/.projr/dev/",
         ]
         .map(str::to_owned),
     );
@@ -334,6 +335,34 @@ const START_MARKER: &str =
     "# Start of projr section: do not edit by hand (update with projr_ignore_auto())";
 /// End line of the managed block, byte-identical to projr's.
 const END_MARKER: &str = "# End of projr section";
+
+/// Hide retained internal scratch in ordinary Git status even after restoring a previous root .gitignore.
+pub(crate) fn mark_internal_stage(
+    root: &camino::Utf8Path,
+    stage: &camino::Utf8Path,
+) -> anyhow::Result<()> {
+    use std::io::Write;
+    if stage.parent() != Some(root.join(".projr").as_path()) {
+        return Ok(());
+    }
+    crate::path_safety::resolve_path(stage.as_std_path(), true)?;
+    if !stage.try_exists()? {
+        return Ok(());
+    }
+    let path = stage.join(".gitignore");
+    crate::path_safety::resolve_path(path.as_std_path(), true)?;
+    if path.try_exists()? {
+        anyhow::ensure!(
+            crate::fs_utils::read_managed_bounded(&path, 2)? == b"*\n",
+            "Internal staging .gitignore was modified: {path}"
+        );
+    } else {
+        let mut file = tempfile::NamedTempFile::new_in(stage)?;
+        file.write_all(b"*\n")?;
+        file.persist_noclobber(&path).map_err(|error| error.error)?;
+    }
+    Ok(())
+}
 
 /// Editable `.gitignore` defaults projr seeds once, outside the managed block.
 const GIT_STARTER: &[&str] = &[

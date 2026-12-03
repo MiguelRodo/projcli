@@ -245,9 +245,28 @@ fn analysis(
     let _claim = crate::attempt::Attempt::acquire(root)?;
     let profile = checkout.profiles.join(",");
     let (raw, layers) = crate::yml::get_combined_layers(Some(&profile), root)?;
-    let order = crate::run_context::directory_order(&raw);
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
-    let cfg = project.validate_and_resolve(root, false)?;
+    let mut cfg = project.validate_and_resolve(root, false)?;
+    // Earlier projcli releases selected the first eligible cache, preferring "cache".
+    // Reconstruct that routing only when the same code's startup record requires it.
+    if checkout.code_commit == checkout.build_commit
+        && checkout
+            .startup
+            .as_ref()
+            .is_some_and(|s| s.selected_cache())
+        && !cfg.directories.values().any(|dir| dir.safe == Some(true))
+    {
+        let order = crate::run_context::directory_order(&raw);
+        let label = order
+            .iter()
+            .filter(|label| {
+                label.to_ascii_lowercase().starts_with("cache")
+                    && cfg.directories[*label].safe != Some(false)
+            })
+            .min_by_key(|label| !label.eq_ignore_ascii_case("cache"))
+            .context("The recorded staging cache is missing")?;
+        cfg.directories.get_mut(label).unwrap().safe = Some(true);
+    }
     ensure!(
         crate::directory_include::ordered(&project.directories)?.is_empty(),
         "Replay of directory includes is not implemented"
@@ -356,19 +375,11 @@ fn analysis(
         crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
     let quarto = crate::run_context::select_quarto_profiles(env.text("QUARTO_PROFILE"), root)?;
     env.set_quarto_profiles(&quarto);
-    let cache = crate::paths::select_safe_cache(
-        cfg.directories.iter().map(|(l, d)| (l.as_str(), d.safe)),
-        &order,
-    )?;
-    let documents = documents::Documents::plan(
+    let staged = checked_path(
         root,
-        &scripts,
-        &sources,
-        &cfg,
-        &dirs,
-        cache.as_deref(),
-        &version.cache_key(),
+        &crate::paths::version_stage(&cfg.build_root(root)?, Some(&version)),
     )?;
+    let documents = documents::Documents::plan(root, &scripts, &sources, &cfg, &dirs, &staged)?;
     let execution = cfg
         .settings
         .execution_directory
@@ -378,7 +389,7 @@ fn analysis(
         &cfg,
         checkout.profiles.clone(),
         quarto,
-        order,
+        Some(version.clone()),
         version.clone(),
         false,
     )?;
@@ -399,7 +410,7 @@ fn analysis(
             &cfg,
             execution,
             clear,
-            cache.is_some(),
+            cfg.directories.values().any(|dir| dir.safe == Some(true)),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
@@ -440,7 +451,11 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
+        if staged.try_exists()? {
+            fs::remove_dir_all(checked_path(root, &staged)?)?;
+        }
         hooks(&pre)?;
+        fs::create_dir_all(checked_path(root, &staged)?)?;
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
             ensure!(
@@ -452,7 +467,7 @@ fn analysis(
             if label.eq_ignore_ascii_case("output-r-data") {
                 // The production build retains curated package files under all clear policies.
                 fs::create_dir_all(path)?;
-            } else if !get::is_raw(label) {
+            } else if is_managed_output(label) {
                 empty(root, path)?;
             }
         }
@@ -485,20 +500,14 @@ fn analysis(
         if let Some(saved_native) = native.take() {
             saved_native.restore_result(Ok(()))?;
         }
-        if let Some(cache) = cache {
-            let cache = &dirs[&cache];
-            for (label, dest) in dirs
-                .iter()
-                .filter(|(label, _)| crate::paths::is_generated_output(label))
-            {
-                let staged = checked_path(
-                    root,
-                    &cache.join("projr").join(version.cache_key()).join(label),
-                )?;
-                if staged.try_exists()? {
-                    checked_path(root, dest)?;
-                    crate::copy_dir_recursive(&staged, dest)?;
-                }
+        for (label, dest) in dirs
+            .iter()
+            .filter(|(label, _)| crate::paths::is_generated_output(label))
+        {
+            let source = checked_path(root, &staged.join(label))?;
+            if source.try_exists()? {
+                checked_path(root, dest)?;
+                crate::copy_dir_recursive(&source, dest)?;
             }
         }
         hooks(&post)?;

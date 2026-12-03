@@ -51,12 +51,16 @@ package folder.
 
 ## Explicit safe lookup and file fragments
 
-`--target safe` maps declared output/docs-class labels to
-`<selected-cache>/projr/v<active-version>/<exact-declared-label>`.
-One explicit `safe: true` cache wins; otherwise eligible exact label `cache` wins,
-then the first eligible cache in merged declaration order. `safe: false` excludes
-a candidate. The chosen label is captured for child queries. A release version has no dev suffix; dev cache
-keys use a hyphen, such as `v1.2.3-4`. Other roles retain their configured targets.
+`--target safe` places output and docs labels under
+`.projr/v<active-version>/<declared-label>`. When the checkout has neither a
+VERSION nor a DESCRIPTION version, standalone queries and previews use
+`.projr/dev/<declared-label>`. A release build uses its planned release version.
+To select an external staging directory, set `projr: true` on exactly one
+cache label. Its `<cache>/projr/` then replaces `.projr/` as the staging base.
+When both files specify a version, VERSION wins. The safe docs path uses the
+declared label even when its final directory has a different name. Build
+children inherit the selected location and version. A development version
+such as `v1.2.3-4` uses the same spelling in the filesystem.
 
 `--target final` addresses the explicitly configured destination, including an
 absolute external directory. The CLI defaults to `safe`; production promotion is
@@ -68,8 +72,7 @@ Optional parts extend the selected role, for example:
 proj path get --label output --target safe figures result.png
 ```
 
-Queries do not create directories. Unknown labels, missing cache/version for safe
-lookup, absolute/drive-qualified parts and parent traversal fail clearly. Explicit
+Queries do not create directories. Unknown labels, malformed existing version files, absolute/drive-qualified parts and parent traversal fail clearly. Explicit
 directory mappings stay mandatory; `output-model` does not imply an `output` alias.
 Path representation and native execution cwd remain separate policies.
 
@@ -105,7 +108,7 @@ proj path get --label output-r-data result.rda
 ~~~
 
 The first returns project/data even without YAML; the second derives a safe target
-from the selected declared cache and active version. Neither creates directories
+from the captured staging directory. Neither creates directories
 nor activates cleanup, recovery, promotion or publication of package data.
 Explicitly declare directories.output-r-data: {} to activate ordinary output
 management. Legacy _projr data declarations normalize before merging.

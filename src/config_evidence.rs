@@ -252,6 +252,28 @@ impl Fingerprint {
             && *self == Self::capture_fields(combined, false).bind_policy(policy)
     }
 
+    /// Verify records from before the `safe` selector was normalized to `projr`.
+    pub(crate) fn matches_legacy_staging(&self, combined: &Value, policy: &str) -> bool {
+        if self.blake3.is_none()
+            || !combined
+                .get("directories")
+                .and_then(Value::as_object)
+                .is_some_and(|dirs| dirs.values().any(|dir| dir.get("projr").is_some()))
+        {
+            return false;
+        }
+        let mut legacy = combined.clone();
+        for dir in legacy["directories"].as_object_mut().unwrap().values_mut() {
+            if let Some(fields) = dir.as_object_mut()
+                && let Some(value) = fields.shift_remove("projr")
+            {
+                fields.insert("safe".into(), value);
+            }
+        }
+        *self == Self::capture(&legacy).bind_policy(policy)
+            || self.matches_pre_renv(&legacy, policy)
+    }
+
     fn capture_fields(combined: &Value, include_renv: bool) -> Self {
         let mut writer = Canonical {
             hash: blake3::Hasher::new_derive_key("projcli merged analysis configuration v1"),

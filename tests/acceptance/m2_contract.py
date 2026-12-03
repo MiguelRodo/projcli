@@ -84,7 +84,7 @@ def main():
                 assert result.returncode==0,result.stderr
                 expected=f'value\n{input_value*factor}\n'.encode()
                 final=root/'released/result.csv';assert final.read_bytes()==expected
-                assert (root/f'cache/projr/{release}/output/result.csv').read_bytes()==expected
+                assert (root/f'.projr/{release}/output/result.csv').read_bytes()==expected
                 records=[(path,json.loads(path.read_text())) for path in (root/'.projr/attempts').glob('*.json')]
                 path,record=next((p,r) for p,r in records if r['release_version']==release)
                 assert record['status']=='completed' and record['git']['commit']=='not_requested'
@@ -124,7 +124,7 @@ def main():
             result,failure=invoke(binary,root,failure_env,'build','--patch')
             assert result.returncode!=0 and failure['error']['code']=='command_failed'
             assert failure_witness.read_bytes()==b'analysis reached exit17 after output overwrite'
-            failed_cache=root/'cache/projr/v1.2.6/output/result.csv'
+            failed_cache=root/'.projr/v1.2.6/output/result.csv'
             assert failed_cache.read_bytes()==b'failed-only-output\n'
             shutil.copyfile(failed_cache,args.artifacts/'failed-cache-result.csv')
             shutil.copyfile(failure_witness,args.artifacts/'failure-witness.txt')

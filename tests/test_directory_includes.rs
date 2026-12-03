@@ -6,7 +6,7 @@ const CONFIG: &str = r#"directories:
   docs: {path: published}
   raw: {path: input}
   raw-missing: {path: never-created}
-  cache-graphs: {path: scratch, safe: true}
+  cache-graphs: {path: scratch, projr: true}
 build:
   scripts: []
   git: false
@@ -136,7 +136,7 @@ fn cache_free_output_build_and_nonpromoting_build_use_the_selected_roots() {
     invoke(root, &disabled, BUILD, true);
     assert!(!root.join("final").exists());
     assert_eq!(
-        fs::read(root.join("scratch/projr/v1.2.4/output/raw/sample")).unwrap(),
+        fs::read(root.join(".projr/v1.2.4/output/raw/sample")).unwrap(),
         b"bytes"
     );
     invoke(root, config, BUILD, true);

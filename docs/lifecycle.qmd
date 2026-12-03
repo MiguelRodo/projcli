@@ -228,7 +228,7 @@ parity from this figure.
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
-  A["[R] Restore renderer config;<br/>stage and validate cache artifacts;<br/>restore native artifacts"]
+  A["Restore renderer config;<br/>stage and validate versioned artifacts;<br/>restore native artifacts"]
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
@@ -270,6 +270,12 @@ that local release and skips the bump; partial external effects are not undone.
 Without publication, end-hook failure still uses bounded managed recovery.
 Preview runs end hooks, then restores captured managed state without a version
 transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.
+
+In development source, preview output and the production staging area use
+`.projr/v<version>/` by default. Before versioning, previews stage in
+`.projr/dev/`. Explicit `projr: true` on a cache places the same version
+directory under its `projr/` child. The renderer and child path queries share
+this captured directory.
 
 After document collection and ordinary promotion, configured output directory
 includes copy their source labels in dependency order. Production inventories

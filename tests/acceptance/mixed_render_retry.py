@@ -108,7 +108,7 @@ def run_case(binary, workspace, artifacts, project):
     for filename in ['01-failed-html.html', '02-failed-pdf.pdf', '03-break.html']:
         assert not (root / filename).exists(), filename
 
-    scratch = list((root / 'cache/projr/v1.2.4').glob('.proj-render-*'))
+    scratch = list((root / '.projr/v1.2.4').glob('.proj-render-*'))
     assert len(scratch) == 1 and scratch[0].is_dir()
     assert 'Renderer scratch retained for inspection' in failed.stderr
     retained = files(scratch[0])
@@ -142,7 +142,7 @@ def run_case(binary, workspace, artifacts, project):
     for path in ['previous.html', 'previous.pdf']:
         assert git('show', f'HEAD:{path}') == preserved[path], path
     final = files(root / 'published')
-    cached = files(root / 'cache/projr/v1.2.4/docs')
+    cached = files(root / '.projr/v1.2.4/docs')
     assert final == cached
     assert '04-kept.html' in final and b'SUCCESSFUL-SMALLER-REPORT' in final['04-kept.html']
     assert not any(failed_artifact(path) for path in final)

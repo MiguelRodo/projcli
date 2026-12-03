@@ -296,6 +296,15 @@ impl Snapshot {
         }
     }
 
+    /// Whether the recorded run routed safe output through a configured cache.
+    pub(crate) fn selected_cache(&self) -> bool {
+        self.configuration
+            .policy
+            .get("cache_selected")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+
     /// Check the recorded startup plan before replaying that same code revision.
     /// Captures with no effective fingerprint can still verify their source list and policy.
     pub(crate) fn verify_replay_plan(
@@ -322,6 +331,7 @@ impl Snapshot {
                     .is_none_or(|recorded| {
                         Some(recorded) == policy.effective.as_ref()
                             || recorded.matches_pre_renv(combined, &policy.policy_blake3)
+                            || recorded.matches_legacy_staging(combined, &policy.policy_blake3)
                     }),
             "Effective configuration differs from the recorded build"
         );

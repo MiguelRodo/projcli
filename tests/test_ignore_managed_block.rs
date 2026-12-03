@@ -5,7 +5,7 @@ const START: &str =
     "# Start of projr section: do not edit by hand (update with projr_ignore_auto())";
 const END: &str = "# End of projr section";
 /// Managed Git file rules, sorted as written to disk.
-const FILE_RULES: &str = ".Renviron\n.env\n.env.local\n.httr-oauth\n/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n";
+const FILE_RULES: &str = ".Renviron\n.env\n.env.local\n.httr-oauth\n/.projr/dev/\n/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n";
 const GIT_STARTER: &str = ".vdoc.*\n.DS_Store\nThumbs.db\n.Rproj.user\n.Rhistory\n.RData\n\
 .Ruserdata\n_projr-local.yml\n_environment.local\n";
 
