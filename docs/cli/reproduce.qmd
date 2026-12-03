@@ -17,8 +17,9 @@ tracked raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
-It runs start hooks, checks the raw hashes again before analysis, then clears the clone's output, docs and cache
-directories, runs the scripts from the clone's root, copies staged output trees including empty subdirectories
+It runs start hooks, checks the raw hashes again before analysis, then clears the clone's ordinary output, docs and cache
+directories. As in a production build, it retains tracked package datasets in
+`data/` for the analysis. Equality for this role includes retained files. It runs the scripts from the clone's root, copies staged output trees including empty subdirectories
 and runs end hooks. Child path and version queries use the selected build.
 A separately checked out copy of the release commit supplies the comparison
 baseline even when `--commit` selects different code. The result gives the
@@ -32,7 +33,7 @@ The CLI keeps a requested checkout directory for inspection after execution fail
 With no `--path`, a successful replay keeps its clone under the temporary directory
 and reports its path. Inside the clone it restores the code
 revision's VERSION after execution. Renderer projects, individual documents,
-enabled R housekeeping (including detected README and renv actions) and dependency reconstruction for DESCRIPTION/renv.lock
+enabled R housekeeping (including detected README and renv actions), directory includes and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. It requires raw inputs in the baseline checkout. Script output
 streams to stderr in human and machine modes.

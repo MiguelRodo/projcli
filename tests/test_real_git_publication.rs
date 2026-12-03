@@ -1727,3 +1727,67 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         assert!(!error.contains("replay start hook"), "{error}");
     }
 }
+
+#[test]
+fn reproduce_retains_curated_package_data_and_checks_includes_before_hooks() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("  cache:", "  output-r-data: {}\n  cache:")
+        .replace("  scripts:", "  hooks: {pre: [start.py]}\n  scripts:");
+    fs::write(&base, &config).unwrap();
+    fs::create_dir(f.root.join("data")).unwrap();
+    fs::write(f.root.join("data/curated.rda"), b"curated dataset").unwrap();
+    fs::write(f.root.join("start.py"), "print('include guard witness')\n").unwrap();
+    let script = f.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap().replace(
+        "target.write_bytes(b'result\\n84\\n')",
+        "target.write_bytes(Path('data/curated.rda').read_bytes())",
+    );
+    fs::write(script, analysis).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "read tracked curated package data"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let replay = f.replay("curated", &[]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let clone = f.root.parent().unwrap().join("curated");
+    assert_eq!(
+        fs::read(clone.join("data/curated.rda")).unwrap(),
+        b"curated dataset"
+    );
+    assert_eq!(
+        fs::read(clone.join("released/results.csv")).unwrap(),
+        b"curated dataset"
+    );
+
+    fs::write(
+        base,
+        config.replace(
+            "  cache:",
+            "  output-copy: {path: copy, include: [output]}\n  cache:",
+        ),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "select directory includes in alternate revision",
+    ]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay("includes", &["--version", "1.2.4", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(error.contains("Replay of directory includes"), "{error}");
+    assert!(!error.contains("include guard witness"), "{error}");
+}

@@ -146,6 +146,10 @@ fn analysis(
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
     let cfg = project.validate_and_resolve(root, false)?;
     ensure!(
+        crate::directory_include::ordered(&project.directories)?.is_empty(),
+        "Replay of directory includes is not implemented"
+    );
+    ensure!(
         !root.join("_quarto.yml").try_exists()? && !root.join("_bookdown.yml").try_exists()?,
         "Replay of document projects is not implemented"
     );
@@ -262,7 +266,7 @@ fn analysis(
             cache.is_some(),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
-        recorded.verify_replay_plan(root, &sources, &policy)?;
+        recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
     let inputs = prepare_inputs(baseline, root, &dirs, &profile, &checkout.version)?;
     let saved =
@@ -295,7 +299,10 @@ fn analysis(
             );
         }
         for (label, path) in &dirs {
-            if !get::is_raw(label) {
+            if label.eq_ignore_ascii_case("output-r-data") {
+                // The production build retains curated package files under all clear policies.
+                fs::create_dir_all(path)?;
+            } else if !get::is_raw(label) {
                 empty(root, path)?;
             }
         }
