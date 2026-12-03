@@ -718,6 +718,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#native-local-script-replay-projr-0.12.0" id="toc-native-local-script-replay-projr-0.12.0" class="nav-link" data-scroll-target="#native-local-script-replay-projr-0.12.0">Native local script replay (projr 0.12.0)</a></li>
   <li><a href="#replay-selection-from-projr-git-history-0.12.0" id="toc-replay-selection-from-projr-git-history-0.12.0" class="nav-link" data-scroll-target="#replay-selection-from-projr-git-history-0.12.0">Replay selection from projr Git history (0.12.0)</a></li>
   <li><a href="#reproducing-a-release-from-archived-raw-files-projr-0.12.0" id="toc-reproducing-a-release-from-archived-raw-files-projr-0.12.0" class="nav-link" data-scroll-target="#reproducing-a-release-from-archived-raw-files-projr-0.12.0">Reproducing a release from archived raw files (projr 0.12.0)</a></li>
+  <li><a href="#standalone-document-replay-projr-0.12.0" id="toc-standalone-document-replay-projr-0.12.0" class="nav-link" data-scroll-target="#standalone-document-replay-projr-0.12.0">Standalone document replay (projr 0.12.0)</a></li>
   <li><a href="#r-frontend-failure-diagnostics-2-december-2026" id="toc-r-frontend-failure-diagnostics-2-december-2026" class="nav-link" data-scroll-target="#r-frontend-failure-diagnostics-2-december-2026">R frontend failure diagnostics (2 December 2026)</a></li>
   <li><a href="#python-subprocess-frontend-29-november-2026" id="toc-python-subprocess-frontend-29-november-2026" class="nav-link" data-scroll-target="#python-subprocess-frontend-29-november-2026">Python subprocess frontend (29 November 2026)</a></li>
   <li><a href="#windows-r-acceptance-dependencies-2-december-2026" id="toc-windows-r-acceptance-dependencies-2-december-2026" class="nav-link" data-scroll-target="#windows-r-acceptance-dependencies-2-december-2026">Windows R acceptance dependencies (2 December 2026)</a></li>
@@ -2251,6 +2252,15 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <li><strong>Independent review.</strong> Added an offline ID-only fixture for tracked and empty raw directories. A loopback fixture rejects a conflicting Release manifest even for input that another provider can supply. The local publication fixture checks a literal <code>~/saved/@uuid</code> path and rejects a corrupt exact archive before contacting another provider.</li>
 <li><strong>Remaining gaps.</strong> Output comparison still needs local output inventories. Renderer projects and environment reconstruction remain separate.</li>
 <li><strong>Ponytail review (full).</strong> Replay uses restore’s archive selection, manifest comparison, staging, MD5 verification, ZIP handling and file installer. It writes recovered files in the private baseline before the code checkout.</li>
+</ul>
+</section>
+<section id="standalone-document-replay-projr-0.12.0" class="level2">
+<h2 class="anchored" data-anchor-id="standalone-document-replay-projr-0.12.0">Standalone document replay (projr 0.12.0)</h2>
+<ul>
+<li><strong>Same.</strong> Replay runs the selected standalone Quarto and R Markdown documents and compares the resulting docs files to the original manifest. <a href="https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/reproduce.R">projr reproduce build</a></li>
+<li><strong>Different.</strong> Projcli freezes each native output layout, preserves existing products beside the source and copies newly rendered documents and assets into the selected cache and final docs directory. Replay uses installed renderers. Project-wide rendering and historical engine arguments remain open.</li>
+<li><strong>Evidence.</strong> The real Git fixture renders a standalone Quarto and R Markdown file in a configured scripts directory when their engines are installed. It verifies HTML content, final/cache equality, comparison rows and restoration of prior native products. A leading script that changes a format must fail before the renderer can write to the new path. The pinned Linux renderer image exercised both formats. The renderer fixture checks the same linked SVG in production and replay with <code>settings.self-contained-html: false</code>. Both discard a script-created final docs file during staged promotion and reject standalone <code>metadata-file</code> and <code>metadata-files</code> inputs before the replay hook runs.</li>
+<li><strong>Ponytail review (full).</strong> Replay reuses the build’s native engine, document path planner, destination mapping, staged copy and recovery.</li>
 </ul>
 </section>
 <section id="r-frontend-failure-diagnostics-2-december-2026" class="level2">
