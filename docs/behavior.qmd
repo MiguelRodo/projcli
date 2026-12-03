@@ -1208,6 +1208,11 @@ for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`
 preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
+Production builds and directory initialization refresh the managed Git ignore
+rules for conventional credential files at any depth. A project with DESCRIPTION
+also gets root-anchored package exclusions for the same four names. See the
+[list of names and Git override behavior](cli/ignore.qmd).
+
 ## projr 0.9 remotes schema and archive version check
 
 Registered remotes stay restore sources whether or not `build.dest` lists them
