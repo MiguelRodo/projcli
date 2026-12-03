@@ -74,6 +74,11 @@ Document renderers and hooks keep their own execution rules.
   stores (`xet`) have different requirements; see the [storage guides](../cas-github.qmd).
 - **Git:** The CLI uses your installed Git and its existing authentication.
   Configure Git identity and remote access before enabling commits or pushes.
+- **Citations.** Set `build.cite: true` or select `cff`, `codemeta` and
+  `inst-citation` individually. A production output build preflights existing
+  selected files and updates project version fields before recording history
+  and publication. Selected citation files are restored after a recoverable
+  failure. [Configuration](../configuration.qmd)
 - **Mutual Exclusion Checking:** Before executing, `proj build` checks for project-level configurations (`_quarto.yml` and `_bookdown.yml`). If both exist and the build targets include Quarto or RMarkdown documents, it stops before any hook runs, to prevent conflicting rendering.
 - **Explicit Execution (Path A):**
   - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. A list of only exclusions means automatic discovery minus the matches. For example, `scripts: ["!drafts/**", "!scratch.R"]` renders the remaining native Quarto inputs, then runs the remaining top-level scripts. Bookdown requires explicit selections.
@@ -114,7 +119,11 @@ proj build-dev
 ```
 
 Development runs execute the existing script selection with development Git
-settings disabled. The CLI does not create or update VERSION, update ignore
+settings disabled. When an existing release VERSION matches the newest completed
+release in the project BUILDLOG, development source writes its dev successor
+before hooks and updates DESCRIPTION if synchronization is enabled. For example,
+`v4.0.1` becomes `v4.0.1-1`. This repair survives a later preview failure.
+Other previews retain the previous VERSION bytes or absence. The CLI does not update ignore
 files, clear released output or previous caches, promote rendered documents into
 `docs`, or export to configured local archives. These rules apply on success and
 failure, even when production configuration enables cleanup, commits or export.

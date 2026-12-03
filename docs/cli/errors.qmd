@@ -10,9 +10,10 @@ so a shell or frontend can stop instead of treating the diagnostic as success.
 Failed Git staging, commits and GitHub creation propagate as initialization errors;
 a failed remote inspection does not proceed to GitHub creation.
 
-This defines success versus failure, not stable error codes, a JSON result schema
-or a capability protocol. Diagnostics remain human-readable text. Commands may
-perform work before failing; a nonzero status is not a rollback guarantee.
+The ordinary CLI reports human-readable errors on stderr. With `--machine`,
+stdout carries a versioned JSON response with a stable error code. Detailed
+operation diagnostics use stderr. Commands may perform work before failure.
+[Machine protocol and error codes](../machine.qmd)
 
 ## Explicit noninteractive execution
 

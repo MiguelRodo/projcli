@@ -705,6 +705,29 @@ key. ASCII case precedence and native non-Unicode values retain their dedicated
 platform tests. Unicode alias rejection is tested on Windows before analysis or
 authoritative writes; complete Unicode assignment-key support is not claimed.
 
+## Repairing a released version at preview startup (projr 0.12.0)
+
+- **Same.** An existing release VERSION that matches the newest completed
+  BUILDLOG release starts a preview at its development successor. Previews of
+  another version, an existing dev version, or a project with no VERSION keep
+  the original file or its absence. The guard also recognizes the legacy root
+  BUILDLOG. [Upstream development version guard](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build.R#L857-L871)
+- **Different.** projcli honors the explicit DESCRIPTION synchronization policy
+  and keeps this repaired version as the baseline for managed recovery.
+- **Evidence.** `test_preview_release_version` invokes an actual child script
+  on success and failure, verifies the version visible to hooks and asserts
+  exact resulting bytes for recorded, unrecorded and absent versions. The real-Git
+  test `repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build`
+  exercises a preview followed by a production commit and preserves existing
+  edits to tracked VERSION or DESCRIPTION when repair refuses to proceed. It also
+  checks long VERSION formatting, exact index bytes and hidden Git edits. Repair
+  requires normally tracked files even when an assume-unchanged or skip-worktree
+  entry currently matches HEAD. Root-specific witnesses retain fixed-size hashes.
+  A missing scoped witness permits reading an older worktree witness whose root,
+  HEAD and version bytes match.
+- **Ponytail (full).** Reused the bounded BUILDLOG reader, existing version
+  plan, guarded paired-file writer and worktree-local Git transition record.
+
 ## Captured-root execution and explicit renderer layouts
 
 **Different/new, approved root policy:** relative to pinned projr
@@ -3916,6 +3939,45 @@ Completed per-case observations are retained even if a later phase fails.
   ignored-package calculation, including its self-exclusion policy. A regular
   file named `renv` with no lockfile leaves automatic snapshots off.
 
+## Production citation versions in projr 0.12.0
+
+- **Same.** `build.cite` selects all files with `true` or individual files with
+  `cff`, `codemeta` and `inst-citation` booleans. Omission, `false`, preview and
+  disabled-output builds skip the update. Only selected files already on disk
+  are candidates. The production release version is written before the inventory
+  and histories. A co-selected README renders after the citation metadata.
+  [Pinned build selection](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L44-L73)
+- **Deliberate difference.** projr invokes package generators and can remove
+  `inst/CITATION` before rewriting it. projcli updates existing project version
+  fields and conventional package-version notes in place. Comments, authors,
+  article and dependency versions, identifiers and custom R expressions survive.
+  Existing `inst/CITATION` requires base R to parse the file without executing its
+  code. Scalar replacements must parse as exactly the intended semantic change.
+  No automatic package installation. [Pinned generators](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/cite.R)
+- **README order differs.** Both implementations update citations after the post
+  snapshot and documentation. projr writes its manifest before rendering the README.
+  projcli captures generated README outputs before publication by rendering the README
+  first, using its preflighted library settings and skipping a third snapshot.
+  [Pinned projr 0.15.0 build order](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build.R#L775-L802)
+- **Evidence.** `tests/test_citations.rs` exercises real CLI builds, per-file
+  selection, disabled outputs, previews, missing files, CRLF, static and dynamic
+  R entries, nested dependency versions, software and article citations,
+  preflight, hard links, symlinks and rollback after an end hook observes the
+  release version. A real R Markdown README reads the new citation. Its generated
+  output is checked against the release manifest. With renv installed the fixture
+  also requires the normal autoloader guard at startup.
+  All six cases passed with R and pandoc in the network-isolated Linux acceptance
+  image. Copies of projr 0.12.0's own citation files also exercised its dynamic R
+  citation and generated CFF/CodeMeta layouts. The startup fingerprint includes
+  an enabled citation policy.
+- **Remaining limits.** Multiple R citation entries are kept as authored.
+  The CLI does not regenerate authors, dependencies, years or publication
+  identifiers from DESCRIPTION. Encodings or YAML layouts that cannot be
+  updated while preserving authored metadata fail before hooks.
+- **Ponytail full review.** Reused the configured Rscript, native JSON/YAML
+  parsers, existing destination overlap checks and guarded local recovery.
+  CFF and CodeMeta-only builds need no R runner.
+
 ## Optional R housekeeping local candidate (26 October)
 
 Same intent: legacy SATVILab/projr@3ac29595d0e39552495d863661b99ea015d59d3d
@@ -5498,6 +5560,10 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 
 ## Native local script replay (projr 0.12.0)
 
+- **Current integration.** Script replay rejects production citation updates
+  before hooks when a selected file exists. Missing selected files still permit
+  replay. Build and replay share guarded path selection, and the real-Git
+  profile and pipeline fixture exercises both cases without starting R.
 - **Rechecked against 0.15.0.** The real-Git test runs a recorded profile with
   README rendering disabled, a one-build pipeline override and mixed-case Python
   script and hook suffixes. Alternate revisions with automatic README or renv
@@ -5598,6 +5664,24 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 - **Ponytail review (full).** Replay uses restore's archive selection, manifest
   comparison, staging, MD5 verification, ZIP handling and file installer.
   It writes recovered files in the private baseline before the code checkout.
+
+## R frontend failure diagnostics (2 December 2026)
+
+- **New.** A failed CLI invocation displays the last 16 KiB of stderr on R's
+  error connection, including in GUI sessions. Success stays quiet. Progress
+  and worker text remain separate from the condition and machine response.
+  Issue #957 compares the two adapters. [0.12 reference](https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R)
+- **Different.** Python streams all diagnostics live. R polls stdout and stderr together, retaining up to
+  8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs
+  no temporary file, including during timeout cleanup on Windows. Display
+  errors preserve the CLI condition.
+  Arbitrary diagnostics can contain user-supplied text.
+- **Evidence.** R subprocess fixtures verify visible failure details, truncated
+  large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and
+  rejection of NUL and invalid UTF-8 on either side of a valid reply. The
+  published preview.4 CLI exercised the complete R transport fixture on Linux.
+- **Ponytail (full).** Kept the existing processx transport, timeout, tree
+  cleanup, response-size check and machine error decoding.
 
 ## Python subprocess frontend (29 November 2026)
 
