@@ -161,6 +161,17 @@ pub(crate) fn run(
     invoke(root, actions, env, if before { "pre" } else { "post" })
 }
 
+/// Render the selected README after citation updates with the preflighted R libraries.
+pub(crate) fn render_readme(
+    root: &Utf8Path,
+    mut actions: RBuildConfig,
+    env: &RunEnvironment,
+) -> anyhow::Result<()> {
+    actions.document = false;
+    validate(root, actions)?;
+    invoke(root, actions, env, "readme")
+}
+
 /// Explicit initialization is separate from snapshots and restoration.
 pub(crate) fn initialize_renv(root: &Utf8Path, env: &RunEnvironment) -> anyhow::Result<()> {
     for name in ["renv", "renv.lock", ".Rprofile"] {
@@ -302,8 +313,8 @@ if (identical(stage, "init")) {
         }
         if (package_readme) need("pkgbuild")
     }
-    if (identical(stage, "pre") || identical(stage, "post")) {
-        if (snapshot) {
+    if (stage %in% c("pre", "post", "readme")) {
+        if (snapshot && stage != "readme") {
             # Follow the project's renv snapshot mode. Resolve the package set once
             # so the missing-dependency check and snapshot see the same selection.
             type <- renv::settings$snapshot.type(project = root)
@@ -335,7 +346,7 @@ if (identical(stage, "init")) {
             renv::snapshot(project = root, lockfile = file.path(root, "renv.lock"),
                 packages = packages, library = .libPaths(), prompt = FALSE)
         }
-        if (identical(stage, "post")) {
+        if (stage %in% c("post", "readme")) {
             if (document) devtools::document(pkg = root)
             if (readme) {
                 render_readme <- function(root) {
