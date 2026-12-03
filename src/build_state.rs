@@ -370,14 +370,27 @@ fn restore_claimed(
     };
     let current = names(target)?;
     let original = names(saved)?;
-    let staged = tempfile::Builder::new()
-        .prefix(".proj-restore-")
-        .tempdir_in(target)?;
-    for name in &original {
-        if !under_claim(&target.join(name)) {
-            copy_exact(&saved.join(name), &staged.path().join(name), &[])?;
+    let changed: std::collections::BTreeSet<_> = original
+        .iter()
+        .filter(|name| {
+            let path = target.join(name);
+            !under_claim(&path)
+                && (!current.contains(*name)
+                    || !crate::fs_utils::same_managed_tree(&path, &saved.join(name), &[], &[])
+                        .unwrap_or(false))
+        })
+        .collect();
+    let staged = if changed.is_empty() {
+        None
+    } else {
+        let stage = tempfile::Builder::new()
+            .prefix(".proj-restore-")
+            .tempdir_in(target)?;
+        for name in &changed {
+            copy_exact(&saved.join(name), &stage.path().join(name), &[])?;
         }
-    }
+        Some(stage)
+    };
 
     // Remove new spellings after staging the originals so case aliases cannot
     // delete freshly restored bytes on a case-insensitive filesystem.
@@ -390,12 +403,14 @@ fn restore_claimed(
             failures.push(format!("{name:?}: {error:#}"));
         }
     }
-    for name in original {
-        let path = target.join(&name);
+    for name in &original {
+        let path = target.join(name);
         let result = if under_claim(&path) {
-            restore_entry(&path, Some(&saved.join(&name)), claims)
+            restore_entry(&path, Some(&saved.join(name)), claims)
+        } else if let Some(staged) = staged.as_ref().filter(|_| changed.contains(name)) {
+            install_recovery(&path, Some(&staged.path().join(name)), true)
         } else {
-            install_recovery(&path, Some(&staged.path().join(&name)), true)
+            continue;
         };
         if let Err(error) = result {
             failures.push(format!("{name:?}: {error:#}"));
@@ -406,7 +421,13 @@ fn restore_claimed(
         "Cannot restore claimed directory entries: {}",
         failures.join(", ")
     );
-    fs::set_permissions(target, fs::metadata(saved)?.permissions())?;
+    if let Some(staged) = staged {
+        staged.close()?;
+    }
+    let permissions = fs::metadata(saved)?.permissions();
+    if fs::metadata(target)?.permissions() != permissions {
+        fs::set_permissions(target, permissions)?;
+    }
     Ok(())
 }
 
