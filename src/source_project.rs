@@ -168,16 +168,12 @@ impl Producer {
         if label == "docs" && !yml::configuration_entry_exists(&directory)? {
             // Native projr uses the configured project-relative docs path.
             let configured = self.config.get_path(&self.root, label)?;
-            let configured = lexical(Utf8Path::new(&path_safety::tool_path_text(&configured)?));
-            let root = path_safety::tool_path_text(&self.root)?;
-            if let Ok(relative) = configured.strip_prefix(&root)
-                && !relative.as_str().is_empty()
-            {
+            if let Some(relative) = docs_suffix(&configured, &self.root)? {
                 anyhow::ensure!(
                     self.config.directories.keys().all(|key| {
                         key == "docs"
                             || !paths::is_managed_output(key)
-                            || !path_safety::portable_paths_overlap(Utf8Path::new(key), relative)
+                            || !path_safety::portable_paths_overlap(Utf8Path::new(key), &relative)
                     }),
                     "Producer's native docs path overlaps another staged output"
                 );
@@ -225,6 +221,32 @@ pub(crate) fn protect(
     check_destinations(consumer, &root, destinations)
 }
 
+fn docs_suffix(path: &Utf8Path, root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    let configured = lexical(Utf8Path::new(&path_safety::tool_path_text(path)?));
+    let root_text = path_safety::tool_path_text(root)?;
+    let root_path = Utf8Path::new(&root_text);
+    if let Ok(suffix) = configured.strip_prefix(root_path) {
+        return Ok((!suffix.as_str().is_empty()).then(|| suffix.to_owned()));
+    }
+    // Verify just the candidate checkout prefix when its native case differs.
+    let mut parts = configured.components();
+    let mut prefix = Utf8PathBuf::new();
+    for _ in root_path.components() {
+        let Some(part) = parts.next() else {
+            return Ok(None);
+        };
+        prefix.push(part.as_str());
+    }
+    let suffix = parts.as_path();
+    if !suffix.as_str().is_empty()
+        && path_safety::portable_path_key(&prefix) == path_safety::portable_path_key(root_path)
+        && physical(&prefix)? == root
+    {
+        return Ok(Some(suffix.to_owned()));
+    }
+    Ok(None)
+}
+
 // Normalize an absolute spelling without reading the configured final tree.
 fn lexical(path: &Utf8Path) -> Utf8PathBuf {
     use camino::Utf8Component;
@@ -241,8 +263,7 @@ fn lexical(path: &Utf8Path) -> Utf8PathBuf {
     normalized
 }
 
-fn offline_identity(path: Utf8PathBuf) -> Result<Utf8PathBuf> {
-    let mut path = lexical(&path);
+fn offline_identity(mut path: Utf8PathBuf) -> Result<Utf8PathBuf> {
     for _ in 0..40 {
         let fail = match path_safety::resolve_path(path.as_std_path(), false) {
             Ok(resolved) => return Ok(Utf8PathBuf::try_from(resolved)?),
@@ -265,7 +286,7 @@ fn offline_identity(path: Utf8PathBuf) -> Result<Utf8PathBuf> {
         };
         let target = Utf8PathBuf::try_from(fs::read_link(link)?)?;
         let parent = link.parent().context("Producer link has no parent")?;
-        path = lexical(&parent.join(target).join(path.strip_prefix(link)?));
+        path = parent.join(target).join(path.strip_prefix(link)?);
     }
     anyhow::bail!("Too many links resolving the offline producer")
 }

@@ -358,7 +358,7 @@ remotes:
         fs::rename(&producer, &parked).unwrap();
         std::os::unix::fs::symlink(&unused, &producer).unwrap();
         let disjoint = config.replace("../producer/input", "other-input");
-        fs::write(consumer.join("_projr.yml"), disjoint).unwrap();
+        fs::write(consumer.join("_projr.yml"), &disjoint).unwrap();
         success(proj(&consumer, &["source", "--cue", "if-empty"]));
         assert_eq!(
             fs::read(consumer.join("other-input/other.txt")).unwrap(),
@@ -367,6 +367,21 @@ remotes:
         assert!(!unused.exists());
         fs::remove_file(&producer).unwrap();
         fs::rename(parked, &producer).unwrap();
+
+        let child = producer.join("child");
+        fs::create_dir(&child).unwrap();
+        std::os::unix::fs::symlink(child, base.join("producer-alias")).unwrap();
+        let linked = config.replace(
+            "path: ../producer, stage",
+            "path: ../producer-alias/.., stage",
+        );
+        fs::write(consumer.join("_projr.yml"), linked).unwrap();
+        assert!(
+            failure(proj(&consumer, &["source", "--cue", "if-empty"]))
+                .contains("destination overlaps the producer")
+        );
+        assert!(!producer.join("input").exists());
+        fs::write(consumer.join("_projr.yml"), &disjoint).unwrap();
 
         let external = base.join("external.yml");
         fs::rename(producer.join("_projr.yml"), &external).unwrap();
