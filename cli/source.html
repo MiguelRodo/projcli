@@ -728,7 +728,7 @@ Run proj source to choose, or set conflict: local to keep these files or conflic
 </tr>
 </tbody>
 </table>
-<p>The clone uses the installed <code>git</code> and its own credential configuration, from <code>&lt;GITHUB_SERVER_URL&gt;/&lt;owner&gt;/&lt;repo&gt;.git</code> (default <code>https://github.com</code>). With <code>--non-interactive</code>, Git is told not to prompt for credentials. In the clone, <code>proj source</code> then runs with <code>cue: always</code> and <code>conflict: error</code>. A failure exits non-zero with the reason (projr returns <code>FALSE</code>); a completed clone stays in place. With <code>--machine</code> the result is under <code>result.restore_repo</code>.</p>
+<p>The clone uses the installed <code>git</code> and its own credential configuration, from <code>&lt;GITHUB_SERVER_URL&gt;/&lt;owner&gt;/&lt;repo&gt;.git</code> (default <code>https://github.com</code>). With <code>--non-interactive</code>, Git is told not to prompt for credentials. In the clone, <code>proj source</code> then runs with <code>cue: always</code> and <code>conflict: error</code>. This automatic fetch uses the caller’s default GitHub credentials. To fetch with a named credential after reviewing the clone’s registration, run <code>proj source</code> from the clone. A failure exits non-zero with the reason (projr returns <code>FALSE</code>); a completed clone stays in place. With <code>--machine</code> the result is under <code>result.restore_repo</code>.</p>
 
 
 </section>

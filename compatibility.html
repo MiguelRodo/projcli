@@ -551,6 +551,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
+  <li><a href="#named-credentials-for-configured-github-release-operations" id="toc-named-credentials-for-configured-github-release-operations" class="nav-link" data-scroll-target="#named-credentials-for-configured-github-release-operations">Named credentials for configured GitHub Release operations</a></li>
   <li><a href="#reference-baselines" id="toc-reference-baselines" class="nav-link" data-scroll-target="#reference-baselines">Reference baselines</a></li>
   <li><a href="#credential-file-exclusions-on-upstream-main-after-0.15.0" id="toc-credential-file-exclusions-on-upstream-main-after-0.15.0" class="nav-link" data-scroll-target="#credential-file-exclusions-on-upstream-main-after-0.15.0">Credential file exclusions on upstream main after 0.15.0</a></li>
   <li><a href="#project-version-file-projr-0.12.0" id="toc-project-version-file-projr-0.12.0" class="nav-link" data-scroll-target="#project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</a></li>
@@ -737,6 +738,15 @@ ul.task-list li input[type="checkbox"] {
 <h1>projr compatibility and change log</h1>
 <p>The <a href="./behavior.html">behavior contract</a> owns current product decisions. This log records comparison evidence, implementation differences and gaps. Update it in every focused PR; do not infer runtime parity from similar source or green Rust CI.</p>
 <p>Relationship labels are <strong>same</strong>, <strong>different</strong>, <strong>new</strong>, and <strong>unverified</strong>. Each entry states whether that label concerns documented intent, static source, or executed behavior. No comparative R runtime tests have been run for the entries below. Local R/Docker workloads have not been run.</p>
+<section id="named-credentials-for-configured-github-release-operations" class="level2">
+<h2 class="anchored" data-anchor-id="named-credentials-for-configured-github-release-operations">Named credentials for configured GitHub Release operations</h2>
+<ul>
+<li><strong>Same.</strong> A configured GitHub token name selects its normalised <code>GITHUB_PAT_&lt;NAME&gt;</code> variable or a matching Git credential for github.com. The default credential remains a fallback. <a href="https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/auth.R">projr 0.15.0 credential lookup</a></li>
+<li><strong>Different.</strong> Non-public API origins only use explicit environment credentials. The public fallback keeps the CLI’s existing default environment precedence. A remote registration in the caller’s project can select a named credential. Direct GitHub producer reads and the automatic fetch after <code>restore-repo</code> clones a producer use the caller’s default credentials. Historical BUILDLOG configuration can supply the tag, while the active registration supplies the credential name. <code>build.source</code> uses the build’s captured environment.</li>
+<li><strong>Evidence.</strong> The configured GitHub CLI fixture exercises named-token publication and restore on loopback with a different default credential and checks distinct credential selection for two Release tags in the same repo. The existing non-public API fixture checks that public credential helpers stay unused. Command-level fixtures in <code>test_source</code> exercise an active credential with a historical tag, a named credential and API endpoint in <code>_environment.local</code> during a build, and default-only discovery and download from a fresh clone. The branch-read fixture in <code>test_restore_get</code> checks default credentials when the remote producer names a different account. These checks use disposable credentials and a mock API.</li>
+<li><strong>Ponytail (full).</strong> Publication preflight and transfer share the API client resolver. The connection cache includes the credential name. Interactive token installation and probing live credentials are separate setup work.</li>
+</ul>
+</section>
 <section id="reference-baselines" class="level2">
 <h2 class="anchored" data-anchor-id="reference-baselines">Reference baselines</h2>
 <ul>

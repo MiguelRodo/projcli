@@ -686,7 +686,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li><code>--path</code> must be the root of the producing analysis. Its own directories, its registered local remotes and the default <code>_archive</code> are searched, at their recorded destinations.</li>
 <li><code>--repo owner/repo[@branch]</code> reads the producer’s configuration, BUILDLOG, <code>VERSION</code> and manifests from one commit of the branch (default: the repository’s default branch), then its registered GitHub remotes and <code>archive</code>.</li>
 <li><code>--tag</code> reads one Release directly; with <code>--remote</code> it replaces that remote’s own tag.</li>
-<li><code>--remote</code> names a remote registered in the current project.</li>
+<li><code>--remote</code> names a remote registered in the current project. For GitHub, its active registration can select a named credential even when a historical BUILDLOG supplies the tag. With <code>--repo</code>, reads use the caller’s default credentials throughout producer discovery and download.</li>
 </ul>
 <p><code>--overwrite</code> allows replacing changed or extra files in the selected output directories; matching files are kept either way. A destination inside the source analysis, a local remote, or the current project’s <code>.git</code>, <code>.projr</code> or <code>_projr</code> is an error. Labels, whether given or read from remote metadata, must be distinct directory names, as in projr: no leading <code>.</code>, no trailing <code>.</code> or space, none of <code>/\:*?"&lt;&gt;|</code>, and no two that differ only by case.</p>
 </section>
