@@ -597,8 +597,13 @@ pub struct DirConfig {
     /// Declared raw, docs or output labels copied below this output by label.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub include: Option<Value>,
-    /// Optional safe-cache selection marker; valid only on cache-class mappings.
-    #[serde(default, deserialize_with = "deserialize_explicit_bool")]
+    /// Override the internal build directory with this cache when the projr marker is true.
+    #[serde(
+        default,
+        rename = "projr",
+        alias = "safe",
+        deserialize_with = "deserialize_explicit_bool"
+    )]
     pub safe: Option<bool>,
     /// Include this label in the projr-compatible inventory (default: all except cache).
     #[serde(default, deserialize_with = "deserialize_explicit_bool")]
@@ -761,11 +766,10 @@ impl ProjConfig {
         self.config.r.executable(project_root)?;
         let mut resolved = HashMap::new();
         crate::path_safety::validate_directory_labels(self.directories.keys().map(String::as_str))?;
-        crate::paths::select_safe_cache(
+        crate::paths::selected_cache(
             self.directories
                 .iter()
                 .map(|(label, directory)| (label.as_str(), directory.safe)),
-            &[],
         )?;
 
         // Names/subsets fail before any build mutation; transport credentials are not loaded.
@@ -920,6 +924,18 @@ impl ProjConfig {
 }
 
 impl ValidatedConfig {
+    /// Select the framework staging root independently of ordinary cache labels.
+    pub(crate) fn build_root(&self, project: &Utf8Path) -> anyhow::Result<Utf8PathBuf> {
+        let cache = crate::paths::selected_cache(
+            self.directories
+                .iter()
+                .map(|(label, dir)| (label.as_str(), dir.safe)),
+        )?
+        .map(|label| self.get_path(project, label))
+        .transpose()?;
+        Ok(crate::paths::build_root(project, cache.as_deref()))
+    }
+
     /// Resolves a declared label against the captured project root.
     ///
     /// ASCII case is ignored, but undeclared labels and suffixes are errors.
@@ -1096,13 +1112,22 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
             .with_context(|| format!("Invalid build.r action selection in {path}"))?;
     }
     // Validate explicit markers before deep_merge's null-inheritance rule can hide them.
-    if let Some(directories) = value.get("directories").and_then(Value::as_object) {
+    if let Some(directories) = value.get_mut("directories").and_then(Value::as_object_mut) {
         for (label, directory) in directories {
             if let Some(include) = directory.get("include") {
                 crate::directory_include::sources(label, include)
                     .with_context(|| format!("Invalid directory include in {path}"))?;
             }
-            for key in ["safe", "hash"] {
+            if let Some(map) = directory.as_object_mut()
+                && let Some(legacy) = map.shift_remove("safe")
+            {
+                anyhow::ensure!(
+                    !map.contains_key("projr"),
+                    "Specify only one staging selector for directory {label} in {path}"
+                );
+                map.insert("projr".into(), legacy);
+            }
+            for key in ["projr", "hash"] {
                 if let Some(marker) = directory.get(key) {
                     anyhow::ensure!(
                         marker.is_boolean(),

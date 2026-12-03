@@ -79,7 +79,7 @@ with resource('cache','order.txt').open('a') as stream:stream.write('01-python\n
     if failing:assert envelope.get('error') and 'deliberate combined M1 failure' in result.stderr
     order=(root/'_tmp/order.txt').read_text().splitlines()
     assert order==(['01-python','02-R'] if failing else ['01-python','02-R','03-report']),order
-    key='v1.2.4' if mode=='build' else 'v1.2.3-4';cache=root/'_tmp/projr'/key
+    key='v1.2.4' if mode=='build' else 'v1.2.3-4';cache=root/'.projr'/key
     assert list(csv.DictReader((cache/'output/results.csv').open()))==[{'result':'84'}]
     published=not failing and mode=='build'
     for path,data in original.items():

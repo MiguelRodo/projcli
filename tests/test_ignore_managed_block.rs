@@ -5,7 +5,7 @@ const START: &str =
     "# Start of projr section: do not edit by hand (update with projr_ignore_auto())";
 const END: &str = "# End of projr section";
 /// projr 0.9 project-state rules, always in the block's second group.
-const STATE: &str = "/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n";
+const STATE: &str = "/.projr/dev/\n/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n/.projr/v[0-9]*/\n";
 const GIT_STARTER: &str = ".vdoc.*\n.DS_Store\nThumbs.db\n.Rproj.user\n.Rhistory\n.RData\n\
 .Ruserdata\n_projr-local.yml\n_environment.local\n";
 

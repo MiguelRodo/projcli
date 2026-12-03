@@ -298,7 +298,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             expected
         );
         assert_eq!(
-            fs::read(self.root.join("cache/projr/v1.2.4/output/results.csv")).unwrap(),
+            fs::read(self.root.join(".projr/v1.2.4/output/results.csv")).unwrap(),
             expected
         );
         let root = self.root.canonicalize().unwrap();
@@ -555,7 +555,7 @@ fn analysis_failure_is_not_publication_failure_and_changes_neither_git_reference
     );
     assert!(!fixture.root.join("released/results.csv").exists());
     assert_eq!(
-        fs::read(fixture.root.join("cache/projr/v1.2.4/output/results.csv")).unwrap(),
+        fs::read(fixture.root.join(".projr/v1.2.4/output/results.csv")).unwrap(),
         b"result\n84\n"
     );
     assert_eq!(fixture.text(&["status", "--porcelain"]), "");

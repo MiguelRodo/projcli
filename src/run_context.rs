@@ -23,8 +23,8 @@ struct RunContext {
     #[serde(default)]
     quarto_profiles: Vec<String>,
     directories: BTreeMap<String, Utf8PathBuf>,
-    directory_order: Vec<String>,
     safe_cache: Option<String>,
+    staging_version: Option<ProjVersion>,
     path_format: crate::paths::PathFormat,
     active_version: ProjVersion,
     development: bool,
@@ -54,7 +54,7 @@ impl ContextFile {
         config: &ValidatedConfig,
         profiles: Vec<String>,
         quarto_profiles: Vec<String>,
-        directory_order: Vec<String>,
+        staging_version: Option<ProjVersion>,
         active_version: ProjVersion,
         development: bool,
     ) -> anyhow::Result<Self> {
@@ -63,20 +63,20 @@ impl ContextFile {
             .keys()
             .map(|label| Ok((label.clone(), config.get_path(root, label)?)))
             .collect::<anyhow::Result<_>>()?;
-        let safe_cache = crate::paths::select_safe_cache(
+        let safe_cache = crate::paths::selected_cache(
             config
                 .directories
                 .iter()
                 .map(|(label, directory)| (label.as_str(), directory.safe)),
-            &directory_order,
-        )?;
+        )?
+        .map(str::to_owned);
         let context = RunContext {
-            schema_version: 5,
+            schema_version: 6,
             root: root.to_owned(),
             profiles,
             quarto_profiles,
             directories,
-            directory_order,
+            staging_version,
             safe_cache,
             path_format: config
                 .settings
@@ -158,7 +158,7 @@ fn read_context(path: &std::path::Path) -> anyhow::Result<RunContext> {
     let context: RunContext =
         serde_json::from_slice(&bytes).context("Invalid inherited run context")?;
     anyhow::ensure!(
-        context.schema_version == 5,
+        context.schema_version == 6,
         "Unsupported run-context schema"
     );
     anyhow::ensure!(
@@ -172,28 +172,11 @@ fn read_context(path: &std::path::Path) -> anyhow::Result<RunContext> {
             "Captured directory paths must be absolute"
         );
     }
-    let order: std::collections::BTreeSet<_> = context.directory_order.iter().collect();
-    anyhow::ensure!(
-        order.len() == context.directories.len()
-            && order.len() == context.directory_order.len()
-            && order
-                .iter()
-                .all(|label| context.directories.contains_key(*label)),
-        "Invalid captured directory order"
-    );
     if let Some(label) = &context.safe_cache {
         anyhow::ensure!(
             label.to_ascii_lowercase().starts_with("cache")
                 && context.directories.contains_key(label),
             "Invalid captured safe cache selection"
-        );
-    } else {
-        anyhow::ensure!(
-            !context
-                .directories
-                .keys()
-                .any(|label| label.to_ascii_lowercase().starts_with("cache")),
-            "Captured safe cache selection is missing"
         );
     }
     for profile in &context.profiles {
@@ -283,27 +266,31 @@ pub(crate) fn role_target_from(
         (
             context.directories,
             context.safe_cache,
-            Some(context.active_version),
+            context.staging_version,
         )
     } else {
         let profiles = select_profiles(None, root)?;
         let combined = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
-        let order = directory_order(&combined);
         let config: crate::yml::ProjConfig = serde_json::from_value(combined)?;
         let config = config.validate_and_resolve(root, false)?;
-        let safe_cache = crate::paths::select_safe_cache(
+        let safe_cache = crate::paths::selected_cache(
             config
                 .directories
                 .iter()
                 .map(|(label, directory)| (label.as_str(), directory.safe)),
-            &order,
-        )?;
+        )?
+        .map(str::to_owned);
         let directories = config
             .directories
             .keys()
             .map(|key| Ok((key.clone(), config.get_path(root, key)?)))
             .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
-        (directories, safe_cache, crate::version_get_from(root))
+        let version = if safe && crate::paths::is_managed_output(label) {
+            crate::version::checkout_version(root)?
+        } else {
+            None
+        };
+        (directories, safe_cache, version)
     };
     if label.eq_ignore_ascii_case("output-r-data")
         && !directories
@@ -321,18 +308,16 @@ pub(crate) fn role_target_from(
         .find(|(key, _)| key.eq_ignore_ascii_case(label))
         .with_context(|| format!("Directory label '{label}' is not declared"))?;
     if safe && crate::paths::is_managed_output(canonical_label) {
-        let cache_label = safe_cache.context(
-            "Safe output/data/docs lookup requires an eligible declared cache-class directory",
-        )?;
-        let cache = directories
-            .get(&cache_label)
-            .context("Captured cache mapping is missing")?;
-        let version = version
-            .context("Safe versioned lookup requires a valid VERSION or active run version")?;
-        let target = cache
-            .join("projr")
-            .join(version.cache_key())
-            .join(canonical_label);
+        let cache = safe_cache
+            .as_ref()
+            .map(|label| {
+                directories
+                    .get(label)
+                    .context("Captured cache mapping is missing")
+            })
+            .transpose()?;
+        let base = crate::paths::build_root(root, cache.map(Utf8PathBuf::as_path));
+        let target = crate::paths::version_stage(&base, version.as_ref()).join(canonical_label);
         let target = crate::path_safety::resolve_path(target.as_std_path(), true)?;
         return Utf8PathBuf::from_path_buf(target)
             .map_err(|_| anyhow::anyhow!("Safe resource path must be UTF-8"));

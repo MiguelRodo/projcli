@@ -84,7 +84,7 @@ impl SystemGit {
     }
 
     // Keep whole-repository scope, excluding reserved live claims at every depth.
-    fn writer_exclusion(&self) -> anyhow::Result<[&'static str; 2]> {
+    fn writer_exclusion(&self) -> anyhow::Result<[&'static str; 4]> {
         let tracked = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)
             .args([
@@ -93,15 +93,19 @@ impl SystemGit {
                 "--",
                 ":(top,glob)**/.projr/build.lock",
                 ":(top,glob)**/.projr/logs/local-failures/**",
+                ":(top,glob)**/.projr/dev/**",
+                ":(top,glob)**/.projr/v[0-9]*/**",
             ])
             .output()?;
         anyhow::ensure!(
             tracked.status.success() && tracked.stdout.is_empty(),
-            "Build writer claims and local failure diagnostics must not be tracked by Git"
+            "Build writer claims, local failure diagnostics and disposable build staging must not be tracked by Git"
         );
         Ok([
             ":(top,exclude,glob)**/.projr/build.lock",
             ":(top,exclude,glob)**/.projr/logs/local-failures/**",
+            ":(top,exclude,glob)**/.projr/dev/**",
+            ":(top,exclude,glob)**/.projr/v[0-9]*/**",
         ])
     }
 
@@ -176,7 +180,9 @@ impl GitProvider for SystemGit {
 
     fn commit_all(&self, message: &str) -> anyhow::Result<()> {
         let exclusion = self.writer_exclusion()?;
-        self.run_cmd(&["add", "-A", "--", ":/", exclusion[0], exclusion[1]])?;
+        let mut args = vec!["add", "-A", "--", ":/"];
+        args.extend(exclusion);
+        self.run_cmd(&args)?;
         let output = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)
             .args(["diff", "--cached", "--quiet"])
@@ -501,9 +507,8 @@ pub(crate) fn require_clean_git_in(
             "--ignore-submodules=none",
             "--",
             ":/",
-            exclusion[0],
-            exclusion[1],
         ])
+        .args(exclusion)
         .output()?;
     anyhow::ensure!(output.status.success(), "Cannot inspect Git worktree state");
     if !output.stdout.is_empty() {

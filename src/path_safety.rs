@@ -129,18 +129,7 @@ pub(crate) fn validate_build_paths(
             );
         }
     }
-    let staging = if config
-        .directories
-        .keys()
-        .any(|label| label.eq_ignore_ascii_case("cache"))
-    {
-        Some(resolve_path(
-            config.get_path(root, "cache")?.join("projr").as_std_path(),
-            true,
-        )?)
-    } else {
-        None
-    };
+    let staging = resolve_path(config.build_root(root)?.as_std_path(), true)?;
     let mut directories = Vec::new();
     for (label, directory) in &config.directories {
         validate_directory_label(label)?;
@@ -181,10 +170,8 @@ pub(crate) fn validate_build_paths(
                 }
             }
         }
-        if let Some(staging) = &staging {
-            if !lower.starts_with("cache") && overlaps(&identity, staging) {
-                anyhow::bail!("Resource directory '{label}' overlaps build staging");
-            }
+        if !lower.starts_with("cache") && overlaps(&identity, &staging) {
+            anyhow::bail!("Resource directory '{label}' overlaps build staging");
         }
         directories.push((label, identity, writable));
     }
@@ -230,22 +217,19 @@ pub(crate) fn validate_cleanup_paths(
     version: &str,
 ) -> anyhow::Result<()> {
     validate_build_paths(root, config, &[])?;
-    if version.contains('/') || version.contains('\\') || version == "." || version == ".." {
-        anyhow::bail!("Invalid cache version component");
-    }
-    let cache = config.get_path(root, "cache")?;
-    resolve_path(cache.join("projr").join(version).as_std_path(), true)?;
-    resolve_path(
-        cache.join("projr").join(version).join("docs").as_std_path(),
-        true,
-    )?;
-    for label in config.directories.keys() {
-        if crate::paths::is_generated_output(label) {
-            resolve_path(
-                cache.join("projr").join(version).join(label).as_std_path(),
-                true,
-            )?;
-        }
+    anyhow::ensure!(
+        crate::paths::is_stage_name(version),
+        "Invalid build staging version: {version}"
+    );
+    let staging = config.build_root(root)?.join(version);
+    resolve_path(staging.as_std_path(), true)?;
+    resolve_path(staging.join("docs").as_std_path(), true)?;
+    for label in config
+        .directories
+        .keys()
+        .filter(|label| crate::paths::is_generated_output(label))
+    {
+        resolve_path(staging.join(label).as_std_path(), true)?;
     }
     Ok(())
 }

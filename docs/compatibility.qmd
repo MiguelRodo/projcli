@@ -502,6 +502,29 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Build staging (projr 0.12.0)
+
+- **Same.** Builds and safe output queries default to `.projr/v<version>/`.
+  Previews and standalone queries before versioning use `.projr/dev/`. A single
+  cache with `projr: true` moves staging to `<cache>/projr/`. See
+  [directory routing](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/dir-get.R)
+  and [version context](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/version.R).
+- **Different.** `safe` is retained as an explicit selector alias. Disposable
+  internal staging has its own Git ignore rule, including after restoring the
+  project's prior ignore file. Git publication rejects tracked staging files.
+  Cleanup recognizes only `dev` and canonical version-directory names. Generic
+  downloads still reject destinations in project control state.
+- **Evidence.** Logical-path fixtures check a first preview, a DESCRIPTION-only
+  checkout, profile overrides and frozen child queries after script changes.
+  Cleanup tests preserve neighboring control state. Renderer, directory include,
+  package data, real Git and manifest fixtures exercise the captured stage.
+  The native acceptance drivers target the updated staging paths. Comparative
+  execution against installed projr remains unverified.
+- **Ponytail (full).** Standalone queries and build startup share the staging
+  selector, version reader and directory formatter. Normal cache roles keep
+  their existing mappings. The build captures the version directory once for
+  promotion, renderer output, include copying and manifest staging.
+
 ## Receiver-side directory includes (projr 0.12.0)
 
 - **Same.** An output's `include` copies complete trees into reserved
