@@ -238,6 +238,21 @@ impl Fingerprint {
     /// parameter subtrees and credential-bearing/uncertain URLs before hashing. No raw value,
     /// key, path or URL is retained. This recognizer is not universal secret detection.
     pub(crate) fn capture(combined: &Value) -> Self {
+        Self::capture_fields(combined, true)
+    }
+
+    /// Verify an earlier fingerprint from before build.renv entered the field list.
+    /// A disabled or absent setting can use that encoding for script-only replay.
+    pub(crate) fn matches_pre_renv(&self, combined: &Value, policy: &str) -> bool {
+        self.blake3.is_some()
+            && matches!(
+                combined.pointer("/build/renv"),
+                None | Some(Value::Bool(false))
+            )
+            && *self == Self::capture_fields(combined, false).bind_policy(policy)
+    }
+
+    fn capture_fields(combined: &Value, include_renv: bool) -> Self {
         let mut writer = Canonical {
             hash: blake3::Hasher::new_derive_key("projcli merged analysis configuration v1"),
             bytes: 0,
@@ -264,6 +279,9 @@ impl Fingerprint {
                 "/build/renv",
                 "/settings/sync-description-version",
             ] {
+                if path == "/build/renv" && !include_renv {
+                    continue;
+                }
                 writer.string(path)?;
                 let default = if matches!(path, "/directories" | "/parameters") {
                     &empty
@@ -351,6 +369,28 @@ impl Fingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pre_renv_fingerprint_requires_identical_fields_and_inactive_policy() {
+        // Produced with the field encoder in c906d62^ (before projcli PR #269).
+        let recorded = Fingerprint {
+            scope: "merged_analysis_and_effective_policy_v1".into(),
+            status: "observed".into(),
+            blake3: Some("93be17598191bc94ba7d31f0a2b063ab50df7a534bac1e151ff148db62f13468".into()),
+            redacted_values: 0,
+        };
+        let mut raw = serde_json::json!({"parameters": {"alpha": 3}});
+        assert!(recorded.matches_pre_renv(&raw, "policy"));
+        assert!(recorded != Fingerprint::capture(&raw).bind_policy("policy"));
+        raw["build"]["renv"] = false.into();
+        assert!(recorded.matches_pre_renv(&raw, "policy"));
+        assert!(!recorded.matches_pre_renv(&raw, "other policy"));
+        raw["build"]["renv"] = true.into();
+        assert!(!recorded.matches_pre_renv(&raw, "policy"));
+        raw["build"]["renv"] = false.into();
+        raw["parameters"]["alpha"] = 4.into();
+        assert!(!recorded.matches_pre_renv(&raw, "policy"));
+    }
+
     fn hash(value: &Value) -> Option<String> {
         Fingerprint::capture(value).bind_policy("policy").blake3
     }

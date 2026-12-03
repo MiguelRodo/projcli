@@ -502,6 +502,33 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Receiver-side directory includes (projr 0.12.0)
+
+- **Same.** An output's `include` copies complete trees into reserved
+  source-label subdirectories in dependency order. Missing sources create empty
+  copies. Production finishes these copies before output inventory and upload.
+  Preview copies stay in safe staging. The source implementation and its
+  collision cases are in [build-includes.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-includes.R)
+  and [build-post-copy.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post-copy.R).
+- **Different.** Retained preview staging permits refreshing previous included
+  trees. A guarded local record binds the destination to the installed file
+  hashes and directory entries. Unowned trees and subsequent edits fail closed,
+  including after a failed build. Production record changes share output recovery.
+  References resolve to the declared spelling, case-insensitively. The exact `docs` and declared output/raw labels are
+  eligible. The separate source-side `output` key and automatic licenses
+  remain gaps.
+- **Evidence.** `tests/test_directory_includes.rs` exercises nested copies,
+  repeated previews, missing and hidden inputs, replacement, local archive
+  bytes and manifest rows, cache-free production, disabled final promotion,
+  schema errors, first-use and retry conflicts, mixed-case references, post-clear
+  guards, overlaps and Unix links. The archive fixture creates its project under the
+  canonical temporary directory so macOS and the CLI inspect the same manifest path.
+  Both upstream include implementation files are unchanged at [projr 0.15.0](https://github.com/SATVILab/projr/tree/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R). Runtime comparison
+  against an installed projr remains unverified.
+- **Ponytail (full).** Includes reuse the existing guarded staged directory
+  installer, manifest file hashes and directory enumeration. A nested local archive fixture
+  covers ordering through publication without a new copying or manifest format.
+
 ## Explicit directory ownership and local initialization
 
 **Different (approved):** runtime directory resolution requires declared nonempty
@@ -5331,7 +5358,7 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   are not recorded in the attempt record or the configuration fingerprint
   (parameters are analysis data). The R frontend sends `args_engine` as this JSON
   (see "R frontend parity with the projr 0.9 CLI" below).
-- **Not adopted (needs a decision):** projr's exclusion-only selections beside a
+- **At this 0.9 pin (superseded for Quarto below):** projr's exclusion-only selections beside a
   project, which exclude project documents by rewriting `project.render`, book
   chapters and `rmd_files` in every active Quarto file including profiles and
   includes (`R/build-engines.R:136-331`). projcli still rejects exclusion-only
@@ -5371,6 +5398,47 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   the standalone documents instead of branching on "no project". Profiles reuse the
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
+
+## Restricted Quarto project and book selections (projr 0.12.0)
+
+- **Same.** Quarto exclusion-only lists filter the project inputs reported by native
+  inspection under the active profile, then run surviving top-level scripts.
+  Selecting no documents skips the renderer. A nonempty book requires its root
+  index. [Pinned engine selection and filtering](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-engines.R#L148-L299)
+- **Different by decision.** Explicit book selections preserve the surviving native
+  chapter groups, order, appendices and references. Both 0.12.0 and 0.15.0
+  replace the chapter list and remove appendices for an explicit selection.
+  [Pinned 0.15.0 book selection](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-engines.R#L183-L191)
+  projcli asks Quarto to verify the filtered book structure and document set before analysis and again
+  at launch. External metadata stays read-only. An unrepresentable selection fails
+  before analysis. [Decision on 2 December](https://github.com/MiguelRodo/issues/issues/910)
+- **Evidence.** The path-contract workflow's `tests/acceptance/engine_order.py`
+  renders HTML books with an included file or an active profile. It checks the
+  navigation, published file set, original YAML bytes, surviving root script,
+  required index and all-documents-excluded case. An external include that adds
+  an unwanted document fails before a leading script. A leading script that
+  changes an internal include fails before the renderer. The inherited-metadata
+  diagnostic identifies the changed file and recovery restores the original bytes.
+  The Rust renderer, embedding and recovery fixtures check the existing order,
+  output staging, link guards, recovery and explicit-empty behavior.
+- **Remaining limits.** Exclusion-only Bookdown selection is still unsupported.
+  The native evidence covers Quarto HTML books. Native input types beyond the
+  supported renderer and source preparation contracts remain unverified.
+- **Ponytail full review.** Reused the shared glob resolver, native inspect
+  command and managed replacement/recovery. Removed the previous root-only
+  `project.render` writer. Exclusion discovery reuses its native inspection
+  for book metadata and preserves the distinction between omitted and empty scripts.
+- **Independent review.** The bounded startup observation and pre-hook source
+  backup also capture surviving native inputs. A file-backed part whose children
+  survive an exclusion now fails before analysis if the part document is excluded.
+  Restrictions and embedding share each phase’s native project inspection. The
+  acceptance fixture checks the recorded sources, original nested chapter bytes
+  after a failing preview hook, and the file-backed part refusal. Root-identity
+  validation precedes ordinary explicit project inspection. Inherited metadata and
+  prepared document bytes are verified before the shared launch inspection.
+  The full native path-contract fixture passed for late local-overlay and
+  included-file edits with its original assertions.
+
 
 ## Local output comparison against projr 0.12.0
 
@@ -5435,6 +5503,10 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   script and hook suffixes. Alternate revisions with automatic README or renv
   actions fail before hooks. Replay reuses the production action and script type
   checks. Dependency-aware stages remain outside this script-only slice.
+  The real-Git replay also reads a curated package dataset and refuses selected
+  directory includes before its start hook. Same-revision replay recognizes the
+  previous field encoding when renv is absent or disabled. A golden digest from
+  `c906d62^` checks that path and rejects altered analysis data or runtime policy.
   [Upstream selection](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/reproduce.R)
 
 - **Same for the supported path.** `proj reproduce` obtains the exact
