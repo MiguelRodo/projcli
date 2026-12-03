@@ -787,7 +787,7 @@ flowchart TB
   C["Pre-clear final outputs&lt;br/&gt;development source preserves package data"]
   D["[R] Execute ordered scripts /&lt;br/&gt;supported renderer plan"]
   E{"Output build, promotion enabled&lt;br/&gt;and clear stage post?"}
-  F["Post-clear final outputs&lt;br/&gt;development source preserves package data"]
+  F["Check include collisions and post-clear&lt;br/&gt;final outputs; development source preserves package data"]
   G["Continue to post-build"]
   N["[R/T] No analysis: skip renderer&lt;br/&gt;setup, analysis cleanup and&lt;br/&gt;execution"]
   X["Failure branch: stop success-only&lt;br/&gt;work and use bounded recovery"]
@@ -858,11 +858,12 @@ flowchart TB
   G["[R] Restore captured managed&lt;br/&gt;state; retain cache results;&lt;br/&gt;no VERSION publication"]
   A --&gt; B
   B --&gt;|"Yes"| C
-  C --&gt;|"Yes"| P --&gt; H --&gt; J
-  C --&gt;|"No: including empty analysis"| H
+  I["Refresh configured directory includes&lt;br/&gt;in final or safe output"]
+  C --&gt;|"Yes"| P --&gt; I --&gt; H --&gt; J
+  C --&gt;|"No: including empty analysis"| I
   J --&gt;|"Yes"| V --&gt; S --&gt; K --&gt; D
   J --&gt;|"No"| D
-  B --&gt;|"Preview: skip promotion/publication"| D
+  B --&gt;|"Preview: skip promotion/publication"| T["Refresh configured includes&lt;br/&gt;in safe output"] --&gt; D
   D --&gt; E
   E --&gt;|"Yes: immediately after end hooks"| F
   E --&gt;|"Preview: no version transition"| G
@@ -880,6 +881,7 @@ Figure&nbsp;4: Released post-build order with bounded publication/recovery behav
 </div>
 <p>Production builds run selected R maintenance at H before recording outputs. In source, <code>build.renv: auto</code> selects the pre- and post-build snapshots together when a project has a root lockfile or activation script and output is enabled. Missing snapshot dependencies stop the build before the corresponding write. Previews skip both snapshots. Preview.6 requires explicit snapshot selection.</p>
 <p>The end-hook/next-dev adjacency is approved. The released implementation places enabled CAS export and Git commit/push <strong>before</strong> end hooks and the next-dev bump. Before publication it records the successful local release and gives up the managed recovery snapshot. Publication or later end-hook failure preserves that local release and skips the bump; partial external effects are not undone. Without publication, end-hook failure still uses bounded managed recovery. Preview runs end hooks, then restores captured managed state without a version transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.</p>
+<p>After document collection and ordinary promotion, configured output directory includes copy their source labels in dependency order. Production inventories the resulting copies. Preview and disabled promotion use the selected safe staging directory. <code>tests/test_directory_includes.rs</code> follows a nested include into a local archive and through two previews.</p>
 <p>Promotion is output-only and conditional on selected analysis and enabled promotion. Explicit empty analysis preserves existing upload inputs instead; configured publication may still use them. Metadata means existing project/version operations, not finished attempt/release identifiers or complete provenance. The implemented storage path is configured local CAS export; Git commit/push and network checks are opt-in, not consequences of merely having a Git repository.</p>
 <p>An analysis failure does not enter the success-only post-clear/promotion/end-hook/version path. This page does not introduce an always/finally-hook policy.</p>
 </div>
