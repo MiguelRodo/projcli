@@ -74,11 +74,17 @@ Document renderers and hooks keep their own execution rules.
   stores (`xet`) have different requirements; see the [storage guides](../cas-github.qmd).
 - **Git:** The CLI uses your installed Git and its existing authentication.
   Configure Git identity and remote access before enabling commits or pushes.
+- **Citations.** Set `build.cite: true` or select `cff`, `codemeta` and
+  `inst-citation` individually. A production output build preflights existing
+  selected files and updates project version fields before recording history
+  and publication. Selected citation files are restored after a recoverable
+  failure. [Configuration](../configuration.qmd)
 - **Mutual Exclusion Checking:** Before executing, `proj build` checks for project-level configurations (`_quarto.yml` and `_bookdown.yml`). If both exist and the build targets include Quarto or RMarkdown documents, it stops before any hook runs, to prevent conflicting rendering.
 - **Explicit Execution (Path A):**
-  - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. A list of only exclusions means automatic discovery minus the matches (not yet supported beside a Quarto or Bookdown project).
+  - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. A list of only exclusions means automatic discovery minus the matches. For example, `scripts: ["!drafts/**", "!scratch.R"]` renders the remaining native Quarto inputs, then runs the remaining top-level scripts. Bookdown requires explicit selections.
   - The root `README.Rmd` is never run as analysis, even when listed.
   - Entries run in the listed order. A Quarto project's `.qmd` documents (or a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one listed, as in projr; the CLI temporarily restricts `_quarto.yml` `project.render` (or `_bookdown.yml` `rmd_files`) to them and restores the exact original bytes afterwards.
+  - A restricted Quarto book keeps its native chapter order, parts, selected appendices and references. Include the root index whenever you select any book documents. If a part uses a document as its heading, retain that document when you retain any chapters in the part. The CLI temporarily adjusts the project and its active, in-project profile or included YAML as needed. It checks the effective document set before any analysis script and again at renderer launch. If an external metadata rule still selects an unwanted document, the build fails and restores the project files.
   - Other documents render standalone where they are listed, even inside the project: an `.Rmd` in a Quarto project uses R Markdown, and a `.qmd` beside a Bookdown book uses Quarto. Their outputs go into `docs` beside the project output; a standalone output with the same name as a project output fails the build rather than overwriting it (detected after rendering, with full recovery).
   - If no project document is selected, the project does not render.
 - **Fallback Execution (Path B):**
