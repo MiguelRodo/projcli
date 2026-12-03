@@ -129,7 +129,7 @@ impl Documents {
     }
 
     /// Collect exactly the files selected by the production renderer layout.
-    pub(super) fn collect(&self) -> Result<()> {
+    pub(super) fn collect(&self, root: &Utf8Path, config: &ValidatedConfig) -> Result<()> {
         let (_guard, stage) = crate::get::workspace()?;
         for layout in self.layouts.values() {
             let relative = layout
@@ -142,6 +142,7 @@ impl Documents {
             build::stage_frozen_document(&layout.target, &layout.assets, &directory)?;
         }
         crate::copy_dir_recursive(&stage, &self.cached_docs)?;
+        crate::clear::clear_post(root, false, config, Some("never"), true)?;
         crate::copy_dir_recursive(&stage, &self.final_docs)?;
         Ok(())
     }
