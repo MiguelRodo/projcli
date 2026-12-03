@@ -5566,24 +5566,6 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   resolving a build runner. A managed child uses its frozen final mappings.
   The comparison integration tests cover all three cases.
 
-## R frontend failure diagnostics (2 December 2026)
-
-- **New.** A failed CLI invocation displays the last 16 KiB of stderr on R's
-  error connection, including in GUI sessions. Success stays quiet. Progress
-  and worker text remain separate from the condition and machine response.
-  Issue #957 compares the two adapters. [0.12 reference](https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R)
-- **Different.** Python streams all diagnostics live. R polls stdout and stderr together, retaining up to
-  8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs
-  no temporary file, including during timeout cleanup on Windows. Display
-  errors preserve the CLI condition.
-  Arbitrary diagnostics can contain user-supplied text.
-- **Evidence.** R subprocess fixtures verify visible failure details, truncated
-  large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and
-  rejection of NUL and invalid UTF-8 on either side of a valid reply. The
-  published preview.4 CLI exercised the complete R transport fixture on Linux.
-- **Ponytail (full).** Kept the existing processx transport, timeout, tree
-  cleanup, response-size check and machine error decoding.
-
 ## Selecting a local build checkout for reproduction (projr 0.12.0)
 
 - **Same.** Clone first, pin a branch, check an optional commit belongs to it.
@@ -5612,6 +5594,10 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 
 ## Native local script replay (projr 0.12.0)
 
+- **Current integration.** Script replay rejects production citation updates
+  before hooks when a selected file exists. Missing selected files still permit
+  replay. Build and replay share guarded path selection, and the real-Git
+  profile and pipeline fixture exercises both cases without starting R.
 - **Rechecked against 0.15.0.** The real-Git test runs a recorded profile with
   README rendering disabled, a one-build pipeline override and mixed-case Python
   script and hook suffixes. Alternate revisions with automatic README or renv
@@ -5757,6 +5743,24 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 - **Remaining gap.** Outputs with no tracked snapshot identity stay unrecorded
   even if an archive lists files for that version. The [projr 0.15.0 comparison](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/reproduce-compare.R)
   can also derive lists from CAS trees. This slice covers ordinary archives.
+
+## R frontend failure diagnostics (2 December 2026)
+
+- **New.** A failed CLI invocation displays the last 16 KiB of stderr on R's
+  error connection, including in GUI sessions. Success stays quiet. Progress
+  and worker text remain separate from the condition and machine response.
+  Issue #957 compares the two adapters. [0.12 reference](https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R)
+- **Different.** Python streams all diagnostics live. R polls stdout and stderr together, retaining up to
+  8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs
+  no temporary file, including during timeout cleanup on Windows. Display
+  errors preserve the CLI condition.
+  Arbitrary diagnostics can contain user-supplied text.
+- **Evidence.** R subprocess fixtures verify visible failure details, truncated
+  large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and
+  rejection of NUL and invalid UTF-8 on either side of a valid reply. The
+  published preview.4 CLI exercised the complete R transport fixture on Linux.
+- **Ponytail (full).** Kept the existing processx transport, timeout, tree
+  cleanup, response-size check and machine error decoding.
 
 ## Python subprocess frontend (29 November 2026)
 

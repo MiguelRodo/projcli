@@ -1231,104 +1231,6 @@ fn crlf_description_survives_git_lf_normalization_across_two_builds() {
 }
 
 #[test]
-fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
-    for (dirty, hidden) in [
-        (None, None),
-        (Some("VERSION"), None),
-        (Some("DESCRIPTION"), None),
-        (Some("VERSION"), Some("--assume-unchanged")),
-        (Some("DESCRIPTION"), Some("--skip-worktree")),
-    ] {
-        let f = Fixture::new(false);
-        fs::create_dir_all(f.root.join(".projr")).unwrap();
-        fs::write(f.root.join(".projr/BUILDLOG.md"), "## v1.2.3: release\n").unwrap();
-        let release = format!("Version: v1.2.3{}\n", " ".repeat(5000));
-        fs::write(f.root.join("VERSION"), &release).unwrap();
-        fs::write(
-            f.root.join("DESCRIPTION"),
-            "Package: fixture\nVersion: 1.2.3\nTitle: Original\n",
-        )
-        .unwrap();
-        f.git(&["add", "-A"]);
-        f.git(&["commit", "-m", "Recorded release checkout"]);
-        let head = f.text(&["rev-parse", "HEAD"]);
-        let changed = if dirty == Some("VERSION") {
-            "1.2.3\n"
-        } else {
-            "Package: fixture\nVersion: 1.2.3\nTitle: Hand edited\n"
-        };
-        if let Some(path) = dirty {
-            if let Some(flag) = hidden {
-                f.git(&["update-index", flag, "--", path]);
-            }
-            fs::write(f.root.join(path), changed).unwrap();
-        }
-        // Force a stat-cache miss without changing tracked VERSION bytes.
-        if dirty.is_none() {
-            let version = fs::File::options()
-                .write(true)
-                .open(f.root.join("VERSION"))
-                .unwrap();
-            version
-                .set_modified(
-                    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(946684800),
-                )
-                .unwrap();
-        }
-        let index = f.root.join(".git/index");
-        let index_before = fs::read(&index).unwrap();
-        let legacy = f.root.join(".git/projcli-dev-transition.json");
-        fs::write(&legacy, b"other project witness").unwrap();
-        let out = f
-            .command(env!("CARGO_BIN_EXE_proj"))
-            .args(["--non-interactive", "build-dev"])
-            .current_dir(&f.root)
-            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
-            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
-            .output()
-            .unwrap();
-        assert_eq!(
-            out.status.success(),
-            dirty.is_none(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(fs::read(legacy).unwrap(), b"other project witness");
-        assert_eq!(fs::read(index).unwrap(), index_before);
-        let witnesses = fs::read_dir(f.root.join(".git"))
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("projcli-dev-transition-")
-            })
-            .count();
-        assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
-        if let Some(path) = dirty {
-            assert_eq!(witnesses, 0);
-            assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), changed);
-            if hidden.is_none() {
-                assert!(!f.build(false).status.success());
-            }
-        } else {
-            assert_eq!(witnesses, 1);
-            assert_eq!(
-                fs::read_to_string(f.root.join("VERSION")).unwrap(),
-                "v1.2.3-1\n"
-            );
-            let build = f.build(false);
-            assert!(
-                build.status.success(),
-                "{}",
-                String::from_utf8_lossy(&build.stderr)
-            );
-            assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
-        }
-    }
-}
-
-#[test]
 fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone() {
     let f = Fixture::new(false);
     let seed = f.text(&["rev-parse", "HEAD"]);
@@ -1992,7 +1894,11 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
     fs::write(f.root.join("README.Rmd"), "README opt-out fixture\n").unwrap();
     fs::create_dir_all(f.root.join(".projr/config")).unwrap();
     let profile = f.root.join(".projr/config/plain.yml");
-    fs::write(&profile, "build:\n  r: {readme: false}\n").unwrap();
+    fs::write(
+        &profile,
+        "build:\n  r: {readme: false}\n  cite: {cff: true}\n",
+    )
+    .unwrap();
     f.git(&["add", "-A"]);
     f.git(&[
         "commit",
@@ -2034,6 +1940,20 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         .join("successful/released/results.csv");
     assert_eq!(fs::read(result_dir).unwrap(), b"result\n84\n");
 
+    // Selecting an absent file above is a no-op; an existing citation must be
+    // rejected before the replay hook, even when its version is already current.
+    fs::write(f.root.join("CITATION.cff"), "version: '1.2.4'\n").unwrap();
+    f.git(&["add", "CITATION.cff"]);
+    f.git(&["commit", "-m", "select an authored citation"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay(
+        "selected-citation",
+        &["--version", "1.2.4", "--commit", &head],
+    );
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("Replay of citation updates"), "{error}");
+    assert!(!error.contains("replay start hook"), "{error}");
     for name in ["automatic-readme", "automatic-renv"] {
         if name == "automatic-readme" {
             fs::write(&profile, "{}\n").unwrap();
@@ -2449,6 +2369,104 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             let failed_root = f.root.parent().unwrap().join(key);
             assert!(!failed_root.join("hook-started").exists());
             assert!(!failed_root.join("reports/report.pdf").exists());
+        }
+    }
+}
+
+#[test]
+fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
+    for (dirty, hidden) in [
+        (None, None),
+        (Some("VERSION"), None),
+        (Some("DESCRIPTION"), None),
+        (Some("VERSION"), Some("--assume-unchanged")),
+        (Some("DESCRIPTION"), Some("--skip-worktree")),
+    ] {
+        let f = Fixture::new(false);
+        fs::create_dir_all(f.root.join(".projr")).unwrap();
+        fs::write(f.root.join(".projr/BUILDLOG.md"), "## v1.2.3: release\n").unwrap();
+        let release = format!("Version: v1.2.3{}\n", " ".repeat(5000));
+        fs::write(f.root.join("VERSION"), &release).unwrap();
+        fs::write(
+            f.root.join("DESCRIPTION"),
+            "Package: fixture\nVersion: 1.2.3\nTitle: Original\n",
+        )
+        .unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "Recorded release checkout"]);
+        let head = f.text(&["rev-parse", "HEAD"]);
+        let changed = if dirty == Some("VERSION") {
+            "1.2.3\n"
+        } else {
+            "Package: fixture\nVersion: 1.2.3\nTitle: Hand edited\n"
+        };
+        if let Some(path) = dirty {
+            if let Some(flag) = hidden {
+                f.git(&["update-index", flag, "--", path]);
+            }
+            fs::write(f.root.join(path), changed).unwrap();
+        }
+        // Force a stat-cache miss without changing tracked VERSION bytes.
+        if dirty.is_none() {
+            let version = fs::File::options()
+                .write(true)
+                .open(f.root.join("VERSION"))
+                .unwrap();
+            version
+                .set_modified(
+                    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(946684800),
+                )
+                .unwrap();
+        }
+        let index = f.root.join(".git/index");
+        let index_before = fs::read(&index).unwrap();
+        let legacy = f.root.join(".git/projcli-dev-transition.json");
+        fs::write(&legacy, b"other project witness").unwrap();
+        let out = f
+            .command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--non-interactive", "build-dev"])
+            .current_dir(&f.root)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            dirty.is_none(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(fs::read(legacy).unwrap(), b"other project witness");
+        assert_eq!(fs::read(index).unwrap(), index_before);
+        let witnesses = fs::read_dir(f.root.join(".git"))
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("projcli-dev-transition-")
+            })
+            .count();
+        assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
+        if let Some(path) = dirty {
+            assert_eq!(witnesses, 0);
+            assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), changed);
+            if hidden.is_none() {
+                assert!(!f.build(false).status.success());
+            }
+        } else {
+            assert_eq!(witnesses, 1);
+            assert_eq!(
+                fs::read_to_string(f.root.join("VERSION")).unwrap(),
+                "v1.2.3-1\n"
+            );
+            let build = f.build(false);
+            assert!(
+                build.status.success(),
+                "{}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+            assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
         }
     }
 }
