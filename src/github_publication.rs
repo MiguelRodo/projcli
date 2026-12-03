@@ -823,7 +823,7 @@ pub(crate) fn publish(root: &Utf8Path, targets: &[Target], version: &str) -> any
                     target.spec.always,
                     &target.spec.inspection,
                 );
-                let effects = crate::publication::publish_local(root, &[mirror], version)?;
+                let effects = crate::publication::publish_local(root, &[mirror], version, None)?;
                 for label in &effects {
                     let full = mirror_path(stage, &target.spec, &label, version, false);
                     let empty_path = mirror_path(stage, &target.spec, &label, version, true);

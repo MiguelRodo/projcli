@@ -544,7 +544,9 @@ Amended exact-head CI and independent re-review remain required.
   repeated previews, missing and hidden inputs, replacement, local archive
   bytes and manifest rows, cache-free production, disabled final promotion,
   schema errors, first-use and retry conflicts, mixed-case references, post-clear
-  guards, overlaps and Unix links. Runtime comparison
+  guards, overlaps and Unix links. The archive fixture creates its project under the
+  canonical temporary directory so macOS and the CLI inspect the same manifest path.
+  Both upstream include implementation files are unchanged at [projr 0.15.0](https://github.com/SATVILab/projr/tree/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R). Runtime comparison
   against an installed projr remains unverified.
 - **Ponytail (full).** Includes reuse the existing guarded staged directory
   installer, manifest file hashes and directory enumeration. A nested local archive fixture
@@ -1767,6 +1769,32 @@ scope clarification; no new binary release or local heavy testing is needed.
   Keep current behavior, divergence history, release evidence and active tooling.
 
 
+## Python script selection (projr 0.12.0)
+
+- **Same.** A nonempty `PROJR_PYTHON` selects an executable. A failed
+  `--version` probe stops a build that needs Python before hooks.
+  Automatic discovery skips Python files beginning with an underscore
+  and accepts mixed-case Python extensions. Explicitly selected helpers
+  remain eligible. See [runner selection](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-script.R)
+  and [script discovery](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/scripts.R).
+- **Different.** With no explicit interpreter, proj still tries an absolute
+  `VIRTUAL_ENV` before PATH. The frontend only passes `PROJR_PYTHON` from the
+  caller when requested through `env=`. An explicit interpreter must report
+  a Python version before analysis can start. Native execution-directory policy
+  applies to scripts. Root discovery retains eligible hidden files.
+- **Evidence.** `test_virtual_env_python` exercises explicit selection from
+  project environment, paths containing spaces, failure before hooks, and
+  PATH fallback when the virtual environment fails its version probe on Unix.
+  `test_discovery_read_errors` includes a mixed-case extension and an excluded
+  underscore helper. Independent review added a successful non-Python probe
+  and a mixed-case hook glob exercised in production and development. Hook
+  membership uses the same glob resolver as execution. Windows CI exposed
+  two different native spellings of the same file; comparison now resolves both
+  to the canonical path. Windows selection of an explicit interpreter path still
+  needs a native fixture.
+- **Ponytail (full).** Reused the captured environment, existing startup
+  evidence and probe for every candidate. No new Python launcher or dependency.
+
 ## Fail closed on malformed script and hook exclusions
 
 - **Different/new vs released Rust:** installed preview.2, source
@@ -1871,6 +1899,34 @@ Require retained scratch to remain a directory before byte comparison, even when
 empty. Three standard-library negative tests cover companion paths, precise source
 exceptions and missing empty scratch; rerun exact-head remote gates for this delta.
 
+
+## Local destination publication history (projr 0.12.0)
+
+Independent review added coverage for unadvertised bytes, forced consecutive
+empty archives, invalid row status and publication timestamps. Completed-build
+rows follow changelog and optional catalogue writes. A missing advertisement
+with different bytes yields an unknown directory version requiring inspection.
+
+- **Same.** Ordinary local publication captures the two destination history tables
+  before analysis. The writer takes the local destination claim and rechecks the
+  observed bytes before installation. Directory rows precede the completed-build
+  row. An interrupted run with directory rows alone is discarded on the next
+  successful write. Latest marks replaced versions, archive retains prior versions,
+  and unselected labels receive explicit rows. The readable VERSION ends with
+  the existing label advertisements. [Publication](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/publication.R)
+- **Different.** The short readable table lists recent releases and links them
+  to the histories by filename. New build rows omit upstream and remote URLs.
+  Both histories accept at most 16 MiB each. Unrecognized columns fail before
+  rewriting. projcli continues to reject two local registrations that write to
+  the same destination in one build.
+- **Evidence.** Actual builds in `test_configured_local_publication` cover a
+  second publication against the generated summary, replaced versions, omitted
+  labels, dirty and malformed history, and preservation of prior remote bytes.
+  Existing strategy, archive, restore and no-op cases use the same publisher.
+- **Pending.** Provider-owned GitHub histories and claims remain separate.
+  Later errors after file installation may leave partial effects.
+- **Ponytail (full).** Reused the destination writer claim, guarded metadata
+  reader, CSV crate, build UUID and existing atomic file replacement.
 
 ## Standalone backend and curated release-catalogue direction
 
@@ -3848,6 +3904,41 @@ it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
 
+## Production renv snapshot selection (2 December 2026)
+
+- **Same.** `build.renv` accepts booleans and `auto` (the default). Production
+  output builds detect a root lockfile or activation script. An explicit true may
+  create the first lockfile. Before the pre/post snapshots, proj checks the
+  packages required by the project's snapshot mode against the R child's
+  libraries. Missing packages stop the build. See the [setting](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/yml-renv.R)
+  and [projr 0.12.0 snapshot implementation](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-pre_and_post.R).
+- **Different.** The CLI keeps a fixed project-root lockfile so managed recovery
+  restores its bytes or absence. It accepts the previous explicit boolean spelling
+  in a separate layer and binds the effective `build.renv` setting in the
+  configuration fingerprint. Snapshots run in the configured Rscript with its
+  startup libraries. Redirected renv state and joint Python snapshots require
+  explicit management because their writes extend beyond the build's managed files.
+  renv 1.1.5 uses its runtime-only snapshot default. renv 1.2 reads snapshot.dev.
+  projr's analysis-library fallback and renderer-specific
+  checks remain separate. Preview.6 retains its original opt-in setting.
+- **Verified locally.** `test_r_housekeeping` covers lockfile-only and
+  activation-only detection, explicit true/false, skipped previews and
+  output-disabled builds, malformed layers and restoration of an absent
+  lockfile. The native Linux `tests/acceptance/r_housekeeping.R` fixture
+  passed on renv 1.1.5 and 1.2.2, covering automatic pre/post snapshots,
+  a missing dependency, rejected redirected state and rollback.
+  Windows native execution is checked by the R frontend workflow.
+- **Ponytail (full).** Reused the existing pre/post R children, recovery set and
+  configuration fingerprint. Removed the lockfile-exists prerequisite. Recovery
+  covers the fixed activation file and .Rbuildignore that renv can update.
+  Library fallback and renderer checks need their own native fixtures.
+- **Review fixes.** Snapshot children disable the stock renv autoloader and
+  prepend an existing project library once renv is loaded. A fresh-checkout
+  native fixture preserves the original activation profile and verifies no
+  project library appears. The dependency check uses the installed renv's own
+  ignored-package calculation, including its self-exclusion policy. A regular
+  file named `renv` with no lockfile leaves automatic snapshots off.
+
 ## Optional R housekeeping local candidate (26 October)
 
 Same intent: legacy SATVILab/projr@3ac29595d0e39552495d863661b99ea015d59d3d
@@ -4153,6 +4244,31 @@ Final dark screenshot review found fixed-light-palette lifecycle connectors on a
 dark transparent SVG canvas. Keep those thirteen existing diagrams on an explicit
 light canvas in dark mode; do not change stage ordering or re-encode the diagrams.
 The browser checks the rendered canvas and retains light/dark screenshots.
+
+## Production README rendering (projr 0.12.0)
+
+Independent review added a preflight regression for a nonregular DESCRIPTION,
+and native fixtures for a multiline literal package call and a dotted dependency
+name. The lookup checks a whole R name across lines. Issue #952 supersedes
+the earlier README opt-in default for production output builds.
+
+- **Same.** Output-enabled production builds render the root README.Rmd as an
+  md_document after package documentation. Literal uses of the package named in
+  DESCRIPTION trigger a source build, private library installation and fresh
+  render. A plain README skips the package build.
+  [projr build-post.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L148-L232).
+- **Different.** `build.r.readme: false` opts out, and `true` requires an
+  existing README.Rmd. The CLI checks for installed render dependencies before
+  hooks and keeps README.md and README_files in managed recovery.
+- **Tests.** `test_r_housekeeping` covers option validation, independent
+  selection, previews, failures and recovery. `tests/acceptance/r_housekeeping.R`
+  exercises implicit rendering from a spaced directory, fresh package functions,
+  temporary library cleanup, and rollback after knitting fails.
+- **Ponytail (full).** Reuse the existing production action selection, path
+  guards and post-render recovery. The package case uses pkgbuild's existing
+  callr dependency to keep stale namespaces out of the render. Dynamically
+  constructed package references are outside projr's textual detection and
+  remain unverified.
 
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
@@ -4740,6 +4856,41 @@ aliases or migration.
 - **Ponytail (full).** Moved truncation to the display entry point. Both
   consumers reuse the validated, sorted records and existing selection rules.
 
+## Production Markdown history (projr 0.12.0)
+
+- **Same.** Output-enabled production builds prepend release entries to
+  `.projr/BUILDLOG.md` and root `CHANGELOG.md`. Major, minor and patch builds use
+  projr's version headings and bump emphasis. Resolved archive destinations are
+  recorded under the keys that projr's reader uses. Prior root BUILDLOG entries
+  survive the first write. [BUILDLOG writer](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/buildlog.R)
+  and [CHANGELOG writer](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/changelog.R).
+- **Different.** New entries disclose the release version, UTC start time,
+  attempt identifier, inventory counts, active profiles, bounded pipeline names
+  and plain archive/source identifiers. Local absolute paths, raw configuration,
+  scripts, descriptions, host details and credentials are excluded. Prior history
+  and hand-written prose retain their bytes. Earlier entries can contain whatever
+  their author recorded. [Recorded destination lookup](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/get-project.R).
+- **New.** The existing managed-state recovery restores original bytes and
+  absence on a recoverable failure. After possible publication the files remain
+  with the local release. Attempt evidence reports publication and finalization.
+- **Tests.** `test_markdown_history` exercises successive builds, canonical and
+  legacy paths, curated CRLF content, omitted private fields, concrete UUID
+  restore, preview, disabled output, end-hook recovery and Unix links.
+  `test_configured_local_publication` compares project and remote changelog
+  bytes. Mocked GitHub publication still exercises CHANGELOG ZIP ordering.
+- **Independent review.** Selected source paths now participate in CHANGELOG
+  overlap checks before install. A repeat fetch reuses an exact version offline
+  only for the recorded remote and matching bytes, and reports its version in
+  BUILDLOG. GitHub entries carry the owner/repo along with the tag. Mocked
+  restore reads that repository after attempt records are removed and a
+  registration points elsewhere. Older BUILDLOG entries still use the
+  configured repository or origin when they omit the repository.
+- **Ponytail (full).** Reused preflight archive targets, the existing pipeline
+  evidence filter, returned source outcomes, input/output fingerprints, managed
+  recovery and guarded same-directory replacement. Both files share one prepend
+  procedure. Native R consumption of generated Markdown and complete replay from
+  its redacted fields remain unverified.
+
 ## projr 0.9 named pipelines (27 November 2026)
 
 Item 7 of MiguelRodo/issues#910, against SATVILab/projr@5f915ef (0.9.0, still
@@ -5230,7 +5381,7 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   are not recorded in the attempt record or the configuration fingerprint
   (parameters are analysis data). The R frontend sends `args_engine` as this JSON
   (see "R frontend parity with the projr 0.9 CLI" below).
-- **Not adopted (needs a decision):** projr's exclusion-only selections beside a
+- **At this 0.9 pin (superseded for Quarto below):** projr's exclusion-only selections beside a
   project, which exclude project documents by rewriting `project.render`, book
   chapters and `rmd_files` in every active Quarto file including profiles and
   includes (`R/build-engines.R:136-331`). projcli still rejects exclusion-only
@@ -5270,6 +5421,47 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   the standalone documents instead of branching on "no project". Profiles reuse the
   run environment's command builder (as `Rscript` selection does). No new
   dependencies, persistence or configuration keys.
+
+## Restricted Quarto project and book selections (projr 0.12.0)
+
+- **Same.** Quarto exclusion-only lists filter the project inputs reported by native
+  inspection under the active profile, then run surviving top-level scripts.
+  Selecting no documents skips the renderer. A nonempty book requires its root
+  index. [Pinned engine selection and filtering](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-engines.R#L148-L299)
+- **Different by decision.** Explicit book selections preserve the surviving native
+  chapter groups, order, appendices and references. Both 0.12.0 and 0.15.0
+  replace the chapter list and remove appendices for an explicit selection.
+  [Pinned 0.15.0 book selection](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-engines.R#L183-L191)
+  projcli asks Quarto to verify the filtered book structure and document set before analysis and again
+  at launch. External metadata stays read-only. An unrepresentable selection fails
+  before analysis. [Decision on 2 December](https://github.com/MiguelRodo/issues/issues/910)
+- **Evidence.** The path-contract workflow's `tests/acceptance/engine_order.py`
+  renders HTML books with an included file or an active profile. It checks the
+  navigation, published file set, original YAML bytes, surviving root script,
+  required index and all-documents-excluded case. An external include that adds
+  an unwanted document fails before a leading script. A leading script that
+  changes an internal include fails before the renderer. The inherited-metadata
+  diagnostic identifies the changed file and recovery restores the original bytes.
+  The Rust renderer, embedding and recovery fixtures check the existing order,
+  output staging, link guards, recovery and explicit-empty behavior.
+- **Remaining limits.** Exclusion-only Bookdown selection is still unsupported.
+  The native evidence covers Quarto HTML books. Native input types beyond the
+  supported renderer and source preparation contracts remain unverified.
+- **Ponytail full review.** Reused the shared glob resolver, native inspect
+  command and managed replacement/recovery. Removed the previous root-only
+  `project.render` writer. Exclusion discovery reuses its native inspection
+  for book metadata and preserves the distinction between omitted and empty scripts.
+- **Independent review.** The bounded startup observation and pre-hook source
+  backup also capture surviving native inputs. A file-backed part whose children
+  survive an exclusion now fails before analysis if the part document is excluded.
+  Restrictions and embedding share each phase’s native project inspection. The
+  acceptance fixture checks the recorded sources, original nested chapter bytes
+  after a failing preview hook, and the file-backed part refusal. Root-identity
+  validation precedes ordinary explicit project inspection. Inherited metadata and
+  prepared document bytes are verified before the shared launch inspection.
+  The full native path-contract fixture passed for late local-overlay and
+  included-file edits with its original assertions.
+
 
 ## Local output comparison against projr 0.12.0
 

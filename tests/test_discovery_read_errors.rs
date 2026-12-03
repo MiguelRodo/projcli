@@ -130,7 +130,7 @@ fn readable_fallback_keeps_hidden_ignored_and_alphabetical_shallow_selection() {
     .unwrap();
     fs::write(root.join(".gitignore"), "01-first.py\n").unwrap();
     for (name, label) in [
-        ("02-second.py", "second"),
+        ("02-second.Py", "second"),
         (".hidden.py", "hidden"),
         ("01-first.py", "first"),
     ] {
@@ -143,6 +143,7 @@ fn readable_fallback_keeps_hidden_ignored_and_alphabetical_shallow_selection() {
     )
     .unwrap();
     fs::write(root.join("ignored.pyc"), b"unsupported sidecar").unwrap();
+    fs::write(root.join("_helper.PY"), "raise SystemExit(19)\n").unwrap();
     #[cfg(unix)]
     {
         let external = parent.join("external.py");
@@ -195,12 +196,12 @@ fn projr_discovery_skips_readme_helpers_and_hooks_and_dev_runs_only_dev_hooks() 
         } else {
             selection
         };
-        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  hooks:\n    pre: [prod_hook.py]\n{dev}")).unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  r: {{readme: false}}\n  hooks:\n    pre: ['prod_*.PY']\n{dev}")).unwrap();
         for (name, label) in [
             ("b.py", "b"),
             ("a.py", "a"),
             ("dev_hook.py", "dev-hook"),
-            ("prod_hook.py", "prod-hook"),
+            ("prod_hook.PY", "prod-hook"),
         ] {
             fs::write(root.join(name), format!("from pathlib import Path\nPath('cache').mkdir(exist_ok=True)\nwith Path('cache/order').open('a') as stream: stream.write('{label}\\n')\n")).unwrap();
         }
@@ -221,14 +222,30 @@ fn projr_discovery_skips_readme_helpers_and_hooks_and_dev_runs_only_dev_hooks() 
             expected,
             "{selection}"
         );
+        if selection.is_empty() {
+            fs::remove_file(root.join("cache/order")).unwrap();
+            let output = build(&root, "build").unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("cache/order"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                ["prod-hook", "a", "b"]
+            );
+        }
     }
 }
 
 #[test]
-fn exclusion_only_lists_with_a_project_fail_clearly() {
+fn exclusion_only_lists_with_a_bookdown_project_fail_clearly() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
-    fs::write(root.join("_quarto.yml"), "project:\n  type: default\n").unwrap();
+    fs::write(root.join("_bookdown.yml"), "{}\n").unwrap();
     fs::write(root.join("_projr.yml"), "directories:\n  cache: {path: cache}\nbuild:\n  git: false\ndev:\n  scripts:\n    - exclude: scratch.qmd\n").unwrap();
     let output = build(&root, "build-dev").unwrap();
     assert!(!output.status.success());

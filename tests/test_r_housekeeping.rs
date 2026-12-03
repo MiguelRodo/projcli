@@ -5,6 +5,7 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     for text in [
         "r: {document: 1}",
         "r: {readme: 'yes'}",
+        "r: {readme: null}",
         "r: {renv-snapshot: null}",
         "r: {unknown: true}",
     ] {
@@ -15,7 +16,7 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     }
     let config: proj::yml::BuildConfig = serde_yaml::from_str("r: {document: true}").unwrap();
     assert!(config.r.document);
-    assert!(!config.r.readme && !config.r.renv_snapshot);
+    assert!(config.r.readme.is_none() && !config.r.renv_snapshot);
     let temp = tempfile::tempdir().unwrap();
     let root = camino::Utf8Path::from_path(temp.path()).unwrap();
     fs::write(
@@ -30,7 +31,22 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     .unwrap();
     let combined = proj::yml::get_combined_yml(Some("test"), root).unwrap();
     let config: proj::yml::ProjConfig = serde_json::from_value(combined).unwrap();
-    assert!(!config.build.r.document && config.build.r.readme && config.build.r.renv_snapshot);
+    assert!(
+        !config.build.r.document
+            && config.build.r.readme == Some(true)
+            && config.build.renv == Some(true)
+    );
+    fs::write(
+        root.join("_projr.yml"),
+        "build:\n  r: {renv-snapshot: false}\n",
+    )
+    .unwrap();
+    fs::write(root.join("_projr-test.yml"), "build: {renv: auto}\n").unwrap();
+    let merged = proj::yml::get_combined_yml(Some("test"), root).unwrap();
+    assert_eq!(merged["build"]["renv"], "auto");
+    fs::write(root.join("_projr.yml"), "build: {renv: wrong}\n").unwrap();
+    assert!(proj::yml::get_combined_yml(Some("test"), root).is_err());
+    fs::write(root.join("_projr.yml"), "build: {}\n").unwrap();
     for file in ["_projr-test.yml", "_projr-local.yml"] {
         for invalid in [
             "r: null",
@@ -38,6 +54,9 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
             "r: {readme: null}",
             "r: {renv-snapshot: null}",
             "r: {document: 'true'}",
+            "renv: 'true'",
+            "renv: [auto]",
+            "renv: false\n  r: {renv-snapshot: true}",
         ] {
             fs::write(root.join(file), format!("build:\n  {invalid}\n")).unwrap();
             assert!(
@@ -214,6 +233,63 @@ printf 'complete\n' > "$9"
             .unwrap()
     }
     #[test]
+    fn readme_rejects_special_description_before_launch() {
+        let temp = fixture();
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), "config: {r: {rscript: 'tools/R script'}}\nbuild: {scripts: [], git: false, renv: false}\n").unwrap();
+        fs::remove_file(root.join("DESCRIPTION")).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(root.join("DESCRIPTION"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = build(root, false);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("regular DESCRIPTION"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn automatic_readme_obeys_output_and_explicit_overrides() {
+        for (readme, setting, expected) in [
+            (true, "", true),
+            (true, "  r: {readme: false}", false),
+            (true, "  output_run: false", false),
+            (false, "", false),
+            (false, "  r: {readme: true}", false),
+        ] {
+            let temp = fixture();
+            let root = temp.path();
+            if !readme {
+                fs::remove_file(root.join("README.Rmd")).unwrap();
+            }
+            fs::write(root.join("_projr.yml"), format!(
+                "config:\n  r: {{rscript: 'tools/R script'}}\nbuild:\n  scripts: []\n  git: false\n  renv: false\n{setting}\n"
+            )).unwrap();
+            let result = build(root, false);
+            if !readme && setting.contains("true") {
+                assert!(!result.status.success());
+                assert!(String::from_utf8_lossy(&result.stderr).contains("requires README.Rmd"));
+            } else {
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+            assert_eq!(
+                fs::read(root.join("README.md")).unwrap() == b"generated",
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn configured_spaced_executable_batches_pre_post_and_preview_skips_r_actions() {
         let temp = fixture();
         let root = temp.path();
@@ -302,12 +378,16 @@ printf 'complete\n' > "$9"
             let temp = fixture();
             let root = temp.path();
             let setting = if action == "none" {
-                "{}".to_owned()
+                "{readme: false}".to_owned()
+            } else if action == "readme" {
+                "{readme: true}".to_owned()
             } else {
-                format!("{{{action}: true}}")
+                format!("{{{action}: true, readme: false}}")
             };
+            let snapshot = action == "renv-snapshot";
+            let renv = if snapshot { "" } else { "  renv: false\n" };
             fs::write(root.join("_projr.yml"), format!(
-                "config:\n  r:\n    rscript: 'tools/R script'\nbuild:\n  scripts: []\n  git: false\n  r: {setting}\n")).unwrap();
+                "config:\n  r:\n    rscript: 'tools/R script'\nbuild:\n  scripts: []\n  git: false\n{renv}  r: {setting}\n")).unwrap();
             let output = build(root, false);
             assert!(
                 output.status.success(),
@@ -333,6 +413,57 @@ printf 'complete\n' > "$9"
             );
             if action == "none" {
                 assert!(!root.join("tools/events").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn production_snapshot_selects_once_and_recovers_a_new_lock_on_failure() {
+        for (setting, marker, expected) in [
+            ("", Some("renv.lock"), true),
+            ("renv: auto", Some("renv/activate.R"), true),
+            ("", None, false),
+            ("", Some("renv"), false),
+            ("renv: true", None, true),
+            ("renv: false", Some("renv.lock"), false),
+            ("renv: true\n  output_run: false", Some("renv.lock"), false),
+        ] {
+            let temp = fixture();
+            let root = temp.path();
+            fs::remove_file(root.join("renv.lock")).unwrap();
+            fs::remove_file(root.join("README.Rmd")).unwrap();
+            if let Some(name) = marker {
+                fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+                fs::write(root.join(name), "original").unwrap();
+            }
+            fs::write(root.join("_projr.yml"), format!(
+                "config:\n  r: {{rscript: 'tools/R script'}}\nbuild:\n  scripts: []\n  git: false\n  {setting}\n"
+            )).unwrap();
+            assert!(build(root, true).status.success());
+            assert!(!root.join("tools/events").exists());
+            if expected {
+                fs::write(root.join("fail-post"), "").unwrap();
+                assert!(!build(root, false).status.success());
+                assert_eq!(
+                    fs::read(root.join("renv.lock")).ok(),
+                    (marker == Some("renv.lock")).then(|| b"original".to_vec())
+                );
+                fs::remove_file(root.join("fail-post")).unwrap();
+                fs::remove_file(root.join("tools/events")).unwrap();
+            }
+            let output = build(root, false);
+            assert!(
+                output.status.success(),
+                "{setting}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                root.join("tools/events").exists(),
+                expected,
+                "{setting} {marker:?}"
+            );
+            if expected {
+                assert_eq!(fs::read(root.join("renv.lock")).unwrap(), b"post");
             }
         }
     }

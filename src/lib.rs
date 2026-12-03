@@ -15,6 +15,8 @@ pub mod init_setup;
 /// projr named pipelines selected by `build.pipeline`, `dev.pipeline` or `--pipeline`.
 pub mod pipeline;
 pub mod profile;
+/// Guarded project input restrictions for the native Quarto renderer.
+pub mod quarto_selection;
 mod r_housekeeping;
 pub mod snapshot_format;
 pub mod version;
@@ -77,6 +79,7 @@ pub mod restore;
 
 /// Configured ordinary publication, separate from CAS storage.
 pub mod publication;
+pub mod publication_history;
 
 /// Configured ordinary GitHub Release publication through guarded ZIP staging.
 pub mod github_publication;
@@ -89,6 +92,8 @@ mod provenance;
 
 /// Read-only attempt history and exact final CSV observations.
 pub mod history;
+/// Production Markdown histories shared with projr.
+pub mod markdown_history;
 
 mod config_evidence;
 

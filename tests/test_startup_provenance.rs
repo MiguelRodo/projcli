@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 
 fn fixture(root: &Path, scripts: &str) {
     fs::write(root.join("VERSION"), b"v1.2.3-19\r\n").unwrap();
-    fs::write(root.join("_projr.yml"),format!("directories:\n  cache: {{path: cache}}\n  output: {{path: released}}\nparameters:\n  token: CONFIG-PRIVATE-TOKEN\n  endpoint: https://user:secret@private.invalid/api?token=CONFIG-QUERY\nbuild:\n  scripts: {scripts}\n  git: false\n")).unwrap();
+    fs::write(root.join("_projr.yml"),format!("directories:\n  cache: {{path: cache}}\n  output: {{path: released}}\nparameters:\n  token: CONFIG-PRIVATE-TOKEN\n  endpoint: https://user:secret@private.invalid/api?token=CONFIG-QUERY\nbuild:\n  scripts: {scripts}\n  renv: false\n  git: false\n")).unwrap();
     fs::create_dir(root.join("released")).unwrap();
 }
 fn build(root: &Path, empty_path: bool) -> std::process::Output {

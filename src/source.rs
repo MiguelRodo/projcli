@@ -254,6 +254,7 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 /// projr's fetch record, `.projr/source/<label>.json` (Git-ignored).
 #[derive(Default)]
 struct Record {
+    remote: Option<String>,
     version: Option<String>,
     files: Option<Files>,
 }
@@ -291,6 +292,10 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(_) => anyhow::bail!(invalid()),
     };
     Ok(Record {
+        remote: value
+            .get("remote")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         version: match value.get("version") {
             Some(Value::String(version)) => Some(version.clone()),
             None | Some(Value::Null) => None,
@@ -374,6 +379,11 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// Physical input directories selected for this fetch, including verified no-ops.
+    pub(crate) fn destinations(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        self.labels.iter().map(|label| &label.path)
+    }
+
     /// A plan that fetches nothing.
     pub(crate) fn empty() -> Self {
         Self {
@@ -499,12 +509,15 @@ fn plan_remote(
         let mut current = true;
         for label in &target.content {
             let record = read_record(context.root, label)?;
-            current &= record.version.as_deref() == Some(get::v_add(requested).as_str())
+            current &= record.remote.as_deref() == Some(id.as_str())
+                && record.version.as_deref() == Some(get::v_add(requested).as_str())
                 && record.files.as_ref() == Some(&local_files(context, label)?.1);
         }
         if current {
             for label in &target.content {
-                plans.push(bare(label, Status::Pinned)?);
+                let mut plan = bare(label, Status::Pinned)?;
+                plan.version = Some(get::v_add(requested));
+                plans.push(plan);
             }
             return Ok(());
         }

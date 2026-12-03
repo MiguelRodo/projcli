@@ -49,6 +49,26 @@ stopifnot(identical(
   readLines(file.path(root, "README.md")),
   "Preserve plain README"
 ))
+# Explicit bare setup, not restoration; no broad installs in this fixture.
+run(c("init", "renv"))
+stopifnot(
+  file.exists(file.path(root, "renv.lock")),
+  file.exists(file.path(root, "renv/activate.R")),
+  file.exists(file.path(root, ".Rprofile"))
+)
+# Simulate a fresh checkout with the standard activation profile and no project
+# library. A snapshot may use provisioned R libraries; it must never bootstrap.
+stopifnot(any(grepl(
+  "renv/activate.R",
+  readLines(file.path(root, ".Rprofile"))
+)))
+unlink(file.path(root, "renv/library"), recursive = TRUE)
+writeLines("build: {scripts: [], git: false}", file.path(root, "_projr.yml"))
+writeLines("1.2.3", file.path(root, "VERSION"))
+run(c("build", "--patch"))
+stopifnot(!dir.exists(file.path(root, "renv/library")))
+# The following mixed-task fixture uses the provisioned renderer library.
+unlink(file.path(root, ".Rprofile"))
 fence <- strrep(intToUtf8(96L), 3L)
 writeLines(
   c(
@@ -57,21 +77,15 @@ writeLines(
     "---",
     "",
     paste0(fence, "{r}"),
-    "cat('Housekeeping result: ', 6 * 7)",
+    "library(",
+    "    housekeepingfixture",
+    ")",
+    "cat('Housekeeping result: ', answer())",
+    "writeLines(find.package('housekeepingfixture'), 'readme-library')",
     fence
   ),
   file.path(root, "README.Rmd")
 )
-# Explicit bare setup, not restoration; no broad installs in this fixture.
-run(c("init", "renv"))
-stopifnot(
-  file.exists(file.path(root, "renv.lock")),
-  file.exists(file.path(root, "renv/activate.R")),
-  file.exists(file.path(root, ".Rprofile"))
-)
-# Keep the provisioned runner library for tasks, not a bootstrapped project
-#   library.
-unlink(file.path(root, ".Rprofile"))
 dir.create(file.path(root, "R"))
 writeLines(
   c(
@@ -108,7 +122,7 @@ config <- c(
   "build:",
   "  scripts: []",
   "  git: false",
-  "  r: {document: true, readme: true, renv-snapshot: true}"
+  "  r: {document: true}"
 )
 writeLines(config, file.path(root, "_projr.yml"))
 prior <- readBin(file.path(root, "README.md"), "raw", n = 1e6)
@@ -120,6 +134,7 @@ stopifnot(
 run(c("build", "--patch"))
 stopifnot(
   file.exists(file.path(root, "man/answer.Rd")),
+  !dir.exists(readLines(file.path(root, "readme-library"))),
   any(grepl(
     "export(answer)",
     readLines(file.path(root, "NAMESPACE")),
@@ -164,5 +179,62 @@ after <- lapply(file.path(root, paths), function(path) {
   readBin(path, "raw", n = 1e7)
 })
 stopifnot(identical(before, after))
+unlink(file.path(root, "README.Rmd"))
+# An uninstalled project package follows the installed renv's own self policy.
+# renv 1.1.5 and 1.2.2 ignore self by default, even with this field.
+cat(
+  "Config/renv/snapshot/include-self: true\n",
+  file = file.path(root, "DESCRIPTION"),
+  append = TRUE
+)
+writeLines("housekeepingfixture::answer()", file.path(root, "reference.R"))
+writeLines("build: {scripts: [], git: false}", file.path(root, "_projr.yml"))
+run(c("build", "--patch"))
+unlink(file.path(root, "reference.R"))
+# A missing analysis dependency must stop before hooks or a new snapshot.
+writeLines("library(projclimissingfixture)", file.path(root, "missing.R"))
+writeLines("file.create('hook-ran')", file.path(root, "start.R"))
+writeLines(
+  c(config, "  hooks: {pre: [start.R]}"),
+  file.path(root, "_projr.yml")
+)
+lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)
+missing <- run(c("build", "--patch"), success = FALSE)
+stopifnot(
+  grepl(
+    "Missing renv snapshot dependencies:.*projclimissingfixture",
+    missing$stderr
+  ),
+  !file.exists(file.path(root, "hook-ran")),
+  identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
+)
+# A redirected renv state directory must not be updated outside recovery.
+outside <- tempfile("external-renv-")
+dir.create(outside)
+activation <- file.path(outside, "activate.R")
+writeLines("# original activation", activation)
+writeLines(paste0("RENV_PATHS_RENV=", outside), file.path(root, "_environment"))
+redirected <- run(c("build", "--patch"), success = FALSE)
+stopifnot(
+  grepl("requires the project renv directory", redirected$stderr),
+  identical(readLines(activation), "# original activation"),
+  !file.exists(file.path(root, "hook-ran"))
+)
+unlink(outside, recursive = TRUE)
+# A dotted dependency name alone does not select a project package build.
+writeLines(
+  c("build:", "  git: false", "  renv: false", "  scripts: []"),
+  file.path(root, "_projr.yml")
+)
+writeLines(
+  c(
+    "A usage example in another package: R.housekeepingfixture::value().",
+    paste0(fence, "{r}"),
+    "stopifnot(!length(find.package('housekeepingfixture', quiet = TRUE)))",
+    fence
+  ),
+  file.path(root, "README.Rmd")
+)
+run(c("build", "--patch"))
 cat("R housekeeping native acceptance passed\n")
 unlink(root, recursive = TRUE)
