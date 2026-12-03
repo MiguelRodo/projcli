@@ -19,8 +19,7 @@ impl Documents {
         sources: &[Utf8PathBuf],
         config: &ValidatedConfig,
         dirs: &BTreeMap<String, Utf8PathBuf>,
-        cache: Option<&str>,
-        version: &str,
+        staged: &Utf8Path,
     ) -> Result<Option<Self>> {
         let documents: Vec<_> = scripts
             .iter()
@@ -29,12 +28,11 @@ impl Documents {
         if documents.is_empty() {
             return Ok(None);
         }
-        let cache = cache.context("Document rendering requires an eligible cache directory")?;
         let (label, final_docs) = dirs
             .iter()
             .find(|(label, _)| label.eq_ignore_ascii_case("docs"))
             .context("Document rendering requires a declared docs directory")?;
-        let cached_docs = dirs[cache].join("projr").join(version).join(label);
+        let cached_docs = staged.join(label);
         let mut layouts = BTreeMap::new();
         let mut targets = Vec::new();
         for file in documents {

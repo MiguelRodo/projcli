@@ -527,7 +527,10 @@ Amended exact-head CI and independent re-review remain required.
   fixtures cover version precedence, inherited paths, the cache selector,
   control-directory preservation, and Git handling of staging neighbors.
   Native engine order, path, M1, M2, mixed-render retry and grouped-site
-  acceptance drivers exercise the captured paths.
+  acceptance drivers exercise the captured paths. The real-Git replay fixture
+  renders a release without a declared cache. A second, opt-in fixture runs an
+  earlier CLI to produce an actual release record, then verifies the original
+  implicit cache route and the replayed final bytes.
 - **Ponytail (full).** Build startup and standalone queries share the selector,
   version reader and folder formatter. Cleanup and Git use the same test for a
   canonical stage name. The build captures the directory once for promotion,

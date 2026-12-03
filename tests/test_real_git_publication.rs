@@ -1448,6 +1448,40 @@ fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone(
 }
 
 #[test]
+#[ignore = "requires PROJCLI_TEST_PRE_STAGING_BINARY built from the parent of #947"]
+fn reproduce_preserves_the_implicit_cache_for_an_older_recorded_build() {
+    let f = Fixture::new(false);
+    let binary = std::env::var_os("PROJCLI_TEST_PRE_STAGING_BINARY").unwrap();
+    let built = f
+        .command(&binary)
+        .args(["--non-interactive", "build"])
+        .env("PROJCLI_TEST_BINARY", &binary)
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let old_stage = "cache/projr/v1.2.4/output/results.csv";
+    assert_eq!(fs::read(f.root.join(old_stage)).unwrap(), b"result\n84\n");
+    let result = f.replay("older-cache", &["--version", "1.2.4"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let clone = f.root.parent().unwrap().join("older-cache");
+    assert_eq!(fs::read(clone.join(old_stage)).unwrap(), b"result\n84\n");
+    assert_eq!(
+        fs::read(clone.join("released/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    assert!(!clone.join(".projr/v1.2.4").exists());
+}
+
+#[test]
 fn reproduce_executes_release_scripts_in_a_detached_clone_without_publishing_or_bumping() {
     let f = Fixture::new(true);
     // The recorded raw files are tracked in Git. The analysis must actually
@@ -2245,6 +2279,7 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             "  cache:",
             "  scripts-reports: {path: reports}\n  docs: {path: site, ignore: []}\n  cache:",
         )
+        .replace("  cache: {path: cache}\n", "")
         .replace(
             "scripts: [analysis.py]",
             "scripts: [scripts-reports, scratch.py]",
@@ -2329,12 +2364,7 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             b"original native output"
         );
         assert_eq!(
-            fs::read(
-                checkout
-                    .join("cache/projr/v1.2.4/docs/reports")
-                    .join(&filename)
-            )
-            .unwrap(),
+            fs::read(checkout.join(".projr/v1.2.4/docs/reports").join(&filename)).unwrap(),
             fs::read(result).unwrap()
         );
         let path = format!("reports/{}", filename.display());
