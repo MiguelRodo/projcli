@@ -502,6 +502,33 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Receiver-side directory includes (projr 0.12.0)
+
+- **Same.** An output's `include` copies complete trees into reserved
+  source-label subdirectories in dependency order. Missing sources create empty
+  copies. Production finishes these copies before output inventory and upload.
+  Preview copies stay in safe staging. The source implementation and its
+  collision cases are in [build-includes.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-includes.R)
+  and [build-post-copy.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post-copy.R).
+- **Different.** Retained preview staging permits refreshing previous included
+  trees. A guarded local record binds the destination to the installed file
+  hashes and directory entries. Unowned trees and subsequent edits fail closed,
+  including after a failed build. Production record changes share output recovery.
+  References resolve to the declared spelling, case-insensitively. The exact `docs` and declared output/raw labels are
+  eligible. The separate source-side `output` key and automatic licenses
+  remain gaps.
+- **Evidence.** `tests/test_directory_includes.rs` exercises nested copies,
+  repeated previews, missing and hidden inputs, replacement, local archive
+  bytes and manifest rows, cache-free production, disabled final promotion,
+  schema errors, first-use and retry conflicts, mixed-case references, post-clear
+  guards, overlaps and Unix links. The archive fixture creates its project under the
+  canonical temporary directory so macOS and the CLI inspect the same manifest path.
+  Both upstream include implementation files are unchanged at [projr 0.15.0](https://github.com/SATVILab/projr/tree/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R). Runtime comparison
+  against an installed projr remains unverified.
+- **Ponytail (full).** Includes reuse the existing guarded staged directory
+  installer, manifest file hashes and directory enumeration. A nested local archive fixture
+  covers ordering through publication without a new copying or manifest format.
+
 ## Explicit directory ownership and local initialization
 
 **Different (approved):** runtime directory resolution requires declared nonempty

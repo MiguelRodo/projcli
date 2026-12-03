@@ -315,6 +315,11 @@ through configuration merging and the child snapshot. File fragments are relativ
 and cannot replace/escape the role root. Queries never create directories.
 The CLI now defaults to safe lookup, integrated with captured-version consumers.
 Preview safe artifacts remain inspectable in cache and are not promoted.
+In current source, explicit output-directory `include` selections build nested
+copies in dependency order after docs collection and any ordinary promotion.
+Production inventories the resulting final directories. Previews retain
+included results alongside their safe outputs. Configuring an include requests
+the copy even when the script selection is empty.
 
 
 ### Confirmed safe-cache selection
