@@ -385,6 +385,7 @@ pub fn build_project_with_policies(
         // Hook files from either build mode or any pipeline never count as
         // discovered analysis (projr).
         let all_hooks = crate::pipeline::hook_groups(&project_config);
+        let include_order = crate::directory_include::ordered(&project_config.directories)?;
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
@@ -870,6 +871,17 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
+        let safe_version = cache_root
+            .as_ref()
+            .map(|cache| cache.join("projr").join(initial_version.cache_key()));
+        let output_build = !is_dev && config.output_run.unwrap_or(true);
+        let includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            safe_version.as_deref(),
+            output_build,
+        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
@@ -968,6 +980,9 @@ pub fn build_project_with_policies(
             .map(|uuid| crate::attempt_log::Destinations::resolved(uuid, &ordinary, &github));
         // Capture exact local state before the first controlled project mutation.
         let mut managed = vec![];
+        if includes.manages_final() {
+            managed.push(project_root.join(".projr/includes").into_std_path_buf());
+        }
         let mut native_artifacts = Vec::new();
         let mut native_layouts = Vec::new();
         let frozen_book_assets = if bookdown_exists {
@@ -1427,12 +1442,22 @@ pub fn build_project_with_policies(
                     config.config.r.session,
                     &before_render,
                 )?;
-                if !is_dev
-                    && run_analysis
-                    && config.output_run.unwrap_or(true)
-                    && clear_stage == crate::yml::OutputClearStage::Post
+                if output_build && run_analysis && clear_stage == crate::yml::OutputClearStage::Post
                 {
-                    crate::clear::clear_post(project_root, false, &config, Some("post"), false)?;
+                    crate::clear::clear_post_checked(
+                        project_root,
+                        false,
+                        &config,
+                        Some("post"),
+                        false,
+                        || includes.check_script_outputs(false),
+                    )?;
+                } else {
+                    includes.check_script_outputs(
+                        output_build
+                            && run_analysis
+                            && clear_stage == crate::yml::OutputClearStage::Pre,
+                    )?;
                 }
                 if let Some(embedding) = project_embedding.take() {
                     embedding.restore_result(Ok(()))?;
@@ -1506,6 +1531,7 @@ pub fn build_project_with_policies(
                         crate::fs_utils::copy_dir_recursive(staging, &docs)?;
                     }
                 }
+                includes.install(project_root)?;
                 crate::r_housekeeping::run(project_root, r_actions, &environment, false)?;
                 if let Some(markdown) = &markdown {
                     let outputs = crate::manifest::capture_build(
