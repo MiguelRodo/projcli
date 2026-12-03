@@ -20,8 +20,7 @@ pub struct Checkout {
     /// Active profiles recorded in the original build.
     #[serde(skip)]
     pub(crate) profiles: Vec<String>,
-    /// A projcli record freezes a pipeline selection, including an empty selection.
-    /// Older projr logs use the selected code's configured production pipeline.
+    /// Pipeline selection recorded by projr or projcli.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
     /// Optional recorded startup checks for native same-revision replay.
@@ -30,9 +29,9 @@ pub struct Checkout {
 }
 
 /// A projcli attempt records resolved names and placement. Projr replay
-/// resolves the production pipeline from the selected code and logged profiles.
+/// records resolved names, or relies on checkout configuration in older logs.
 pub(crate) enum PipelineRecord {
-    Projr,
+    Projr(Option<crate::pipeline::Selection>),
     Projcli(Option<crate::attempt_log::PipelineEvidence>),
 }
 
@@ -274,7 +273,7 @@ fn projr_build(
 }
 
 fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
-    let Some(at) = entry.body.iter().position(|line| *line == "**Metadata**") else {
+    let Some(at) = entry.metadata_start() else {
         return String::new();
     };
     let mut metadata = entry.body[at + 1..]
@@ -299,6 +298,32 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
         }
     }
     profiles.join(",")
+}
+
+fn projr_pipeline(
+    entry: &crate::get::BuildlogEntry<'_>,
+) -> Result<Option<crate::pipeline::Selection>> {
+    use crate::pipeline::Selection;
+    let Some(block) = entry.yaml_block("**Pipeline**")? else {
+        return Ok(None);
+    };
+    let names = match block.get("name") {
+        Some(serde_json::Value::String(name)) => vec![name.clone()],
+        Some(serde_json::Value::Array(names)) => names
+            .iter()
+            .map(|name| {
+                name.as_str()
+                    .map(str::to_owned)
+                    .context("Invalid pipeline name in BUILDLOG")
+            })
+            .collect::<Result<Vec<_>>>()?,
+        _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
+    };
+    Ok(Some(if names.is_empty() {
+        Selection::None
+    } else {
+        Selection::Entries(names)
+    }))
 }
 
 fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
@@ -489,7 +514,7 @@ pub fn checkout(
                 code,
                 entry.version.to_owned(),
                 profiles,
-                PipelineRecord::Projr,
+                PipelineRecord::Projr(projr_pipeline(&entry)?),
                 None,
             )
         };

@@ -1822,6 +1822,219 @@ fn reproduce_projr_buildlog_tracks_legacy_delayed_and_moved_records() {
 }
 
 #[test]
+fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hooks() {
+    let f = Fixture::new(false);
+    let config = f.root.join("_projr.yml");
+    let mut base = fs::read_to_string(&config).unwrap().replace(
+        "  scripts: [analysis.py]",
+        "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
+    );
+    base.push_str(
+        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+    );
+    fs::write(&config, base).unwrap();
+    fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
+    fs::write(f.root.join("start.Py"), "print('replay start hook')\n").unwrap();
+    fs::write(
+        f.root.join("other.py"),
+        "raise Exception('wrong pipeline')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("README.Rmd"), "README opt-out fixture\n").unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    let profile = f.root.join(".projr/config/plain.yml");
+    fs::write(&profile, "build:\n  r: {readme: false}\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "tracked script-only profile and pipeline override",
+    ]);
+    let built = f
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args([
+            "--non-interactive",
+            "build",
+            "--profile",
+            "plain",
+            "--pipeline",
+            "selected",
+            "--description",
+            "pipeline override",
+        ])
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = f.replay("successful", &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("replay start hook"));
+    let result_dir = f
+        .root
+        .parent()
+        .unwrap()
+        .join("successful/released/results.csv");
+    assert_eq!(fs::read(result_dir).unwrap(), b"result\n84\n");
+
+    for name in ["automatic-readme", "automatic-renv"] {
+        if name == "automatic-readme" {
+            fs::write(&profile, "{}\n").unwrap();
+        } else {
+            fs::remove_file(f.root.join("README.Rmd")).unwrap();
+            fs::create_dir(f.root.join("renv")).unwrap();
+            fs::write(f.root.join("renv/activate.R"), "# fixture\n").unwrap();
+        }
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", name]);
+        let head = f.text(&["rev-parse", "HEAD"]);
+        let result = f.replay(name, &["--version", "1.2.4", "--commit", &head]);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("R package housekeeping"), "{error}");
+        assert!(!error.contains("replay start hook"), "{error}");
+    }
+}
+
+#[test]
+fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
+    let f = Fixture::new(false);
+    let config = r#"directories:
+  output: {path: released}
+build: {scripts: [inline.py], pipeline: default}
+pipelines:
+  default: {scripts: [configured.py]}
+  fit: {scripts: [fit.py]}
+  report: {scripts: [report.py]}
+"#;
+    fs::write(f.root.join("_projr.yml"), config).unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    for profile in ["research", "print"] {
+        fs::write(f.root.join(format!(".projr/config/{profile}.yml")), "{}\n").unwrap();
+    }
+    for script in ["inline", "configured", "fit", "report"] {
+        let code = format!(
+            "import os\nassert os.environ['PROJR_PROFILE'] == 'research,print'\nwith open('released/done', 'ab') as f: f.write(b'{script} ')\n"
+        );
+        fs::write(f.root.join(format!("{script}.py")), code).unwrap();
+    }
+    // Native Metadata follows the full description, which may quote a BUILDLOG example.
+    let description = "**Description**\n\n**Metadata**\n- `projr` profile: unrelated\n\n**Pipeline**\n\n```yaml\nname: unrelated\n```";
+    let example = "~~~~markdown\n**Metadata**\n- `projr` profile: spurious\n**Pipeline**\n```yaml\nname: spurious\n```\n~~~~";
+    let mut history = String::new();
+    let cases = [
+        (None, "inline configured "),
+        (Some("name: []"), "inline "),
+        (
+            Some(
+                "name:\n- report\n- fit\nscripts:\n- report.py\n- fit.py\nhooks: {pre: [], post: []}",
+            ),
+            "inline report fit ",
+        ),
+        (Some("name: fit"), "inline fit "),
+    ];
+    for (index, (pipeline, expected)) in cases.into_iter().enumerate() {
+        let version = format!("v2.0.{index}");
+        let section = pipeline
+            .map(|yaml| format!("**Pipeline**\n\n```yaml\n{yaml}\n```\n"))
+            .unwrap_or_default();
+        history = format!(
+            "#### {version}: Completed\n\n{description}\n\n**Metadata**\n\n- `projr` profile:\nresearch\nprint\n\n{section}\n{example}\n{history}"
+        );
+        fs::write(f.root.join(".projr/BUILDLOG.md"), &history).unwrap();
+        let hash = md5::compute(expected);
+        let manifest = format!("label,fn,version,hash\noutput,done,{version},{hash:x}\n");
+        fs::write(f.root.join("manifest.csv"), manifest).unwrap();
+        fs::write(f.root.join("VERSION"), format!("{version}\n")).unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", &format!("Record {version}")]);
+        let result = f.replay(&format!("history-{index}"), &["--version", &version]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(
+            report["result"]["replay"]["comparison"]["exact"], true,
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn reproduce_retains_curated_package_data_and_checks_includes_before_hooks() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("  cache:", "  output-r-data: {}\n  cache:")
+        .replace("  scripts:", "  hooks: {pre: [start.py]}\n  scripts:");
+    fs::write(&base, &config).unwrap();
+    fs::create_dir(f.root.join("data")).unwrap();
+    fs::write(f.root.join("data/curated.rda"), b"curated dataset").unwrap();
+    fs::write(f.root.join("start.py"), "print('include guard witness')\n").unwrap();
+    let script = f.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap().replace(
+        "target.write_bytes(b'result\\n84\\n')",
+        "target.write_bytes(Path('data/curated.rda').read_bytes())",
+    );
+    fs::write(script, analysis).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "read tracked curated package data"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let replay = f.replay("curated", &[]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let clone = f.root.parent().unwrap().join("curated");
+    assert_eq!(
+        fs::read(clone.join("data/curated.rda")).unwrap(),
+        b"curated dataset"
+    );
+    assert_eq!(
+        fs::read(clone.join("released/results.csv")).unwrap(),
+        b"curated dataset"
+    );
+
+    fs::write(
+        base,
+        config.replace(
+            "  cache:",
+            "  output-copy: {path: copy, include: [output]}\n  cache:",
+        ),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "select directory includes in alternate revision",
+    ]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay("includes", &["--version", "1.2.4", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(error.contains("Replay of directory includes"), "{error}");
+    assert!(!error.contains("include guard witness"), "{error}");
+}
+
+#[test]
 fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
     let f = Fixture::new(false);
     let config = f.root.join("_projr.yml");

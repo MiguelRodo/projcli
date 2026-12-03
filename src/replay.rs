@@ -249,6 +249,10 @@ fn analysis(
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
     let cfg = project.validate_and_resolve(root, false)?;
     ensure!(
+        crate::directory_include::ordered(&project.directories)?.is_empty(),
+        "Replay of directory includes is not implemented"
+    );
+    ensure!(
         !crate::yml::configuration_entry_exists(&root.join("_quarto.yml"))?
             && !crate::yml::configuration_entry_exists(&root.join("_quarto.yaml"))?
             && !crate::yml::configuration_entry_exists(&root.join("_bookdown.yml"))?,
@@ -258,8 +262,13 @@ fn analysis(
         !root.join("renv.lock").try_exists()? && !root.join("DESCRIPTION").try_exists()?,
         "Dependency reconstruction for renv or DESCRIPTION is not implemented"
     );
+    let actions = crate::r_housekeeping::production_actions(
+        root,
+        &project.build,
+        cfg.output_run.unwrap_or(true),
+    )?;
     ensure!(
-        project.build.r == Default::default(),
+        !crate::r_housekeeping::enabled(actions),
         "Replay of R package housekeeping is not implemented"
     );
     let selection = match &checkout.pipeline {
@@ -271,9 +280,17 @@ fn analysis(
             Some(crate::pipeline::Selection::Entries(p.names.clone()))
         }
         PipelineRecord::Projcli(None) => Some(crate::pipeline::Selection::None),
-        PipelineRecord::Projr => None,
+        PipelineRecord::Projr(recorded) => recorded.clone(),
     };
     let plan = crate::pipeline::plan(&project, &layers, false, selection.as_ref(), None)?;
+    if let PipelineRecord::Projr(Some(crate::pipeline::Selection::Entries(names))) =
+        &checkout.pipeline
+    {
+        ensure!(
+            &plan.names == names,
+            "Resolved pipeline names differ from the BUILDLOG"
+        );
+    }
     if let PipelineRecord::Projcli(Some(recorded)) = &checkout.pipeline {
         let evidence = crate::attempt_log::PipelineEvidence::from_plan(&plan)
             .context("Recorded pipeline could not be resolved")?;
@@ -319,9 +336,7 @@ fn analysis(
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
-            path.is_file()
-                && (matches!(path.extension(), Some("py" | "R" | "r"))
-                    || crate::engines::is_document(&path)),
+            path.is_file() && crate::script_selection::supported(&path),
             "Unsupported replay source type"
         );
     }
@@ -380,7 +395,7 @@ fn analysis(
             cache.is_some(),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
-        recorded.verify_replay_plan(root, &sources, &policy)?;
+        recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
     let mut outputs =
         crate::reproduce::Baseline::read(baseline, &checkout.version, Some(&profile))?;
@@ -427,7 +442,10 @@ fn analysis(
             );
         }
         for (label, path) in &dirs {
-            if !get::is_raw(label) {
+            if label.eq_ignore_ascii_case("output-r-data") {
+                // The production build retains curated package files under all clear policies.
+                fs::create_dir_all(path)?;
+            } else if !get::is_raw(label) {
                 empty(root, path)?;
             }
         }

@@ -18,11 +18,14 @@ raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
-It runs start hooks, checks the raw hashes again before analysis, then clears the clone's output, docs and cache
-directories, runs the scripts from the clone's root, copies staged output trees including empty subdirectories
-and runs end hooks. A standalone Quarto render honors the checkout’s
+It runs start hooks, checks the raw hashes again before analysis, then clears
+the clone's ordinary output, docs and cache directories. As in a production
+build, it retains tracked package datasets in `data/` for the analysis.
+Equality for this role includes retained files. It runs scripts from the clone's
+root, copies staged output trees including empty subdirectories and runs end
+hooks. A standalone Quarto render honors the checkout's
 `settings.self-contained-html` setting. After a successful document render,
-the staged docs tree replaces the clone’s final docs contents. Standalone external
+the staged docs tree replaces the clone's final docs contents. Standalone external
 metadata includes (`metadata-file` and `metadata-files`) fail before hooks.
 Child path and version queries use the selected build.
 A separately checked out copy of the release commit supplies the comparison
@@ -40,8 +43,8 @@ revision's VERSION after execution. Standalone documents require their local
 renderer, a selected cache and a declared docs directory. Replay restores native
 products beside the source documents and compares the newly rendered files under
 the configured docs path. Rendered HTML may differ byte-for-byte between runs.
-Project-wide Quarto and Bookdown documents,
-R housekeeping and dependency reconstruction for DESCRIPTION/renv.lock
+Project-wide Quarto and Bookdown documents, enabled R housekeeping (including
+detected README and renv actions), directory includes and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. Script output
 streams to stderr in human and machine modes.
@@ -107,8 +110,10 @@ the newest recorded build. A copied or edited native entry retains its original
 attempt identity. Some older projects committed the previous build's record at the
 next pre-build snapshot. Replay selects the earlier pre-build code whose
 VERSION matches that release. If its code snapshot is missing, supply both
-`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section and uses the
-code checkout's production pipeline, following projr.
+`--version` and `--commit`. Replay reads profiles from the entry’s Metadata section in their recorded order.
+A projr Pipeline YAML block selects its recorded names, including an explicit
+empty list. Older entries without that block use the code checkout's configured
+production pipeline.
 
 This operation prepares the source tree. It leaves the source repository's
 worktree, refs and index in place. It uses the installed Git with local file

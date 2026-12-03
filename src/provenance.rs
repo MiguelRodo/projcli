@@ -303,6 +303,7 @@ impl Snapshot {
         root: &Utf8Path,
         sources: &[Utf8PathBuf],
         policy: &ConfigurationEvidence,
+        combined: &serde_json::Value,
     ) -> anyhow::Result<()> {
         let mut budget = MAX_TOTAL_BYTES;
         let (selected, omitted) = observe_sources(root, sources, &mut budget);
@@ -318,7 +319,10 @@ impl Snapshot {
                     .configuration
                     .effective
                     .as_ref()
-                    .is_none_or(|recorded| { Some(recorded) == policy.effective.as_ref() }),
+                    .is_none_or(|recorded| {
+                        Some(recorded) == policy.effective.as_ref()
+                            || recorded.matches_pre_renv(combined, &policy.policy_blake3)
+                    }),
             "Effective configuration differs from the recorded build"
         );
         Ok(())
