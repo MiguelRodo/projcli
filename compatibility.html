@@ -710,6 +710,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#projr-0.9-build-engines-29-november-2026" id="toc-projr-0.9-build-engines-29-november-2026" class="nav-link" data-scroll-target="#projr-0.9-build-engines-29-november-2026">projr 0.9 build engines (29 November 2026)</a></li>
   <li><a href="#restricted-quarto-project-and-book-selections-projr-0.12.0" id="toc-restricted-quarto-project-and-book-selections-projr-0.12.0" class="nav-link" data-scroll-target="#restricted-quarto-project-and-book-selections-projr-0.12.0">Restricted Quarto project and book selections (projr 0.12.0)</a></li>
   <li><a href="#local-output-comparison-against-projr-0.12.0" id="toc-local-output-comparison-against-projr-0.12.0" class="nav-link" data-scroll-target="#local-output-comparison-against-projr-0.12.0">Local output comparison against projr 0.12.0</a></li>
+  <li><a href="#r-frontend-failure-diagnostics-2-december-2026" id="toc-r-frontend-failure-diagnostics-2-december-2026" class="nav-link" data-scroll-target="#r-frontend-failure-diagnostics-2-december-2026">R frontend failure diagnostics (2 December 2026)</a></li>
   <li><a href="#python-subprocess-frontend-29-november-2026" id="toc-python-subprocess-frontend-29-november-2026" class="nav-link" data-scroll-target="#python-subprocess-frontend-29-november-2026">Python subprocess frontend (29 November 2026)</a></li>
   <li><a href="#windows-r-acceptance-dependencies-2-december-2026" id="toc-windows-r-acceptance-dependencies-2-december-2026" class="nav-link" data-scroll-target="#windows-r-acceptance-dependencies-2-december-2026">Windows R acceptance dependencies (2 December 2026)</a></li>
   <li><a href="#r-frontend-parity-with-the-projr-0.9-cli-29-november-2026" id="toc-r-frontend-parity-with-the-projr-0.9-cli-29-november-2026" class="nav-link" data-scroll-target="#r-frontend-parity-with-the-projr-0.9-cli-29-november-2026">R frontend parity with the projr 0.9 CLI (29 November 2026)</a></li>
@@ -2162,6 +2163,15 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <li><strong>Remaining work.</strong> The command does not clone, choose a build commit, stage inputs or run an analysis. Remote reconstruction of a missing baseline, historical environment setup and full replay comparisons remain unverified.</li>
 <li><strong>Ponytail review (full).</strong> The comparator uses the same snapshot checksum, legacy CSV codec and MD5 inventory as restore. The two CLI modes call the same library entry point. No new dependencies or persistence format.</li>
 <li><strong>Independent review.</strong> Preserve the original inventory spelling for legacy package data and reject ambiguous aliases. Read directory declarations without resolving a build runner. A managed child uses its frozen final mappings. The comparison integration tests cover all three cases.</li>
+</ul>
+</section>
+<section id="r-frontend-failure-diagnostics-2-december-2026" class="level2">
+<h2 class="anchored" data-anchor-id="r-frontend-failure-diagnostics-2-december-2026">R frontend failure diagnostics (2 December 2026)</h2>
+<ul>
+<li><strong>New.</strong> A failed CLI invocation displays the last 16 KiB of stderr on R’s error connection, including in GUI sessions. Success stays quiet. Progress and worker text remain separate from the condition and machine response. Issue #957 compares the two adapters. <a href="https://github.com/SATVILab/projr/tree/1ec4064701b0cc7c11c00048acc957369e055383/R">0.12 reference</a></li>
+<li><strong>Different.</strong> Python streams all diagnostics live. R polls stdout and stderr together, retaining up to 8 MiB of protocol bytes and the last 16 KiB of stderr. The response needs no temporary file, including during timeout cleanup on Windows. Display errors preserve the CLI condition. Arbitrary diagnostics can contain user-supplied text.</li>
+<li><strong>Evidence.</strong> R subprocess fixtures verify visible failure details, truncated large logs, UTF-8 response bytes across multiple reads, the 8 MiB cap, and rejection of NUL and invalid UTF-8 on either side of a valid reply. The published preview.4 CLI exercised the complete R transport fixture on Linux.</li>
+<li><strong>Ponytail (full).</strong> Kept the existing processx transport, timeout, tree cleanup, response-size check and machine error decoding.</li>
 </ul>
 </section>
 <section id="python-subprocess-frontend-29-november-2026" class="level2">
