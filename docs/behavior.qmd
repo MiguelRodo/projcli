@@ -47,7 +47,8 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   Initialization may write familiar projr defaults into configuration; runtime
   must not synthesize missing directory mappings or unknown subpaths.
 - Unsupported behavior-affecting configuration fails before mutations.
-- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. As in projr 0.8.0, a valid exclusion-only list means automatic discovery minus the matches (not yet supported beside a Quarto/Bookdown project, which fails clearly); an empty list still disables analysis. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
+- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. As in projr 0.8.0, a valid exclusion-only list means automatic discovery minus the matches. In a Quarto project, discovery uses the active profile’s native input inventory and top-level scripts. Bookdown requires explicit selections. An empty list disables analysis. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
+- A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; a project with no selected document does not render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
 - Named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Different (user decision D4, SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
@@ -315,6 +316,11 @@ through configuration merging and the child snapshot. File fragments are relativ
 and cannot replace/escape the role root. Queries never create directories.
 The CLI now defaults to safe lookup, integrated with captured-version consumers.
 Preview safe artifacts remain inspectable in cache and are not promoted.
+In current source, explicit output-directory `include` selections build nested
+copies in dependency order after docs collection and any ordinary promotion.
+Production inventories the resulting final directories. Previews retain
+included results alongside their safe outputs. Configuring an include requests
+the copy even when the script selection is empty.
 
 
 ### Confirmed safe-cache selection
@@ -1048,11 +1054,14 @@ exposes the documented standalone CLI. This does not change renderer/hook orderi
 ### R-specific housekeeping in unreleased source
 
 New optional init readme --rmd and init renv; ordinary init/plain README is unchanged.
-Production-only build.r.document and build.r.readme are independent booleans
-that default to false. In current source, build.renv defaults to auto and snapshots
+The documentation action `build.r.document` remains opt-in. Production builds
+with output enabled render an existing root README.Rmd automatically.
+`build.r.readme: false` skips it and true requires it. Direct references to the
+project package trigger a temporary local installation and fresh R render.
+In current source, build.renv defaults to auto and snapshots
 when the root lockfile or renv/activate.R exists. True and false explicitly
 select or disable snapshots. `build.output_run: false` disables both snapshots.
-The older build.r.renv-snapshot boolean normalises to build.renv in its
+The legacy `build.r.renv-snapshot` key normalises to build.renv in its
 configuration layer. config.r selects the R executable and session. Snapshot is
 before start hooks and after analysis; post snapshot/document/readme follows promotion, before
 output capture/distribution. Previews skip all three. Missing packages fail,

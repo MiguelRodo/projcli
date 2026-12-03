@@ -196,7 +196,7 @@ fn projr_discovery_skips_readme_helpers_and_hooks_and_dev_runs_only_dev_hooks() 
         } else {
             selection
         };
-        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  hooks:\n    pre: ['prod_*.PY']\n{dev}")).unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  git: false\n  r: {{readme: false}}\n  hooks:\n    pre: ['prod_*.PY']\n{dev}")).unwrap();
         for (name, label) in [
             ("b.py", "b"),
             ("a.py", "a"),
@@ -242,10 +242,10 @@ fn projr_discovery_skips_readme_helpers_and_hooks_and_dev_runs_only_dev_hooks() 
 }
 
 #[test]
-fn exclusion_only_lists_with_a_project_fail_clearly() {
+fn exclusion_only_lists_with_a_bookdown_project_fail_clearly() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
-    fs::write(root.join("_quarto.yml"), "project:\n  type: default\n").unwrap();
+    fs::write(root.join("_bookdown.yml"), "{}\n").unwrap();
     fs::write(root.join("_projr.yml"), "directories:\n  cache: {path: cache}\nbuild:\n  git: false\ndev:\n  scripts:\n    - exclude: scratch.qmd\n").unwrap();
     let output = build(&root, "build-dev").unwrap();
     assert!(!output.status.success());
