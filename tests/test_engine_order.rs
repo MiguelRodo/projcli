@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command};
 
 // One fake for quarto and Rscript. Each run appends one line to order.log.
 const FAKE: &str = r#"#!/usr/bin/env python3
-import os, sys, re
+import os, sys, re, json
 from pathlib import Path
 root = Path(os.environ['PROJ_PROJECT_ROOT'])
 args = sys.argv[1:]
@@ -24,7 +24,8 @@ def setting(file, key):
             return line.split(':', 1)[1].strip().strip('"').strip("'")
 def listed(file, key):
     text = (root / file).read_text()
-    return ','.join(re.findall(r'^\s*- (\S+)$', text.split(key + ':', 1)[1], re.M)) if key + ':' in text else ''
+    found = re.search(r'^ *' + key + r': *\n((?: *- [^\n]+\n)+)', text, re.M)
+    return ','.join(re.findall(r'^ *- (.+)$', found[1], re.M)) if found else ''
 def detail(line):
     with open(root / 'args.log', 'a') as out:
         out.write(line + '\n')
@@ -33,7 +34,12 @@ if name == 'quarto' and args[:1] == ['render']:
     detail('quarto quiet=' + str('--quiet' in args) + ' params=' + params.replace('\n', ';'))
 if name == 'quarto':
     if args[:1] == ['inspect']:
-        print('{"files":{"input":[]}}')
+        if Path(args[1]).is_dir():
+            listed_inputs = listed('_quarto.yml', 'render').split(',')
+            inputs = [root / p for p in listed_inputs] if listed_inputs != [''] else sorted(root.glob('*.qmd'))
+            print(json.dumps({'config': {'project': {'type': 'default'}}, 'files': {'input': list(map(str, inputs)), 'config': [str(root / '_quarto.yml')]}}))
+        else:
+            print('{"formats":{"html":{"pandoc":{"embed-resources":false}}}}')
         raise SystemExit(0)
     assert args[:1] == ['render'], args
     if len(args) > 1 and not args[1].startswith('--'):
