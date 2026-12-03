@@ -584,7 +584,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#proj-source" id="toc-proj-source" class="nav-link active" data-scroll-target="#proj-source">proj source</a></li>
+  <li><a href="#proj-source" id="toc-proj-source" class="nav-link active" data-scroll-target="#proj-source">proj source</a>
+  <ul class="collapse">
+  <li><a href="#local-producer-development-outputs" id="toc-local-producer-development-outputs" class="nav-link" data-scroll-target="#local-producer-development-outputs">Local producer development outputs</a></li>
+  </ul></li>
   <li><a href="#proj-restore-repo" id="toc-proj-restore-repo" class="nav-link" data-scroll-target="#proj-restore-repo">proj restore-repo</a></li>
   </ul>
 </nav>
@@ -642,7 +645,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tr class="even">
 <td><code>--remote</code></td>
 <td><code>build.source</code>, else discovery</td>
-<td>A registered remote: its title, or <code>local:&lt;title&gt;</code>/<code>github:&lt;title&gt;</code> when both types use it.</td>
+<td>A registered remote: its title, or <code>local:&lt;title&gt;</code>, <code>github:&lt;title&gt;</code> or <code>project:&lt;title&gt;</code>.</td>
 </tr>
 <tr class="odd">
 <td><code>--version</code></td>
@@ -680,7 +683,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <ul>
 <li>With <code>--remote</code>, that remote, with its <code>build.source</code> settings when it is listed there and its <code>get</code> settings otherwise. <code>--label</code> selects consumer labels. A mapped label retains its producer name, and an additional label uses its own name.</li>
 <li>Otherwise the remotes under <code>build.source</code>; <code>--label</code> narrows them, and a label none of them supplies is an error (“Name a remote”).</li>
-<li>Without <code>build.source</code>, each label comes from the one registered ordinary remote (local or GitHub) that has published its mapped producer label at its latest version. A label published by two remotes needs <code>--remote</code>. A remote that has not published a manifest (a missing Release or archive folder) is skipped; a remote that cannot be listed or read is an error (decision D5; projr treats it as unpublished).</li>
+<li>Without <code>build.source</code>, the CLI checks ordinary local and GitHub remotes and registered local producer dev sources for each mapped producer label. A label found at multiple sources needs <code>--remote</code>. A remote that has not published a manifest (a missing Release or archive folder) is skipped; a remote that cannot be listed or read is an error (decision D5; projr treats it as unpublished).</li>
 </ul>
 <p>Arguments override the configured settings for this call. Every selected label is checked before anything changes: the remote’s metadata is read, the label’s newest build at or before the selected version is chosen, and the files needed are downloaded into private staging and checked against that build’s MD5s.</p>
 <p>With <code>content: {raw-survey: output}</code>, <code>--label raw-survey</code> fetches the producer’s <code>output</code> directory. The machine result and fetch record include <code>from: output</code>. An exact-version pin can run offline when the record also matches the producer label and local bytes. Older records without <code>from</code> refer to the local label.</p>
@@ -692,12 +695,29 @@ Run proj source to choose, or set conflict: local to keep these files or conflic
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode json code-with-copy"><code class="sourceCode json"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">"labels"</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">"label"</span><span class="fu">:</span> <span class="st">"raw-data"</span><span class="fu">,</span> <span class="dt">"remote"</span><span class="fu">:</span> <span class="st">"local:archive"</span><span class="fu">,</span> <span class="dt">"version"</span><span class="fu">:</span> <span class="st">"v1.2.4"</span><span class="fu">,</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"status"</span><span class="fu">:</span> <span class="st">"update"</span><span class="fu">,</span> <span class="dt">"written"</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span> <span class="dt">"removed"</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span> <span class="dt">"kept"</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">}</span><span class="ot">]</span><span class="fu">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>status</code> is <code>present</code> (left alone under <code>if-empty</code>), <code>pinned</code> (the exact pinned build is already in place), <code>current</code> or <code>update</code>. With <code>--machine</code> the result is under <code>result.source</code>.</p>
+<section id="local-producer-development-outputs" class="level3">
+<h3 class="anchored" data-anchor-id="local-producer-development-outputs">Local producer development outputs</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">directories</span><span class="kw">:</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">raw-survey</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">path</span><span class="kw">:</span><span class="at"> input</span><span class="kw">}</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">remotes</span><span class="kw">:</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">project</span><span class="kw">:</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">upstream</span><span class="kw">:</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">path</span><span class="kw">:</span><span class="at"> ../survey</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">profile</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">analysis</span><span class="kw">]</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">stage</span><span class="kw">:</span><span class="at"> dev</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">get</span><span class="kw">:</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="at">        </span><span class="fu">content</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">raw-survey</span><span class="kw">:</span><span class="at"> output-survey</span><span class="kw">}</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="fu">build</span><span class="kw">:</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">source</span><span class="kw">:</span><span class="at"> project:upstream</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>proj source --remote project:upstream</code> fetches the producer’s current preview output using the local producer profile. A build uses the same source before start hooks. Use a declared producer output or docs label in the mapping. The producer’s cache override is respected when it resolves inside the producer checkout. Projcli prefers its own preview directory and uses projr’s checkout-version directory when the projcli directory is absent. Native render output under a configured in-project docs path is also readable. Consumer destinations must be disjoint from the producers being read. Only <code>latest</code> applies to development outputs.</p>
+<p>The reader checks the producer build claim before and after planning. It observes files and verifies staged copies against their MD5 inventory. A preview has no release manifest or completion record, so a readable directory can still contain partial results from a previous failed preview. Run a successful preview before using the stage. Automatic fetches from a fresh clone use archive sources. Run <code>proj source</code> explicitly after reviewing any local producer registration.</p>
+</section>
 </section>
 <section id="proj-restore-repo" class="level2">
 <h2 class="anchored" data-anchor-id="proj-restore-repo">proj restore-repo</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo owner/analysis              <span class="co"># clone into ./analysis, fetch every raw label</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo owner/analysis copy <span class="at">--label</span> raw-data <span class="at">--remote</span> github:archive</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo analysis                    <span class="co"># a repository of the token's user</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo owner/analysis              <span class="co"># clone into ./analysis, fetch every raw label</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo owner/analysis copy <span class="at">--label</span> raw-data <span class="at">--remote</span> github:archive</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore-repo analysis                    <span class="co"># a repository of the token's user</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
