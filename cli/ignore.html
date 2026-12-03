@@ -639,6 +639,8 @@ Thumbs.db
 _projr-local.yml
 _environment.local</code></pre>
 <p>A <code>.Rbuildignore</code> that is managed (DESCRIPTION or an existing <code>.Rbuildignore</code>) receives the regular-expression equivalents <code>(^|/)\.vdoc\.</code>, <code>(^|/)(\.DS_Store|Thumbs\.db)$</code>, <code>^.*\.Rproj$</code>, <code>^\.Rproj\.user$</code> and <code>^_projr-local\.yml$</code>. These lines sit outside the block: edit or delete them freely. Seeding happens only while no block exists, so deleted defaults are not restored by later refreshes.</p>
+<p>Directory initialization and production builds refresh the managed Git rules for <code>.Renviron</code>, <code>.env</code>, <code>.env.local</code> and <code>.httr-oauth</code>. The names match at any depth under the project root. Git continues to track files already in its index and honors explicit negations below the managed block. In an R package the managed R-build rules also exclude these four files from the package root.</p>
+<p>An existing checkout can already contain an untracked credential file before its first refresh. Git-committing builds check for pending changes before they refresh ignores. In that case run <code>proj init directories</code>, review and commit the updated ignore rules, then run the build.</p>
 
 
 </section>

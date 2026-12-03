@@ -552,6 +552,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
   <li><a href="#reference-baselines" id="toc-reference-baselines" class="nav-link" data-scroll-target="#reference-baselines">Reference baselines</a></li>
+  <li><a href="#credential-file-exclusions-on-upstream-main-after-0.15.0" id="toc-credential-file-exclusions-on-upstream-main-after-0.15.0" class="nav-link" data-scroll-target="#credential-file-exclusions-on-upstream-main-after-0.15.0">Credential file exclusions on upstream main after 0.15.0</a></li>
   <li><a href="#project-version-file-projr-0.12.0" id="toc-project-version-file-projr-0.12.0" class="nav-link" data-scroll-target="#project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</a></li>
   <li><a href="#pr123-development-preview-mutation-gates" id="toc-pr123-development-preview-mutation-gates" class="nav-link" data-scroll-target="#pr123-development-preview-mutation-gates">PR123: development-preview mutation gates</a></li>
   <li><a href="#pr124-product-authority-and-renderer-contract" id="toc-pr124-product-authority-and-renderer-contract" class="nav-link" data-scroll-target="#pr124-product-authority-and-renderer-contract">PR124: product authority and renderer contract</a></li>
@@ -744,6 +745,12 @@ ul.task-list li input[type="checkbox"] {
 <li>Rust pre-migration baseline: <a href="https://github.com/MiguelRodo/projcli/tree/024589bbb6d471c3b1430057f76f5b2149444fac">024589b</a>.</li>
 </ul>
 <p>New comparisons must pin source commits and relevant files, record the decision and rationale, link executed tests, and distinguish approved, implemented and unverified behavior. Changing a reference baseline does not silently change the product contract.</p>
+</section>
+<section id="credential-file-exclusions-on-upstream-main-after-0.15.0" class="level2">
+<h2 class="anchored" data-anchor-id="credential-file-exclusions-on-upstream-main-after-0.15.0">Credential file exclusions on upstream main after 0.15.0</h2>
+<p><strong>Same in source.</strong> projr adds four conventional credential filenames to its managed Git ignores and root-anchored package ignores. projcli uses its existing managed-block refresh on production builds and directory initialization. The upstream change is dated after the released 0.15.0 comparison. <a href="https://github.com/SATVILab/projr/commit/8e67010bd">Pinned upstream change</a></p>
+<p>The <code>test_real_git_publication</code> integration suite runs a production build which creates root and nested files, updates an already tracked file and commits a similarly named example file. <code>test_ignore_managed_block</code> inspects the exact package expressions and refreshes the block twice. A disposable native <code>R CMD build</code> also verified that all four names were absent from the package tarball and an ordinary fixture file was present.</p>
+<p><strong>Different.</strong> The pre-existing clean-tree check runs before a Git-committing build refreshes ignore rules. A real-Git upgrade fixture starts an older project with an untracked <code>.env</code>, confirms the refusal, runs <code>proj init directories</code>, commits the updated rules, then verifies a successful build preserving the file.</p>
 </section>
 <section id="project-version-file-projr-0.12.0" class="level2">
 <h2 class="anchored" data-anchor-id="project-version-file-projr-0.12.0">Project VERSION file (projr 0.12.0)</h2>
