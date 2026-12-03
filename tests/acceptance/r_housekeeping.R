@@ -9,7 +9,7 @@ root <- tempfile("R housekeeping with spaces ")
 dir.create(root)
 root <- normalizePath(root, winslash = "/", mustWork = TRUE)
 # The fixture owns only its temporary root; retained on failure.
-run <- function(args, success = TRUE) {
+run <- function(args, success = TRUE, env = character()) {
   environment <- Sys.getenv()
   environment <- environment[
     !names(environment) %in%
@@ -20,6 +20,8 @@ run <- function(args, success = TRUE) {
         "QUARTO_PROFILE"
       )
   ]
+  environment <- environment[!toupper(names(environment)) %in% names(env)]
+  environment[names(env)] <- env
   result <- processx::run(
     binary,
     c("--non-interactive", "--project", root, args),
@@ -69,6 +71,50 @@ run(c("build", "--patch"))
 stopifnot(!dir.exists(file.path(root, "renv/library")))
 # The following mixed-task fixture uses the provisioned renderer library.
 unlink(file.path(root, ".Rprofile"))
+# A post-only build must leave the preexisting lockfile intact for the start
+# hook, then snapshot with the current R version after analysis.
+lock_path <- file.path(root, "renv.lock")
+stale_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
+stale_lock$R$Version <- "0.0.1"
+jsonlite::write_json(stale_lock, lock_path, auto_unbox = TRUE, pretty = TRUE)
+writeLines(
+  c(
+    "lock <- jsonlite::fromJSON('renv.lock', simplifyVector = FALSE)",
+    "writeLines(lock$R$Version, 'snapshot-hook-version')"
+  ),
+  file.path(root, "inspect-lock.R")
+)
+writeLines(
+  c(
+    "lock <- jsonlite::fromJSON('renv.lock', simplifyVector = FALSE)",
+    "lock$R$Version <- '0.0.2'",
+    "jsonlite::write_json(lock, 'renv.lock', auto_unbox = TRUE, pretty = TRUE)"
+  ),
+  file.path(root, "analysis.R")
+)
+writeLines(
+  c(
+    "build:",
+    "  git: false",
+    "  scripts: [analysis.R]",
+    "  renv: post",
+    "  r: {readme: false}",
+    "  hooks: {pre: [inspect-lock.R]}"
+  ),
+  file.path(root, "_projr.yml")
+)
+run(c("build", "--patch"))
+stopifnot(
+  identical(readLines(file.path(root, "snapshot-hook-version")), "0.0.1"),
+  identical(
+    jsonlite::fromJSON(lock_path, simplifyVector = FALSE)$R$Version,
+    as.character(getRversion())
+  )
+)
+unlink(file.path(
+  root,
+  c("inspect-lock.R", "analysis.R", "snapshot-hook-version")
+))
 fence <- strrep(intToUtf8(96L), 3L)
 writeLines(
   c(
@@ -191,30 +237,132 @@ writeLines("housekeepingfixture::answer()", file.path(root, "reference.R"))
 writeLines("build: {scripts: [], git: false}", file.path(root, "_projr.yml"))
 run(c("build", "--patch"))
 unlink(file.path(root, "reference.R"))
-# A missing analysis dependency must stop before hooks or a new snapshot.
+# Post-only still detects a missing dependency before hooks or a new snapshot.
 writeLines("library(projclimissingfixture)", file.path(root, "missing.R"))
 writeLines("file.create('hook-ran')", file.path(root, "start.R"))
 writeLines(
-  c(config, "  hooks: {pre: [start.R]}"),
+  c(
+    config,
+    "  renv: post",
+    "  hooks: {pre: [start.R]}",
+    "  dest: fixture",
+    "  restrictions: {not_behind_remote: false}",
+    "remotes:",
+    "  github:",
+    "    fixture: {repo: owner/repo, tag: fixture, content: [output]}",
+    "directories:",
+    "  output: {path: output}"
+  ),
   file.path(root, "_projr.yml")
 )
+# If preflight regresses it would reach Release setup at this loopback origin.
+github <- c(
+  GITHUB_API_URL = "http://127.0.0.1:1",
+  GITHUB_PAT = "fixture-token"
+)
+unrelated <- file.path(root, "notes.txt")
+writeLines("untouched", unrelated)
+unrelated_alias <- file.path(root, "notes-copy.txt")
+if (.Platform$OS.type == "unix") {
+  stopifnot(file.link(unrelated, unrelated_alias))
+}
+Sys.setFileTime(unrelated, as.POSIXct("2001-01-01", tz = "UTC"))
+unrelated_mtime <- file.mtime(unrelated)
+dir.create(file.path(root, "output"))
+untouched_output <- file.path(root, "output", "untouched.txt")
+writeLines("untouched", untouched_output)
+Sys.setFileTime(untouched_output, unrelated_mtime)
+output_mtime <- file.mtime(untouched_output)
+managed <- file.path(root, "managed.txt")
+writeLines("abcd", managed)
 lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)
-missing <- run(c("build", "--patch"), success = FALSE)
+missing <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
   grepl(
     "Missing renv snapshot dependencies:.*projclimissingfixture",
     missing$stderr
   ),
   !file.exists(file.path(root, "hook-ran")),
+  identical(file.mtime(unrelated), unrelated_mtime),
+  identical(file.mtime(untouched_output), output_mtime),
   identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
 )
+# The same configuration reaches Release setup when renv is disabled.
+config_path <- file.path(root, "_projr.yml")
+post_config <- readLines(config_path)
+writeLines(
+  sub("renv: post", "renv: never", post_config, fixed = TRUE),
+  config_path
+)
+release_setup <- run(c("build", "--patch"), success = FALSE, env = github)
+stopifnot(
+  grepl("GitHub", release_setup$stderr, fixed = TRUE),
+  !file.exists(file.path(root, "hook-ran"))
+)
+writeLines(post_config, config_path)
+activation_path <- file.path(root, "renv", "activate.R")
+activation_copy <- file.path(root, "activation-copy")
+stopifnot(file.copy(activation_path, activation_copy, copy.mode = TRUE))
+readme_path <- file.path(root, "README.Rmd")
+readme_copy <- file.path(root, "readme-copy")
+writeLines(c("---", "output: md_document", "---"), readme_path)
+stopifnot(file.copy(readme_path, readme_copy, copy.mode = TRUE))
+# A project-defined renv dependency filter may write before it fails. Recovery
+# must be in place before running it, including in post-only builds.
+writeLines(
+  c(
+    "options(renv.settings.snapshot.type = function(...) {",
+    "  if (!nzchar(Sys.getenv('PROJ_RUN_CONTEXT'))) return('all')",
+    "  writeLines('changed by snapshot setting', 'renv.lock')",
+    "  writeLines('wxyz', 'managed.txt')",
+    "  if (.Platform$OS.type == 'unix') {",
+    "    unlink('renv/activate.R')",
+    "    stopifnot(file.link('activation-copy', 'renv/activate.R'))",
+    "    unlink('README.Rmd')",
+    "    stopifnot(file.link('readme-copy', 'README.Rmd'))",
+    "  }",
+    "  'custom'",
+    "})",
+    "options(renv.snapshot.filter = function(project) {",
+    "  stop('deliberate dependency filter failure')",
+    "})"
+  ),
+  file.path(root, ".Rprofile")
+)
+custom <- run(
+  c("build", "--patch"),
+  success = FALSE,
+  env = c(github, R_PROFILE_USER = file.path(root, ".Rprofile"))
+)
+if (!grepl("deliberate dependency filter failure", custom$stderr)) {
+  stop(custom$stderr, call. = FALSE)
+}
+stopifnot(
+  identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7)),
+  identical(readLines(managed), "abcd"),
+  identical(file.mtime(unrelated), unrelated_mtime),
+  identical(file.mtime(untouched_output), output_mtime),
+  !file.exists(file.path(root, "hook-ran"))
+)
+if (.Platform$OS.type == "unix") {
+  writeLines("disposable notes edit", unrelated)
+  stopifnot(identical(readLines(unrelated_alias), "disposable notes edit"))
+  original_activation <- readLines(activation_copy)
+  writeLines("# disposable activation edit", activation_path)
+  stopifnot(identical(readLines(activation_copy), original_activation))
+  stopifnot(file.copy(activation_copy, activation_path, overwrite = TRUE))
+  original_readme <- readLines(readme_copy)
+  writeLines("disposable README edit", readme_path)
+  stopifnot(identical(readLines(readme_copy), original_readme))
+}
+unlink(c(file.path(root, ".Rprofile"), readme_path, readme_copy))
 # A redirected renv state directory must not be updated outside recovery.
 outside <- tempfile("external-renv-")
 dir.create(outside)
 activation <- file.path(outside, "activate.R")
 writeLines("# original activation", activation)
 writeLines(paste0("RENV_PATHS_RENV=", outside), file.path(root, "_environment"))
-redirected <- run(c("build", "--patch"), success = FALSE)
+redirected <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
   grepl("requires the project renv directory", redirected$stderr),
   identical(readLines(activation), "# original activation"),

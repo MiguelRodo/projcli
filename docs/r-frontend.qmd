@@ -160,11 +160,11 @@ build renders an existing root README.Rmd with rmarkdown. Set
 `build.r.readme: false` to opt out. When the README refers directly to the
 project package, pkgbuild prepares the current package source for installation
 in a private library that is removed when the R process exits.
-Current source detects renv.lock or renv/activate.R with `build.renv: auto`.
-Set `build.renv: false` to skip snapshots. Preview.6 uses the earlier opt-in
-`build.r.renv-snapshot: true`. A selected snapshot records
-dependencies before start hooks and again before post-build documentation/README.
-It does not restore packages. Install optional task dependencies deliberately.
+Current source takes both snapshots by default in a production output build
+with `renv.lock` or `renv/activate.R`. Use `build.renv: pre` for a snapshot before
+start hooks, `post` for a snapshot after promotion, or `never` to skip both.
+Preview.6 uses the earlier opt-in `build.r.renv-snapshot: true`.
+Install optional task dependencies before building.
 
 Starting in preview.6, VERSION remains authoritative and the named build/version
 helpers synchronize an existing DESCRIPTION by default. Set

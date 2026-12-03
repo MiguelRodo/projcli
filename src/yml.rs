@@ -296,10 +296,9 @@ pub struct RBuildConfig {
 #[derive(Deserialize, Debug, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
-    /// Snapshot policy for production output builds. A missing or `auto` setting
-    /// detects a root lockfile or activation script. Booleans explicitly enable or disable it.
+    /// Snapshot phases for production output builds with an initialized renv project.
     #[serde(default, deserialize_with = "renv_setting")]
-    pub renv: Option<bool>,
+    pub renv: RenvSnapshot,
     /// Additional production-only R housekeeping.
     #[serde(default)]
     pub r: RBuildConfig,
@@ -335,19 +334,39 @@ pub struct BuildConfig {
     pub output_run: Option<bool>,
 }
 
-/// Decode projr's automatic or explicit snapshot policy.
+/// Select when to snapshot an initialized renv project during production.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RenvSnapshot {
+    /// Snapshot before start hooks only.
+    Pre,
+    /// Check dependencies before start hooks and snapshot after analysis.
+    Post,
+    /// Snapshot before start hooks and after analysis. This is the default.
+    #[default]
+    PreAndPost,
+    /// Skip snapshots and their dependency checks.
+    Never,
+}
+
 fn renv_setting<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<bool>, D::Error> {
+) -> Result<RenvSnapshot, D::Error> {
     match Value::deserialize(deserializer)? {
-        Value::Null => Ok(None),
-        Value::Bool(enabled) => Ok(Some(enabled)),
-        Value::String(value) if value == "auto" => Ok(None),
-        _ => Err(serde::de::Error::custom(
-            "build.renv must be auto, true or false",
-        )),
+        Value::Null | Value::Bool(true) => Ok(RenvSnapshot::PreAndPost),
+        Value::Bool(false) => Ok(RenvSnapshot::Never),
+        Value::String(value) => match value.as_str() {
+            "auto" | "pre-and-post" => Ok(RenvSnapshot::PreAndPost),
+            "pre" => Ok(RenvSnapshot::Pre),
+            "post" => Ok(RenvSnapshot::Post),
+            "never" => Ok(RenvSnapshot::Never),
+            _ => Err(serde::de::Error::custom(RENV_SETTING_ERROR)),
+        },
+        _ => Err(serde::de::Error::custom(RENV_SETTING_ERROR)),
     }
 }
+
+const RENV_SETTING_ERROR: &str =
+    "build.renv must be pre, post, pre-and-post, never, auto, true or false";
 
 /// projr `build.cite`: `true`/`false` or per-file flags (`R/yml-check.R:613-644`).
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]

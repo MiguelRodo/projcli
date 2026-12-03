@@ -94,9 +94,10 @@ flowchart TB
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
-  R["Source: production renv snapshot<br/>when enabled or auto-detected"]
+  T["Source: check post-only renv<br/>dependencies under recovery"]
+  R["Source: pre renv snapshot<br/>if selected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
-  A --> B --> S --> C --> D --> E --> Q --> F --> P --> O --> R --> I --> G --> H
+  A --> B --> S --> C --> D --> E --> Q --> F --> T --> P --> O --> R --> I --> G --> H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
   classDef main fill:#e7effa,stroke:#315b89,color:#183954
   classDef target fill:#fff3d8,stroke:#8a5b00,color:#342600
@@ -257,10 +258,11 @@ flowchart TB
 ```
 
 Production builds run selected R maintenance at H before recording outputs.
-In source, `build.renv: auto` selects the pre- and post-build snapshots together
-when a project has a root lockfile or activation script and output is enabled.
-Missing snapshot dependencies stop the build before the corresponding write.
-Previews skip both snapshots. Preview.6 requires explicit snapshot selection.
+In source, `build.renv` defaults to `pre-and-post` and also accepts `pre`, `post`
+and `never`. The selected phases run in a production output build with a root
+lockfile or activation script. With `post`, the dependency check still runs
+before start hooks. Previews skip both phases. Preview.6 requires explicit
+snapshot selection.
 
 The end-hook/next-dev adjacency is approved. The released implementation places
 enabled CAS export and Git commit/push **before** end hooks and the next-dev

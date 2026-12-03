@@ -4013,6 +4013,39 @@ it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
 
+## Production renv snapshot phases (projr 0.13–0.15)
+
+- **Same.** `build.renv` accepts `pre`, `post`, `pre-and-post` and `never`.
+  Absent, `auto` and `true` choose both phases. `false` chooses neither. Both
+  phases require a root lockfile or activation script, including when the user
+  explicitly selects a mode. Post-only checks dependencies before start hooks.
+  [Modes](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/yml-renv.R) · [Execution](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-pre_and_post.R)
+- **Different.** This supersedes the earlier projcli ability to start from no
+  renv markers with `build.renv: true`. Explicit `proj init renv` owns setup.
+  The previous nested boolean key and profile precedence still work. Startup
+  fingerprints retain their original YAML values. In post-only mode, projcli
+  checks dependencies with the captured run context after managed recovery
+  capture and before Release setup. Callable settings and filters can write
+  managed files. Early recovery preserves matching regular files and trees
+  in place and restores the single-link requirement for R housekeeping paths
+  on Unix, including validated README sources. Existing hard links in unrelated
+  managed files keep their identity
+  if their content and permissions still match. Native renderer package
+  probes retain their existing startup semantics.
+- **Ponytail (full).** One resolved action carries the phase selection through
+  preflight, recovery and the existing R driver. The dependency check serves
+  both snapshots and the early dependency check for post-only builds.
+- **Verification.** The compiled CLI fixture checks all four phase orders and
+  the lockfile seen by the start hook. It also covers missing markers, legacy
+  aliases, preview and output gating, and managed rollback. The native
+  housekeeping driver passed with renv 1.1.5 and 1.2.2. It checks that a
+  post-only build presents the original lockfile to the start hook, runs an
+  analysis script that writes a different version into that file, then records
+  the active R version. With a missing dependency it stops before the hook or
+  GitHub Release setup and preserves the lockfile. The native custom-filter
+  regression also verifies rollback after a callback writes the lockfile
+  and then fails.
+
 ## Production renv snapshot selection (2 December 2026)
 
 - **Same.** `build.renv` accepts booleans and `auto` (the default). Production

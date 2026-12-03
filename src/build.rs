@@ -687,7 +687,7 @@ pub fn build_project_with_policies(
         }
 
         let r_actions = if is_dev {
-            crate::yml::RBuildConfig::default()
+            crate::r_housekeeping::Actions::default()
         } else {
             crate::r_housekeeping::production_actions(
                 project_root,
@@ -934,13 +934,13 @@ pub fn build_project_with_policies(
                 }
             }
         }
-        if r_actions.readme == Some(true) {
+        if r_actions.readme {
             protected_inputs.push(project_root.join("README.Rmd"));
         }
         if r_actions.document {
             protected_inputs.extend([project_root.join("R"), project_root.join("DESCRIPTION")]);
         }
-        if r_actions.renv_snapshot {
+        if r_actions.uses_renv() {
             protected_inputs.extend([
                 project_root.join("renv.lock"),
                 project_root.join("renv/activate.R"),
@@ -1306,14 +1306,26 @@ pub fn build_project_with_policies(
                 .map(|(provider, _)| *provider)
                 .collect::<Vec<_>>(),
         )?;
-        // Every read-only preflight check and the recovery capture have passed; create
-        // missing GitHub Releases before any hook, as projr does. A later failure
-        // leaves them in place (possibly empty) and is reported with their tags.
-        crate::github_publication::prepare_releases(
-            &mut github,
-            &initial_version.to_string(true),
-            &mut created_releases,
-        )?;
+        // Missing Releases are created before hooks and may remain after a failed
+        // build. Check post-only dependencies with the captured run context and
+        // managed recovery. Native renv settings and filters may call project code.
+        let mut prepare_releases = || {
+            crate::github_publication::prepare_releases(
+                &mut github,
+                &initial_version.to_string(true),
+                &mut created_releases,
+            )
+        };
+        if r_actions.post_only() {
+            let result = crate::r_housekeeping::run(project_root, r_actions, &environment, true)
+                .and_then(|()| prepare_releases());
+            if let Err(error) = result {
+                let unlinked_paths = crate::r_housekeeping::checked_paths(project_root, r_actions);
+                return Err(backup.restore_changed(error, &unlinked_paths));
+            }
+        } else {
+            prepare_releases()?;
+        }
         diagnostic_stage = "local_build";
         let mut attempt_inventory = None;
         let mut document_stage = None;
@@ -1325,7 +1337,9 @@ pub fn build_project_with_policies(
                 // (projr `.build_pre_register_archives`); the frozen plan is not reread.
                 crate::one_off_archive::register(registration.as_ref())?;
                 // Original projr snapshots before start hooks; capture recovery first.
-                crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
+                if !r_actions.post_only() {
+                    crate::r_housekeeping::run(project_root, r_actions, &environment, true)?;
+                }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
                 let sources = crate::source::install(project_root, &source_plan)?;
@@ -1651,11 +1665,10 @@ pub fn build_project_with_policies(
                 includes.install(project_root)?;
                 // README may consume citation metadata. Keep the existing post batch
                 // when no citation file is selected.
-                let separate_readme =
-                    r_actions.readme == Some(true) && citations.paths().next().is_some();
+                let separate_readme = r_actions.readme && citations.paths().next().is_some();
                 let mut housekeeping = r_actions;
                 if separate_readme {
-                    housekeeping.readme = Some(false);
+                    housekeeping.readme = false;
                 }
                 crate::r_housekeeping::run(project_root, housekeeping, &environment, false)?;
                 citations.apply()?;

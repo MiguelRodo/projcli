@@ -1,7 +1,10 @@
 //! Exact-byte backups for the explicitly owned local build state.
 //! No filesystem atomicity, external-script rollback or concurrent-writer guarantee.
 use anyhow::Context;
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub(crate) struct BuildState {
     backup: tempfile::TempDir,
@@ -11,34 +14,58 @@ pub(crate) struct BuildState {
 impl BuildState {
     pub(crate) fn capture(caches: &[PathBuf], paths: &[PathBuf]) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
-        let system_temp = fs::canonicalize(std::env::temp_dir()).context("Cannot resolve system temporary directory")?;
-        let backup = tempfile::Builder::new().prefix("proj-build-recovery-").tempdir_in(system_temp)?;
-        let recovery = fs::canonicalize(backup.path()).context("Cannot resolve private recovery storage")?;
-        let caches = caches.iter().map(|path| crate::path_safety::resolve_path(path, true)).collect::<anyhow::Result<Vec<_>>>()?;
+        let system_temp = fs::canonicalize(std::env::temp_dir())
+            .context("Cannot resolve system temporary directory")?;
+        let backup = tempfile::Builder::new()
+            .prefix("proj-build-recovery-")
+            .tempdir_in(system_temp)?;
+        let recovery =
+            fs::canonicalize(backup.path()).context("Cannot resolve private recovery storage")?;
+        let caches = caches
+            .iter()
+            .map(|path| crate::path_safety::resolve_path(path, true))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         for cache in &caches {
             if recovery_paths_overlap(cache, &recovery)? {
                 anyhow::bail!("Private recovery storage overlaps disposable project cache");
             }
         }
-        let mut state = Self { backup, entries: Vec::new() };
+        let mut state = Self {
+            backup,
+            entries: Vec::new(),
+        };
         // Callers provide the concrete managed files/directories, not a whole-project copy.
-        let mut selected: Vec<(PathBuf, PathBuf)> = paths.iter().map(|path| {
-            let mut target = crate::path_safety::resolve_path(path, true)?;
-            // Also remove parent directories created solely for a previously absent target.
-            while !target.try_exists()? {
-                let parent = target.parent().context("Managed target has no existing ancestor")?;
-                if parent.try_exists()? { break; }
-                target = parent.to_owned();
-            }
-            Ok((recovery_path_identity(&target)?, target))
-        }).collect::<anyhow::Result<_>>()?;
+        let mut selected: Vec<(PathBuf, PathBuf)> = paths
+            .iter()
+            .map(|path| {
+                let mut target = crate::path_safety::resolve_path(path, true)?;
+                // Also remove parent directories created solely for a previously absent target.
+                while !target.try_exists()? {
+                    let parent = target
+                        .parent()
+                        .context("Managed target has no existing ancestor")?;
+                    if parent.try_exists()? {
+                        break;
+                    }
+                    target = parent.to_owned();
+                }
+                Ok((recovery_path_identity(&target)?, target))
+            })
+            .collect::<anyhow::Result<_>>()?;
         selected.sort();
         selected.dedup();
         let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
         for (identity, target) in selected {
-            if let Some((parent_identity, parent_path)) = roots.iter().find(|(parent, _)| identity.starts_with(parent)) {
+            if let Some((parent_identity, parent_path)) = roots
+                .iter()
+                .find(|(parent, _)| identity.starts_with(parent))
+            {
                 if !target.starts_with(parent_path) {
-                    anyhow::bail!("Ambiguous case-alias managed recovery paths overlap: {} and {}", parent_path.display(), target.display());
+                    anyhow::bail!(
+                        "Ambiguous case-alias managed recovery paths overlap: {} and {}",
+                        parent_path.display(),
+                        target.display()
+                    );
                 }
                 debug_assert!(identity.starts_with(parent_identity));
                 continue;
@@ -54,9 +81,16 @@ impl BuildState {
             roots.push((identity, target.clone()));
             let saved = state.backup.path().join(state.entries.len().to_string());
             let original = match fs::symlink_metadata(&target) {
-                Ok(_) => { copy_exact(&target, &saved)?; Some(saved) }
+                Ok(_) => {
+                    copy_exact(&target, &saved)?;
+                    Some(saved)
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error).with_context(|| format!("Cannot inspect managed state {}", target.display())),
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("Cannot inspect managed state {}", target.display())
+                    });
+                }
             };
             state.entries.push((target, original));
         }
@@ -65,7 +99,31 @@ impl BuildState {
 
     /// Restore all entries even if one fails. Keep recovery bytes and both diagnostics.
     pub(crate) fn restore(self, primary: anyhow::Error) -> anyhow::Error {
-        self.restore_result(Err(primary)).expect_err("A primary failure remains a failure")
+        self.restore_result(Err(primary))
+            .expect_err("A primary failure remains a failure")
+    }
+
+    /// On early native-check failure, keep entries with the original bytes and modes in place.
+    /// An unreadable or changed entry still goes through the normal recovery path.
+    pub(crate) fn restore_changed(
+        mut self,
+        primary: anyhow::Error,
+        unlinked_paths: &[PathBuf],
+    ) -> anyhow::Error {
+        self.entries.retain(|(target, saved)| {
+            if crate::path_safety::resolve_path(target, true).is_err() {
+                return true;
+            }
+            let matches = match saved {
+                Some(saved) => crate::fs_utils::same_managed_tree(target, saved, unlinked_paths),
+                None => match fs::symlink_metadata(target) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                    result => result.map(|_| false),
+                },
+            };
+            !matches.unwrap_or(false)
+        });
+        self.restore(primary)
     }
 
     /// Previews restore captured state after success as well as failure.
@@ -76,13 +134,21 @@ impl BuildState {
                 failures.push(format!("{}: {error:#}", target.display()));
             }
         }
-        if failures.is_empty() { result }
-        else {
+        if failures.is_empty() {
+            result
+        } else {
             let diagnostic = if self.backup.path().is_dir() {
                 let retained = self.backup.keep();
-                format!("Managed-state restoration also failed: {}; recovery backup retained at {}", failures.join("; "), retained.display())
+                format!(
+                    "Managed-state restoration also failed: {}; recovery backup retained at {}",
+                    failures.join("; "),
+                    retained.display()
+                )
             } else {
-                format!("Managed-state restoration also failed: {}; recovery backup is unavailable", failures.join("; "))
+                format!(
+                    "Managed-state restoration also failed: {}; recovery backup is unavailable",
+                    failures.join("; ")
+                )
             };
             Err(match result {
                 Err(primary) => primary.context(diagnostic),
@@ -90,7 +156,6 @@ impl BuildState {
             })
         }
     }
-
 }
 
 // Comparison-only identity, never a filesystem operation path. ASCII folding
@@ -99,8 +164,14 @@ fn recovery_path_identity(path: &Path) -> anyhow::Result<PathBuf> {
     let mut identity = PathBuf::new();
     for component in path.components() {
         if let std::path::Component::Normal(name) = component {
-            identity.push(name.to_str().context("Non-UTF-8 recovery path is unsupported")?.to_ascii_lowercase());
-        } else { identity.push(component.as_os_str()); }
+            identity.push(
+                name.to_str()
+                    .context("Non-UTF-8 recovery path is unsupported")?
+                    .to_ascii_lowercase(),
+            );
+        } else {
+            identity.push(component.as_os_str());
+        }
     }
     Ok(identity)
 }
@@ -114,9 +185,17 @@ fn recovery_paths_overlap(left: &Path, right: &Path) -> anyhow::Result<bool> {
     for (left, right) in left.components().zip(right.components()) {
         left_prefix.push(left.as_os_str());
         right_prefix.push(right.as_os_str());
-        let left = left.as_os_str().to_str().context("Non-UTF-8 recovery path is unsupported")?;
-        let right = right.as_os_str().to_str().context("Non-UTF-8 recovery path is unsupported")?;
-        if left.eq_ignore_ascii_case(right) { continue; }
+        let left = left
+            .as_os_str()
+            .to_str()
+            .context("Non-UTF-8 recovery path is unsupported")?;
+        let right = right
+            .as_os_str()
+            .to_str()
+            .context("Non-UTF-8 recovery path is unsupported")?;
+        if left.eq_ignore_ascii_case(right) {
+            continue;
+        }
         // A differing ASCII character before any differing Unicode scalar rules
         // out native case/canonical-Unicode aliases for this component.
         let mut pairs = left.chars().zip(right.chars());
@@ -125,7 +204,9 @@ fn recovery_paths_overlap(left: &Path, right: &Path) -> anyhow::Result<bool> {
             Some((left, right)) => left.is_ascii() && right.is_ascii(),
             None => left.is_ascii() && right.is_ascii(),
         };
-        if definitely_different || (left_prefix.try_exists()? && right_prefix.try_exists()?) { return Ok(false); }
+        if definitely_different || (left_prefix.try_exists()? && right_prefix.try_exists()?) {
+            return Ok(false);
+        }
         anyhow::bail!("Ambiguous missing Unicode components in recovery overlap comparison");
     }
     Ok(true)
@@ -133,15 +214,20 @@ fn recovery_paths_overlap(left: &Path, right: &Path) -> anyhow::Result<bool> {
 
 fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() { anyhow::bail!("Cannot back up linked managed state: {}", source.display()); }
-    if metadata.is_file() { fs::copy(source, destination)?; }
-    else if metadata.is_dir() {
+    if metadata.file_type().is_symlink() {
+        anyhow::bail!("Cannot back up linked managed state: {}", source.display());
+    }
+    if metadata.is_file() {
+        fs::copy(source, destination)?;
+    } else if metadata.is_dir() {
         fs::create_dir(destination)?;
         for entry in fs::read_dir(source)? {
             let entry = entry?;
             copy_exact(&entry.path(), &destination.join(entry.file_name()))?;
         }
-    } else { anyhow::bail!("Unsupported managed-state entry: {}", source.display()); }
+    } else {
+        anyhow::bail!("Unsupported managed-state entry: {}", source.display());
+    }
     fs::set_permissions(destination, metadata.permissions())?;
     Ok(())
 }
@@ -153,17 +239,27 @@ fn restore_entry(target: &Path, saved: Option<&Path>) -> anyhow::Result<()> {
     // A missing/corrupt backup must never turn recovery into further data loss.
     let prepared = if let Some(saved) = saved {
         fs::create_dir_all(parent)?;
-        let staging = tempfile::Builder::new().prefix(".proj-restore-").tempdir_in(parent)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".proj-restore-")
+            .tempdir_in(parent)?;
         copy_exact(saved, &staging.path().join("entry"))?;
         Some(staging)
-    } else { None };
+    } else {
+        None
+    };
     match fs::symlink_metadata(target) {
         Ok(metadata) => {
             // Refuse substituted links, including directory junctions, rather than following them.
-            if metadata.file_type().is_symlink() { anyhow::bail!("Managed state was replaced with a symlink"); }
-            if metadata.is_dir() { fs::remove_dir_all(target)?; }
-            else if metadata.is_file() { fs::remove_file(target)?; }
-            else { anyhow::bail!("Managed state was replaced with an unsupported entry"); }
+            if metadata.file_type().is_symlink() {
+                anyhow::bail!("Managed state was replaced with a symlink");
+            }
+            if metadata.is_dir() {
+                fs::remove_dir_all(target)?;
+            } else if metadata.is_file() {
+                fs::remove_file(target)?;
+            } else {
+                anyhow::bail!("Managed state was replaced with an unsupported entry");
+            }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -186,9 +282,18 @@ mod tests {
         let docs = external.path().canonicalize().unwrap().join("published");
         fs::create_dir_all(docs.join("empty")).unwrap();
         fs::write(docs.join("report.html"), b"old\0bytes").unwrap();
-        fs::write(root.join("_quarto.yml"), "# exact comments\nproject:\n  type: default\n").unwrap();
+        fs::write(
+            root.join("_quarto.yml"),
+            "# exact comments\nproject:\n  type: default\n",
+        )
+        .unwrap();
         let absent = root.join("new-parent/nested/result");
-        let paths = vec![docs.clone(), root.join("VERSION"), root.join("_quarto.yml"), absent.clone()];
+        let paths = vec![
+            docs.clone(),
+            root.join("VERSION"),
+            root.join("_quarto.yml"),
+            absent.clone(),
+        ];
         let state = BuildState::capture(&[root.join("cache")], &paths).unwrap();
         fs::remove_dir_all(&docs).unwrap();
         fs::create_dir(&docs).unwrap();
@@ -204,7 +309,10 @@ mod tests {
         assert!(!docs.join("new.html").exists());
         assert!(!root.join("VERSION").exists());
         assert!(!root.join("new-parent").exists());
-        assert_eq!(fs::read_to_string(root.join("_quarto.yml")).unwrap(), "# exact comments\nproject:\n  type: default\n");
+        assert_eq!(
+            fs::read_to_string(root.join("_quarto.yml")).unwrap(),
+            "# exact comments\nproject:\n  type: default\n"
+        );
     }
 
     #[cfg(unix)]
@@ -226,8 +334,14 @@ mod tests {
         assert!(diagnostic.contains("analysis exited 17"));
         assert!(diagnostic.contains("restoration also failed"));
         assert!(backup_path.is_dir());
-        assert_eq!(fs::read_to_string(backup_path.join("0/previous")).unwrap(), "release");
-        assert_eq!(fs::read_to_string(external.path().join("keep")).unwrap(), "external");
+        assert_eq!(
+            fs::read_to_string(backup_path.join("0/previous")).unwrap(),
+            "release"
+        );
+        assert_eq!(
+            fs::read_to_string(external.path().join("keep")).unwrap(),
+            "external"
+        );
     }
 
     #[test]
@@ -258,5 +372,4 @@ mod tests {
         assert!(message.contains("backup is unavailable"));
         assert!(!message.contains("backup retained"));
     }
-
 }

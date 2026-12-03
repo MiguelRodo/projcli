@@ -34,7 +34,7 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     assert!(
         !config.build.r.document
             && config.build.r.readme == Some(true)
-            && config.build.renv == Some(true)
+            && config.build.renv == proj::yml::RenvSnapshot::PreAndPost
     );
     fs::write(
         root.join("_projr.yml"),
@@ -171,8 +171,11 @@ if test "$1" = "--version"; then printf 'R fixture\n'; exit 0; fi
 if test "$#" -eq 1; then
     case "$1" in
         */pre-hook.R)
-            test "$(cat renv.lock)" = "pre"
-            printf 'hook\n' >> tools/events
+            printf 'hook:%s\n' "$(cat renv.lock)" >> tools/events
+            exit 0
+            ;;
+        */analysis.R)
+            printf 'analysis\n' >> tools/events
             exit 0
             ;;
     esac
@@ -185,11 +188,11 @@ test "$5" = "$PWD"
 printf '%s\n' "$stage" >> tools/events
 if test "$stage" = "check" && test -f fail-check; then exit 17; fi
 if test "$stage" = "pre"; then
-    if test "$8" = "1"; then printf pre > renv.lock; fi
+    if test "$9" = "write"; then printf pre > renv.lock; fi
     if test -f fail-pre; then exit 17; fi
 fi
 if test "$stage" = "post"; then
-    if test "$8" = "1"; then printf post > renv.lock; fi
+    if test "$9" = "write"; then printf post > renv.lock; fi
     if test "$6" = "1"; then printf generated > man/new.Rd; fi
     if test "$7" = "1"; then printf generated > README.md; fi
     if test -f fail-post; then exit 17; fi
@@ -204,7 +207,7 @@ if test "$stage" = "init"; then
     printf generated > .Rbuildignore
     if test -f fail-init; then exit 17; fi
 fi
-printf 'complete\n' > "$9"
+printf 'complete\n' > "${10}"
 "#,
         )
         .unwrap();
@@ -310,27 +313,44 @@ printf 'complete\n' > "$9"
         assert_eq!(fs::read(root.join("renv.lock")).unwrap(), b"post");
     }
     #[test]
-    fn pre_snapshot_precedes_start_hook_like_original_projr() {
-        let temp = fixture();
-        let root = temp.path();
-        let mut config = fs::read_to_string(root.join("_projr.yml")).unwrap();
-        config.push_str("  hooks:\n    pre: [pre-hook.R]\n");
-        fs::write(root.join("_projr.yml"), config).unwrap();
-        fs::write(
-            root.join("pre-hook.R"),
-            "# native fixture checks the prior snapshot\n",
-        )
-        .unwrap();
-        let output = build(root, false);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("tools/events")).unwrap(),
-            "check\npre\nhook\npost\n"
-        );
+    fn selected_renv_phases_run_on_the_correct_side_of_start_hooks() {
+        for (mode, schedule, lock) in [
+            ("pre", "check\npre\nhook:pre\nanalysis\n", "pre"),
+            (
+                "post",
+                "check\npre\nhook:old lock\nanalysis\npost\n",
+                "post",
+            ),
+            (
+                "pre-and-post",
+                "check\npre\nhook:pre\nanalysis\npost\n",
+                "post",
+            ),
+            ("never", "hook:old lock\nanalysis\n", "old lock"),
+        ] {
+            let temp = fixture();
+            let root = temp.path();
+            fs::write(root.join("_projr.yml"), format!(
+                "config: {{r: {{rscript: 'tools/R script'}}}}\nbuild:\n  renv: {mode}\n  git: false\n  scripts: [analysis.R]\n  r: {{readme: false}}\n  hooks: {{pre: [pre-hook.R]}}\n"
+            )).unwrap();
+            fs::write(
+                root.join("pre-hook.R"),
+                "# fixture records the lock before analysis\n",
+            )
+            .unwrap();
+            fs::write(root.join("analysis.R"), "# fixture records analysis\n").unwrap();
+            let output = build(root, false);
+            assert!(
+                output.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("tools/events")).unwrap(),
+                schedule
+            );
+            assert_eq!(fs::read_to_string(root.join("renv.lock")).unwrap(), lock);
+        }
     }
 
     #[test]
@@ -424,7 +444,9 @@ printf 'complete\n' > "$9"
             ("renv: auto", Some("renv/activate.R"), true),
             ("", None, false),
             ("", Some("renv"), false),
-            ("renv: true", None, true),
+            ("renv: true", None, false),
+            ("renv: post", None, false),
+            ("renv: true", Some("renv/activate.R"), true),
             ("renv: false", Some("renv.lock"), false),
             ("renv: true\n  output_run: false", Some("renv.lock"), false),
         ] {
