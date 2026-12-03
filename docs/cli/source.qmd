@@ -22,7 +22,7 @@ proj source --conflict remote                 # replace local changes without as
 | Option | Default | Meaning |
 |---|---|---|
 | `--label` | each source's selection | Labels to fetch (repeat or comma-separate). |
-| `--remote` | `build.source`, else discovery | A registered remote: its title, or `local:<title>`/`github:<title>` when both types use it. |
+| `--remote` | `build.source`, else discovery | A registered remote: its title, or `local:<title>`, `github:<title>` or `project:<title>`. |
 | `--version` | the configured `version`, else `latest` | `latest`, `x`, `x.y`, `x.y.z`, or `current`. |
 | `--cue` | `if-change` | `if-change`, `always`, `if-empty` or `never`. |
 | `--strategy` | configured | `sync-diff`, `sync-purge`, `download-all` or `download-missing`. |
@@ -37,9 +37,9 @@ Which remotes are used:
   A mapped label retains its producer name, and an additional label uses its own name.
 - Otherwise the remotes under `build.source`; `--label` narrows them, and a label
   none of them supplies is an error ("Name a remote").
-- Without `build.source`, each label comes from the one registered ordinary
-  remote (local or GitHub) that has published its mapped producer label at its latest version. A label
-  published by two remotes needs `--remote`. A remote that has not published a
+- Without `build.source`, the CLI checks ordinary local and GitHub remotes and
+  registered local producer dev sources for each mapped producer label. A label
+  found at multiple sources needs `--remote`. A remote that has not published a
   manifest (a missing Release or archive folder) is skipped; a remote that cannot
   be listed or read is an error (decision D5; projr treats it as unpublished).
 
@@ -89,6 +89,38 @@ run during a build or alongside a restore. The result lists each label:
 `status` is `present` (left alone under `if-empty`), `pinned` (the exact pinned
 build is already in place), `current` or `update`. With `--machine` the result is
 under `result.source`.
+
+### Local producer development outputs
+
+```yaml
+directories:
+  raw-survey: {path: input}
+remotes:
+  project:
+    upstream:
+      path: ../survey
+      profile: [analysis]
+      stage: dev
+      get:
+        content: {raw-survey: output-survey}
+build:
+  source: project:upstream
+```
+
+`proj source --remote project:upstream` fetches the producer's current preview
+output using the local producer profile. A build uses the same source before
+start hooks. Use a declared producer output or docs label in the mapping. The
+producer's cache override is respected when it resolves inside the producer
+checkout. Consumer destinations must be disjoint from the producer. Only
+`latest` applies to development outputs.
+
+The reader checks the producer build claim before and after planning. It
+observes files and verifies staged copies against their MD5 inventory. A preview
+has no release manifest or completion record, so a readable directory can still
+contain partial results from a previous failed preview. Run a successful
+preview before using the stage. Automatic fetches from a fresh clone use archive
+sources. Run `proj source` explicitly after reviewing any local producer
+registration.
 
 ## proj restore-repo
 

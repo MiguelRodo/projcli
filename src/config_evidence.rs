@@ -365,7 +365,15 @@ impl Fingerprint {
                 gets.insert(provider.into(), Value::Object(found));
             }
             writer.write_all(b"source_get")?;
-            writer.value(&Value::Object(gets), 0, false)
+            writer.value(&Value::Object(gets), 0, false)?;
+            if let Some(projects) = combined
+                .pointer("/remotes/project")
+                .filter(|v| v.as_object().is_some_and(|projects| !projects.is_empty()))
+            {
+                writer.write_all(b"source_projects")?;
+                writer.value(projects, 0, false)?;
+            }
+            Ok(())
         })();
         Self {
             scope: "merged_analysis_and_effective_policy_v1".into(),

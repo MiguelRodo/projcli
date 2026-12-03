@@ -473,7 +473,8 @@ pub(crate) fn metadata_source(root: &Utf8Path) -> Source {
     }
 }
 
-fn copy_verified(
+/// Copy a guarded directory and verify its staged MD5 inventory.
+pub(crate) fn copy_verified(
     source: &Utf8Path,
     dest: &Utf8Path,
     label: &str,

@@ -17,6 +17,8 @@ pub struct Registry {
     pub local: Map<String, Value>,
     /// Named GitHub Release definitions, using the existing inline definition schema.
     pub github: Map<String, Value>,
+    /// Read-only producer-project registrations.
+    pub project: Map<String, Value>,
     /// Modern local CAS definitions; legacy accepted CAS forms remain separately typed.
     pub cas: Map<String, Value>,
     /// Experimental local Xet definitions, independent of current uploads.
@@ -31,6 +33,7 @@ pub type OrdinaryRegistry = Registry;
 struct RegistryWire {
     local: Option<Map<String, Value>>,
     github: Option<Map<String, Value>>,
+    project: Option<Map<String, Value>>,
 }
 impl<'de> Deserialize<'de> for RemotesConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
@@ -68,6 +71,12 @@ impl<'de> Deserialize<'de> for RemotesConfig {
             } else {
                 crate::restore::definition(value).map_err(serde::de::Error::custom)?;
             }
+        }
+        registry.project = wire.project.unwrap_or_default();
+        for (title, definition) in &registry.project {
+            crate::source_project::Definition::parse(definition)
+                .with_context(|| format!("Invalid remotes.project.{title}"))
+                .map_err(serde::de::Error::custom)?;
         }
         Ok(RemotesConfig {
             local: if legacy.is_empty() {
@@ -124,6 +133,7 @@ pub(crate) fn validate_names(config: &ProjConfig) -> Result<()> {
     for (provider, titles) in [
         ("local", local_titles(config).collect::<Vec<_>>()),
         ("github", registry.github.keys().collect()),
+        ("project", registry.project.keys().collect()),
     ] {
         let mut names = HashSet::new();
         for title in titles {
@@ -178,12 +188,14 @@ pub(crate) fn resolve(
 ) -> Result<(&'static str, String)> {
     let declared = |provider: &str, title: &str| match provider {
         "local" => local_titles(config).any(|known| known == title),
+        "project" => config.remotes.registry.project.contains_key(title),
         _ => config.remotes.registry.github.contains_key(title),
     };
     let (candidates, title): (&[&'static str], &str) = match reference.split_once(':') {
         Some(("local", title)) if !title.is_empty() => (&["local"], title),
         Some(("github", title)) if !title.is_empty() => (&["github"], title),
-        _ => (&["local", "github"], reference),
+        Some(("project", title)) if !title.is_empty() => (&["project"], title),
+        _ => (&["local", "github", "project"], reference),
     };
     let types: Vec<&'static str> = candidates
         .iter()
@@ -193,8 +205,16 @@ pub(crate) fn resolve(
     match types.as_slice() {
         [provider] => Ok((*provider, title.to_owned())),
         [] => anyhow::bail!("{key} names {reference}, which is not declared under remotes"),
-        _ => anyhow::bail!(
+        ["local", "github"] => anyhow::bail!(
             "{key} names {reference}, which is declared under both remotes.local and remotes.github. Use local:{reference} or github:{reference}"
+        ),
+        _ => anyhow::bail!(
+            "{key} names {reference}, which is declared under multiple remote types. Use one of {}",
+            types
+                .iter()
+                .map(|provider| format!("{provider}:{title}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -230,6 +250,10 @@ fn choices(config: &ProjConfig) -> Result<Vec<Choice>> {
         // projr's modifyList drops NULL entries, so `content: ~` inherits.
         settings.extend(entry.into_iter().filter(|(_, value)| !value.is_null()));
         let (provider, title) = resolve(config, &reference, "build.dest")?;
+        anyhow::ensure!(
+            provider != "project",
+            "build.dest cannot publish to a read-only producer project"
+        );
         anyhow::ensure!(
             seen.insert((provider, title.clone())),
             "build.dest names remote {provider}:{title} more than once"
@@ -422,6 +446,7 @@ pub(crate) fn definition_of<'a>(
             .get(title)
             .or_else(|| registry.cas.get(title))
             .or_else(|| registry.xet.get(title)),
+        "project" => registry.project.get(title),
         _ => registry.github.get(title),
     }
 }
