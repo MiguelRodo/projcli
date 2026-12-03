@@ -1409,7 +1409,7 @@ and machine results. Local `proj reproduce checkout` selects the release and cod
 named Git branch. It prepares a detached clone from tracked pre-Git attempt
 evidence, checks committed VERSION and any available bound outcome receipt,
 and excludes known failures. Different build and code revisions can be
-selected together. A top-level `proj reproduce` verifies the recorded release's tracked raw
+selected together. A top-level `proj reproduce` verifies the recorded release's raw
 inputs, executes its local plain scripts and hooks in a detached clone using
 the selected build version, promotes outputs and compares their file bytes.
 When production would update an existing citation file, replay stops before
@@ -1417,4 +1417,6 @@ the start hooks. The caller's source tree and publication destinations remain se
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
-Rendering and dependency restoration remain open.
+Missing raw files may come from verified local or GitHub archives. Git must
+retain the release's raw manifest or snapshot identities. Rendering and
+dependency restoration remain open.

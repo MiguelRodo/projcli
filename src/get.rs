@@ -199,11 +199,7 @@ pub(crate) fn snapshot(
             return Ok(None);
         }
         let files = files_of(&rows)?;
-        let pairs: Vec<_> = files
-            .iter()
-            .map(|(name, hash)| (name.as_str(), hash.as_str()))
-            .collect();
-        let id = manifest_store::sha256_hex(&manifest_store::encode_files(&pairs));
+        let id = snapshot_id(&files);
         let mut groups: BTreeMap<&str, Vec<ManifestRow>> = BTreeMap::new();
         for row in &history {
             groups.entry(&row.version).or_default().push(row.clone());
@@ -481,6 +477,15 @@ fn copy_verified(
     Ok(false)
 }
 
+/// SHA-256 of the canonical sorted file list, including an empty snapshot.
+pub(crate) fn snapshot_id(files: &Files) -> String {
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+}
+
 fn same_names(left: &Files, right: &Files) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a.0 == b.0)
 }
@@ -514,11 +519,13 @@ fn fetch_directories(
     Ok(false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch(
     source: &Source,
     label: &str,
     version: &str,
     snapshot: &Snapshot,
+    source_has_record: bool,
     expected: &Files,
     dest: &Utf8Path,
     transfer: &Transfer<'_>,
@@ -562,6 +569,13 @@ fn fetch(
                 }
                 if expected.is_empty() {
                     path = Utf8PathBuf::from(format!("{path}-empty"));
+                }
+                if *archive && source_has_record && candidates.is_empty() && !missing(&path)? {
+                    anyhow::ensure!(
+                        fetch_directories(std::slice::from_ref(&path), dest, label, expected)?,
+                        "No matching files for {label}: the exact archive payload contradicts its recorded manifest"
+                    );
+                    return Ok(true);
                 }
                 if !candidates.contains(&path) {
                     candidates.push(path);
@@ -928,6 +942,19 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
     Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
 }
 
+/// No source had payload bytes agreeing with the selected snapshot. Replay
+/// may fall back to a different provider only for this outcome.
+#[derive(Debug)]
+pub(crate) struct NoMatchingFiles(String);
+
+impl std::fmt::Display for NoMatchingFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoMatchingFiles {}
+
 /// Stages every label beside its destination, verifying each file's MD5 against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
@@ -946,19 +973,35 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        for source in request.sources {
-            let mut snap =
-                snapshot(&source.store, &source.csv, label, request.version)?.unwrap_or_default();
+        let snapshots = request
+            .sources
+            .iter()
+            .map(|source| snapshot(&source.store, &source.csv, label, request.version))
+            .collect::<Result<Vec<_>>>()?;
+        let mut ids = snapshots
+            .iter()
+            .flatten()
+            .filter_map(|snap| snap.id.as_deref());
+        if let Some(id) = ids.next() {
+            anyhow::ensure!(
+                ids.all(|other| other == id),
+                "Sources disagree about {label} at {}.",
+                request.version
+            );
+        }
+        for (source, snapshot) in request.sources.iter().zip(snapshots) {
+            let source_has_record = snapshot.is_some();
+            let mut snap = snapshot.unwrap_or_default();
             if source.metadata_like() {
+                if snap.files.is_none()
+                    && snap
+                        .id
+                        .as_ref()
+                        .is_some_and(|id| *id == snapshot_id(&existing))
+                {
+                    snap.files = Some(existing.clone());
+                }
                 project = Some(snap.clone());
-            }
-            let project_id = project.as_ref().and_then(|p| p.id.as_deref());
-            if let (Some(id), Some(project_id)) = (snap.id.as_deref(), project_id) {
-                anyhow::ensure!(
-                    id == project_id,
-                    "Sources disagree about {label} at {}.",
-                    request.version
-                );
             }
             match (&snap.files, project.as_ref().and_then(|p| p.files.as_ref())) {
                 (None, None) => continue,
@@ -979,6 +1022,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 );
             }
             expected = Some(files.clone());
+            if present && existing == files {
+                found = true;
+                break;
+            }
             // A recorded empty directory needs no payload from any source.
             if matches!(source.kind, Kind::Metadata) && !files.is_empty() {
                 continue;
@@ -987,10 +1034,6 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 snap.versions
                     .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
-            }
-            if present && existing == files {
-                found = true;
-                break;
             }
             if !request.overwrite
                 && existing.iter().any(|(name, hash)| {
@@ -1016,6 +1059,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 label,
                 request.version,
                 &snap,
+                source_has_record,
                 &files,
                 &dest,
                 transfer,
@@ -1027,8 +1071,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         }
         anyhow::ensure!(
             found,
-            "No matching files for {label} at {}. No matching archive was found.",
-            request.version
+            NoMatchingFiles(format!(
+                "No matching files for {label} at {}. No matching archive was found.",
+                request.version
+            ))
         );
         let staged_new = stages.last().is_some_and(|stage| {
             stage.index == index && stage.directory.path().join("new").is_dir()
@@ -1084,6 +1130,7 @@ pub(crate) struct RemoteView {
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
+    ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1100,6 +1147,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .get("path-append-label")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
     })
 }
@@ -1835,6 +1883,74 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
+fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+    let mut titles: Vec<String> = Vec::new();
+    for value in [yml, current] {
+        for title in value
+            .get("remotes")
+            .and_then(|v| v.get(provider_key))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|map| map.keys())
+        {
+            if !titles.contains(title) {
+                titles.push(title.clone());
+            }
+        }
+    }
+    if !titles.iter().any(|title| title == "archive") {
+        titles.push("archive".into());
+    }
+    titles
+}
+
+/// Resolve all eligible local archive locations from the selected commit's
+/// configuration and build record. Relative paths belong to the original local
+/// producer. A detached scratch worktree cannot resolve the build's branch.
+pub(crate) fn replay_local_archives(
+    baseline: &Utf8Path,
+    producer_root: &Utf8Path,
+    version: &str,
+    branch: &str,
+    profile: &str,
+) -> Result<Vec<Source>> {
+    let mut producer = local_producer(baseline, Some(profile), Some(version))?;
+    producer.head = Some(format!("ref: refs/heads/{branch}"));
+    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
+    let mut sources = Vec::new();
+    for title in remote_titles(yml, &producer.yml, "local") {
+        let view = remote_view(yml, "local", &title)
+            .or_else(|| remote_view(&producer.yml, "local", &title));
+        if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
+            continue;
+        }
+        let Some((target, _)) = remote_target(
+            Provider::Local,
+            &title,
+            view.as_ref(),
+            &producer,
+            Some(version),
+            true,
+        )?
+        else {
+            continue;
+        };
+        // Build-time locations are concrete, including a literal leading "~".
+        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
+            producer_root.join(target)
+        } else {
+            producer_root.join(expand_home(&target))
+        };
+        sources.push(local_source(
+            format!("local:{title}"),
+            path,
+            view.as_ref().is_none_or(|v| v.archive),
+            view.as_ref().is_none_or(|v| v.append),
+        ));
+    }
+    Ok(sources)
+}
+
 /// Caller environment used by GitHub reads. Only an active registration in
 /// the caller's project can choose a named credential.
 #[derive(Clone, Copy)]
@@ -1843,6 +1959,15 @@ pub(crate) enum ReadCredentials<'a> {
     Registered(&'a RunEnvironment),
     /// Allow only the caller's default credentials when fetching a foreign project.
     Default(&'a RunEnvironment),
+}
+
+impl<'a> ReadCredentials<'a> {
+    /// The caller's environment for resolving the API endpoint and credentials.
+    pub(crate) fn environment(self) -> &'a RunEnvironment {
+        match self {
+            Self::Registered(env) | Self::Default(env) => env,
+        }
+    }
 }
 
 /// Resolves a `proj get` request without installing anything. None when no
@@ -1963,28 +2088,9 @@ pub(crate) fn resolve(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        let mut titles: Vec<String> = Vec::new();
-        for value in [yml, &producer.yml] {
-            for title in value
-                .get("remotes")
-                .and_then(|v| v.get(provider_key))
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|map| map.keys())
-            {
-                if !titles.contains(title) {
-                    titles.push(title.clone());
-                }
-            }
-        }
-        if !titles.iter().any(|title| title == "archive") {
-            titles.push("archive".into());
-        }
-        titles
+        remote_titles(yml, &producer.yml, provider_key)
     };
-    let environment = match credentials {
-        ReadCredentials::Registered(env) | ReadCredentials::Default(env) => env,
-    };
+    let environment = credentials.environment();
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None

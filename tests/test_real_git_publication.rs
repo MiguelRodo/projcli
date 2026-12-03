@@ -2119,6 +2119,71 @@ fn reproduce_retains_curated_package_data_and_checks_includes_before_hooks() {
 }
 
 #[test]
+fn reproduce_reads_git_ignored_raw_inputs_from_the_recorded_local_archive() {
+    let f = Fixture::new(false);
+    let config = f.root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config)
+        .unwrap()
+        .replace("  cache:", "  raw: {path: raw, ignore: [git]}\n  cache:")
+        .replace("  scripts:", "  dest: [saved]\n  scripts:");
+    fs::write(config,format!("{yaml}\nremotes:\n  local:\n    saved:\n      path: ~/saved/@uuid\n      content: [raw]\n      send: {{inspect: file}}\n")).unwrap();
+    fs::create_dir_all(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), b"saved input").unwrap();
+    fs::write(f.root.join(".gitignore"), "/raw/\n/cache/\n/~/\n").unwrap();
+    fs::write(f.root.join("analysis.py"),"from pathlib import Path\nPath('released').mkdir(exist_ok=True)\nPath('released/result').write_bytes(Path('raw/in').read_bytes())\n").unwrap();
+    fs::remove_file(f.root.join("released/previous.csv")).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "keep raw inputs in a templated archive"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(f.git(&["ls-tree", "HEAD", "--", "raw"]).is_empty());
+    let store = fs::read_dir(f.root.join("~/saved"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let payload = store.join("raw/v1.2.4/in");
+    assert_eq!(fs::read(&payload).unwrap(), b"saved input");
+    fs::write(f.root.join("raw/in"), b"later workspace edit").unwrap();
+    for (name, args) in [
+        ("auto", vec![]),
+        ("explicit", vec!["--destination", "local:saved"]),
+    ] {
+        let out = f.replay(name, &args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["result"]["replay"]["comparison"]["exact"], true, "{v}");
+        assert_eq!(
+            fs::read(f.root.parent().unwrap().join(name).join("raw/in")).unwrap(),
+            b"saved input"
+        );
+    }
+    fs::write(&payload, "corrupt").unwrap();
+    let out = f.replay("bad-input", &[]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("exact archive payload contradicts"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!f.root.parent().unwrap().join("bad-input/raw/in").exists());
+    assert_eq!(
+        fs::read(f.root.join("raw/in")).unwrap(),
+        b"later workspace edit"
+    );
+    assert_eq!(fs::read(&payload).unwrap(), b"corrupt");
+}
+
+#[test]
 fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
     for (dirty, hidden) in [
         (None, None),

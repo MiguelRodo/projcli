@@ -82,11 +82,14 @@ fn empty(root: &Utf8Path, path: &Utf8Path) -> Result<()> {
 /// Verify every raw label before replacing any raw directory in the clone.
 fn prepare_inputs(
     baseline: &Utf8Path,
-    current: &Utf8Path,
+    repository: &Utf8Path,
+    checkout: &crate::reproduce_checkout::Checkout,
     dirs: &BTreeMap<String, Utf8PathBuf>,
     profile: &str,
-    version: &str,
+    destination: Option<&str>,
 ) -> Result<BTreeMap<String, get::Files>> {
+    let current = &checkout.path;
+    let version = &checkout.version;
     let raw = crate::yml::get_combined_yml(Some(profile), baseline)?;
     let declarations = raw
         .get("directories")
@@ -115,15 +118,93 @@ fn prepare_inputs(
         "The release inventory contains a raw label missing from replay configuration"
     );
     let mut inputs = BTreeMap::new();
+    let mut recover = false;
     for (label, path) in &base_dirs {
-        let expected = get::snapshot(&source.store, &source.csv, label, version)?
-            .and_then(|s| s.files)
+        let snapshot = get::snapshot(&source.store, &source.csv, label, version)?
             .with_context(|| format!("Missing recorded raw input inventory for {label}"))?;
-        ensure!(
-            get::hash_dir(path, label)? == expected,
-            "Tracked input bytes differ from the release inventory for {label}"
-        );
-        inputs.insert(label.clone(), expected);
+        let actual = get::hash_dir(path, label)?;
+        if let Some(expected) = snapshot.files {
+            recover |= actual != expected;
+            inputs.insert(label.clone(), expected);
+        } else {
+            let id = snapshot.id.context("Missing raw snapshot identity")?;
+            if get::snapshot_id(&actual) == id {
+                inputs.insert(label.clone(), actual);
+            } else {
+                recover = true;
+            }
+        }
+    }
+    if recover {
+        let labels: Vec<_> = base_dirs.keys().cloned().collect();
+        let paths: Vec<_> = base_dirs.values().cloned().collect();
+        let (_workspace, path) = get::workspace()?;
+        let transfer = get::Transfer { workspace: &path };
+        let mut sources = vec![source];
+        let install = |sources: &[get::Source]| {
+            get::install(
+                get::Install {
+                    sources,
+                    labels: &labels,
+                    paths: &paths,
+                    version,
+                    overwrite: true,
+                    option: "--clear",
+                },
+                &transfer,
+            )
+        };
+        let read_remote = if destination.is_some() {
+            true
+        } else {
+            sources.extend(get::replay_local_archives(
+                baseline,
+                repository,
+                version,
+                &checkout.branch,
+                profile,
+            )?);
+            match install(&sources) {
+                Ok(_) => false,
+                Err(error) if error.is::<get::NoMatchingFiles>() => true,
+                Err(error) => return Err(error),
+            }
+        };
+        if read_remote {
+            let record = get::project_record(baseline, Some(version))?;
+            let templates = crate::template::Templates::for_record(
+                Some(version.clone()),
+                Some(format!("ref: refs/heads/{}", checkout.branch)),
+                record.uuid.clone(),
+            );
+            let mut env = crate::run_environment::RunEnvironment::inherited();
+            env.replay_at(repository);
+            let remote = crate::restore::archive_source(
+                repository,
+                record.yml.as_ref().unwrap_or(&raw),
+                &record,
+                &templates,
+                destination.unwrap_or("archive"),
+                get::ReadCredentials::Default(&env),
+                &transfer,
+            )?
+            .context("The selected input archive is unavailable")?;
+            sources.push(remote);
+            install(&sources)?;
+        }
+        for (label, path) in labels.iter().zip(paths) {
+            let observed = get::hash_dir(&path, label)?;
+            if let Some(expected) = inputs.get(label) {
+                ensure!(
+                    expected == &observed,
+                    "Restored input differs from recorded manifest for {label}"
+                );
+            } else {
+                // The shared installer checked the remote file list against
+                // the Git-recorded snapshot identity before installing it.
+                inputs.insert(label.clone(), observed);
+            }
+        }
     }
     for (label, path) in base_dirs {
         let dest = &dirs[&label];
@@ -138,6 +219,8 @@ fn prepare_inputs(
 fn analysis(
     checkout: &crate::reproduce_checkout::Checkout,
     baseline: &Utf8Path,
+    repository: &Utf8Path,
+    archive: Option<&str>,
 ) -> Result<crate::reproduce::Comparison> {
     let root = &checkout.path;
     let _claim = crate::attempt::Attempt::acquire(root)?;
@@ -285,7 +368,7 @@ fn analysis(
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
-    let inputs = prepare_inputs(baseline, root, &dirs, &profile, &checkout.version)?;
+    let inputs = prepare_inputs(baseline, repository, checkout, &dirs, &profile, archive)?;
     let saved =
         crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
     let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
@@ -369,12 +452,16 @@ fn analysis(
 
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
 /// Creates a new `destination` checkout, verifies and installs its baseline's
-/// tracked raw inputs, removes stale outputs and cache files in the checkout,
+/// recorded raw inputs, removes stale outputs and cache files in the checkout,
 /// then compares release paths and MD5s. Omitting the destination leaves
 /// a successful clone in a temporary directory. An explicit destination is
 /// also retained on execution failure for inspection. `branch`, `commit` and `version`
 /// follow [local checkout selection](crate::reproduce_checkout::checkout).
 ///
+/// `archive` selects a registered local remote (`local:<title>`), a registered
+/// GitHub title, or a Release tag for recovering missing raw inputs. With no
+/// override, use eligible local archives, then the original repository's
+/// `archive` Release. Read-only transfers verify the Git-recorded snapshot.
 /// Supports script-only R/Python projects using available dependencies.
 /// Missing inputs or unsupported render/dependency plans fail before any hook.
 pub fn run(
@@ -383,6 +470,7 @@ pub fn run(
     branch: Option<&str>,
     commit: Option<&str>,
     version: Option<&str>,
+    archive: Option<&str>,
 ) -> Result<Replay> {
     let temporary = if destination.is_none() {
         Some(tempfile::Builder::new().prefix("proj-replay-").tempdir()?)
@@ -400,9 +488,10 @@ pub fn run(
         )?
         .join("checkout"),
     };
-    let checkout = crate::reproduce_checkout::checkout(source, &path, branch, commit, version)?;
+    let source = crate::resolve_project_root(Some(source))?;
+    let checkout = crate::reproduce_checkout::checkout(&source, &path, branch, commit, version)?;
     let comparison = crate::reproduce_checkout::with_baseline(&checkout, |baseline| {
-        analysis(&checkout, baseline)
+        analysis(&checkout, baseline, &source, archive)
     })?;
     if let Some(temporary) = temporary {
         let _ = temporary.keep();
