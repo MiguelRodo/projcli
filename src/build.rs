@@ -2691,7 +2691,11 @@ fn validate_implicit_quarto_roots(
     Ok(())
 }
 
-fn validate_quarto_input(root: &camino::Utf8Path, input: &camino::Utf8Path) -> anyhow::Result<()> {
+/// Check the effective project identity of an individual Quarto document.
+pub(crate) fn validate_quarto_input(
+    root: &camino::Utf8Path,
+    input: &camino::Utf8Path,
+) -> anyhow::Result<()> {
     // execute-dir controls evaluation cwd, not Quarto's ancestor project selection.
     let local_project = crate::yml::configuration_entry_exists(&root.join("_quarto.yml"))?
         || crate::yml::configuration_entry_exists(&root.join("_quarto.yaml"))?;
@@ -2769,15 +2773,18 @@ fn validate_individual_metadata(
     Ok(())
 }
 
-struct DocumentOutputPaths {
-    intermediate: Option<camino::Utf8PathBuf>,
-    target: camino::Utf8PathBuf,
-    destination: camino::Utf8PathBuf,
-    assets: camino::Utf8PathBuf,
-    destination_assets: camino::Utf8PathBuf,
+/// Preflight locations for one supported standalone document.
+#[derive(PartialEq, Eq)]
+pub(crate) struct DocumentOutputPaths {
+    pub(crate) intermediate: Option<camino::Utf8PathBuf>,
+    pub(crate) target: camino::Utf8PathBuf,
+    pub(crate) destination: camino::Utf8PathBuf,
+    pub(crate) assets: camino::Utf8PathBuf,
+    pub(crate) destination_assets: camino::Utf8PathBuf,
 }
 
-fn document_output_paths(
+/// Resolve and guard a document layout from its current metadata.
+pub(crate) fn document_output_paths(
     file_path: &camino::Utf8Path,
     docs_path: &camino::Utf8Path,
     project_root: &camino::Utf8Path,
@@ -3276,7 +3283,8 @@ esac
     }
 }
 
-fn remove_native_artifact(path: &camino::Utf8Path) -> anyhow::Result<()> {
+/// Remove one preflighted artifact immediately before its renderer runs.
+pub(crate) fn remove_native_artifact(path: &camino::Utf8Path) -> anyhow::Result<()> {
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => fs::remove_file(path)?,
@@ -3288,7 +3296,8 @@ fn remove_native_artifact(path: &camino::Utf8Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn stage_frozen_document(
+/// Collect only the frozen renderer output and its optional assets.
+pub(crate) fn stage_frozen_document(
     target: &camino::Utf8Path,
     assets: &camino::Utf8Path,
     staging: &camino::Utf8Path,

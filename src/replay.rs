@@ -1,4 +1,5 @@
-//! Local production script replay in a detached checkout.
+//! Local production replay in a detached checkout.
+mod documents;
 use crate::reproduce_checkout::PipelineRecord;
 use crate::{build, get, paths::is_managed_output, yml::ValidatedConfig};
 use anyhow::{Context, Result, ensure};
@@ -234,7 +235,9 @@ fn analysis(
         "Replay of directory includes is not implemented"
     );
     ensure!(
-        !root.join("_quarto.yml").try_exists()? && !root.join("_bookdown.yml").try_exists()?,
+        !crate::yml::configuration_entry_exists(&root.join("_quarto.yml"))?
+            && !crate::yml::configuration_entry_exists(&root.join("_quarto.yaml"))?
+            && !crate::yml::configuration_entry_exists(&root.join("_bookdown.yml"))?,
         "Replay of document projects is not implemented"
     );
     ensure!(
@@ -311,28 +314,47 @@ fn analysis(
         .flatten()
         .cloned()
         .collect::<Vec<_>>();
+    ensure!(
+        pre.iter()
+            .chain(&post)
+            .all(|path| !crate::engines::is_document(path)),
+        "Document-rendering hooks have no supported output plan"
+    );
     let mut sources = scripts.clone();
     sources.extend(build::resolve_explicit_scripts(root, &validation_hooks)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
-            path.is_file()
-                && crate::script_selection::supported(&path)
-                && !crate::engines::is_document(&path),
-            "Local replay supports plain R and Python scripts and hooks"
+            path.is_file() && crate::script_selection::supported(&path),
+            "Unsupported replay source type"
         );
     }
     let dirs = directories(root, &cfg, &sources)?;
     let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
     env.replay_at(root);
+    env.self_contained_html = cfg.settings.self_contained_html.unwrap_or(true);
     env.set_rscript(project.config.r.executable(root)?);
     let version =
         crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
     let quarto = crate::run_context::select_quarto_profiles(env.text("QUARTO_PROFILE"), root)?;
+    env.set_quarto_profiles(&quarto);
     let cache = crate::paths::select_safe_cache(
         cfg.directories.iter().map(|(l, d)| (l.as_str(), d.safe)),
         &order,
     )?;
+    let documents = documents::Documents::plan(
+        root,
+        &scripts,
+        &sources,
+        &cfg,
+        &dirs,
+        cache.as_deref(),
+        &version.cache_key(),
+    )?;
+    let execution = cfg
+        .settings
+        .execution_directory
+        .unwrap_or(build::ExecutionDirectory::Native);
     let ctx = crate::run_context::ContextFile::capture(
         root,
         &cfg,
@@ -350,10 +372,6 @@ fn analysis(
     if checkout.code_commit == checkout.build_commit
         && let Some(recorded) = &checkout.startup
     {
-        let execution = cfg
-            .settings
-            .execution_directory
-            .unwrap_or(build::ExecutionDirectory::Native);
         let clear = cfg.settings.clear_stage(
             None,
             cfg.clear_output.as_deref(),
@@ -386,6 +404,10 @@ fn analysis(
         }
         Ok(())
     };
+    let mut native = documents
+        .as_ref()
+        .map(documents::Documents::preserve)
+        .transpose()?;
     let run = (|| -> Result<()> {
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
@@ -419,10 +441,22 @@ fn analysis(
             Some(profile.clone()),
             python.as_deref(),
             &env,
-            build::ExecutionDirectory::Project,
+            execution,
             cfg.config.r.session,
-            &|_| Ok(()),
+            &|file| {
+                let file = file.context("Unsupported project renderer")?;
+                documents
+                    .as_ref()
+                    .context("Unplanned replay document")?
+                    .before_render(root, file)
+            },
         )?;
+        if let Some(documents) = &documents {
+            documents.collect(root, &cfg)?;
+        }
+        if let Some(saved_native) = native.take() {
+            saved_native.restore_result(Ok(()))?;
+        }
         if let Some(cache) = cache {
             let cache = &dirs[&cache];
             for (label, dest) in dirs
@@ -446,6 +480,10 @@ fn analysis(
         );
         Ok(())
     })();
+    let run = match native {
+        Some(native) => native.restore_result(run),
+        None => run,
+    };
     saved.restore_result(run)?;
     crate::reproduce::compare(root, baseline, &checkout.version, Some(&profile))
 }
