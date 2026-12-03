@@ -206,11 +206,8 @@ impl Baseline {
                     recorded.files = remote.files;
                 }
             }
-            if recorded.files.is_none()
-                && let Some(v) = get::matching_versions(&source.store, label, Some(id))?.first()
-            {
-                recorded.files =
-                    get::snapshot(&source.store, &source.csv, label, v)?.and_then(|s| s.files);
+            if recorded.files.is_none() {
+                recorded.files = get::matching_files(source, label, id)?;
             }
         }
         Ok(())

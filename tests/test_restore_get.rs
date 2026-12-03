@@ -1136,6 +1136,42 @@ fn reproduce_fetches_verified_raw_release_assets_without_changing_the_producer()
         );
         out
     };
+    // All output lists are already present in Git. An archive consulted for raw
+    // data still has to agree on every output identity before fetching a payload.
+    let bad = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let dir = Utf8Path::from_path(bad.path()).unwrap();
+    let store = dir.join("manifests");
+    record(&store, &wanted);
+    proj::manifest_store::write(
+        &store,
+        &[proj::manifest::ManifestRow {
+            label: "output".into(),
+            r#fn: "other.csv".into(),
+            version: "v1.2.4".into(),
+            hash: format!("{:x}", md5::compute("unrelated")),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    let zip =
+        proj::github_zip::metadata_zip(dir, proj::github_zip::MetadataKind::Manifest).unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[("manifest.zip", fs::read(zip.path()).unwrap())],
+    ));
+    let dest = root.parent().unwrap().join("contradictory-output");
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["--machine", "reproduce", "--path", dest.as_str()],
+    ));
+    assert!(
+        error.contains("Project and archive disagree about output"),
+        "{error}"
+    );
+    assert!(!dest.join("results/data.csv").exists());
+    assert!(server.finish().iter().any(|p| p.ends_with("/assets/1")));
     let result = success(run("archive", "automatic", &[]));
     assert_eq!(
         result["result"]["replay"]["comparison"]["exact"], true,
@@ -1294,7 +1330,7 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
         let result = github(&server, root.as_std_path(), &args);
         (result, server.finish(), dest)
     };
-    let archive = tempfile::tempdir().unwrap();
+    let archive = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let archive = Utf8Path::from_path(archive.path()).unwrap();
     let archive_store = archive.join("manifests");
     // A later version recorded exactly the missing output snapshot. The archive
@@ -1317,10 +1353,19 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
         )
         .unwrap()
     };
+    fixture_git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@127.0.0.1/owner/repo.git",
+        ],
+    );
     let (output, paths, _) = run(
         "remote",
-        release("chosen", &[("manifest.zip", asset())]),
-        &["--destination", "chosen"],
+        release("archive", &[("manifest.zip", asset())]),
+        &[],
     );
     let result = success(output);
     assert!(paths.iter().any(|p| p.ends_with("/assets/1")), "{paths:?}");
@@ -1344,6 +1389,19 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
     );
     assert!(failure(output).contains("Project and archive disagree about output"));
     assert!(!dest.join("ran").exists());
+    let (output, _, dest) = run(
+        "contradictory-raw",
+        release(
+            "chosen",
+            &[(
+                "manifest.zip",
+                manifest_zip(&[("tracked", "different bytes")]),
+            )],
+        ),
+        &["--destination", "chosen"],
+    );
+    assert!(failure(output).contains("Sources disagree about raw-data"));
+    assert!(!dest.join("ran").exists());
     let local = root.join("_archive/manifests");
     proj::manifest_store::write(&local, &[row("output", "v1.2.4", "original")], None, false)
         .unwrap();
@@ -1353,8 +1411,26 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
         1
     );
     assert!(paths.is_empty());
+    let entry = &proj::manifest_store::read_index(&local, Some("output")).unwrap()[0];
+    fs::write(
+        local.join(proj::manifest_store::snapshot_path(entry)),
+        b"modified",
+    )
+    .unwrap();
+    let (output, _, dest) = run("corrupt", BTreeMap::new(), &[]);
+    assert!(failure(output).contains("snapshot checksum mismatch"));
+    assert!(!dest.join("ran").exists());
     fixture_git(&root, &["remote", "remove", "origin"]);
     fs::remove_dir_all(local).unwrap();
+    let csv = root.join("_archive/manifest.csv");
+    proj::manifest::write(&csv, &[row("output", "v2.0.0", "original")]).unwrap();
+    let (output, paths, _) = run("historical-legacy", BTreeMap::new(), &[]);
+    assert_eq!(
+        success(output)["result"]["replay"]["comparison"]["directories"][1]["identical"],
+        1
+    );
+    assert!(paths.is_empty());
+    fs::remove_file(csv).unwrap();
     let (output, paths, _) = run("unavailable", BTreeMap::new(), &[]);
     assert_eq!(
         success(output)["result"]["replay"]["comparison"]["directories"][1]["status"],

@@ -5491,14 +5491,18 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   accepts an archive's output list. It can search registered local archives
   before the default GitHub Release. Standalone compare stays local.
 - **Evidence.** The restore/get real-Git fixture verifies an identical historical
-  list from a loopback Release, a matching local manifest, an unavailable archive,
-  and an archive-only docs label. An exact-version discrepancy fails before
-  analysis. The producer's missing list stays absent.
+  list from a loopback Release selected through an SSH-form Git origin, a
+  later list in a CSV-only archive, a matching local manifest, an unavailable
+  archive and an archive-only docs label. Corrupt indexed bytes and conflicting
+  exact-version raw or output identities fail before analysis, including when
+  only the other label needs recovery. The producer's missing list stays absent.
 - **Ponytail review (full).** Raw recovery and comparison share each consulted
   archive's manifest transfer, original release selection and verified snapshot
-  decoder. The comparison holds recovered file lists in memory.
+  decoder. Historical lookup expands the selected index entry directly and
+  verifies its checksum. The comparison holds recovered file lists in memory.
 - **Remaining gap.** Outputs with no tracked snapshot identity stay unrecorded
-  even if an archive lists files for that version.
+  even if an archive lists files for that version. The [projr 0.15.0 comparison](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/reproduce-compare.R)
+  can also derive lists from CAS trees. This slice covers ordinary archives.
 
 ## Python subprocess frontend (29 November 2026)
 

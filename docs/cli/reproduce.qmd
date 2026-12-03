@@ -65,8 +65,9 @@ baseline and new checkout. It leaves the source's assets and working data in pla
 
 When the release recorded an output snapshot identity but lacks its file list,
 replay looks for that list in the same archives before hooks run. A matching
-identity at another archived version can supply the list. An archive that
-records a different identity for the requested version fails verification. A
+identity at another archived version can supply the list from an indexed store
+or a legacy manifest.csv. Each consulted archive must agree with Git on every
+raw and output identity that both record for the requested version. A
 label with no Git-recorded identity or available matching list keeps the
 `unrecorded` comparison status. Only manifest metadata is needed for outputs.
 

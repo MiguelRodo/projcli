@@ -166,18 +166,14 @@ fn prepare_inputs(
                 &checkout.branch,
                 profile,
             )?);
-            if outputs.needs_archive() {
-                for local in &sources[1..] {
-                    outputs.recover(local)?;
-                }
+            for local in &sources[1..] {
+                outputs.recover(local)?;
             }
-            if recover {
-                recover = match install(&sources) {
-                    Ok(_) => false,
-                    Err(error) if error.is::<get::NoMatchingFiles>() => true,
-                    Err(error) => return Err(error),
-                };
-            }
+            recover = match install(&sources) {
+                Ok(_) => false,
+                Err(error) if error.is::<get::NoMatchingFiles>() => true,
+                Err(error) => return Err(error),
+            };
             recover || outputs.needs_archive()
         };
         if read_remote {
@@ -208,13 +204,9 @@ fn prepare_inputs(
                 result => result?,
             };
             if let Some(remote) = remote {
-                if outputs.needs_archive() {
-                    outputs.recover(&remote)?;
-                }
+                outputs.recover(&remote)?;
                 sources.push(remote);
-                if recover {
-                    install(&sources)?;
-                }
+                install(&sources)?;
             } else {
                 ensure!(!recover, "The selected input archive is unavailable");
             }

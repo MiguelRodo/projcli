@@ -217,7 +217,10 @@ pub(crate) fn repository_in(
     let url = std::str::from_utf8(&output.stdout)
         .context("Git origin is not UTF-8")?
         .trim();
-    let (host, path) = if let Some(url) = url.strip_prefix("https://") {
+    let (host, path) = if let Some(url) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("ssh://git@"))
+    {
         url.split_once('/')
             .context("Git origin is not a repository URL")?
     } else if let Some(url) = url.strip_prefix("git@") {
