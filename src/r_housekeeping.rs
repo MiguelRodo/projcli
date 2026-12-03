@@ -1,61 +1,93 @@
 //! R housekeeping, separate from analysis sessions.
 //! Batches production post-actions in one short-lived R child; never a daemon.
-use crate::{run_environment::RunEnvironment, yml::RBuildConfig};
+use crate::{run_environment::RunEnvironment, yml::RenvSnapshot};
 use anyhow::Context;
 use camino::Utf8Path;
 use std::{fs, io::Write, path::PathBuf};
+
+/// Resolved production housekeeping, captured before any hook or managed write.
+#[derive(Clone, Copy)]
+pub(crate) struct Actions {
+    /// Generate package documentation after analysis.
+    pub(crate) document: bool,
+    /// Render the root README after analysis.
+    pub(crate) readme: bool,
+    renv: RenvSnapshot,
+}
+
+impl Default for Actions {
+    fn default() -> Self {
+        Self {
+            document: false,
+            readme: false,
+            renv: RenvSnapshot::Never,
+        }
+    }
+}
+
+impl Actions {
+    /// Whether snapshots or their dependency checks are required.
+    pub(crate) fn uses_renv(self) -> bool {
+        self.renv != RenvSnapshot::Never
+    }
+}
 
 /// Freeze production README and snapshot selection before any hook or managed write.
 pub(crate) fn production_actions(
     root: &Utf8Path,
     build: &crate::yml::BuildConfig,
     output_run: bool,
-) -> anyhow::Result<RBuildConfig> {
-    let mut actions = build.r;
-    actions.readme = Some(
-        output_run
-            && match actions.readme {
-                Some(enabled) => enabled,
-                None => crate::yml::configuration_entry_exists(&root.join("README.Rmd"))?,
-            },
-    );
-    actions.renv_snapshot = output_run
-        && match build.renv {
+) -> anyhow::Result<Actions> {
+    let readme = output_run
+        && match build.r.readme {
             Some(enabled) => enabled,
-            None => {
-                crate::yml::configuration_entry_exists(&root.join("renv.lock"))?
-                    || (match fs::symlink_metadata(root.join("renv/activate.R")) {
-                        Ok(_) => true,
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                            ) =>
-                        {
-                            false
-                        }
-                        Err(error) => return Err(error).context("Cannot inspect renv/activate.R"),
-                    })
-            }
+            None => crate::yml::configuration_entry_exists(&root.join("README.Rmd"))?,
         };
-    Ok(actions)
+    let renv = if output_run && build.renv != RenvSnapshot::Never && renv_detected(root)? {
+        build.renv
+    } else {
+        RenvSnapshot::Never
+    };
+    Ok(Actions {
+        document: build.r.document,
+        readme,
+        renv,
+    })
+}
+
+fn renv_detected(root: &Utf8Path) -> anyhow::Result<bool> {
+    if crate::yml::configuration_entry_exists(&root.join("renv.lock"))? {
+        return Ok(true);
+    }
+    match fs::symlink_metadata(root.join("renv/activate.R")) {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error).context("Cannot inspect renv/activate.R"),
+    }
 }
 
 /// Whether the resolved production action set needs an R housekeeping driver.
-pub(crate) fn enabled(actions: RBuildConfig) -> bool {
-    actions.document || actions.readme == Some(true) || actions.renv_snapshot
+pub(crate) fn enabled(actions: Actions) -> bool {
+    actions.document || actions.readme || actions.uses_renv()
 }
 
 /// Exact project-local output roots captured by the existing build recovery layer.
-pub(crate) fn managed_paths(root: &Utf8Path, actions: RBuildConfig) -> Vec<PathBuf> {
+pub(crate) fn managed_paths(root: &Utf8Path, actions: Actions) -> Vec<PathBuf> {
     let mut names = Vec::new();
     if actions.document {
         names.extend(["man", "NAMESPACE", "DESCRIPTION"]);
     }
-    if actions.readme == Some(true) {
+    if actions.readme {
         names.extend(["README.md", "README_files"]);
     }
-    if actions.renv_snapshot {
+    if actions.uses_renv() {
         names.extend(["renv.lock", "renv/activate.R", ".Rbuildignore"]);
     }
     names
@@ -95,8 +127,8 @@ fn check_tree(path: &Utf8Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn validate(root: &Utf8Path, actions: RBuildConfig) -> anyhow::Result<()> {
-    if actions.renv_snapshot {
+fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
+    if actions.uses_renv() {
         for name in ["renv.lock", "renv/activate.R", ".Rbuildignore"] {
             let path = root.join(name);
             anyhow::ensure!(
@@ -115,7 +147,7 @@ fn validate(root: &Utf8Path, actions: RBuildConfig) -> anyhow::Result<()> {
             "build.r.document requires DESCRIPTION and an R directory"
         );
     }
-    if actions.readme == Some(true) {
+    if actions.readme {
         let description = root.join("DESCRIPTION");
         if crate::yml::configuration_entry_exists(&description)? {
             anyhow::ensure!(
@@ -137,7 +169,7 @@ fn validate(root: &Utf8Path, actions: RBuildConfig) -> anyhow::Result<()> {
 /// Missing dependencies are errors, never implicit package installation.
 pub(crate) fn preflight(
     root: &Utf8Path,
-    actions: RBuildConfig,
+    actions: Actions,
     env: &RunEnvironment,
 ) -> anyhow::Result<()> {
     if !enabled(actions) {
@@ -147,15 +179,23 @@ pub(crate) fn preflight(
     invoke(root, actions, env, "check")
 }
 
-/// Snapshot before analysis; snapshot/document/readme after successful promotion.
+/// Check dependencies and optionally snapshot before analysis. Run selected post
+/// actions after successful promotion.
 /// The post batch shares one child to avoid repeatedly activating the R project.
 pub(crate) fn run(
     root: &Utf8Path,
-    actions: RBuildConfig,
+    actions: Actions,
     env: &RunEnvironment,
     before: bool,
 ) -> anyhow::Result<()> {
-    if !enabled(actions) || (before && !actions.renv_snapshot) {
+    let needed = if before {
+        actions.uses_renv()
+    } else {
+        actions.document
+            || actions.readme
+            || matches!(actions.renv, RenvSnapshot::Post | RenvSnapshot::PreAndPost)
+    };
+    if !needed {
         return Ok(());
     }
     validate(root, actions)?;
@@ -165,7 +205,7 @@ pub(crate) fn run(
 /// Render the selected README after citation updates with the preflighted R libraries.
 pub(crate) fn render_readme(
     root: &Utf8Path,
-    mut actions: RBuildConfig,
+    mut actions: Actions,
     env: &RunEnvironment,
 ) -> anyhow::Result<()> {
     actions.document = false;
@@ -196,7 +236,7 @@ pub(crate) fn initialize_renv(root: &Utf8Path, env: &RunEnvironment) -> anyhow::
             root.join(".Rbuildignore").into_std_path_buf(),
         ],
     )?;
-    let result = invoke(root, RBuildConfig::default(), env, "init");
+    let result = invoke(root, Actions::default(), env, "init");
     match result {
         Ok(()) => Ok(()),
         Err(error) => Err(backup.restore(error)),
@@ -205,7 +245,7 @@ pub(crate) fn initialize_renv(root: &Utf8Path, env: &RunEnvironment) -> anyhow::
 
 fn invoke(
     root: &Utf8Path,
-    actions: RBuildConfig,
+    actions: Actions,
     env: &RunEnvironment,
     stage: &str,
 ) -> anyhow::Result<()> {
@@ -221,23 +261,25 @@ fn invoke(
     file.write_all(DRIVER.as_bytes())?;
     drop(file);
     let mut command = env.command("Rscript");
-    if actions.renv_snapshot {
+    if actions.uses_renv() {
         // A fresh checkout's stock activation script otherwise installs its pinned
         // renv package at process startup, before our preflight driver runs.
         command.env("RENV_CONFIG_AUTOLOADER_ENABLED", "FALSE");
     }
+    let snapshot = match stage {
+        "pre" => matches!(actions.renv, RenvSnapshot::Pre | RenvSnapshot::PreAndPost),
+        "post" => matches!(actions.renv, RenvSnapshot::Post | RenvSnapshot::PreAndPost),
+        _ => false,
+    };
     let status = command
         .args(["--no-save", "--no-restore"])
         .arg(&driver)
         .arg(stage)
         .arg(root)
         .arg(if actions.document { "1" } else { "0" })
-        .arg(if actions.readme == Some(true) {
-            "1"
-        } else {
-            "0"
-        })
-        .arg(if actions.renv_snapshot { "1" } else { "0" })
+        .arg(if actions.readme { "1" } else { "0" })
+        .arg(if actions.uses_renv() { "1" } else { "0" })
+        .arg(if snapshot { "1" } else { "0" })
         .arg(&receipt)
         .current_dir(root)
         .status()
@@ -255,7 +297,7 @@ fn invoke(
 
 const DRIVER: &str = r#"local({
 args <- commandArgs(trailingOnly = TRUE)
-stopifnot(length(args) == 6L)
+stopifnot(length(args) == 7L)
 stage <- args[[1L]]
 r_path <- function(path) {
     if (.Platform$OS.type == "windows") {
@@ -268,7 +310,8 @@ r_path <- function(path) {
 root <- r_path(args[[2L]])
 document <- identical(args[[3L]], "1")
 readme <- identical(args[[4L]], "1")
-snapshot <- identical(args[[5L]], "1")
+use_renv <- identical(args[[5L]], "1")
+snapshot <- identical(args[[6L]], "1")
 setwd(root)
 need <- function(package) {
     if (!requireNamespace(package, quietly = TRUE))
@@ -281,7 +324,7 @@ if (identical(stage, "init")) {
     # library, without discovering/installing missing analysis dependencies.
     renv::snapshot(project = root, type = "all", prompt = FALSE)
 } else {
-    if (snapshot) {
+    if (use_renv) {
         need("renv")
         # Add any already provisioned project library without activating/bootstrap.
         .libPaths(c(renv::paths$library(project = root), .libPaths()))
@@ -315,7 +358,7 @@ if (identical(stage, "init")) {
         if (package_readme) need("pkgbuild")
     }
     if (stage %in% c("pre", "post", "readme")) {
-        if (snapshot && stage != "readme") {
+        if (snapshot || (use_renv && stage == "pre")) {
             # Follow the project's renv snapshot mode. Resolve the package set once
             # so the missing-dependency check and snapshot see the same selection.
             type <- renv::settings$snapshot.type(project = root)
@@ -344,8 +387,10 @@ if (identical(stage, "init")) {
                 if (length(missing)) stop("Missing renv snapshot dependencies: ",
                     paste(sort(missing), collapse = ", "), ". Install them before building.", call. = FALSE)
             }
-            renv::snapshot(project = root, lockfile = file.path(root, "renv.lock"),
-                packages = packages, library = .libPaths(), prompt = FALSE)
+            if (snapshot) {
+                renv::snapshot(project = root, lockfile = file.path(root, "renv.lock"),
+                    packages = packages, library = .libPaths(), prompt = FALSE)
+            }
         }
         if (stage %in% c("post", "readme")) {
             if (document) devtools::document(pkg = root)
@@ -370,7 +415,7 @@ if (identical(stage, "init")) {
         }
     } else if (!identical(stage, "check")) stop("Invalid housekeeping stage")
 }
-connection <- file(r_path(args[[6L]]), open = "wb")
+connection <- file(r_path(args[[7L]]), open = "wb")
 writeBin(charToRaw("complete\n"), connection)
 close(connection)
 })

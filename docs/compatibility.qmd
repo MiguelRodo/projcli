@@ -3996,6 +3996,29 @@ it unchanged, and still starts without data, outputs, cache or project packages.
 No restore guard is weakened and no bare-store discovery behavior is introduced.
 Completed per-case observations are retained even if a later phase fails.
 
+## Production renv snapshot phases (projr 0.13–0.15)
+
+- **Same.** `build.renv` accepts `pre`, `post`, `pre-and-post` and `never`.
+  Absent, `auto` and `true` choose both phases. `false` chooses neither. Both
+  phases require a root lockfile or activation script, including when the user
+  explicitly selects a mode. Post-only checks dependencies before start hooks.
+  [Modes](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/yml-renv.R) · [Execution](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-pre_and_post.R)
+- **Different.** This supersedes the earlier projcli ability to start from no
+  renv markers with `build.renv: true`. Explicit `proj init renv` owns setup.
+  The previous nested boolean key and profile precedence still work. Startup
+  fingerprints retain their original YAML values. Bounded recovery and the
+  existing R runner share the same lockfile and activation guards.
+- **Ponytail (full).** One resolved action carries the phase selection through
+  preflight, recovery and the existing R driver. It reuses the dependency check
+  for a pre snapshot and for the read-only pre pass in post-only builds.
+- **Verification.** The compiled CLI fixture checks all four phase orders and
+  the lockfile seen by the start hook. It also covers missing markers, legacy
+  aliases, preview and output gating, and managed rollback. The native
+  housekeeping driver passed with renv 1.1.5 and 1.2.2. It checks that a
+  post-only build presents the original lockfile to the start hook and updates
+  it after analysis. With a missing dependency it stops before the hook and
+  preserves the lockfile.
+
 ## Production renv snapshot selection (2 December 2026)
 
 - **Same.** `build.renv` accepts booleans and `auto` (the default). Production

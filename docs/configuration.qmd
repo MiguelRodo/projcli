@@ -1181,13 +1181,14 @@ Other README renders need only rmarkdown and its rendering tools. Documenting re
 DESCRIPTION and R/ and runs devtools::document(). Rendering requires README.Rmd
 and writes README.md using rmarkdown's md_document format.
 
-In current source, `build.renv` defaults to `auto`. A production output build
-takes snapshots when the project contains `renv.lock` or `renv/activate.R`.
-Set it to `true` to write a first lockfile even without either marker, or
-`false` to skip snapshots. The earlier boolean `build.r.renv-snapshot` spelling
-is accepted. Use only one spelling per configuration layer. Normal profile and
-local precedence applies. Previews and builds with `build.output_run: false`
-skip snapshots.
+In current source, `build.renv` defaults to `pre-and-post`. Use `pre` for a
+snapshot before start hooks, `post` for a snapshot after analysis and promotion,
+or `never` to skip both. `auto` and `true` select both phases. `false` selects
+neither. An active mode requires a root `renv.lock` or `renv/activate.R`.
+Use `proj init renv` to initialise a new renv project. The earlier boolean
+`build.r.renv-snapshot` spelling is accepted. Use one spelling per configuration
+layer. Normal profile and local precedence applies. Previews and builds with
+`build.output_run: false` skip snapshots.
 
 Snapshots use the configured Rscript's libraries and renv's project snapshot
 mode. Missing required packages stop a snapshot and name the dependencies to
@@ -1197,10 +1198,12 @@ install. Snapshot recovery covers the root `renv.lock`, `renv/activate.R` and
 `build.renv: false` and manage that snapshot explicitly.
 
 Before start hooks, preflight checks fixed inputs/outputs and installed packages.
-After managed recovery is captured, snapshot runs before start hooks, matching
-original projr. Then start hooks/preparation, input inventory and analysis proceed. After successful analysis, post-clear, restoration
-of native artifacts and output promotion, snapshot runs again, followed by
-documentation and README. Then output inventory/history and distribution proceed.
+After managed recovery is captured, an active renv mode checks the project
+dependencies before start hooks and takes the pre snapshot if selected. Then
+start hooks, input inventory and analysis proceed. After post-clear, restoration
+of native artifacts and output promotion, the post snapshot runs if selected,
+followed by documentation and README. Then output inventory, history and
+distribution proceed.
 No housekeeping action runs between pre-clear and analysis, analysis and
 post-clear, or end hooks and the next development version. End hooks remain last.
 

@@ -69,6 +69,39 @@ run(c("build", "--patch"))
 stopifnot(!dir.exists(file.path(root, "renv/library")))
 # The following mixed-task fixture uses the provisioned renderer library.
 unlink(file.path(root, ".Rprofile"))
+# A post-only build must leave the preexisting lockfile intact for the start
+# hook, then snapshot with the current R version after analysis.
+lock_path <- file.path(root, "renv.lock")
+stale_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
+stale_lock$R$Version <- "0.0.1"
+jsonlite::write_json(stale_lock, lock_path, auto_unbox = TRUE, pretty = TRUE)
+writeLines(
+  c(
+    "lock <- jsonlite::fromJSON('renv.lock', simplifyVector = FALSE)",
+    "writeLines(lock$R$Version, 'snapshot-hook-version')"
+  ),
+  file.path(root, "inspect-lock.R")
+)
+writeLines(
+  c(
+    "build:",
+    "  git: false",
+    "  scripts: []",
+    "  renv: post",
+    "  r: {readme: false}",
+    "  hooks: {pre: [inspect-lock.R]}"
+  ),
+  file.path(root, "_projr.yml")
+)
+run(c("build", "--patch"))
+stopifnot(
+  identical(readLines(file.path(root, "snapshot-hook-version")), "0.0.1"),
+  identical(
+    jsonlite::fromJSON(lock_path, simplifyVector = FALSE)$R$Version,
+    as.character(getRversion())
+  )
+)
+unlink(file.path(root, c("inspect-lock.R", "snapshot-hook-version")))
 fence <- strrep(intToUtf8(96L), 3L)
 writeLines(
   c(
@@ -191,11 +224,11 @@ writeLines("housekeepingfixture::answer()", file.path(root, "reference.R"))
 writeLines("build: {scripts: [], git: false}", file.path(root, "_projr.yml"))
 run(c("build", "--patch"))
 unlink(file.path(root, "reference.R"))
-# A missing analysis dependency must stop before hooks or a new snapshot.
+# Post-only still detects a missing dependency before hooks or a new snapshot.
 writeLines("library(projclimissingfixture)", file.path(root, "missing.R"))
 writeLines("file.create('hook-ran')", file.path(root, "start.R"))
 writeLines(
-  c(config, "  hooks: {pre: [start.R]}"),
+  c(config, "  renv: post", "  hooks: {pre: [start.R]}"),
   file.path(root, "_projr.yml")
 )
 lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)

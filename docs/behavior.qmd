@@ -1060,13 +1060,14 @@ The documentation action `build.r.document` remains opt-in. Production builds
 with output enabled render an existing root README.Rmd automatically.
 `build.r.readme: false` skips it and true requires it. Direct references to the
 project package trigger a temporary local installation and fresh R render.
-In current source, build.renv defaults to auto and snapshots
-when the root lockfile or renv/activate.R exists. True and false explicitly
-select or disable snapshots. `build.output_run: false` disables both snapshots.
-The legacy `build.r.renv-snapshot` key normalises to build.renv in its
-configuration layer. config.r selects the R executable and session. Snapshot is
-before start hooks and after analysis; post snapshot/document/readme follows promotion, before
-output capture/distribution. Previews skip all three. Missing packages fail,
+In current source, `build.renv` accepts `pre`, `post`, `pre-and-post` (the
+default) and `never`. Both phases require a root lockfile or `renv/activate.R`.
+`true` and `auto` select both phases, and `false` selects neither.
+`build.output_run: false` disables both phases. The legacy
+`build.r.renv-snapshot` key normalises to `build.renv` in its configuration
+layer. `config.r` selects the R executable and session. An active mode checks
+dependencies before start hooks, including `post`. The post snapshot,
+documentation and README follow promotion, before output capture and distribution. Previews skip all three. Missing packages fail,
 never framework-installed. Preserve clear/analysis and end-hook/version adjacency
 and existing bounded recovery. This behavior is implemented in source after
 preview.4. Native driver and compiled-CLI checks cover setup, documentation,
