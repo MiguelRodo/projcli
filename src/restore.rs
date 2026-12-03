@@ -57,10 +57,12 @@ pub(crate) struct Definition {
     pub(crate) tag: Option<String>,
     /// GitHub branch whose head a newly created release targets (`@branch` = checkout).
     pub(crate) branch: Option<String>,
+    /// Name of this remote’s GitHub credential in the environment or public Git credential store.
+    pub(crate) token: Option<String>,
 }
 /// Reject GitHub-only fields on a local destination definition.
 pub(crate) fn local_only_fields(value: &Value) -> anyhow::Result<()> {
-    for key in ["repo", "tag", "branch"] {
+    for key in ["repo", "tag", "branch", "token"] {
         anyhow::ensure!(
             value.get(key).is_none(),
             "{key} applies only to GitHub destinations"
@@ -79,6 +81,7 @@ pub(crate) fn definition(value: &Value) -> anyhow::Result<Definition> {
         value.get("source").is_none(),
         "A remote's source field is no longer supported (projr 0.9); select sources with build.source"
     );
+    crate::git::configured_token_name(value)?;
     let parsed: Definition =
         serde_json::from_value(value.clone()).context("Invalid ordinary remote definition")?;
     crate::ordinary_manifest::Policy::parse(&parsed)?;
@@ -106,10 +109,6 @@ pub(crate) fn definition(value: &Value) -> anyhow::Result<Definition> {
     if let Some(get) = &parsed.get {
         // projr 0.9 fetch settings, used by build.source and proj source.
         let get = get.as_object().context("get must be a mapping")?;
-        anyhow::ensure!(
-            !get.contains_key("content"),
-            "get accepts version, cue, inspect, strategy and conflict"
-        );
         crate::source::check_fetch(get, "get")?;
     }
     // Restore does not execute upload policy. Keep those nodes typed but do not
@@ -458,7 +457,9 @@ fn remote_source(
         &record,
         &templates,
         request.destination.as_deref().unwrap_or("archive"),
-        &crate::run_environment::RunEnvironment::inherited(),
+        crate::get::ReadCredentials::Registered(
+            &crate::run_environment::RunEnvironment::inherited(),
+        ),
         transfer,
     )
 }
@@ -471,7 +472,7 @@ pub(crate) fn archive_source(
     record: &crate::get::Record,
     templates: &crate::template::Templates,
     destination: &str,
-    environment: &crate::run_environment::RunEnvironment,
+    credentials: crate::get::ReadCredentials<'_>,
     transfer: &crate::get::Transfer<'_>,
 ) -> anyhow::Result<Option<crate::get::Source>> {
     anyhow::ensure!(
@@ -506,8 +507,8 @@ pub(crate) fn archive_source(
         Some(title) => (title, true),
         None => (destination, false),
     };
-    let api = crate::get::github_api();
-    let origin = || repository_in(root, None, &api, environment);
+    let environment = credentials.environment();
+    let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let target = match registered("github", title) {
@@ -519,6 +520,7 @@ pub(crate) fn archive_source(
                     None => origin()?,
                 },
                 tag,
+                token: None,
                 prefix: None,
                 append: true,
                 archive: true,
@@ -547,6 +549,10 @@ pub(crate) fn archive_source(
                     None => origin()?,
                 },
                 tag,
+                token: match credentials {
+                    crate::get::ReadCredentials::Registered(_) => definition.token,
+                    crate::get::ReadCredentials::Default(_) => None,
+                },
                 prefix: definition.path.clone(),
                 append: definition.path_append_label.unwrap_or(true),
                 archive: !matches!(definition.structure, Some(Layout::Latest)),
@@ -558,6 +564,7 @@ pub(crate) fn archive_source(
             crate::get::GithubTarget {
                 repository: origin()?,
                 tag: title.to_owned(),
+                token: None,
                 prefix: None,
                 append: true,
                 archive: true,
@@ -565,5 +572,5 @@ pub(crate) fn archive_source(
             }
         }
     };
-    crate::get::github_source(target, transfer)
+    crate::get::github_source(target, transfer, environment)
 }
