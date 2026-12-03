@@ -48,6 +48,25 @@ and rationale, link executed tests, and distinguish approved, implemented and
 unverified behavior. Changing a reference baseline does not silently change the
 product contract.
 
+## Credential file exclusions on upstream main after 0.15.0
+
+**Same in source.** projr adds four conventional credential filenames to its
+managed Git ignores and root-anchored package ignores. projcli uses its existing
+managed-block refresh on production builds and directory initialization. The upstream change is dated
+after the released 0.15.0 comparison. [Pinned upstream change](https://github.com/SATVILab/projr/commit/8e67010bd)
+
+The `test_real_git_publication` integration suite runs a production build which creates root and
+nested files, updates an already tracked file and commits a similarly named
+example file. `test_ignore_managed_block` inspects the exact package expressions
+and refreshes the block twice. A disposable native `R CMD build` also verified
+that all four names were absent from the package tarball and an ordinary fixture
+file was present.
+
+**Different.** The pre-existing clean-tree check runs before a Git-committing
+build refreshes ignore rules. A real-Git upgrade fixture starts an older project
+with an untracked `.env`, confirms the refusal, runs `proj init directories`,
+commits the updated rules, then verifies a successful build preserving the file.
+
 ## Project VERSION file (projr 0.12.0)
 
 - **Same.** Writes use a single version with a leading `v`, the default hyphen

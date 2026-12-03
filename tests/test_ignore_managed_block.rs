@@ -4,8 +4,8 @@ use std::{fs, path::Path, process::Command};
 const START: &str =
     "# Start of projr section: do not edit by hand (update with projr_ignore_auto())";
 const END: &str = "# End of projr section";
-/// projr 0.9 project-state rules, always in the block's second group.
-const STATE: &str = "/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n";
+/// Managed Git file rules, sorted as written to disk.
+const FILE_RULES: &str = ".Renviron\n.env\n.env.local\n.httr-oauth\n/.projr/logs/**\n/.projr/manifests/.versions.lock\n/.projr/source/**\n";
 const GIT_STARTER: &str = ".vdoc.*\n.DS_Store\nThumbs.db\n.Rproj.user\n.Rhistory\n.RData\n\
 .Ruserdata\n_projr-local.yml\n_environment.local\n";
 
@@ -46,7 +46,7 @@ fn fresh_gitignore_gets_starter_defaults_then_projr_block_and_is_stable() {
     let git = refresh(temp.path());
     assert_eq!(
         git,
-        format!("{GIT_STARTER}{START}\n_tmp/**\n\n{STATE}{END}\n")
+        format!("{GIT_STARTER}{START}\n_tmp/**\n\n{FILE_RULES}{END}\n")
     );
     assert_eq!(refresh(temp.path()), git);
 }
@@ -73,7 +73,7 @@ fn projr_written_gitignore_is_refreshed_in_place_as_a_single_block() {
     let projr = format!("{before}/_raw_data/**\n\n/.projr/logs/**\n{after}");
     let temp = project(Some(&projr));
     let git = refresh(temp.path());
-    assert_eq!(git, format!("{before}_tmp/**\n\n{STATE}{after}"));
+    assert_eq!(git, format!("{before}_tmp/**\n\n{FILE_RULES}{after}"));
     let starts = git
         .lines()
         .filter(|line| line.starts_with("# Start of projr section"));
@@ -117,6 +117,14 @@ fn package_rbuildignore_gets_projr_starter_regexes_once() {
     let starter = "(^|/)\\.vdoc\\.\n(^|/)(\\.DS_Store|Thumbs\\.db)$\n^.*\\.Rproj$\n\
 ^\\.Rproj\\.user$\n^_projr-local\\.yml$\n";
     assert!(rbuild.starts_with(&format!("{starter}{START}\n^_tmp$\n^_tmp/$\n\n")));
+    for pattern in [
+        r"^\.Renviron$",
+        r"^\.env$",
+        r"^\.env\.local$",
+        r"^\.httr-oauth$",
+    ] {
+        assert!(rbuild.lines().any(|line| line == pattern), "{pattern}");
+    }
     assert!(rbuild.ends_with(&format!("{END}\n^custom$\n")));
     assert!(init(temp.path()).status.success());
     assert_eq!(
