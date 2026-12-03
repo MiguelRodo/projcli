@@ -229,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-include-change-") as tempor
     for name in ("index", "rejected"):
         document(root, f"{name}.qmd", name)
     error = failed(root)
-    assert "configuration changed" in error.lower(), error
+    assert f"Quarto inherited metadata changed after embedding preparation: {root.resolve() / 'part.yml'}" in error, error
     assert not (root / "log/order.txt").exists()
     assert (root / "part.yml").read_bytes() == include
     assert (root / "_quarto.yml").read_bytes() == main
