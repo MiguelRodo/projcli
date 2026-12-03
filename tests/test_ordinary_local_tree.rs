@@ -298,6 +298,7 @@ fn corrupt_required_directory_object_is_preserved_and_no_new_reference_is_publis
     let before = files(&project);
     let store = root.parent().unwrap().join("store");
     let data = files(&store.join("raw"));
+    let completed = fs::read(store.join("BUILD-history.csv")).unwrap();
     failed(
         command(&root).arg("build").output().unwrap(),
         "command_failed",
@@ -305,6 +306,10 @@ fn corrupt_required_directory_object_is_preserved_and_no_new_reference_is_publis
     assert_eq!(fs::read(path).unwrap(), b"corrupt required metadata");
     assert_eq!(files(&project), before);
     assert_eq!(files(&store.join("raw")), data);
+    assert_eq!(
+        fs::read(store.join("BUILD-history.csv")).unwrap(),
+        completed
+    );
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
         "v1.2.5"

@@ -230,7 +230,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
-  H["Source, production only:<br/>selected renv snapshot, documentation, README;<br/>capture output inventory"]
+  H["Source, production only:<br/>selected renv snapshot and documentation;<br/>render existing README, then capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;<br/>close managed recovery boundary"]
   S["[R] Export configured local CAS<br/>destinations, if selected"]
