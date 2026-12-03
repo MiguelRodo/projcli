@@ -178,12 +178,12 @@ flowchart TB
   C["Pre-clear final outputs<br/>development source preserves package data"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
   E{"Output build, promotion enabled<br/>and clear stage post?"}
-  F["Post-clear final outputs<br/>development source preserves package data"]
+  F["Check include collisions and post-clear<br/>final outputs; development source preserves package data"]
   G["Continue to post-build"]
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
-  A -->|"Explicit empty list"| N --> G
+  A -->|"Empty selection or all inputs excluded"| N --> G
   B -->|"Yes"| C --> D
   B -->|"No"| D
   D -->|"Success"| E
@@ -208,7 +208,9 @@ The selected execution order must follow the supported plan. Within the execute
 step, a selected Quarto or Bookdown project renders once, at the position of its
 last selected document; other documents render standalone where listed, and an
 automatic project build runs the top-level scripts after the project (projr 0.9
-`R/engines.R`). Do not infer other mixed-renderer ordering or RStudio/Quarto R API
+`R/engines.R`). A Quarto exclusion-only list filters both the native project inputs
+and the top-level scripts. Selection preparation verifies the effective book
+structure and inputs before execution. The renderer checks them again at launch. Do not infer other mixed-renderer ordering or RStudio/Quarto R API
 parity from this figure.
 
 :::
@@ -241,11 +243,12 @@ flowchart TB
   G["[R] Restore captured managed<br/>state; retain cache results;<br/>no VERSION publication"]
   A --> B
   B -->|"Yes"| C
-  C -->|"Yes"| P --> H --> J
-  C -->|"No: including empty analysis"| H
+  I["Refresh configured directory includes<br/>in final or safe output"]
+  C -->|"Yes"| P --> I --> H --> J
+  C -->|"No: including empty analysis"| I
   J -->|"Yes"| V --> S --> K --> D
   J -->|"No"| D
-  B -->|"Preview: skip promotion/publication"| D
+  B -->|"Preview: skip promotion/publication"| T["Refresh configured includes<br/>in safe output"] --> D
   D --> E
   E -->|"Yes: immediately after end hooks"| F
   E -->|"Preview: no version transition"| G
@@ -267,6 +270,12 @@ that local release and skips the bump; partial external effects are not undone.
 Without publication, end-hook failure still uses bounded managed recovery.
 Preview runs end hooks, then restores captured managed state without a version
 transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.
+
+After document collection and ordinary promotion, configured output directory
+includes copy their source labels in dependency order. Production inventories
+the resulting copies. Preview and disabled promotion use the selected safe
+staging directory. `tests/test_directory_includes.rs` follows a nested include
+into a local archive and through two previews.
 
 Promotion is output-only and conditional on selected analysis and enabled
 promotion. Explicit empty analysis preserves existing upload inputs instead;

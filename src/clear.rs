@@ -147,11 +147,31 @@ pub fn clear_post(
     clear_output: Option<&str>,
     is_single_doc_engine: bool,
 ) -> anyhow::Result<()> {
+    clear_post_checked(
+        project_root,
+        is_dev,
+        config,
+        clear_output,
+        is_single_doc_engine,
+        || Ok(()),
+    )
+}
+
+/// Run the build's additional collision check inside the clear operation, before any deletion.
+pub(crate) fn clear_post_checked(
+    project_root: &Utf8Path,
+    is_dev: bool,
+    config: &ValidatedConfig,
+    clear_output: Option<&str>,
+    is_single_doc_engine: bool,
+    check: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     if is_dev {
         return Ok(());
     }
     crate::yml::validate_clear_output(clear_output)?;
     crate::path_safety::validate_build_paths(project_root, config, &[])?;
+    check()?;
     if is_single_doc_engine {
         if let Ok(docs_path) = config.get_path(project_root, "docs") {
             if docs_path.exists() {
