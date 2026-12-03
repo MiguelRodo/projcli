@@ -109,13 +109,13 @@ impl Attempt {
 impl Drop for Attempt {
     fn drop(&mut self) {
         // Arbitrary scripts are not a sandbox. Never remove a replaced/linked claim.
-        if self.owns_claim() {
-            if let Err(error) = fs::remove_file(&self.claim) {
-                log::warn!(
-                    "Cannot release build writer claim {}: {error}",
-                    self.claim.display()
-                );
-            }
+        if self.owns_claim()
+            && let Err(error) = fs::remove_file(&self.claim)
+        {
+            log::warn!(
+                "Cannot release build writer claim {}: {error}",
+                self.claim.display()
+            );
         }
         if self.created_directory {
             let _ = fs::remove_dir(&self.directory);

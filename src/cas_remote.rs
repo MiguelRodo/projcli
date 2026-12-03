@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashSet, fs};
+use std::collections::HashSet;
 
 /// Full metadata placement, independent of file-object storage and manifest style.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
