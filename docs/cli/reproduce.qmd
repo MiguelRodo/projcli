@@ -49,7 +49,7 @@ currently fail before any hook. This version uses available, unpinned local
 libraries. Script output
 streams to stderr in human and machine modes.
 
-## Recover archived raw inputs
+## Recover archived inputs and comparison records
 
 The release commit supplies the raw file hashes or a snapshot identity.
 Tracked files that match need no transfer, including when Git has only the
@@ -70,6 +70,14 @@ A missing file list may be recovered from an archive when its snapshot ID
 agrees with the build's Git record. A conflicting manifest or damaged payload
 fails the replay before any analysis or hooks. Recovery writes to the disposable
 baseline and new checkout. It leaves the source's assets and working data in place.
+
+When the release recorded an output snapshot identity but lacks its file list,
+replay looks for that list in the same archives before hooks run. A matching
+identity at another archived version can supply the list from an indexed store
+or a legacy manifest.csv. Each consulted archive must agree with Git on every
+raw and output identity that both record for the requested version. A
+label with no Git-recorded identity or available matching list keeps the
+`unrecorded` comparison status. Only manifest metadata is needed for outputs.
 
 ## Prepare a local checkout
 

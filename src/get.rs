@@ -158,6 +158,17 @@ fn missing(path: &Utf8Path) -> Result<bool> {
     }
 }
 
+fn legacy_groups(csv: &Utf8Path, label: &str) -> Result<BTreeMap<String, Vec<ManifestRow>>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for row in crate::manifest::read(csv)?
+        .into_iter()
+        .filter(|r| r.label == label)
+    {
+        groups.entry(row.version.clone()).or_default().push(row);
+    }
+    Ok(groups)
+}
+
 /// Reads one label's snapshot at `version` from a `.projr/manifests` store, or
 /// from a legacy four-column `manifest.csv` when the store is not ready
 /// (projr `.restore_build_snapshot`). None when the version is not recorded.
@@ -186,28 +197,16 @@ pub(crate) fn snapshot(
         let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
         (rows, hit.snapshot.clone(), versions)
     } else {
-        let history: Vec<_> = crate::manifest::read(csv)?
-            .into_iter()
-            .filter(|row| row.label == label)
-            .collect();
-        let rows: Vec<_> = history
-            .iter()
-            .filter(|row| row.version == version)
-            .cloned()
-            .collect();
-        if rows.is_empty() {
+        let groups = legacy_groups(csv, label)?;
+        let Some(rows) = groups.get(version).cloned() else {
             return Ok(None);
-        }
+        };
         let files = files_of(&rows)?;
         let id = snapshot_id(&files);
-        let mut groups: BTreeMap<&str, Vec<ManifestRow>> = BTreeMap::new();
-        for row in &history {
-            groups.entry(&row.version).or_default().push(row.clone());
-        }
         let versions = groups
             .into_iter()
             .filter(|(_, group)| files_of(group).is_ok_and(|other| other == files))
-            .map(|(version, _)| version.to_owned())
+            .map(|(version, _)| version)
             .collect();
         (rows, id, versions)
     };
@@ -221,6 +220,28 @@ pub(crate) fn snapshot(
         rows,
         id: Some(id),
     }))
+}
+
+/// Load the archived file list whose identity was recorded by Git, at any version.
+pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<Option<Files>> {
+    if manifest_store::ready(&source.store)? {
+        let index = manifest_store::read_index(&source.store, Some(label))?;
+        if let Some(entry) = index.iter().find(|entry| entry.snapshot == id)
+            && !missing(&source.store.join(manifest_store::snapshot_path(entry)))?
+        {
+            // Expand this very entry: its content hash is checked without reopening the index.
+            let rows = manifest_store::expand(&source.store, std::slice::from_ref(entry))?;
+            return Ok(Some(files_of(&rows)?));
+        }
+    } else {
+        for rows in legacy_groups(&source.csv, label)?.values() {
+            let files = files_of(rows)?;
+            if snapshot_id(&files) == id {
+                return Ok(Some(files));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Versions in a store's index sharing `id`; a later upload can repair an archive.

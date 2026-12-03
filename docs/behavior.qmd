@@ -1418,6 +1418,9 @@ the start hooks. The caller's source tree and publication destinations remain se
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
+Replay captures the output baseline before running hooks. A matching local or
+GitHub archive manifest can provide an output file list whose snapshot identity
+is recorded in Git. Labels with no recoverable list compare as unrecorded.
 Missing raw files may come from verified local or GitHub archives. Git must
 retain the release's raw manifest or snapshot identities. Standalone renders
 use the selected checkout’s docs mapping and cache, preserving pre-existing

@@ -88,6 +88,7 @@ fn prepare_inputs(
     dirs: &BTreeMap<String, Utf8PathBuf>,
     profile: &str,
     destination: Option<&str>,
+    outputs: &mut crate::reproduce::Baseline,
 ) -> Result<BTreeMap<String, get::Files>> {
     let current = &checkout.path;
     let version = &checkout.version;
@@ -136,7 +137,7 @@ fn prepare_inputs(
             }
         }
     }
-    if recover {
+    if recover || outputs.needs_archive() {
         let labels: Vec<_> = base_dirs.keys().cloned().collect();
         let paths: Vec<_> = base_dirs.values().cloned().collect();
         let (_workspace, path) = get::workspace()?;
@@ -165,11 +166,15 @@ fn prepare_inputs(
                 &checkout.branch,
                 profile,
             )?);
-            match install(&sources) {
+            for local in &sources[1..] {
+                outputs.recover(local)?;
+            }
+            recover = match install(&sources) {
                 Ok(_) => false,
                 Err(error) if error.is::<get::NoMatchingFiles>() => true,
                 Err(error) => return Err(error),
-            }
+            };
+            recover || outputs.needs_archive()
         };
         if read_remote {
             let record = get::project_record(baseline, Some(version))?;
@@ -180,7 +185,7 @@ fn prepare_inputs(
             );
             let mut env = crate::run_environment::RunEnvironment::inherited();
             env.replay_at(repository);
-            let remote = crate::restore::archive_source(
+            let remote = match crate::restore::archive_source(
                 repository,
                 record.yml.as_ref().unwrap_or(&raw),
                 &record,
@@ -188,10 +193,23 @@ fn prepare_inputs(
                 destination.unwrap_or("archive"),
                 get::ReadCredentials::Default(&env),
                 &transfer,
-            )?
-            .context("The selected input archive is unavailable")?;
-            sources.push(remote);
-            install(&sources)?;
+            ) {
+                Err(error)
+                    if !recover
+                        && destination.is_none()
+                        && error.is::<crate::restore::NoGithubOrigin>() =>
+                {
+                    None
+                }
+                result => result?,
+            };
+            if let Some(remote) = remote {
+                outputs.recover(&remote)?;
+                sources.push(remote);
+                install(&sources)?;
+            } else {
+                ensure!(!recover, "The selected input archive is unavailable");
+            }
         }
         for (label, path) in labels.iter().zip(paths) {
             let observed = get::hash_dir(&path, label)?;
@@ -386,7 +404,17 @@ fn analysis(
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
-    let inputs = prepare_inputs(baseline, repository, checkout, &dirs, &profile, archive)?;
+    let mut outputs =
+        crate::reproduce::Baseline::read(baseline, &checkout.version, Some(&profile))?;
+    let inputs = prepare_inputs(
+        baseline,
+        repository,
+        checkout,
+        &dirs,
+        &profile,
+        archive,
+        &mut outputs,
+    )?;
     let saved =
         crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
     let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
@@ -485,7 +513,7 @@ fn analysis(
         None => run,
     };
     saved.restore_result(run)?;
-    crate::reproduce::compare(root, baseline, &checkout.version, Some(&profile))
+    crate::reproduce::compare_baseline(root, outputs, Some(&profile))
 }
 
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
@@ -497,10 +525,10 @@ fn analysis(
 /// follow [local checkout selection](crate::reproduce_checkout::checkout).
 ///
 /// `archive` selects a registered local remote (`local:<title>`), a registered
-/// GitHub title, or a Release tag for recovering missing raw inputs. With no
+/// GitHub title, or a Release tag for recovering raw inputs and output file lists. With no
 /// override, use eligible local archives, then the original repository's
 /// `archive` Release. Read-only transfers verify the Git-recorded snapshot.
-/// Supports script-only R/Python projects using available dependencies.
+/// Supports plain R/Python scripts and standalone documents using available dependencies.
 /// Missing inputs or unsupported render/dependency plans fail before any hook.
 pub fn run(
     source: &Utf8Path,

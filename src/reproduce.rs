@@ -147,6 +147,73 @@ fn current_directories(
         .collect()
 }
 
+/// A release's logical labels and exact Git-recorded snapshot identities and files.
+pub(crate) struct Baseline {
+    version: String,
+    labels: BTreeMap<String, RecordedOutput>,
+}
+
+struct RecordedOutput {
+    spelling: String,
+    id: Option<String>,
+    files: Option<get::Files>,
+}
+
+impl Baseline {
+    /// Read the expected labels and files from the selected release checkout.
+    pub(crate) fn read(root: &Utf8Path, version: &str, profile: Option<&str>) -> Result<Self> {
+        let version = get::check_version(version)?;
+        let source = get::metadata_source(root);
+        let mut labels = BTreeMap::new();
+        for (logical, spelling) in baseline_labels(root, &source, &version, profile)? {
+            let snapshot =
+                get::snapshot(&source.store, &source.csv, &spelling, &version)?.unwrap_or_default();
+            labels.insert(
+                logical,
+                RecordedOutput {
+                    spelling,
+                    id: snapshot.id,
+                    files: snapshot.files,
+                },
+            );
+        }
+        Ok(Self { version, labels })
+    }
+
+    /// Only snapshots with a recorded identity can be verified against archive metadata.
+    pub(crate) fn needs_archive(&self) -> bool {
+        self.labels
+            .values()
+            .any(|s| s.id.is_some() && s.files.is_none())
+    }
+
+    /// An exact archive entry must agree with Git. Other versions can provide
+    /// the same immutable snapshot even if the archive lacks the original version.
+    pub(crate) fn recover(&mut self, source: &get::Source) -> Result<()> {
+        for recorded in self.labels.values_mut() {
+            let label = &recorded.spelling;
+            let Some(id) = recorded.id.as_deref() else {
+                continue;
+            };
+            let exact = get::snapshot(&source.store, &source.csv, label, &self.version)?;
+            if let Some(remote) = exact {
+                anyhow::ensure!(
+                    remote.id.as_deref() == Some(id),
+                    "Project and archive disagree about {label} at {}",
+                    self.version
+                );
+                if recorded.files.is_none() {
+                    recorded.files = remote.files;
+                }
+            }
+            if recorded.files.is_none() {
+                recorded.files = get::matching_files(source, label, id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Compare the current configured final output and docs directories under `root`
 /// against the exact `version` in the local `baseline` project. An optional
 /// profile selects checkout configuration when a recorded one is unavailable.
@@ -164,23 +231,33 @@ pub fn compare(
 ) -> Result<Comparison> {
     let root = crate::resolve_project_root(Some(root))?;
     let baseline = crate::resolve_project_root(Some(baseline))?;
-    let version = get::check_version(version)?;
-    let source = get::metadata_source(&baseline);
-    let recorded = baseline_labels(&baseline, &source, &version, profile)?;
+    compare_baseline(&root, Baseline::read(&baseline, version, profile)?, profile)
+}
+
+/// Compare execution results to the file lists captured before replay.
+pub(crate) fn compare_baseline(
+    root: &Utf8Path,
+    baseline: Baseline,
+    profile: Option<&str>,
+) -> Result<Comparison> {
+    let Baseline {
+        version,
+        labels: recorded,
+    } = baseline;
     let mut current = BTreeMap::new();
-    for (label, path) in current_directories(&root, profile)?
+    for (label, path) in current_directories(root, profile)?
         .into_iter()
         .filter(|(label, _)| is_managed_output(label))
     {
         let path = crate::path_safety::resolve_path(path.as_std_path(), true)?;
         anyhow::ensure!(
-            path.starts_with(&root),
+            path.starts_with(root),
             "Comparison directory must be inside the checkout: {label}"
         );
         current.insert(label.clone(), Utf8PathBuf::try_from(path)?);
     }
     get::check_destinations(
-        Some(&root),
+        Some(root),
         &current.values().cloned().collect::<Vec<_>>(),
         &[],
     )?;
@@ -188,10 +265,10 @@ pub fn compare(
     let mut directories = Vec::new();
     let mut files = Vec::new();
     for label in labels {
-        let expected = if let Some(spelling) = recorded.get(label) {
-            get::snapshot(&source.store, &source.csv, spelling, &version)?.and_then(|s| s.files)
-        } else {
-            Some(Vec::new())
+        let empty = Vec::new();
+        let expected = match recorded.get(label) {
+            Some(snapshot) => snapshot.files.as_ref(),
+            None => Some(&empty),
         };
         let Some(expected) = expected else {
             directories.push(DirectoryComparison {
@@ -218,7 +295,7 @@ pub fn compare(
         } else {
             "compared"
         };
-        let counts = compare_files(label, &expected, &actual, &mut files);
+        let counts = compare_files(label, expected, &actual, &mut files);
         let exact = status == "compared" && counts.changed + counts.extra + counts.missing == 0;
         directories.push(DirectoryComparison {
             label: label.clone(),
