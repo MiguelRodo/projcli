@@ -316,11 +316,7 @@ printf 'complete\n' > "${10}"
     fn selected_renv_phases_run_on_the_correct_side_of_start_hooks() {
         for (mode, schedule, lock) in [
             ("pre", "check\npre\nhook:pre\nanalysis\n", "pre"),
-            (
-                "post",
-                "check\npre\nhook:old lock\nanalysis\npost\n",
-                "post",
-            ),
+            ("post", "check\nhook:old lock\nanalysis\npost\n", "post"),
             (
                 "pre-and-post",
                 "check\npre\nhook:pre\nanalysis\npost\n",

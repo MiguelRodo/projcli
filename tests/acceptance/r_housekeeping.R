@@ -255,18 +255,23 @@ writeLines(
   file.path(root, "_projr.yml")
 )
 # If preflight regresses it would reach Release setup at this loopback origin.
-writeLines(
-  c("GITHUB_API_URL=http://127.0.0.1:1", "GITHUB_PAT=fixture-token"),
-  file.path(root, "_environment")
+github <- c(
+  GITHUB_API_URL = "http://127.0.0.1:1",
+  GITHUB_PAT = "fixture-token"
 )
+unrelated <- file.path(root, "notes.txt")
+writeLines("untouched", unrelated)
+Sys.setFileTime(unrelated, as.POSIXct("2001-01-01", tz = "UTC"))
+unrelated_mtime <- file.mtime(unrelated)
 lock_before <- readBin(file.path(root, "renv.lock"), "raw", n = 1e7)
-missing <- run(c("build", "--patch"), success = FALSE)
+missing <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
   grepl(
     "Missing renv snapshot dependencies:.*projclimissingfixture",
     missing$stderr
   ),
   !file.exists(file.path(root, "hook-ran")),
+  identical(file.mtime(unrelated), unrelated_mtime),
   identical(lock_before, readBin(file.path(root, "renv.lock"), "raw", n = 1e7))
 )
 # The same configuration reaches Release setup when renv is disabled.
@@ -276,7 +281,7 @@ writeLines(
   sub("renv: post", "renv: never", post_config, fixed = TRUE),
   config_path
 )
-release_setup <- run(c("build", "--patch"), success = FALSE)
+release_setup <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
   grepl("GitHub", release_setup$stderr, fixed = TRUE),
   !file.exists(file.path(root, "hook-ran"))
@@ -298,7 +303,7 @@ writeLines(
 custom <- run(
   c("build", "--patch"),
   success = FALSE,
-  env = c(R_PROFILE_USER = file.path(root, ".Rprofile"))
+  env = c(github, R_PROFILE_USER = file.path(root, ".Rprofile"))
 )
 if (!grepl("deliberate dependency filter failure", custom$stderr)) {
   stop(custom$stderr, call. = FALSE)
@@ -315,7 +320,7 @@ dir.create(outside)
 activation <- file.path(outside, "activate.R")
 writeLines("# original activation", activation)
 writeLines(paste0("RENV_PATHS_RENV=", outside), file.path(root, "_environment"))
-redirected <- run(c("build", "--patch"), success = FALSE)
+redirected <- run(c("build", "--patch"), success = FALSE, env = github)
 stopifnot(
   grepl("requires the project renv directory", redirected$stderr),
   identical(readLines(activation), "# original activation"),
