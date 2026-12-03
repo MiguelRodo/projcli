@@ -843,7 +843,7 @@ Figure&nbsp;3: Released clearing order. Development source preserves curated pac
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
-  A["[R] Restore renderer config;&lt;br/&gt;stage and validate cache artifacts;&lt;br/&gt;restore native artifacts"]
+  A["Restore renderer config;&lt;br/&gt;stage and validate versioned artifacts;&lt;br/&gt;restore native artifacts"]
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to&lt;br/&gt;explicitly configured final roots"]
@@ -881,6 +881,7 @@ Figure&nbsp;4: Released post-build order with bounded publication/recovery behav
 </div>
 <p>Production builds run selected R maintenance at H before recording outputs. In source, <code>build.renv: auto</code> selects the pre- and post-build snapshots together when a project has a root lockfile or activation script and output is enabled. Missing snapshot dependencies stop the build before the corresponding write. Previews skip both snapshots. Preview.6 requires explicit snapshot selection.</p>
 <p>The end-hook/next-dev adjacency is approved. The released implementation places enabled CAS export and Git commit/push <strong>before</strong> end hooks and the next-dev bump. Before publication it records the successful local release and gives up the managed recovery snapshot. Publication or later end-hook failure preserves that local release and skips the bump; partial external effects are not undone. Without publication, end-hook failure still uses bounded managed recovery. Preview runs end hooks, then restores captured managed state without a version transition. These are bounded managed-path guarantees, not whole-project or remote atomicity.</p>
+<p>In development source, preview output and the production staging area use <code>.projr/v&lt;version&gt;/</code> by default. Before versioning, previews stage in <code>.projr/dev/</code>. Explicit <code>projr: true</code> on a cache places the same version directory under its <code>projr/</code> child. The renderer and child path queries share this captured directory.</p>
 <p>After document collection and ordinary promotion, configured output directory includes copy their source labels in dependency order. Production inventories the resulting copies. Preview and disabled promotion use the selected safe staging directory. <code>tests/test_directory_includes.rs</code> follows a nested include into a local archive and through two previews.</p>
 <p>Promotion is output-only and conditional on selected analysis and enabled promotion. Explicit empty analysis preserves existing upload inputs instead; configured publication may still use them. Metadata means existing project/version operations, not finished attempt/release identifiers or complete provenance. The implemented storage path is configured local CAS export; Git commit/push and network checks are opt-in, not consequences of merely having a Git repository.</p>
 <p>An analysis failure does not enter the success-only post-clear/promotion/end-hook/version path. This page does not introduce an always/finally-hook policy.</p>
