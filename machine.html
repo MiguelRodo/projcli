@@ -411,7 +411,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">Compare outputs with a recorded build</span></a>
+ <span class="menu-text">Reproduce a local build</span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -622,6 +622,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="local-build-comparison" class="level2">
 <h2 class="anchored" data-anchor-id="local-build-comparison">Local build comparison</h2>
 <p><code>reproduce compare</code> returns a <code>comparison</code> object with the requested version, an overall <code>exact</code> flag, and per-directory and per-file results. A comparison that finds differences returns <code>ok: true</code> and <code>exact: false</code>. An unreadable or invalid inventory produces <code>query_failed</code>. See the <a href="./cli/reproduce.html">comparison command</a>.</p>
+<p><code>reproduce checkout</code> returns <code>result.checkout</code> with the prepared clone’s path and branch, build version, and exact build and code commits. Failure to select or prepare a checkout gives <code>command_failed</code>.</p>
+<p><code>reproduce</code> returns <code>result.replay</code> containing <code>checkout</code>, <code>dependencies</code> and <code>comparison</code>. Scripts and hooks write their logs to stderr. An unsupported or failed replay returns <code>command_failed</code>.</p>
 
 
 </section>
