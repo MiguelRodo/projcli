@@ -130,7 +130,24 @@ fn cff(source: &str, version: &str) -> Result<String> {
         } else {
             "\n"
         };
-        text = format!("version: {version}{newline}{source}");
+        // Retain a YAML preamble and insert the field inside an explicit document.
+        let bom = source.len() - source.trim_start_matches('\u{feff}').len();
+        let mut insert = bom;
+        for line in source[bom..].split_inclusive('\n') {
+            let content = line.trim();
+            if content.is_empty() || content.starts_with('#') || line.starts_with('%') {
+                insert += line.len();
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("---")
+                && (rest.trim().is_empty()
+                    || rest.starts_with(char::is_whitespace) && rest.trim_start().starts_with('#'))
+            {
+                insert += line.len();
+            }
+            break;
+        }
+        text.insert_str(insert, &format!("version: {version}{newline}"));
         ensure!(
             parse(&text).as_ref() == Some(&data),
             "Cannot insert the release version into this CFF layout"
@@ -245,10 +262,11 @@ entries <- which(vapply(as.list(code), entry_call, logical(1)))
 if (length(entries) == 1L) {
     i <- entries[[1L]]
     entry <- code[[i]]
-    kind <- entry[["bibtype"]]
-    if (is.null(kind)) kind <- entry[["entry"]]
-    if (is.null(kind) && length(entry) >= 2L && (is.null(names(entry)) || names(entry)[2L] == "")) kind <- entry[[2L]]
-    if (is.null(kind) || (is.character(kind) && tolower(kind) %in% c("manual", "software"))) {
+    bib <- identical(entry[[1L]], quote(bibentry)) || identical(entry[[1L]], quote(utils::bibentry))
+    fun <- if (bib) utils::bibentry else utils::citEntry
+    matched <- match.call(fun, entry)
+    kind <- matched[[if (bib) "bibtype" else "entry"]]
+    if (is.character(kind) && length(kind) == 1L && tolower(kind) %in% c("manual", "software")) {
         for (field in c("version", "note")) {
             old <- code[[i]][[field]]
             if (!is.character(old) || length(old) != 1L || !nzchar(old)) next

@@ -1850,6 +1850,34 @@ empty. Three standard-library negative tests cover companion paths, precise sour
 exceptions and missing empty scratch; rerun exact-head remote gates for this delta.
 
 
+## Local destination publication history (projr 0.12.0)
+
+Independent review added coverage for unadvertised bytes, forced consecutive
+empty archives, invalid row status and publication timestamps. Completed-build
+rows follow changelog and optional catalogue writes. A missing advertisement
+with different bytes yields an unknown directory version requiring inspection.
+
+- **Same.** Ordinary local publication captures the two destination history tables
+  before analysis. The writer takes the local destination claim and rechecks the
+  observed bytes before installation. Directory rows precede the completed-build
+  row. An interrupted run with directory rows alone is discarded on the next
+  successful write. Latest marks replaced versions, archive retains prior versions,
+  and unselected labels receive explicit rows. The readable VERSION ends with
+  the existing label advertisements. [Publication](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/publication.R)
+- **Different.** The short readable table lists recent releases and links them
+  to the histories by filename. New build rows omit upstream and remote URLs.
+  Both histories accept at most 16 MiB each. Unrecognized columns fail before
+  rewriting. projcli continues to reject two local registrations that write to
+  the same destination in one build.
+- **Evidence.** Actual builds in `test_configured_local_publication` cover a
+  second publication against the generated summary, replaced versions, omitted
+  labels, dirty and malformed history, and preservation of prior remote bytes.
+  Existing strategy, archive, restore and no-op cases use the same publisher.
+- **Pending.** Provider-owned GitHub histories and claims remain separate.
+  Later errors after file installation may leave partial effects.
+- **Ponytail (full).** Reused the destination writer claim, guarded metadata
+  reader, CSV crate, build UUID and existing atomic file replacement.
+
 ## Standalone backend and curated release-catalogue direction
 
 - **New confirmed design; same runtime:** ordinary proj use must remain standalone
@@ -3876,11 +3904,18 @@ Completed per-case observations are retained even if a later phase fails.
   Existing `inst/CITATION` requires base R to parse the file without executing its
   code. Scalar replacements must parse as exactly the intended semantic change.
   No automatic package installation. [Pinned generators](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/cite.R)
+- **README order differs.** Both implementations update citations after the post
+  snapshot and documentation. projr writes its manifest before rendering the README.
+  projcli captures generated README outputs before publication by rendering the README
+  first, using its preflighted library settings and skipping a third snapshot.
+  [Pinned projr 0.15.0 build order](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build.R#L775-L802)
 - **Evidence.** `tests/test_citations.rs` exercises real CLI builds, per-file
   selection, disabled outputs, previews, missing files, CRLF, static and dynamic
   R entries, nested dependency versions, software and article citations,
   preflight, hard links, symlinks and rollback after an end hook observes the
-  release version. A real R Markdown README sees the new citation and history.
+  release version. A real R Markdown README reads the new citation. Its generated
+  output is checked against the release manifest. With renv installed the fixture
+  also requires the normal autoloader guard at startup.
   All six cases passed with R and pandoc in the network-isolated Linux acceptance
   image. Copies of projr 0.12.0's own citation files also exercised its dynamic R
   citation and generated CFF/CodeMeta layouts. The startup fingerprint includes
@@ -4198,6 +4233,31 @@ Final dark screenshot review found fixed-light-palette lifecycle connectors on a
 dark transparent SVG canvas. Keep those thirteen existing diagrams on an explicit
 light canvas in dark mode; do not change stage ordering or re-encode the diagrams.
 The browser checks the rendered canvas and retains light/dark screenshots.
+
+## Production README rendering (projr 0.12.0)
+
+Independent review added a preflight regression for a nonregular DESCRIPTION,
+and native fixtures for a multiline literal package call and a dotted dependency
+name. The lookup checks a whole R name across lines. Issue #952 supersedes
+the earlier README opt-in default for production output builds.
+
+- **Same.** Output-enabled production builds render the root README.Rmd as an
+  md_document after package documentation. Literal uses of the package named in
+  DESCRIPTION trigger a source build, private library installation and fresh
+  render. A plain README skips the package build.
+  [projr build-post.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L148-L232).
+- **Different.** `build.r.readme: false` opts out, and `true` requires an
+  existing README.Rmd. The CLI checks for installed render dependencies before
+  hooks and keeps README.md and README_files in managed recovery.
+- **Tests.** `test_r_housekeeping` covers option validation, independent
+  selection, previews, failures and recovery. `tests/acceptance/r_housekeeping.R`
+  exercises implicit rendering from a spaced directory, fresh package functions,
+  temporary library cleanup, and rollback after knitting fails.
+- **Ponytail (full).** Reuse the existing production action selection, path
+  guards and post-render recovery. The package case uses pkgbuild's existing
+  callr dependency to keep stale namespaces out of the render. Dynamically
+  constructed package references are outside projr's textual detection and
+  remain unverified.
 
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 

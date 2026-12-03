@@ -1048,11 +1048,14 @@ exposes the documented standalone CLI. This does not change renderer/hook orderi
 ### R-specific housekeeping in unreleased source
 
 New optional init readme --rmd and init renv; ordinary init/plain README is unchanged.
-Production-only build.r.document and build.r.readme are independent booleans
-that default to false. In current source, build.renv defaults to auto and snapshots
+The documentation action `build.r.document` remains opt-in. Production builds
+with output enabled render an existing root README.Rmd automatically.
+`build.r.readme: false` skips it and true requires it. Direct references to the
+project package trigger a temporary local installation and fresh R render.
+In current source, build.renv defaults to auto and snapshots
 when the root lockfile or renv/activate.R exists. True and false explicitly
 select or disable snapshots. `build.output_run: false` disables both snapshots.
-The older build.r.renv-snapshot boolean normalises to build.renv in its
+The legacy `build.r.renv-snapshot` key normalises to build.renv in its
 configuration layer. config.r selects the R executable and session. Snapshot is
 before start hooks and after analysis; post snapshot/document/readme follows promotion, before
 output capture/distribution. Previews skip all three. Missing packages fail,
@@ -1074,7 +1077,8 @@ Configured complete-store GitHub CAS candidate follows the same verified immutab
 and `inst/CITATION`. Production output builds prepare release-version updates
 before hooks and apply them after analysis, before the manifest and release
 histories. If citation files and README rendering are both selected, the README
-renders after these updates. Preview and disabled-output builds skip citation
+renders after citation updates and before release output capture so its generated
+files enter the manifest. Preview and disabled-output builds skip citation
 preparation. The build verifies the original bytes before replacement and includes
 each file in local recovery. For supported formats and fields, see
 [build configuration](configuration.qmd).

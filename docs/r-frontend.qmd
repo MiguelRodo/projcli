@@ -155,7 +155,11 @@ build:
   renv: auto
 ~~~
 
-Document and readme default off and use installed devtools and rmarkdown.
+Document defaults off and uses installed devtools. An output-enabled production
+build renders an existing root README.Rmd with rmarkdown. Set
+`build.r.readme: false` to opt out. When the README refers directly to the
+project package, pkgbuild prepares the current package source for installation
+in a private library that is removed when the R process exits.
 Current source detects renv.lock or renv/activate.R with `build.renv: auto`.
 Set `build.renv: false` to skip snapshots. Preview.6 uses the earlier opt-in
 `build.r.renv-snapshot: true`. A selected snapshot records

@@ -36,7 +36,7 @@ fn config(root: &Path, cite: &str, extra: &str) {
     .unwrap();
 }
 fn fixture() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
     fs::write(tmp.path().join("VERSION"), "1.2.3\n").unwrap();
     config(tmp.path(), "true", "");
     tmp
@@ -94,12 +94,13 @@ fn unversioned_existing_files_get_the_release_and_authored_paper_versions_surviv
     let root = tmp.path();
     let paper =
         "title: Research\npreferred-citation: {title: Research, type: article, version: '1.0'}\n";
-    fs::write(root.join("CITATION.cff"), paper).unwrap();
+    let preamble = "# Authored software citation\n--- # CFF\n";
+    fs::write(root.join("CITATION.cff"), format!("{preamble}{paper}")).unwrap();
     fs::write(root.join("codemeta.json"), "{\n  \"name\": \"Research\"\n}").unwrap();
     success(build(root, false));
     assert_eq!(
         fs::read_to_string(root.join("CITATION.cff")).unwrap(),
-        format!("version: 1.2.4\n{paper}")
+        format!("{preamble}version: 1.2.4\n{paper}")
     );
     let meta: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("codemeta.json")).unwrap()).unwrap();
@@ -147,7 +148,7 @@ fn selecting_an_existing_r_citation_parses_without_executing_its_code() {
     let root = tmp.path();
     fs::create_dir(root.join("inst")).unwrap();
     let path = root.join("inst/CITATION");
-    let manual = "# 1.2.3\r\ncitHeader('Authored title')\r\nutils::bibentry('Manual', title='P', version = '1.2.3', note = 'R package version 1.2.3', doi='1.2.3')";
+    let manual = "# 1.2.3\r\ncitHeader('Authored title')\r\nutils::bibentry(title='P', 'Manual', version = '1.2.3', note = 'R package version 1.2.3', doi='1.2.3')";
     fs::write(&path, manual).unwrap();
     success(build(root, false));
     assert_eq!(
@@ -158,6 +159,8 @@ fn selecting_an_existing_r_citation_parses_without_executing_its_code() {
     );
     for custom in [
         "stop('citation code must never run')\nbibentry('Manual', note=paste('R package version', meta$Version))\n",
+        "bibentry(title='Paper', 'Article', version='1.2.3')\n",
+        "bibentry(title='Paper', version='1.2.3')\n",
         "utils::citEntry(entry='Article', title='Published article', version='1.2.3')\n",
         "bibentry('Manual', title='First', version='1.2.3')\nbibentry('Manual', title='Second', version='1.2.3')\n",
     ] {
@@ -207,7 +210,7 @@ fn links_and_citation_output_overlap_fail_before_any_hook() {
 }
 
 #[test]
-fn co_selected_native_readme_observes_the_release_citation_and_history() {
+fn native_readme_observes_citations_and_its_outputs_enter_the_release_manifest() {
     if !Command::new("Rscript")
         .args(["--vanilla", "-e", "quit(status = as.integer(!(requireNamespace('rmarkdown', quietly=TRUE) && rmarkdown::pandoc_available())))"])
         .output().is_ok_and(|o| o.status.success()) {
@@ -215,14 +218,41 @@ fn co_selected_native_readme_observes_the_release_citation_and_history() {
     }
     let tmp = fixture();
     let root = tmp.path();
-    config(root, "{cff: true}", "  r: {readme: true}\n");
+    fs::write(root.join("_projr.yml"), "directories: {output: {path: results}}\nbuild: {git: false, scripts: [], cite: {cff: true}}\n").unwrap();
+    fs::create_dir(root.join("results")).unwrap();
+    if Command::new("Rscript")
+        .args([
+            "--vanilla",
+            "-e",
+            "quit(status = as.integer(!requireNamespace('renv', quietly=TRUE)))",
+        ])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        fs::create_dir(root.join("renv")).unwrap();
+        fs::write(root.join("renv/activate.R"), "").unwrap();
+        fs::write(
+            root.join(".Rprofile"),
+            "stopifnot(identical(Sys.getenv('RENV_CONFIG_AUTOLOADER_ENABLED'), 'FALSE'))\n",
+        )
+        .unwrap();
+    }
     fs::write(root.join("CITATION.cff"), "version: 1.2.3\n").unwrap();
     let fence = "`".repeat(3);
-    fs::write(root.join("README.Rmd"), format!("---\ntitle: Metadata\n---\n\n{fence}{{r, echo=FALSE}}\nstopifnot(file.exists('.projr/BUILDLOG.md'))\ncat(readLines('CITATION.cff'))\n{fence}\n")).unwrap();
+    fs::write(root.join("README.Rmd"), format!("---\ntitle: Metadata\n---\n\n{fence}{{r, echo=FALSE}}\ncitation <- readLines('CITATION.cff')\nwriteLines(citation, 'results/report.txt')\ncat(citation)\n{fence}\n")).unwrap();
     success(build(root, false));
     assert!(
         fs::read_to_string(root.join("README.md"))
             .unwrap()
             .contains("1.2.4")
     );
+    let rows =
+        proj::manifest_store::read_project(camino::Utf8Path::from_path(root).unwrap()).unwrap();
+    let report = rows
+        .iter()
+        .find(|row| row.label == "output" && row.r#fn == "report.txt")
+        .unwrap();
+    let bytes = fs::read(root.join("results/report.txt")).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("1.2.4"));
+    assert_eq!(report.hash, format!("{:x}", md5::compute(bytes)));
 }

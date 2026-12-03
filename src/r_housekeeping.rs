@@ -5,13 +5,20 @@ use anyhow::Context;
 use camino::Utf8Path;
 use std::{fs, io::Write, path::PathBuf};
 
-/// Freeze production snapshot selection before any hook or managed write.
+/// Freeze production README and snapshot selection before any hook or managed write.
 pub(crate) fn production_actions(
     root: &Utf8Path,
     build: &crate::yml::BuildConfig,
     output_run: bool,
 ) -> anyhow::Result<RBuildConfig> {
     let mut actions = build.r;
+    actions.readme = Some(
+        output_run
+            && match actions.readme {
+                Some(enabled) => enabled,
+                None => crate::yml::configuration_entry_exists(&root.join("README.Rmd"))?,
+            },
+    );
     actions.renv_snapshot = output_run
         && match build.renv {
             Some(enabled) => enabled,
@@ -35,7 +42,7 @@ pub(crate) fn production_actions(
 }
 
 fn enabled(actions: RBuildConfig) -> bool {
-    actions.document || actions.readme || actions.renv_snapshot
+    actions.document || actions.readme == Some(true) || actions.renv_snapshot
 }
 
 /// Exact project-local output roots captured by the existing build recovery layer.
@@ -44,7 +51,7 @@ pub(crate) fn managed_paths(root: &Utf8Path, actions: RBuildConfig) -> Vec<PathB
     if actions.document {
         names.extend(["man", "NAMESPACE", "DESCRIPTION"]);
     }
-    if actions.readme {
+    if actions.readme == Some(true) {
         names.extend(["README.md", "README_files"]);
     }
     if actions.renv_snapshot {
@@ -107,7 +114,15 @@ fn validate(root: &Utf8Path, actions: RBuildConfig) -> anyhow::Result<()> {
             "build.r.document requires DESCRIPTION and an R directory"
         );
     }
-    if actions.readme {
+    if actions.readme == Some(true) {
+        let description = root.join("DESCRIPTION");
+        if crate::yml::configuration_entry_exists(&description)? {
+            anyhow::ensure!(
+                fs::symlink_metadata(&description)?.is_file(),
+                "R housekeeping requires a regular DESCRIPTION"
+            );
+            check_tree(&description)?;
+        }
         check_tree(&root.join("README.Rmd"))?;
         anyhow::ensure!(
             root.join("README.Rmd").is_file(),
@@ -144,6 +159,17 @@ pub(crate) fn run(
     }
     validate(root, actions)?;
     invoke(root, actions, env, if before { "pre" } else { "post" })
+}
+
+/// Render the selected README after citation updates with the preflighted R libraries.
+pub(crate) fn render_readme(
+    root: &Utf8Path,
+    mut actions: RBuildConfig,
+    env: &RunEnvironment,
+) -> anyhow::Result<()> {
+    actions.document = false;
+    validate(root, actions)?;
+    invoke(root, actions, env, "readme")
 }
 
 /// Explicit initialization is separate from snapshots and restoration.
@@ -205,7 +231,11 @@ fn invoke(
         .arg(stage)
         .arg(root)
         .arg(if actions.document { "1" } else { "0" })
-        .arg(if actions.readme { "1" } else { "0" })
+        .arg(if actions.readme == Some(true) {
+            "1"
+        } else {
+            "0"
+        })
         .arg(if actions.renv_snapshot { "1" } else { "0" })
         .arg(&receipt)
         .current_dir(root)
@@ -268,9 +298,23 @@ if (identical(stage, "init")) {
         }
     }
     if (document) need("devtools")
-    if (readme) need("rmarkdown")
-    if (identical(stage, "pre") || identical(stage, "post")) {
-        if (snapshot) {
+    readme_path <- file.path(root, "README.Rmd")
+    if (readme) {
+        need("rmarkdown")
+        package_readme <- FALSE
+        if (file.exists("DESCRIPTION")) {
+            package <- read.dcf("DESCRIPTION", fields = "Package")[[1L]]
+            if (!is.na(package) && grepl("^[A-Za-z][A-Za-z0-9.]*$", package)) {
+                name <- gsub(".", "[.]", package, fixed = TRUE)
+                use <- paste0("(?<![[:alnum:]_.])", name, "::|(?<![[:alnum:]_.])(library|require|requireNamespace)\\s*\\(\\s*",
+                    "(?:package\\s*=\\s*)?['\"]?", name, "['\"]?\\s*[,)]")
+                package_readme <- grepl(use, paste(readLines(readme_path, warn = FALSE), collapse = "\n"), perl = TRUE)
+            }
+        }
+        if (package_readme) need("pkgbuild")
+    }
+    if (stage %in% c("pre", "post", "readme")) {
+        if (snapshot && stage != "readme") {
             # Follow the project's renv snapshot mode. Resolve the package set once
             # so the missing-dependency check and snapshot see the same selection.
             type <- renv::settings$snapshot.type(project = root)
@@ -302,12 +346,26 @@ if (identical(stage, "init")) {
             renv::snapshot(project = root, lockfile = file.path(root, "renv.lock"),
                 packages = packages, library = .libPaths(), prompt = FALSE)
         }
-        if (identical(stage, "post")) {
+        if (stage %in% c("post", "readme")) {
             if (document) devtools::document(pkg = root)
-            if (readme) rmarkdown::render(
-                input = file.path(root, "README.Rmd"), output_format = "md_document",
-                output_file = "README.md", output_dir = root, knit_root_dir = root,
-                envir = new.env(parent = globalenv()), quiet = TRUE)
+            if (readme) {
+                render_readme <- function(root) {
+                    rmarkdown::render(input = file.path(root, "README.Rmd"), output_format = "md_document",
+                        output_file = "README.md", output_dir = root, knit_root_dir = root,
+                        envir = new.env(parent = globalenv()), quiet = TRUE)
+                }
+                if (package_readme) {
+                    # Install the checked-out source, without changing the caller's libraries.
+                    # devtools or project startup may already have loaded an older namespace.
+                    library <- tempfile("proj-readme-library-")
+                    dir.create(library)
+                    archive <- pkgbuild::build(root, dest_path = tempdir(), vignettes = FALSE, quiet = TRUE)
+                    callr::rcmd("INSTALL", c("-l", library, archive), libpath = .libPaths(),
+                        show = TRUE, user_profile = FALSE, system_profile = FALSE, fail_on_status = TRUE)
+                    callr::r(render_readme, args = list(root), libpath = c(library, .libPaths()),
+                        show = TRUE, user_profile = FALSE, system_profile = FALSE)
+                } else render_readme(root)
+            }
         }
     } else if (!identical(stage, "check")) stop("Invalid housekeeping stage")
 }
