@@ -524,6 +524,7 @@ struct Planning<'a> {
     config: &'a crate::yml::ValidatedConfig,
     profile: Option<&'a str>,
     workspace: &'a Utf8Path,
+    destinations: &'a [Utf8PathBuf],
 }
 
 fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
@@ -559,7 +560,7 @@ fn plan_remote(
             staging: None,
         })
     };
-    if target.project.is_some() {
+    let producer_root = if let Some(definition) = &target.project {
         anyhow::ensure!(
             matches!(context.credentials, ReadCredentials::Registered(_)),
             "An automatic fetch from a newly cloned project cannot read a local producer"
@@ -568,7 +569,14 @@ fn plan_remote(
             settings.version == "latest",
             "A producer dev source only supports version latest"
         );
-    }
+        Some(source_project::root(
+            context.root,
+            definition,
+            context.destinations,
+        )?)
+    } else {
+        None
+    };
     if settings.cue == "if-empty" {
         // Folders with files are left alone, so the remote is skipped (works offline).
         let mut present = true;
@@ -582,12 +590,16 @@ fn plan_remote(
             return Ok(());
         }
     }
-    if let Some(definition) = &target.project {
-        let producer = Producer::open(context.root, definition)?;
+    if let Some((definition, root)) = target.project.as_ref().zip(producer_root) {
+        let producer = Producer::open(root, definition)?;
         let version = producer.version();
+        let mut directories = Vec::new();
         for label in &target.content {
+            if settings.cue == "if-empty" && !local_files(context, label)?.1.is_empty() {
+                plans.push(bare(label, Status::Present)?);
+                continue;
+            }
             let from = target.producer_label(label);
-            producer.check_destination(&context.config.get_path(context.root, label)?)?;
             let directory = producer.directory(from)?.with_context(|| {
                 format!("{id} has no dev build of {from}. Run a preview in the producer first.")
             })?;
@@ -602,6 +614,10 @@ fn plan_remote(
                 conflicts.push(conflict);
             }
             plans.push(plan.0);
+            directories.push(directory);
+        }
+        for directory in &directories {
+            source_project::require_directory(directory)?;
         }
         return producer.finish();
     }
@@ -731,6 +747,7 @@ fn plan_label(
         }
         Payload::Producer(directory) => {
             let files = get::hash_dir(directory, from)?;
+            source_project::require_directory(directory)?;
             (Some(get::snapshot_id(&files)), Some(files))
         }
     };
@@ -890,7 +907,10 @@ pub(crate) fn plan(
 ) -> Result<Plan> {
     let targets: Vec<&Target> = targets
         .iter()
-        .filter(|target| target.settings.cue != "never")
+        .filter(|target| {
+            target.settings.cue != "never"
+                && (target.project.is_none() || !target.content.is_empty())
+        })
         .collect();
     if targets.is_empty() {
         return Ok(Plan::empty());
@@ -899,6 +919,10 @@ pub(crate) fn plan(
     let mut labels: Vec<&String> = Vec::new();
     for target in &targets {
         for label in &target.content {
+            anyhow::ensure!(
+                target.project.is_none() || get::is_raw(label),
+                "A producer dev source can only fetch to a declared raw directory: {label}"
+            );
             anyhow::ensure!(
                 !labels.contains(&label),
                 "build.source selects {label} from more than one remote."
@@ -921,6 +945,7 @@ pub(crate) fn plan(
         config,
         profile,
         workspace: &workspace,
+        destinations: &paths,
     };
     let mut plans = Vec::new();
     let mut conflicts = Vec::new();
@@ -1131,7 +1156,11 @@ fn discover(
             .pop()
             .context("Missing registered source")?;
         if let Some(definition) = &target.project {
-            let producer = Producer::open(root, definition)?;
+            if !target.content.iter().any(|label| wanted.contains(label)) {
+                continue;
+            }
+            let producer =
+                Producer::open(source_project::root(root, definition, &[])?, definition)?;
             for local in &target.content {
                 if wanted.contains(local)
                     && producer.directory(target.producer_label(local))?.is_some()

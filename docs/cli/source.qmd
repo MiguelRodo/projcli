@@ -111,8 +111,10 @@ build:
 output using the local producer profile. A build uses the same source before
 start hooks. Use a declared producer output or docs label in the mapping. The
 producer's cache override is respected when it resolves inside the producer
-checkout. Consumer destinations must be disjoint from the producer. Only
-`latest` applies to development outputs.
+checkout. Projcli prefers its own preview directory and uses projr's
+checkout-version directory when the projcli directory is absent. Consumer
+destinations must be disjoint from all selected producers. Only `latest` applies
+to development outputs.
 
 The reader checks the producer build claim before and after planning. It
 observes files and verifies staged copies against their MD5 inventory. A preview

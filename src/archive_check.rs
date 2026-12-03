@@ -76,6 +76,10 @@ fn named(
             reference,
             "build.restrictions.not_behind_remote",
         )?;
+        anyhow::ensure!(
+            matches!(provider, "local" | "github"),
+            "Archive version checks cover ordinary local and GitHub destinations; {provider}:{title} is a producer project"
+        );
         if seen.contains(&(provider, title.clone())) {
             continue;
         }

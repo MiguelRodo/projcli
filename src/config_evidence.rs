@@ -368,10 +368,25 @@ impl Fingerprint {
             writer.value(&Value::Object(gets), 0, false)?;
             if let Some(projects) = combined
                 .pointer("/remotes/project")
-                .filter(|v| v.as_object().is_some_and(|projects| !projects.is_empty()))
+                .and_then(Value::as_object)
+                && !projects.is_empty()
             {
+                let reads = projects
+                    .iter()
+                    .map(|(title, definition)| {
+                        let settings = ["profile", "stage", "get"]
+                            .into_iter()
+                            .filter_map(|field| {
+                                definition
+                                    .get(field)
+                                    .map(|value| (field.to_owned(), value.clone()))
+                            })
+                            .collect();
+                        (title.clone(), Value::Object(settings))
+                    })
+                    .collect();
                 writer.write_all(b"source_projects")?;
-                writer.value(projects, 0, false)?;
+                writer.value(&Value::Object(reads), 0, false)?;
             }
             Ok(())
         })();

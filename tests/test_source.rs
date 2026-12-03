@@ -273,6 +273,65 @@ fn dev_producer_rejects_external_staging_and_read_only_destination_roles() {
 }
 
 #[test]
+fn producer_dev_accepts_native_release_version_staging_and_protects_all_destinations() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let producer = base.join("producer");
+    let consumer = base.join("consumer");
+    let staged = producer.join(".projr/v1.2.3/docs");
+    fs::create_dir_all(&staged).unwrap();
+    fs::create_dir_all(&consumer).unwrap();
+    fs::write(staged.join("value.txt"), b"native stage").unwrap();
+    fs::write(producer.join("VERSION"), b"v1.2.3\n").unwrap();
+    fs::write(
+        producer.join("_projr.yml"),
+        "directories: {docs: {path: docs}}\n",
+    )
+    .unwrap();
+    let config = "
+directories:
+  raw: {path: input}
+  raw-other: {path: ../producer/input}
+  docs: {path: docs}
+build:
+  source: [first, second]
+remotes:
+  project:
+    first: {path: ../producer, stage: dev, get: {content: {raw: docs}}}
+    second: {path: ../other, stage: dev, get: {content: {raw-other: docs}}}
+";
+    fs::write(consumer.join("_projr.yml"), config).unwrap();
+    let before = files(&producer);
+    assert!(failure(proj(&consumer, &["source"])).contains("destination overlaps the producer"));
+    assert_eq!(files(&producer), before);
+    assert!(!consumer.join("input").exists());
+    assert!(
+        failure(proj(
+            &consumer,
+            &["source", "--remote", "first", "--label", "docs"]
+        ))
+        .contains("only fetch to a declared raw directory")
+    );
+    success(proj(&consumer, &["source", "--remote", "first"]));
+    assert_eq!(
+        fs::read(consumer.join("input/value.txt")).unwrap(),
+        b"native stage"
+    );
+    assert_eq!(files(&producer), before);
+    #[cfg(unix)]
+    {
+        let external = base.join("external.yml");
+        fs::rename(producer.join("_projr.yml"), &external).unwrap();
+        std::os::unix::fs::symlink(external, producer.join("_projr.yml")).unwrap();
+        assert!(
+            failure(proj(&consumer, &["source", "--remote", "first"]))
+                .to_ascii_lowercase()
+                .contains("symlink")
+        );
+    }
+}
+
+#[test]
 fn production_builds_fetch_before_hooks_and_keep_inputs_after_a_failure() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();

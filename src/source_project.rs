@@ -74,33 +74,28 @@ pub(crate) struct Producer {
 }
 
 impl Producer {
-    /// Read only the producer's configuration and version. The consumer's run context
-    /// and environment profiles never select a producer profile.
-    pub(crate) fn open(consumer: &Utf8Path, definition: &Definition) -> Result<Self> {
-        let path = definition
-            .path
-            .as_ref()
-            .context("A dev source requires a local producer path")?;
-        let root = physical(&if path.is_absolute() {
-            path.clone()
-        } else {
-            consumer.join(path)
-        })?;
+    /// Open the producer's configuration and version, protecting its entire checkout
+    /// from writes by any source selected by the consumer.
+    pub(crate) fn open(root: Utf8PathBuf, definition: &Definition) -> Result<Self> {
+        anyhow::ensure!(root.is_dir(), "Producer path is not a directory: {root}");
+        check_claim(&root)?;
+        for directory in profile::CONFIG_DIRS {
+            physical(&root.join(directory))?;
+        }
         anyhow::ensure!(
-            path_safety::portable_path_key(consumer) != path_safety::portable_path_key(&root),
-            "A producer project cannot be the consumer checkout"
-        );
-        anyhow::ensure!(
-            root.is_dir() && yml::base_configuration_path(&root)?.is_some(),
+            checked_config(&root, "default")?,
             "Producer path is not the root of a projr project: {root}"
         );
-        check_claim(&root)?;
+        checked_config(&root, "local")?;
         let profile = match &definition.profile {
             Some(Profiles::One(value)) => value.clone(),
             Some(Profiles::Many(values)) => values.join(","),
             None => profile::configured_profiles(&root)?.projr.join(","),
         };
         let profiles = run_context::select_profiles(Some(&profile), &root)?;
+        for profile in &profiles {
+            checked_config(&root, profile)?;
+        }
         let raw = yml::get_combined_yml(Some(&profiles.join(",")), &root)?;
         let config = crate::restore::projected_config(&raw, &root)?;
         let checkout_version = version::checkout_version(&root)?;
@@ -111,15 +106,28 @@ impl Producer {
             dev: 0,
         });
         let (version, _) = run_context::version_plan(initial, crate::build::BuildMode::Dev)?;
-        let stage = paths::version_stage(
-            &config.build_root(&root)?,
-            checkout_version.as_ref().map(|_| &version),
-        );
-        let stage = physical(&stage)?;
+        let build_root = physical(&config.build_root(&root)?)?;
         anyhow::ensure!(
-            stage != root && stage.starts_with(&root),
+            build_root.starts_with(&root),
             "Producer dev staging must be inside its checkout"
         );
+        let mut stage = physical(&paths::version_stage(
+            &build_root,
+            checkout_version.as_ref().map(|_| &version),
+        ))?;
+        let mut version = version;
+        // projr previews retain the exact checkout version, including a release
+        // number. Prefer the projcli preview when both stages exist.
+        if let Some(checkout) = &checkout_version
+            && checkout != &version
+            && !yml::configuration_entry_exists(&stage)?
+        {
+            let native = physical(&paths::version_stage(&build_root, Some(checkout)))?;
+            if yml::configuration_entry_exists(&native)? {
+                stage = native;
+                version = checkout.clone();
+            }
+        }
         Ok(Self {
             root,
             stage,
@@ -129,7 +137,7 @@ impl Producer {
         })
     }
 
-    /// The producer's captured development version, including its leading v.
+    /// Version of the chosen producer preview directory, including its leading v.
     pub(crate) fn version(&self) -> String {
         self.version.cache_key()
     }
@@ -159,15 +167,6 @@ impl Producer {
         }
     }
 
-    /// Refuse to install raw inputs into or over any part of the producer.
-    pub(crate) fn check_destination(&self, path: &Utf8Path) -> Result<()> {
-        anyhow::ensure!(
-            !path_safety::portable_paths_overlap(&self.root, &physical(path)?),
-            "Raw-input destination overlaps the producer project"
-        );
-        Ok(())
-    }
-
     /// Check for a producer writer or version transition after staging the reads.
     pub(crate) fn finish(&self) -> Result<()> {
         check_claim(&self.root)?;
@@ -177,6 +176,58 @@ impl Producer {
         );
         Ok(())
     }
+}
+
+/// Resolve a producer's path before checking all consumer destinations.
+pub(crate) fn root(
+    consumer: &Utf8Path,
+    definition: &Definition,
+    destinations: &[Utf8PathBuf],
+) -> Result<Utf8PathBuf> {
+    let path = definition
+        .path
+        .as_ref()
+        .context("A dev source requires a local producer path")?;
+    let root = physical(&if path.is_absolute() {
+        path.clone()
+    } else {
+        consumer.join(path)
+    })?;
+    anyhow::ensure!(
+        path_safety::portable_path_key(consumer) != path_safety::portable_path_key(&root),
+        "A producer project cannot be the consumer checkout"
+    );
+    for destination in destinations {
+        anyhow::ensure!(
+            !path_safety::portable_paths_overlap(&root, &physical(destination)?),
+            "Raw-input destination overlaps the producer project"
+        );
+    }
+    Ok(root)
+}
+
+fn checked_config(root: &Utf8Path, name: &str) -> Result<bool> {
+    let Some(path) = profile::existing_config(root, name)? else {
+        return Ok(false);
+    };
+    physical(&path)?;
+    anyhow::ensure!(
+        fs::symlink_metadata(&path)?.is_file(),
+        "Producer configuration is not a regular file: {path}"
+    );
+    Ok(true)
+}
+
+/// Recheck that an observed producer directory still exists and is link free.
+pub(crate) fn require_directory(path: &Utf8Path) -> Result<()> {
+    physical(path)?;
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("Cannot recheck producer dev output {path}"))?;
+    anyhow::ensure!(
+        metadata.is_dir(),
+        "Producer dev output changed type: {path}"
+    );
+    Ok(())
 }
 
 fn check_claim(root: &Utf8Path) -> Result<()> {

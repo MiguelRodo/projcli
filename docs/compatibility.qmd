@@ -6119,17 +6119,24 @@ transport; the CLI validates values and owns the workflow.
   Consumers can map a raw label to a different producer label. A dev read
   observes files directly instead of using a release manifest.
   [Upstream source planner](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/source.R)
-- **Different.** Projcli uses its captured staging version and cache selection.
-  It confines reads to the producer checkout, matching upstream's later guard,
-  and refuses observable active producer claims and version changes. Staged
-  files must match the observed MD5s. This is a checked observation without a
+- **Different.** Projcli prefers its own versioned preview directory and
+  also reads the native projr preview directory named by the checkout version
+  when the projcli directory is absent. Reads stay inside the producer checkout,
+  matching upstream's later guard. Symlinked producer configuration is refused,
+  and every consumer destination must be disjoint from every selected producer.
+  Active claims and version changes observed during preparation stop the read. Staged
+  files must match the observed MD5s, as required by upstream main after
+  [the staged-copy fix](https://github.com/SATVILab/projr/commit/7911037b879628307670cfe9e1c7cc8f68547a81).
+  This is a checked observation without a
   producer completion marker or shared reader lock. It does not guarantee that
   a stopped producer's stage came from a successful preview.
   [Upstream confinement](https://github.com/SATVILab/projr/commit/352c275c102b6cf4847e8bdd26b2b79de331e73f)
 - **Verification.** The compiled CLI tests run a real producer preview under a
   named profile with its own staging cache, then fetch before the consumer's
   hooks. Missing and occupied stages, local conflicts and external staging
-  rejection have disposable fixtures. Release-stage project reads remain open.
+  rejection have disposable fixtures. A native R fixture built with projr 0.15.0
+  verifies fetches from actual upstream previews at both development and release
+  checkout versions. Release-stage project reads remain open.
 - **Ponytail (full).** Reuse the staging resolver, MD5 verification, source
   records, conflict handling and per-file installer. The producer lookup does
   not change cwd, evaluate producer code or write into the producer.
