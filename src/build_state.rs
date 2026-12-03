@@ -1,5 +1,6 @@
 //! Exact-byte backups for the explicitly owned local build state.
 //! No filesystem atomicity, external-script rollback or concurrent-writer guarantee.
+use crate::attempt::DestinationClaim;
 use anyhow::Context;
 use std::{
     fs,
@@ -9,10 +10,20 @@ use std::{
 pub(crate) struct BuildState {
     backup: tempfile::TempDir,
     entries: Vec<(PathBuf, Option<PathBuf>)>,
+    claims: Vec<DestinationClaim>,
 }
 
 impl BuildState {
     pub(crate) fn capture(caches: &[PathBuf], paths: &[PathBuf]) -> anyhow::Result<Self> {
+        Self::capture_with_claims(caches, paths, || Ok(Vec::new()))
+    }
+
+    /// Capture destination contents while retaining exclusive ownership through recovery.
+    pub(crate) fn capture_with_claims(
+        caches: &[PathBuf],
+        paths: &[PathBuf],
+        acquire_claims: impl FnOnce() -> anyhow::Result<Vec<DestinationClaim>>,
+    ) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
         let system_temp = fs::canonicalize(std::env::temp_dir())
             .context("Cannot resolve system temporary directory")?;
@@ -30,59 +41,39 @@ impl BuildState {
                 anyhow::bail!("Private recovery storage overlaps disposable project cache");
             }
         }
+        let roots = recovery_roots(&caches, paths, &recovery)?;
+        // Validate the originally absent parents against caches before claims
+        // create a store. Then capture only while the store claims are live.
+        let claims = acquire_claims()?;
+        let roots = if claims.is_empty() {
+            roots
+        } else {
+            // Parent creation may narrow the actual recovery paths. Never
+            // restore a shared ancestor of a store whose claim we hold.
+            recovery_roots(&caches, paths, &recovery)?
+        };
         let mut state = Self {
             backup,
             entries: Vec::new(),
+            claims,
         };
-        // Callers provide the concrete managed files/directories, not a whole-project copy.
-        let mut selected: Vec<(PathBuf, PathBuf)> = paths
-            .iter()
-            .map(|path| {
-                let mut target = crate::path_safety::resolve_path(path, true)?;
-                // Also remove parent directories created solely for a previously absent target.
-                while !target.try_exists()? {
-                    let parent = target
-                        .parent()
-                        .context("Managed target has no existing ancestor")?;
-                    if parent.try_exists()? {
-                        break;
-                    }
-                    target = parent.to_owned();
-                }
-                Ok((recovery_path_identity(&target)?, target))
-            })
-            .collect::<anyhow::Result<_>>()?;
-        selected.sort();
-        selected.dedup();
-        let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (identity, target) in selected {
-            if let Some((parent_identity, parent_path)) = roots
-                .iter()
-                .find(|(parent, _)| identity.starts_with(parent))
-            {
-                if !target.starts_with(parent_path) {
-                    anyhow::bail!(
-                        "Ambiguous case-alias managed recovery paths overlap: {} and {}",
-                        parent_path.display(),
-                        target.display()
-                    );
-                }
-                debug_assert!(identity.starts_with(parent_identity));
-                continue;
+        for target in roots {
+            for claim in &state.claims {
+                let store = claim
+                    .attempt()
+                    .claim_path()
+                    .ancestors()
+                    .nth(2)
+                    .context("Missing claimed CAS store")?;
+                anyhow::ensure!(
+                    !store.starts_with(&target) || store == target,
+                    "Preview recovery would replace an ancestor of a claimed CAS store"
+                );
             }
-            for cache in &caches {
-                if recovery_paths_overlap(cache, &target)? {
-                    anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
-                }
-            }
-            if recovery_paths_overlap(&target, &recovery)? {
-                anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
-            }
-            roots.push((identity, target.clone()));
             let saved = state.backup.path().join(state.entries.len().to_string());
             let original = match fs::symlink_metadata(&target) {
                 Ok(_) => {
-                    copy_exact(&target, &saved)?;
+                    copy_exact(&target, &saved, &state.claims)?;
                     Some(saved)
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -110,12 +101,24 @@ impl BuildState {
         primary: anyhow::Error,
         unlinked_paths: &[PathBuf],
     ) -> anyhow::Error {
+        let retained_claims: Vec<_> = self
+            .claims
+            .iter()
+            .map(DestinationClaim::attempt)
+            .filter(|attempt| attempt.owns_claim())
+            .map(crate::attempt::Attempt::claim_path)
+            .collect();
         self.entries.retain(|(target, saved)| {
             if crate::path_safety::resolve_path(target, true).is_err() {
                 return true;
             }
             let matches = match saved {
-                Some(saved) => crate::fs_utils::same_managed_tree(target, saved, unlinked_paths),
+                Some(saved) => crate::fs_utils::same_managed_tree(
+                    target,
+                    saved,
+                    unlinked_paths,
+                    &retained_claims,
+                ),
                 None => match fs::symlink_metadata(target) {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
                     result => result.map(|_| false),
@@ -130,7 +133,7 @@ impl BuildState {
     pub(crate) fn restore_result(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         let mut failures = Vec::new();
         for (target, saved) in &self.entries {
-            if let Err(error) = restore_entry(target, saved.as_deref()) {
+            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims) {
                 failures.push(format!("{}: {error:#}", target.display()));
             }
         }
@@ -156,6 +159,60 @@ impl BuildState {
             })
         }
     }
+}
+
+fn recovery_roots(
+    caches: &[PathBuf],
+    paths: &[PathBuf],
+    recovery: &Path,
+) -> anyhow::Result<Vec<PathBuf>> {
+    // Callers provide the concrete managed files/directories, not a whole-project copy.
+    let mut selected: Vec<(PathBuf, PathBuf)> = paths
+        .iter()
+        .map(|path| {
+            let mut target = crate::path_safety::resolve_path(path, true)?;
+            // Also remove parent directories created solely for a previously absent target.
+            while !target.try_exists()? {
+                let parent = target
+                    .parent()
+                    .context("Managed target has no existing ancestor")?;
+                if parent.try_exists()? {
+                    break;
+                }
+                target = parent.to_owned();
+            }
+            Ok((recovery_path_identity(&target)?, target))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    selected.sort();
+    selected.dedup();
+    let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (identity, target) in selected {
+        if let Some((parent_identity, parent_path)) = roots
+            .iter()
+            .find(|(parent, _)| identity.starts_with(parent))
+        {
+            if !target.starts_with(parent_path) {
+                anyhow::bail!(
+                    "Ambiguous case-alias managed recovery paths overlap: {} and {}",
+                    parent_path.display(),
+                    target.display()
+                );
+            }
+            debug_assert!(identity.starts_with(parent_identity));
+            continue;
+        }
+        for cache in caches {
+            if recovery_paths_overlap(cache, &target)? {
+                anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
+            }
+        }
+        if recovery_paths_overlap(&target, recovery)? {
+            anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
+        }
+        roots.push((identity, target));
+    }
+    Ok(roots.into_iter().map(|(_, path)| path).collect())
 }
 
 // Comparison-only identity, never a filesystem operation path. ASCII folding
@@ -212,7 +269,17 @@ fn recovery_paths_overlap(left: &Path, right: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
+fn copy_exact(
+    source: &Path,
+    destination: &Path,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
+    if claims
+        .iter()
+        .any(|claim| claim.attempt().claim_path() == source)
+    {
+        return Ok(());
+    }
     let metadata = fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
         anyhow::bail!("Cannot back up linked managed state: {}", source.display());
@@ -223,7 +290,7 @@ fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
         fs::create_dir(destination)?;
         for entry in fs::read_dir(source)? {
             let entry = entry?;
-            copy_exact(&entry.path(), &destination.join(entry.file_name()))?;
+            copy_exact(&entry.path(), &destination.join(entry.file_name()), claims)?;
         }
     } else {
         anyhow::bail!("Unsupported managed-state entry: {}", source.display());
@@ -232,28 +299,165 @@ fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn restore_entry(target: &Path, saved: Option<&Path>) -> anyhow::Result<()> {
+fn restore_entry(
+    target: &Path,
+    saved: Option<&Path>,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
     let parent = target.parent().context("Managed state has no parent")?;
     crate::path_safety::resolve_path(parent, true)?;
-    // Prepare and validate all recovery bytes before removing the current target.
-    // A missing/corrupt backup must never turn recovery into further data loss.
-    let prepared = if let Some(saved) = saved {
+    if claims
+        .iter()
+        .any(|claim| claim.attempt().claim_path().starts_with(target))
+    {
+        return restore_claimed(target, saved, claims);
+    }
+    // Stage every recovery byte before replacing the current entry.
+    if let Some(saved) = saved {
         fs::create_dir_all(parent)?;
-        let staging = tempfile::Builder::new()
+        let staged = tempfile::Builder::new()
             .prefix(".proj-restore-")
             .tempdir_in(parent)?;
-        copy_exact(saved, &staging.path().join("entry"))?;
-        Some(staging)
+        let entry = staged.path().join("entry");
+        copy_exact(saved, &entry, &[])?;
+        install_recovery(target, Some(&entry), false)
     } else {
-        None
+        install_recovery(target, None, false)
+    }
+}
+
+fn restore_claimed(
+    target: &Path,
+    saved: Option<&Path>,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
+    let under_claim = |path: &Path| {
+        claims
+            .iter()
+            .any(|claim| claim.attempt().claim_path().starts_with(path))
     };
+    for claim in claims {
+        let attempt = claim.attempt();
+        let path = attempt.claim_path();
+        if path.starts_with(target) {
+            anyhow::ensure!(
+                attempt.owns_claim(),
+                "CAS destination claim changed during preview"
+            );
+            let root_parent = path
+                .ancestors()
+                .nth(3)
+                .context("Missing CAS destination parent")?;
+            crate::path_safety::validate_native_names(
+                camino::Utf8Path::from_path(root_parent)
+                    .context("CAS destination must be UTF-8")?,
+                path.strip_prefix(root_parent)?
+                    .to_str()
+                    .context("CAS claim must be UTF-8")?,
+                false,
+            )?;
+            if path == target {
+                return Ok(());
+            }
+        }
+    }
+
+    let saved = saved.context("Missing recovery copy of claimed directory")?;
+    let names = |path: &Path| -> std::io::Result<std::collections::BTreeSet<_>> {
+        fs::read_dir(path)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect()
+    };
+    let current = names(target)?;
+    let original = names(saved)?;
+    let changed: std::collections::BTreeSet<_> = original
+        .iter()
+        .filter(|name| {
+            let path = target.join(name);
+            !under_claim(&path)
+                && (!current.contains(*name)
+                    || !crate::fs_utils::same_managed_tree(&path, &saved.join(name), &[], &[])
+                        .unwrap_or(false))
+        })
+        .collect();
+    let staged = if changed.is_empty() {
+        None
+    } else {
+        let stage = tempfile::Builder::new()
+            .prefix(".proj-restore-")
+            .tempdir_in(target)?;
+        for name in &changed {
+            copy_exact(&saved.join(name), &stage.path().join(name), &[])?;
+        }
+        Some(stage)
+    };
+
+    // Remove new spellings after staging the originals so case aliases cannot
+    // delete freshly restored bytes on a case-insensitive filesystem.
+    let mut failures = Vec::new();
+    for name in current.difference(&original) {
+        let path = target.join(name);
+        if !under_claim(&path)
+            && let Err(error) = install_recovery(&path, None, true)
+        {
+            failures.push(format!("{name:?}: {error:#}"));
+        }
+    }
+    for name in &original {
+        let path = target.join(name);
+        let result = if under_claim(&path) {
+            restore_entry(&path, Some(&saved.join(name)), claims)
+        } else if let Some(staged) = staged.as_ref().filter(|_| changed.contains(name)) {
+            install_recovery(&path, Some(&staged.path().join(name)), true)
+        } else {
+            continue;
+        };
+        if let Err(error) = result {
+            failures.push(format!("{name:?}: {error:#}"));
+        }
+    }
+    anyhow::ensure!(
+        failures.is_empty(),
+        "Cannot restore claimed directory entries: {}",
+        failures.join(", ")
+    );
+    if let Some(staged) = staged {
+        staged.close()?;
+    }
+    let permissions = fs::metadata(saved)?.permissions();
+    if fs::metadata(target)?.permissions() != permissions {
+        fs::set_permissions(target, permissions)?;
+    }
+    Ok(())
+}
+
+fn install_recovery(
+    target: &Path,
+    prepared: Option<&Path>,
+    allow_link_removal: bool,
+) -> anyhow::Result<()> {
+    let parent = target.parent().context("Managed state has no parent")?;
+    crate::path_safety::resolve_path(parent, true)?;
     match fs::symlink_metadata(target) {
         Ok(metadata) => {
             // Refuse substituted links, including directory junctions, rather than following them.
             if metadata.file_type().is_symlink() {
-                anyhow::bail!("Managed state was replaced with a symlink");
-            }
-            if metadata.is_dir() {
+                anyhow::ensure!(
+                    allow_link_removal,
+                    "Managed state was replaced with a symlink"
+                );
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::FileTypeExt;
+                    if metadata.file_type().is_symlink_dir() {
+                        fs::remove_dir(target)?;
+                    } else {
+                        fs::remove_file(target)?;
+                    }
+                }
+                #[cfg(not(windows))]
+                fs::remove_file(target)?;
+            } else if metadata.is_dir() {
                 fs::remove_dir_all(target)?;
             } else if metadata.is_file() {
                 fs::remove_file(target)?;
@@ -265,7 +469,7 @@ fn restore_entry(target: &Path, saved: Option<&Path>) -> anyhow::Result<()> {
         Err(error) => return Err(error.into()),
     }
     if let Some(prepared) = prepared {
-        fs::rename(prepared.path().join("entry"), target)?;
+        fs::rename(prepared, target)?;
     }
     Ok(())
 }

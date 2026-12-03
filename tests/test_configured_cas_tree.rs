@@ -118,6 +118,262 @@ fn upath(path: &Path) -> &Utf8Path {
     Utf8Path::from_path(path).unwrap()
 }
 #[test]
+fn occupied_tree_cas_destination_preserves_the_other_writers_claim_and_store() {
+    let (_temp, root, _) = setup("remote");
+    let store = root.parent().unwrap().join("store");
+    let claim = store.join(".projr/build.lock");
+    fs::create_dir_all(claim.parent().unwrap()).unwrap();
+    fs::write(&claim, b"other writer").unwrap();
+    fs::write(store.join("retained"), b"unrelated bytes").unwrap();
+    let before = files(&store);
+    let version = fs::read(root.join("VERSION")).unwrap();
+
+    for mode in ["build", "build-dev"] {
+        let output = command(&root).arg(mode).output().unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("Cannot claim the local CAS destination"),
+            "{error}"
+        );
+        assert_eq!(files(&store), before);
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
+        assert!(!metadata(&root).exists());
+    }
+
+    let mut flat =
+        serde_json::from_slice::<Value>(&fs::read(root.join("_projr.yml")).unwrap()).unwrap();
+    flat["remotes"]["local"]["snapshots"]["manifest-style"] = json!("flat");
+    save(&root, &flat);
+    let output = command(&root).arg("build-dev").output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Cannot claim the local CAS destination")
+    );
+    assert_eq!(files(&store), before);
+    flat["remotes"]["local"]["snapshots"]
+        .as_object_mut()
+        .unwrap()
+        .remove("manifest-style");
+    save(&root, &flat);
+
+    fs::remove_file(&claim).unwrap();
+    success(command(&root).arg("build").output().unwrap());
+    assert!(!claim.exists());
+    assert_eq!(ids(&store, "tree-snapshots/v1").len(), 1);
+}
+
+#[test]
+fn two_checkouts_cannot_publish_different_trees_for_the_same_version() {
+    for placement in ["remote", "project"] {
+        let (_temp, first, config) = setup(placement);
+        let store = first.parent().unwrap().join("store");
+        let second = first.parent().unwrap().join("second checkout");
+        fs::create_dir_all(&second).unwrap();
+        proj::fs_utils::copy_dir_recursive(upath(&first), upath(&second)).unwrap();
+        fs::write(second.join("input/value.txt"), b"different data").unwrap();
+        save(&second, &config);
+
+        success(command(&first).arg("build").output().unwrap());
+        let record = store.join(".projr/cas-tree-versions/v1.2.4");
+        let published_id = fs::read_to_string(&record).unwrap();
+        // Remote full snapshots made by older versions, before version records,
+        // still prevent a conflicting publish.
+        if placement == "remote" {
+            fs::remove_file(&record).unwrap();
+        }
+        let before = files(&store);
+        let output = command(&second).arg("build").output().unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("Different CAS snapshot already recorded for version v1.2.4"),
+            "{error}"
+        );
+        assert_eq!(files(&store), before);
+        assert!(!metadata(&second).exists());
+        assert!(!store.join(".projr/build.lock").exists());
+
+        fs::copy(
+            first.join("input/value.txt"),
+            second.join("input/value.txt"),
+        )
+        .unwrap();
+        success(command(&second).arg("build").output().unwrap());
+        assert_eq!(fs::read_to_string(record).unwrap(), published_id);
+        assert_eq!(
+            ids(&metadata(&second), "references/v1"),
+            [published_id.trim().to_owned()]
+        );
+    }
+}
+
+#[test]
+fn concurrent_tree_publishers_choose_one_snapshot_and_keep_version_reservations_in_exports() {
+    let (_temp, first, config) = setup("remote");
+    let store = first.parent().unwrap().join("store");
+    let second = first.parent().unwrap().join("second checkout");
+    fs::create_dir_all(&second).unwrap();
+    proj::fs_utils::copy_dir_recursive(upath(&first), upath(&second)).unwrap();
+    fs::write(second.join("input/value.txt"), b"different data").unwrap();
+    save(&second, &config);
+
+    let launch = |root: &Path| {
+        command(root)
+            .arg("build")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = launch(&first);
+    let two = launch(&second);
+    let results = [
+        one.wait_with_output().unwrap(),
+        two.wait_with_output().unwrap(),
+    ];
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| result.status.success())
+            .count(),
+        1
+    );
+    let failure = results
+        .iter()
+        .find(|result| !result.status.success())
+        .unwrap();
+    let error = String::from_utf8_lossy(&failure.stderr);
+    assert!(
+        error.contains("Cannot claim the local CAS destination")
+            || error.contains("Different CAS snapshot already recorded"),
+        "{error}"
+    );
+    let id = ids(&store, "tree-snapshots/v1");
+    assert_eq!(id.len(), 1);
+    assert!(!store.join(".projr/build.lock").exists());
+    let reservation = ".projr/cas-tree-versions/v1.2.4";
+    assert_eq!(
+        fs::read_to_string(store.join(reservation)).unwrap().trim(),
+        id[0]
+    );
+
+    let exported = proj::cas_archive::export(upath(&first), upath(&store)).unwrap();
+    let imported = proj::cas_archive::import(
+        exported.path(),
+        &exported.hash,
+        exported.length,
+        4 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(imported.path().join(reservation))
+            .unwrap()
+            .trim(),
+        id[0]
+    );
+
+    // A well-formed but inconsistent reservation cannot supersede an older full snapshot.
+    let other_version = store.join(".projr/cas-tree-versions/v1.2.5");
+    fs::write(&other_version, format!("{}\n", id[0])).unwrap();
+    let mismatch = proj::cas_archive::export(upath(&first), upath(&store))
+        .err()
+        .unwrap();
+    assert!(
+        mismatch
+            .to_string()
+            .contains("names a snapshot with a different version")
+    );
+    fs::remove_file(other_version).unwrap();
+
+    fs::write(store.join(reservation), format!("{}\n", "a".repeat(64))).unwrap();
+    let error = proj::cas_archive::export(upath(&first), upath(&store))
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("conflicting snapshot and reservation")
+    );
+    let loser = if results[0].status.success() {
+        &second
+    } else {
+        &first
+    };
+    let before = files(&store);
+    let failure = command(loser).arg("build").output().unwrap();
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("Conflicting CAS snapshots for version")
+    );
+    assert_eq!(files(&store), before);
+}
+
+#[test]
+fn old_numeric_version_aliases_conflict_but_arbitrary_snapshot_names_do_not() {
+    let (_temp, root, _) = setup("remote");
+    let store = root.parent().unwrap().join("store");
+    let tree = cas_tree::ingest_directory(
+        upath(&root),
+        upath(&store),
+        upath(&store),
+        upath(&root.join("input")),
+    )
+    .unwrap();
+    let roots = vec![proj::snapshot_format::DirectoryRoot {
+        label: "raw".into(),
+        tree,
+    }];
+    let publish = |version: &str| {
+        let snapshot =
+            proj::snapshot_format::TreeSnapshot::new(version.into(), None, roots.clone()).unwrap();
+        cas_tree::publish_snapshot(upath(&root), upath(&store), upath(&store), &snapshot).unwrap()
+    };
+    publish("experiment-1.2.4-beta");
+    let alias = publish("v01.2.4.0");
+    let before = files(&store);
+    let failure = command(&root).arg("build").output().unwrap();
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr)
+            .contains("Different CAS snapshot already recorded for version v1.2.4")
+    );
+    assert_eq!(files(&store), before);
+    fs::remove_file(
+        store
+            .join("tree-snapshots/v1")
+            .join(&alias[..2])
+            .join(format!("{}.json", &alias[2..])),
+    )
+    .unwrap();
+
+    success(command(&root).arg("build").output().unwrap());
+    assert_eq!(ids(&store, "tree-snapshots/v1").len(), 2);
+}
+
+#[test]
+fn preview_claim_removes_only_directories_it_created_when_store_was_absent() {
+    let (_temp, root, mut config) = setup("remote");
+    let store = root.parent().unwrap().join("new-parent/store");
+    config["remotes"]["local"]["snapshots"]["path"] = json!("../new-parent/store");
+    save(&root, &config);
+    success(command(&root).arg("build-dev").output().unwrap());
+    assert!(!store.parent().unwrap().exists());
+    config["dev"]["hooks"] = json!({"pre": ["sibling.py"]});
+    save(&root, &config);
+    fs::write(root.join("sibling.py"),
+        "from pathlib import Path\nparent = Path('../new-parent')\nassert (parent / 'store/.projr/build.lock').is_file()\nsibling = parent / 'sibling'\n(sibling / '.projr').mkdir(parents=True)\n(sibling / '.projr/build.lock').write_bytes(b'other writer')\n(sibling / 'payload').write_bytes(b'other data')\n").unwrap();
+    success(command(&root).arg("build-dev").output().unwrap());
+    assert!(!store.exists());
+    let sibling = store.parent().unwrap().join("sibling");
+    assert_eq!(
+        fs::read(sibling.join(".projr/build.lock")).unwrap(),
+        b"other writer"
+    );
+    assert_eq!(fs::read(sibling.join("payload")).unwrap(), b"other data");
+}
+
+#[test]
 fn actual_build_places_full_metadata_as_selected_and_keeps_a_small_project_reference() {
     for placement in ["auto", "project", "remote", "both"] {
         let (_temp, root, _config) = setup(placement);
@@ -241,8 +497,13 @@ fn preview_restores_selected_store_and_project_metadata_bytes_without_publicatio
     let (_temp, root, mut config) = setup("both");
     let store = root.parent().unwrap().join("store");
     success(command(&root).arg("build").output().unwrap());
-    config["dev"]["hooks"] = json!({"pre":["pre.py"]});
-    fs::write(root.join("pre.py"),b"from pathlib import Path\nPath(\x27../store/preview-only\x27).write_text(\x27temporary\x27)\nPath(\x27.projr/remotes/preview-only\x27).write_text(\x27temporary\x27)\n").unwrap();
+    fs::write(store.join("Payload"), b"original bytes").unwrap();
+    let rename = "from pathlib import Path\nPath('../store/Payload').rename('../store/rename-tmp')\nPath('../store/rename-tmp').rename('../store/payload')\n";
+    #[cfg(unix)]
+    let rename = rename.to_owned() + "Path('../store/transient-link').symlink_to('../VERSION')\n";
+    fs::write(root.join("rename.py"), rename).unwrap();
+    config["dev"]["hooks"] = json!({"pre":["pre.py", "rename.py"]});
+    fs::write(root.join("pre.py"),b"from pathlib import Path\nassert Path(\x27../store/.projr/build.lock\x27).is_file()\nPath(\x27../store/preview-only\x27).write_text(\x27temporary\x27)\nPath(\x27.projr/remotes/preview-only\x27).write_text(\x27temporary\x27)\n").unwrap();
     save(&root, &config);
     let before_store = files(&store);
     let before_meta = files(&root.join(".projr/remotes"));
@@ -254,7 +515,7 @@ fn preview_restores_selected_store_and_project_metadata_bytes_without_publicatio
 }
 
 #[test]
-fn second_full_reference_failure_reports_partial_publication_without_a_project_success_reference() {
+fn corrupt_existing_snapshot_fails_before_local_tree_cas_publication() {
     let (_temp, root, _config) = setup("both");
     let store = root.parent().unwrap().join("store");
     let project = metadata(&root);
@@ -290,9 +551,9 @@ fn second_full_reference_failure_reports_partial_publication_without_a_project_s
     fs::hard_link(&outside, &conflict).unwrap();
     let output = command(&root).arg("build").output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("partially published"));
-    assert_eq!(ids(&store, "tree-snapshots/v1"), [id.clone()]);
-    cas_tree::verify_snapshot(upath(&store), upath(&store), &id).unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("snapshot"));
+    assert!(ids(&store, "tree-snapshots/v1").is_empty());
+    assert!(files(&store).is_empty());
     assert_eq!(
         fs::read(&outside).unwrap(),
         b"retained conflicting metadata"
@@ -304,7 +565,7 @@ fn second_full_reference_failure_reports_partial_publication_without_a_project_s
     assert!(ids(&project, "references/v1").is_empty());
     assert_eq!(
         fs::read_to_string(root.join("VERSION")).unwrap().trim(),
-        "v1.2.4"
+        "v1.2.3"
     );
 }
 #[test]

@@ -66,6 +66,7 @@ fn persistent(name: &str) -> bool {
         "tree-snapshots/v1/",
         "flat-snapshots/v1/",
         "manifests/",
+        crate::cas_tree::VERSION_RECORDS,
     ]
     .iter()
     .any(|prefix| name.starts_with(prefix))
@@ -101,12 +102,29 @@ fn snapshot_id(name: &str, prefix: &str, sharded: bool) -> Result<String> {
     Ok(id)
 }
 fn snapshots(root: &Utf8Path, files: &BTreeMap<String, File>) -> Result<BTreeMap<String, Kind>> {
+    let reservations: BTreeMap<_, _> = files
+        .keys()
+        .filter_map(|name| {
+            name.strip_prefix(crate::cas_tree::VERSION_RECORDS)
+                .map(|key| (name, key))
+        })
+        .map(|(name, key)| {
+            Ok((
+                key,
+                crate::cas_tree::read_version_record(&root.join(name), key)?,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let mut tree_versions = BTreeMap::new();
     let mut result = BTreeMap::new();
     for (name, file) in files {
         anyhow::ensure!(
             persistent(name),
             "Unknown CAS store file; no silent archive omission"
         );
+        if name.starts_with(crate::cas_tree::VERSION_RECORDS) {
+            continue;
+        }
         if let Some(relative) = name.strip_prefix("objects/") {
             let (first, rest) = relative
                 .split_once('/')
@@ -144,7 +162,17 @@ fn snapshots(root: &Utf8Path, files: &BTreeMap<String, File>) -> Result<BTreeMap
             if let Some((id, kind)) = selection {
                 match kind {
                     Kind::Tree => {
-                        crate::cas_tree::verify_snapshot(root, root, &id)?;
+                        let verified = crate::cas_tree::verify_snapshot(root, root, &id)?;
+                        if let Some(key) = crate::cas_tree::version_key(&verified.snapshot.version)
+                        {
+                            anyhow::ensure!(
+                                reservations
+                                    .get(key.as_str())
+                                    .is_none_or(|reserved| reserved == &id),
+                                "CAS export has conflicting snapshot and reservation for {key}"
+                            );
+                            tree_versions.insert(id.clone(), key);
+                        }
                     }
                     Kind::Flat => {
                         crate::cas_flat::verify_snapshot(root, root, &id)?;
@@ -158,6 +186,14 @@ fn snapshots(root: &Utf8Path, files: &BTreeMap<String, File>) -> Result<BTreeMap
                     "CAS snapshot ID occurs in multiple incompatible formats"
                 );
             }
+        }
+    }
+    for (key, id) in reservations {
+        if result.contains_key(&id) {
+            anyhow::ensure!(
+                tree_versions.get(&id).is_some_and(|version| version == key),
+                "CAS export reservation for {key} names a snapshot with a different version or encoding"
+            );
         }
     }
     anyhow::ensure!(
@@ -206,7 +242,7 @@ pub fn export(project: &Utf8Path, store: &Utf8Path) -> Result<Export> {
     {
         let _claim = crate::attempt::Attempt::acquire(store)?;
         for (name, file) in inventory(store)? {
-            if name.starts_with(".projr/") {
+            if name.starts_with(".projr/") && !name.starts_with(crate::cas_tree::VERSION_RECORDS) {
                 continue;
             }
             anyhow::ensure!(

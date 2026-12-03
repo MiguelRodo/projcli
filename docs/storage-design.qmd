@@ -442,6 +442,17 @@ project; both requires both copies. File objects always remain in the configured
 store. A small project reference is retained for every successful publication,
 including remote placement. That reference is not itself a complete archive.
 
+A configured local tree writer claims `.projr/build.lock` in its destination
+store before writing CAS objects. If a checkout already owns that claim, the
+build stops before that provider writes anything. The owner holds the claim
+through the version check and snapshot publication. A different snapshot for
+the same version is refused. A second build can finish missing references when
+it targets the same version and generates the identical snapshot. If the first
+checkout retained the failed release version, running the normal build there
+advances the version. The small store record under `.projr/cas-tree-versions/`
+also covers project-only metadata. Previews hold the same claim through store
+recovery and release only their own lock.
+
 Raw objects, directory objects and snapshot/reference records use first-two-
 characters/rest-of-hash fan-out. Identical directory contents share a root across
 labels and versions. Snapshot version associations are separate immutable records.

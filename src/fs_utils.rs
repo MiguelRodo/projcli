@@ -277,6 +277,7 @@ pub(crate) fn same_managed_tree(
     current: &std::path::Path,
     original: &std::path::Path,
     unlinked_paths: &[std::path::PathBuf],
+    ignored: &[&std::path::Path],
 ) -> std::io::Result<bool> {
     let current_meta = fs::symlink_metadata(current)?;
     let original_meta = fs::symlink_metadata(original)?;
@@ -302,11 +303,16 @@ pub(crate) fn same_managed_tree(
         let mut remaining = fs::read_dir(current)?
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<std::io::Result<std::collections::HashSet<_>>>()?;
+        for path in ignored {
+            if path.parent() == Some(current) {
+                remaining.remove(path.file_name().expect("ignored path has a filename"));
+            }
+        }
         for entry in fs::read_dir(original)? {
             let entry = entry?;
             let name = entry.file_name();
             if !remaining.remove(&name)
-                || !same_managed_tree(&current.join(name), &entry.path(), unlinked_paths)?
+                || !same_managed_tree(&current.join(name), &entry.path(), unlinked_paths, ignored)?
             {
                 return Ok(false);
             }

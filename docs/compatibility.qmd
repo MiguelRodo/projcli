@@ -3392,6 +3392,37 @@ diagnostic and static machine error envelope; detailed text remains on stderr.
 Registry/inline name conflicts also fail in read-only restore projection before
 destination clearing.
 
+## Local tree CAS destination claims (projr 0.13–0.15)
+
+- **Same format.** Existing file, tree and snapshot objects keep their original
+  IDs and locations. Both tools claim `.projr/build.lock` exclusively and keep it
+  through publication. Full snapshots in the destination and current project
+  are checked even when a reservation already exists.
+  [Upstream claim](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/build-lock.R)
+  and [upstream local snapshots](https://github.com/SATVILab/projr/blob/7f321f377493cac025c4ea4ab46ea107faa5ff7d/R/cas-store.R)
+- **Different.** Configured local tree publication honours the same
+  `.projr/build.lock` used by ordinary local publication. It reserves the verified
+  version-to-snapshot mapping in the store before publishing full references,
+  including when full metadata goes into the project. Existing project-only
+  snapshots in a different checkout have no historical record visible in the
+  store, and projr does not consult the projcli reservation for future writes.
+  Projcli's complete-store export verifies and preserves the reservation.
+  Tree, flat and legacy CAS previews hold the same store claim through capture
+  and recovery. Cache-overlap checks use the original destination paths before
+  claim creation can introduce missing parents. A retry requires the same version baseline and identical snapshot. From a checkout
+  left at the failed release, a normal build advances the version.
+- **Verification.** Configured tree, explicit tree and configured restore
+  suites passed locally. The CLI fixtures cover an occupied store, exact local
+  rollback, different checkouts targeting one version, remote metadata written
+  before version records, project-only metadata, a matching retry, concurrently
+  started checkouts, flat preview contention, preview link and rename recovery,
+  inconsistent reservations, an export/import round trip and cache overlap
+  through an initially absent directory.
+- **Ponytail (full).** Reuse the ordinary local writer claim, tree identity
+  calculation and immutable object writer. The full-reference check scans
+  visible metadata one reference at a time; add an index if measured history
+  size warrants it.
+
 ## Configured CAS tree publisher
 
 New capability: named modern local CAS targets use existing immutable tree APIs,
