@@ -25,6 +25,18 @@ impl Attempt {
         &self.started_at
     }
 
+    /// Physical path to this cooperative claim.
+    pub(crate) fn claim_path(&self) -> &std::path::Path {
+        &self.claim
+    }
+
+    /// Whether the claim still holds the exact bytes written by this attempt.
+    pub(crate) fn owns_claim(&self) -> bool {
+        crate::path_safety::resolve_path(&self.claim, true).is_ok()
+            && fs::symlink_metadata(&self.claim).is_ok_and(|metadata| metadata.is_file())
+            && fs::read(&self.claim).is_ok_and(|bytes| bytes == self.bytes)
+    }
+
     /// Claims the writer exclusively; existing claims fail closed without mutation.
     pub(crate) fn acquire(root: &camino::Utf8Path) -> anyhow::Result<Self> {
         crate::path_safety::validate_native_names(root, ".projr/build.lock", false)?;
@@ -97,10 +109,7 @@ impl Attempt {
 impl Drop for Attempt {
     fn drop(&mut self) {
         // Arbitrary scripts are not a sandbox. Never remove a replaced/linked claim.
-        if crate::path_safety::resolve_path(&self.claim, true).is_ok()
-            && fs::symlink_metadata(&self.claim).is_ok_and(|metadata| metadata.is_file())
-            && fs::read(&self.claim).is_ok_and(|bytes| bytes == self.bytes)
-        {
+        if self.owns_claim() {
             if let Err(error) = fs::remove_file(&self.claim) {
                 log::warn!(
                     "Cannot release build writer claim {}: {error}",
@@ -110,6 +119,61 @@ impl Drop for Attempt {
         }
         if self.created_directory {
             let _ = fs::remove_dir(&self.directory);
+        }
+    }
+}
+
+/// A store claim that also removes empty parent directories it created.
+pub(crate) struct DestinationClaim {
+    attempt: Option<Attempt>,
+    created: Vec<camino::Utf8PathBuf>,
+}
+
+impl DestinationClaim {
+    /// Create the destination if necessary and take its normal build writer claim.
+    pub(crate) fn acquire(root: &camino::Utf8Path) -> anyhow::Result<Self> {
+        crate::path_safety::resolve_path(root.as_std_path(), true)?;
+        let mut guard = Self {
+            attempt: None,
+            created: Vec::new(),
+        };
+        let mut missing = Vec::new();
+        let mut current = root;
+        while !current.try_exists()? {
+            missing.push(current);
+            current = current
+                .parent()
+                .context("Destination has no existing ancestor")?;
+        }
+        for directory in missing.into_iter().rev() {
+            match fs::create_dir(directory) {
+                Ok(()) => guard.created.push(directory.to_owned()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Cannot create CAS destination {directory}"));
+                }
+            }
+        }
+        guard.attempt = Some(Attempt::acquire(root)?);
+        Ok(guard)
+    }
+
+    /// The held claim and its ownership evidence.
+    pub(crate) fn attempt(&self) -> &Attempt {
+        self.attempt.as_ref().expect("acquired destination claim")
+    }
+}
+
+impl Drop for DestinationClaim {
+    fn drop(&mut self) {
+        drop(self.attempt.take());
+        for directory in self.created.iter().rev() {
+            if crate::path_safety::resolve_path(directory.as_std_path(), true).is_ok()
+                && fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir())
+            {
+                let _ = fs::remove_dir(directory);
+            }
         }
     }
 }

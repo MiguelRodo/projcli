@@ -710,6 +710,9 @@ flowchart TB
   F --> X
 ```
 
+A preview holds the same destination claim from capture through store recovery.
+Recovery keeps the live claim in place until restored paths are ready.
+
 Preparation errors before any provider entry retain the pre-distribution recovery
 contract. Once a provider may have changed state, no cross-location rollback is
 claimed. Preview captures selected local stores and project remote metadata.

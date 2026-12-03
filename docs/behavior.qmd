@@ -853,10 +853,12 @@ A configured local tree writer claims `.projr/build.lock` in its destination
 store before writing CAS objects. If a checkout already owns that claim, the
 build stops before that provider writes anything. The owner holds the claim
 through the version check and snapshot publication. A different snapshot for
-the same version is refused. An identical retry can finish writing missing
-references. The small store record under `.projr/cas-tree-versions/` reserves
-the identity even when full metadata goes only into the producer's project.
-If a failure occurs after reservation, retry the identical snapshot.
+the same version is refused. A second build can finish missing references when
+it targets the same version and generates the identical snapshot. If the first
+checkout retained the failed release version, running the normal build there
+advances the version. The small store record under `.projr/cas-tree-versions/`
+also covers project-only metadata. Previews hold the same claim through store
+recovery and release only their own lock.
 
 auto chooses remote listings for the new tree writer. both requires both copies,
 but is not a transaction across locations: a later failure may leave published

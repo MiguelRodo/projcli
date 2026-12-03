@@ -1238,7 +1238,16 @@ pub fn build_project_with_policies(
                     .map(|path| path.as_std_path().to_owned()),
             );
         }
-        let backup = crate::build_state::BuildState::capture(&recovery_caches, &managed)?;
+        let preview_claims = if is_dev {
+            crate::cas_remote::preview_claims(&cas_trees)?
+        } else {
+            Vec::new()
+        };
+        let backup = crate::build_state::BuildState::capture_with_claims(
+            &recovery_caches,
+            &managed,
+            preview_claims,
+        )?;
         // Native tools may emit beside their input. Restore those original compiled
         // artifacts after staging on success too, so Git never sweeps up scratch output.
         let mut native_backup = if native_artifacts.is_empty() {

@@ -735,10 +735,36 @@ pub fn read_snapshot(content: &Utf8Path, metadata: &Utf8Path, id: &str) -> Resul
 /// Persistent version identities, stored separately from the tree-v1 codec.
 pub(crate) const VERSION_RECORDS: &str = ".projr/cas-tree-versions/";
 
+/// Canonical key for a complete numeric release or development version.
+pub(crate) fn version_key(text: &str) -> Option<String> {
+    let text = text.strip_prefix(['v', 'V']).unwrap_or(text);
+    let digits = |part: &str| {
+        if part.bytes().all(|byte| byte.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let mut parts = text.splitn(3, '.');
+    let major = digits(parts.next()?)?;
+    let minor = digits(parts.next()?)?;
+    let patch = parts.next()?;
+    let (patch, dev) = patch.split_once(['.', '-']).unwrap_or((patch, "0"));
+    Some(
+        crate::ProjVersion {
+            major,
+            minor,
+            patch: digits(patch)?,
+            dev: digits(dev)?,
+        }
+        .cache_key(),
+    )
+}
+
 /// Read one canonical destination version reservation.
 pub(crate) fn read_version_record(path: &Utf8Path, key: &str) -> Result<String> {
     anyhow::ensure!(
-        crate::ProjVersion::parse(key).is_some_and(|version| version.cache_key() == key),
+        version_key(key).as_deref() == Some(key),
         "Invalid CAS destination version record name"
     );
     let bytes = crate::fs_utils::read_managed_bounded(path, 65)?;
@@ -771,7 +797,6 @@ pub(crate) fn published_version(
     }
     let mut published = None;
     let key = version.cache_key();
-    let dotted = version.to_string(false);
     // ponytail: scan legacy and out-of-band references in bounded memory. Add
     // an index if measured history size makes the linear scan a bottleneck.
     for shard in fs::read_dir(&store.snapshots)? {
@@ -794,18 +819,15 @@ pub(crate) fn published_version(
             if crate::cas::validate_digest(&id).is_err() {
                 continue;
             }
-            let path = snapshot_path(&store, &id)?;
+            let path =
+                Utf8PathBuf::try_from(entry.path()).context("CAS snapshot path is not UTF-8")?;
             let bytes = metadata_bytes(&path, "snapshot reference")?;
             let snapshot = TreeSnapshot::parse(&bytes)?;
             anyhow::ensure!(
                 snapshot.identity()? == id,
                 "Corrupt CAS snapshot-reference identity"
             );
-            let text = snapshot
-                .version
-                .strip_prefix('v')
-                .unwrap_or(&snapshot.version);
-            if text == dotted || text == &key[1..] {
+            if version_key(&snapshot.version).as_deref() == Some(&key) {
                 anyhow::ensure!(
                     published.is_none(),
                     "Conflicting CAS snapshots for version {}",

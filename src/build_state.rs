@@ -1,5 +1,6 @@
 //! Exact-byte backups for the explicitly owned local build state.
 //! No filesystem atomicity, external-script rollback or concurrent-writer guarantee.
+use crate::attempt::DestinationClaim;
 use anyhow::Context;
 use std::{
     fs,
@@ -9,10 +10,20 @@ use std::{
 pub(crate) struct BuildState {
     backup: tempfile::TempDir,
     entries: Vec<(PathBuf, Option<PathBuf>)>,
+    claims: Vec<DestinationClaim>,
 }
 
 impl BuildState {
     pub(crate) fn capture(caches: &[PathBuf], paths: &[PathBuf]) -> anyhow::Result<Self> {
+        Self::capture_with_claims(caches, paths, Vec::new())
+    }
+
+    /// Capture destination contents while retaining exclusive ownership through recovery.
+    pub(crate) fn capture_with_claims(
+        caches: &[PathBuf],
+        paths: &[PathBuf],
+        claims: Vec<DestinationClaim>,
+    ) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
         let system_temp = fs::canonicalize(std::env::temp_dir())
             .context("Cannot resolve system temporary directory")?;
@@ -33,6 +44,7 @@ impl BuildState {
         let mut state = Self {
             backup,
             entries: Vec::new(),
+            claims,
         };
         // Callers provide the concrete managed files/directories, not a whole-project copy.
         let mut selected: Vec<(PathBuf, PathBuf)> = paths
@@ -82,7 +94,7 @@ impl BuildState {
             let saved = state.backup.path().join(state.entries.len().to_string());
             let original = match fs::symlink_metadata(&target) {
                 Ok(_) => {
-                    copy_exact(&target, &saved)?;
+                    copy_exact(&target, &saved, &state.claims)?;
                     Some(saved)
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -110,12 +122,24 @@ impl BuildState {
         primary: anyhow::Error,
         unlinked_paths: &[PathBuf],
     ) -> anyhow::Error {
+        let retained_claims: Vec<_> = self
+            .claims
+            .iter()
+            .map(DestinationClaim::attempt)
+            .filter(|attempt| attempt.owns_claim())
+            .map(crate::attempt::Attempt::claim_path)
+            .collect();
         self.entries.retain(|(target, saved)| {
             if crate::path_safety::resolve_path(target, true).is_err() {
                 return true;
             }
             let matches = match saved {
-                Some(saved) => crate::fs_utils::same_managed_tree(target, saved, unlinked_paths),
+                Some(saved) => crate::fs_utils::same_managed_tree(
+                    target,
+                    saved,
+                    unlinked_paths,
+                    &retained_claims,
+                ),
                 None => match fs::symlink_metadata(target) {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
                     result => result.map(|_| false),
@@ -130,7 +154,7 @@ impl BuildState {
     pub(crate) fn restore_result(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         let mut failures = Vec::new();
         for (target, saved) in &self.entries {
-            if let Err(error) = restore_entry(target, saved.as_deref()) {
+            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims) {
                 failures.push(format!("{}: {error:#}", target.display()));
             }
         }
@@ -212,7 +236,17 @@ fn recovery_paths_overlap(left: &Path, right: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
+fn copy_exact(
+    source: &Path,
+    destination: &Path,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
+    if claims
+        .iter()
+        .any(|claim| claim.attempt().claim_path() == source)
+    {
+        return Ok(());
+    }
     let metadata = fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
         anyhow::bail!("Cannot back up linked managed state: {}", source.display());
@@ -223,7 +257,7 @@ fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
         fs::create_dir(destination)?;
         for entry in fs::read_dir(source)? {
             let entry = entry?;
-            copy_exact(&entry.path(), &destination.join(entry.file_name()))?;
+            copy_exact(&entry.path(), &destination.join(entry.file_name()), claims)?;
         }
     } else {
         anyhow::bail!("Unsupported managed-state entry: {}", source.display());
@@ -232,7 +266,41 @@ fn copy_exact(source: &Path, destination: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn restore_entry(target: &Path, saved: Option<&Path>) -> anyhow::Result<()> {
+fn restore_entry(
+    target: &Path,
+    saved: Option<&Path>,
+    claims: &[DestinationClaim],
+) -> anyhow::Result<()> {
+    let mut contains_claim = false;
+    for claim in claims {
+        let attempt = claim.attempt();
+        if attempt.claim_path().starts_with(target) {
+            anyhow::ensure!(
+                attempt.owns_claim(),
+                "CAS destination claim changed during preview"
+            );
+            if attempt.claim_path() == target {
+                return Ok(());
+            }
+            contains_claim = true;
+        }
+    }
+    if contains_claim {
+        let saved = saved.context("Missing recovery copy of claimed directory")?;
+        let mut entries = std::collections::BTreeSet::new();
+        for path in [target, saved] {
+            for entry in fs::read_dir(path)? {
+                entries.insert(entry?.file_name());
+            }
+        }
+        for name in entries {
+            let original = saved.join(&name);
+            let original = original.try_exists()?.then_some(original.as_path());
+            restore_entry(&target.join(name), original, claims)?;
+        }
+        fs::set_permissions(target, fs::metadata(saved)?.permissions())?;
+        return Ok(());
+    }
     let parent = target.parent().context("Managed state has no parent")?;
     crate::path_safety::resolve_path(parent, true)?;
     // Prepare and validate all recovery bytes before removing the current target.
@@ -242,7 +310,7 @@ fn restore_entry(target: &Path, saved: Option<&Path>) -> anyhow::Result<()> {
         let staging = tempfile::Builder::new()
             .prefix(".proj-restore-")
             .tempdir_in(parent)?;
-        copy_exact(saved, &staging.path().join("entry"))?;
+        copy_exact(saved, &staging.path().join("entry"), &[])?;
         Some(staging)
     } else {
         None

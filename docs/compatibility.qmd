@@ -3406,8 +3406,10 @@ destination clearing.
   including when full metadata goes into the project. Existing project-only
   snapshots in a different checkout have no historical record visible in the
   store, and projr does not consult the projcli reservation for future writes.
-  Projcli's complete-store export preserves the reservation. Retry a partial
-  publication with an identical snapshot.
+  Projcli's complete-store export verifies and preserves the reservation.
+  Previews hold the same store claim through capture and recovery. A retry
+  requires the same version baseline and identical snapshot. From a checkout
+  left at the failed release, a normal build advances the version.
 - **Verification.** Configured tree, explicit tree and configured restore
   suites passed locally. The CLI fixtures cover an occupied store, exact local
   rollback, different checkouts targeting one version, remote metadata written

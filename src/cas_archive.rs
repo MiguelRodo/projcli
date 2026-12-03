@@ -147,7 +147,20 @@ fn snapshots(root: &Utf8Path, files: &BTreeMap<String, File>) -> Result<BTreeMap
             if let Some((id, kind)) = selection {
                 match kind {
                     Kind::Tree => {
-                        crate::cas_tree::verify_snapshot(root, root, &id)?;
+                        let verified = crate::cas_tree::verify_snapshot(root, root, &id)?;
+                        if let Some(key) = crate::cas_tree::version_key(&verified.snapshot.version)
+                        {
+                            let record = format!("{}{key}", crate::cas_tree::VERSION_RECORDS);
+                            if files.contains_key(&record) {
+                                anyhow::ensure!(
+                                    crate::cas_tree::read_version_record(
+                                        &root.join(&record),
+                                        &key
+                                    )? == id,
+                                    "CAS export has conflicting snapshot and reservation for {key}"
+                                );
+                            }
+                        }
                     }
                     Kind::Flat => {
                         crate::cas_flat::verify_snapshot(root, root, &id)?;
