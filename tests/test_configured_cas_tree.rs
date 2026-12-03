@@ -133,13 +133,29 @@ fn occupied_tree_cas_destination_preserves_the_other_writers_claim_and_store() {
         assert!(!output.status.success());
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains("Cannot claim the local tree CAS destination"),
+            error.contains("Cannot claim the local CAS destination"),
             "{error}"
         );
         assert_eq!(files(&store), before);
         assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
         assert!(!metadata(&root).exists());
     }
+
+    let mut flat =
+        serde_json::from_slice::<Value>(&fs::read(root.join("_projr.yml")).unwrap()).unwrap();
+    flat["remotes"]["local"]["snapshots"]["manifest-style"] = json!("flat");
+    save(&root, &flat);
+    let output = command(&root).arg("build-dev").output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Cannot claim the local CAS destination")
+    );
+    assert_eq!(files(&store), before);
+    flat["remotes"]["local"]["snapshots"]
+        .as_object_mut()
+        .unwrap()
+        .remove("manifest-style");
+    save(&root, &flat);
 
     fs::remove_file(&claim).unwrap();
     success(command(&root).arg("build").output().unwrap());
@@ -229,7 +245,7 @@ fn concurrent_tree_publishers_choose_one_snapshot_and_keep_version_reservations_
         .unwrap();
     let error = String::from_utf8_lossy(&failure.stderr);
     assert!(
-        error.contains("Cannot claim the local tree CAS destination")
+        error.contains("Cannot claim the local CAS destination")
             || error.contains("Different CAS snapshot already recorded"),
         "{error}"
     );
@@ -258,6 +274,18 @@ fn concurrent_tree_publishers_choose_one_snapshot_and_keep_version_reservations_
     );
 
     // A well-formed but inconsistent reservation cannot supersede an older full snapshot.
+    let other_version = store.join(".projr/cas-tree-versions/v1.2.5");
+    fs::write(&other_version, format!("{}\n", id[0])).unwrap();
+    let mismatch = proj::cas_archive::export(upath(&first), upath(&store))
+        .err()
+        .unwrap();
+    assert!(
+        mismatch
+            .to_string()
+            .contains("names a snapshot with a different version")
+    );
+    fs::remove_file(other_version).unwrap();
+
     fs::write(store.join(reservation), format!("{}\n", "a".repeat(64))).unwrap();
     let error = proj::cas_archive::export(upath(&first), upath(&store))
         .err()
@@ -457,7 +485,12 @@ fn preview_restores_selected_store_and_project_metadata_bytes_without_publicatio
     let (_temp, root, mut config) = setup("both");
     let store = root.parent().unwrap().join("store");
     success(command(&root).arg("build").output().unwrap());
-    config["dev"]["hooks"] = json!({"pre":["pre.py"]});
+    fs::write(store.join("Payload"), b"original bytes").unwrap();
+    let rename = "from pathlib import Path\nPath('../store/Payload').rename('../store/rename-tmp')\nPath('../store/rename-tmp').rename('../store/payload')\n";
+    #[cfg(unix)]
+    let rename = rename.to_owned() + "Path('../store/transient-link').symlink_to('../VERSION')\n";
+    fs::write(root.join("rename.py"), rename).unwrap();
+    config["dev"]["hooks"] = json!({"pre":["pre.py", "rename.py"]});
     fs::write(root.join("pre.py"),b"from pathlib import Path\nassert Path(\x27../store/.projr/build.lock\x27).is_file()\nPath(\x27../store/preview-only\x27).write_text(\x27temporary\x27)\nPath(\x27.projr/remotes/preview-only\x27).write_text(\x27temporary\x27)\n").unwrap();
     save(&root, &config);
     let before_store = files(&store);

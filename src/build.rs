@@ -1167,12 +1167,14 @@ pub fn build_project_with_policies(
                 }
             }
         }
+        let mut preview_stores = Vec::new();
         if is_dev {
             for target in &ordinary {
                 managed.push(target.base.clone().into_std_path_buf());
             }
             for target in &cas_trees {
                 managed.push(target.base.clone().into_std_path_buf());
+                preview_stores.push(target.base.clone());
             }
             if !cas_trees.is_empty()
                 || !xet.is_empty()
@@ -1184,14 +1186,12 @@ pub fn build_project_with_policies(
             // Capture configured local publication stores without invoking publication.
             if let Some(remotes) = &config.remotes.local {
                 for remote in remotes.values() {
-                    let destination =
-                        crate::path_safety::resolve_path(remote.path.as_std_path(), true)?;
-                    if root_identity.starts_with(&destination) {
-                        anyhow::bail!(
-                            "Preview publication recovery path contains the project root"
-                        );
-                    }
-                    managed.push(destination);
+                    let destination = camino::Utf8PathBuf::try_from(
+                        crate::path_safety::resolve_path(remote.path.as_std_path(), true)?,
+                    )?;
+                    crate::cas_tree::project_target(project_root, &destination, false)?;
+                    managed.push(destination.clone().into_std_path_buf());
+                    preview_stores.push(destination);
                 }
             }
             for name in [".git", ".hg", ".svn"] {
@@ -1238,11 +1238,7 @@ pub fn build_project_with_policies(
                     .map(|path| path.as_std_path().to_owned()),
             );
         }
-        let preview_claims = if is_dev {
-            crate::cas_remote::preview_claims(&cas_trees)?
-        } else {
-            Vec::new()
-        };
+        let preview_claims = crate::cas_remote::preview_claims(preview_stores)?;
         let backup = crate::build_state::BuildState::capture_with_claims(
             &recovery_caches,
             &managed,

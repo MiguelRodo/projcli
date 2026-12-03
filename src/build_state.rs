@@ -154,7 +154,7 @@ impl BuildState {
     pub(crate) fn restore_result(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         let mut failures = Vec::new();
         for (target, saved) in &self.entries {
-            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims) {
+            if let Err(error) = restore_entry(target, saved.as_deref(), &self.claims, false) {
                 failures.push(format!("{}: {error:#}", target.display()));
             }
         }
@@ -270,6 +270,7 @@ fn restore_entry(
     target: &Path,
     saved: Option<&Path>,
     claims: &[DestinationClaim],
+    inside_claimed_directory: bool,
 ) -> anyhow::Result<()> {
     let mut contains_claim = false;
     for claim in claims {
@@ -287,17 +288,32 @@ fn restore_entry(
     }
     if contains_claim {
         let saved = saved.context("Missing recovery copy of claimed directory")?;
-        let mut entries = std::collections::BTreeSet::new();
-        for path in [target, saved] {
-            for entry in fs::read_dir(path)? {
-                entries.insert(entry?.file_name());
+        let names = |path: &Path| -> std::io::Result<std::collections::BTreeSet<_>> {
+            fs::read_dir(path)?
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect()
+        };
+        let current = names(target)?;
+        let original = names(saved)?;
+        let mut failures = Vec::new();
+        // Remove new spellings first on filesystems where two names can alias.
+        for name in current.difference(&original) {
+            if let Err(error) = restore_entry(&target.join(name), None, claims, true) {
+                failures.push(format!("{name:?}: {error:#}"));
             }
         }
-        for name in entries {
-            let original = saved.join(&name);
-            let original = original.try_exists()?.then_some(original.as_path());
-            restore_entry(&target.join(name), original, claims)?;
+        for name in original {
+            if let Err(error) =
+                restore_entry(&target.join(&name), Some(&saved.join(&name)), claims, true)
+            {
+                failures.push(format!("{name:?}: {error:#}"));
+            }
         }
+        anyhow::ensure!(
+            failures.is_empty(),
+            "Cannot restore claimed directory entries: {}",
+            failures.join(", ")
+        );
         fs::set_permissions(target, fs::metadata(saved)?.permissions())?;
         return Ok(());
     }
@@ -319,9 +335,22 @@ fn restore_entry(
         Ok(metadata) => {
             // Refuse substituted links, including directory junctions, rather than following them.
             if metadata.file_type().is_symlink() {
-                anyhow::bail!("Managed state was replaced with a symlink");
-            }
-            if metadata.is_dir() {
+                anyhow::ensure!(
+                    inside_claimed_directory,
+                    "Managed state was replaced with a symlink"
+                );
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::FileTypeExt;
+                    if metadata.file_type().is_symlink_dir() {
+                        fs::remove_dir(target)?;
+                    } else {
+                        fs::remove_file(target)?;
+                    }
+                }
+                #[cfg(not(windows))]
+                fs::remove_file(target)?;
+            } else if metadata.is_dir() {
                 fs::remove_dir_all(target)?;
             } else if metadata.is_file() {
                 fs::remove_file(target)?;

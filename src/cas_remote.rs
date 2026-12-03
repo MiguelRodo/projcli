@@ -301,18 +301,18 @@ pub(crate) struct PreparedTree {
     previous: Option<String>,
 }
 
-fn claim_destination(target: &Target) -> Result<crate::attempt::DestinationClaim> {
-    crate::attempt::DestinationClaim::acquire(&target.base)
-        .context("Cannot claim the local tree CAS destination")
+fn claim_destination(base: &Utf8Path) -> Result<crate::attempt::DestinationClaim> {
+    crate::attempt::DestinationClaim::acquire(base)
+        .context("Cannot claim the local CAS destination")
 }
 
-/// Claim selected tree stores that preview capture and recovery can write.
-pub(crate) fn preview_claims(targets: &[Target]) -> Result<Vec<crate::attempt::DestinationClaim>> {
-    targets
-        .iter()
-        .filter(|target| target.style == Style::Tree)
-        .map(claim_destination)
-        .collect()
+/// Claim every local CAS store selected for preview capture and recovery.
+pub(crate) fn preview_claims(
+    mut stores: Vec<Utf8PathBuf>,
+) -> Result<Vec<crate::attempt::DestinationClaim>> {
+    stores.sort();
+    stores.dedup();
+    stores.iter().map(|base| claim_destination(base)).collect()
 }
 
 fn prepare_tree(root: &Utf8Path, target: &Target, version: &str) -> Result<PreparedTree> {
@@ -320,7 +320,7 @@ fn prepare_tree(root: &Utf8Path, target: &Target, version: &str) -> Result<Prepa
     let key = version.cache_key();
     let relative = format!("{}{key}", crate::cas_tree::VERSION_RECORDS);
     crate::cas_tree::native(&target.base, &relative)?;
-    let claim = claim_destination(target)?;
+    let claim = claim_destination(&target.base)?;
     let version_path = crate::cas_tree::native(&target.base, &relative)?;
     let mut previous = if version_path.try_exists()? {
         Some(crate::cas_tree::read_version_record(&version_path, &key)?)
