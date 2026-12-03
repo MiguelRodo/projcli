@@ -167,8 +167,10 @@ impl Producer {
         let directory = physical(&self.stage.join(label))?;
         if label == "docs" && !yml::configuration_entry_exists(&directory)? {
             // Native projr uses the configured project-relative docs path.
-            let configured = physical(&self.config.get_path(&self.root, label)?)?;
-            if let Ok(relative) = configured.strip_prefix(&self.root)
+            let configured = self.config.get_path(&self.root, label)?;
+            let configured = lexical(Utf8Path::new(&path_safety::tool_path_text(&configured)?));
+            let root = path_safety::tool_path_text(&self.root)?;
+            if let Ok(relative) = configured.strip_prefix(&root)
                 && !relative.as_str().is_empty()
             {
                 anyhow::ensure!(
@@ -219,9 +221,53 @@ pub(crate) fn protect(
     definition: &Definition,
     destinations: &[Utf8PathBuf],
 ) -> Result<()> {
-    let path = definition.path_from(consumer)?;
-    let root = Utf8PathBuf::try_from(path_safety::resolve_path(path.as_std_path(), false)?)?;
+    let root = offline_identity(definition.path_from(consumer)?)?;
     check_destinations(consumer, &root, destinations)
+}
+
+// Normalize an absolute spelling without reading the configured final tree.
+fn lexical(path: &Utf8Path) -> Utf8PathBuf {
+    use camino::Utf8Component;
+    let mut normalized = Utf8PathBuf::new();
+    for part in path.components() {
+        match part {
+            Utf8Component::CurDir => {}
+            Utf8Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(part.as_str()),
+        }
+    }
+    normalized
+}
+
+fn offline_identity(path: Utf8PathBuf) -> Result<Utf8PathBuf> {
+    let mut path = lexical(&path);
+    for _ in 0..40 {
+        let fail = match path_safety::resolve_path(path.as_std_path(), false) {
+            Ok(resolved) => return Ok(Utf8PathBuf::try_from(resolved)?),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        // A dangling link still identifies a location that another fetch must
+        // leave alone, even when the producer itself needs no read.
+        let Some(link) = path.ancestors().find(|ancestor| {
+            fs::symlink_metadata(ancestor).is_ok_and(|metadata| metadata.is_symlink())
+                && !ancestor.exists()
+        }) else {
+            return Err(fail);
+        };
+        let target = Utf8PathBuf::try_from(fs::read_link(link)?)?;
+        let parent = link.parent().context("Producer link has no parent")?;
+        path = lexical(&parent.join(target).join(path.strip_prefix(link)?));
+    }
+    anyhow::bail!("Too many links resolving the offline producer")
 }
 
 fn check_destinations(

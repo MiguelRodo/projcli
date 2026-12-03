@@ -349,6 +349,25 @@ remotes:
     fs::write(producer.join("_projr.yml"), original_config).unwrap();
     #[cfg(unix)]
     {
+        let unused = base.join("unused");
+        std::os::unix::fs::symlink(&unused, producer.join("reports")).unwrap();
+        success(proj(&consumer, &["source", "--remote", "first"]));
+        assert!(!unused.exists());
+
+        let parked = base.join("producer-offline");
+        fs::rename(&producer, &parked).unwrap();
+        std::os::unix::fs::symlink(&unused, &producer).unwrap();
+        let disjoint = config.replace("../producer/input", "other-input");
+        fs::write(consumer.join("_projr.yml"), disjoint).unwrap();
+        success(proj(&consumer, &["source", "--cue", "if-empty"]));
+        assert_eq!(
+            fs::read(consumer.join("other-input/other.txt")).unwrap(),
+            b"other source"
+        );
+        assert!(!unused.exists());
+        fs::remove_file(&producer).unwrap();
+        fs::rename(parked, &producer).unwrap();
+
         let external = base.join("external.yml");
         fs::rename(producer.join("_projr.yml"), &external).unwrap();
         std::os::unix::fs::symlink(external, producer.join("_projr.yml")).unwrap();
