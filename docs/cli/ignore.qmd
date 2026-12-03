@@ -99,3 +99,15 @@ receives the regular-expression equivalents `(^|/)\.vdoc\.`,
 `^_projr-local\.yml$`. These lines sit outside the block: edit or delete them
 freely. Seeding happens only while no block exists, so deleted defaults are not
 restored by later refreshes.
+
+
+Directory initialization and production builds refresh the managed Git rules for
+`.Renviron`, `.env`, `.env.local` and `.httr-oauth`. The names match at any
+depth under the project root. Git continues to track files already in its index and honors explicit
+negations below the managed block. In an R package the managed R-build rules
+also exclude these four files from the package root.
+
+An existing checkout can already contain an untracked credential file before
+its first refresh. Git-committing builds check for pending changes before they
+refresh ignores. In that case run `proj init directories`, review and commit the
+updated ignore rules, then run the build.
