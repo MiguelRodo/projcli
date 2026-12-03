@@ -48,9 +48,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-cbacb80f1a78223cdd5ae40fea11107a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-021a68c5aa287a34fb7f6fb1dba309fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -847,7 +847,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to&lt;br/&gt;explicitly configured final roots"]
-  H["Source, production only:&lt;br/&gt;selected renv snapshot and documentation;&lt;br/&gt;render existing README, then capture output inventory"]
+  H["Source, production only:&lt;br/&gt;selected renv snapshot and documentation;&lt;br/&gt;update citations, render README,&lt;br/&gt;then capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;&lt;br/&gt;close managed recovery boundary"]
   S["[R] Export configured local CAS&lt;br/&gt;destinations, if selected"]
@@ -1036,7 +1036,7 @@ flowchart TB
   B --&gt; C["Capture raw / opted-in cache&lt;br/&gt;Save pre snapshot in selected cache when present"]
   C --&gt; D["Existing pre-clear / analysis / post-clear"]
   D --&gt; E["Restore renderer and native state&lt;br/&gt;Promote selected output/docs"]
-  E --&gt; F["Capture output/docs and write manifest history&lt;br/&gt;Prepend BUILDLOG and CHANGELOG entries"]
+  E --&gt; F["Update selected citation files and render README&lt;br/&gt;Capture output/docs and write manifest history&lt;br/&gt;Prepend BUILDLOG and CHANGELOG entries"]
   F --&gt; G["Existing optional publication&lt;br/&gt;End hooks then next-dev"]
 </pre>
 </div>
