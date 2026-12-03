@@ -248,6 +248,14 @@ persistent credentials. Local build success remains distinct from publication fa
 
 ## Bounded preview managed-state recovery
 
+When an existing release VERSION matches the most recent completed BUILDLOG
+heading, development source restores its development successor before capturing
+the preview baseline. Hooks and analysis see that version. DESCRIPTION follows
+the configured synchronization policy. On a tracked release, the repair requires
+clean version files and records the transition in worktree-local Git metadata
+so the next production build can recognise those exact edits. Other preview starts retain their on-disk
+version bytes or absence.
+
 Preview captures managed root files/config/VERSION, selected inputs, declared
 output/docs trees, configured local publication stores and ordinary VCS metadata.
 Restore exact captured bytes/presence on both success and failure; restoration
@@ -1077,6 +1085,18 @@ Experimental GitHub Xet candidate uses trusted Git project locators, the same lo
 
 Configured complete-store GitHub CAS candidate follows the same verified immutable-export-before-project-locators/Git boundary as Xet. It uses file-level CAS with no helper. Explicit new-backend style and auto/remote metadata placement only are currently supported; no implicit intersection default, migration, remote-only discovery or distributed head. Ordinary latest/archive and local CAS semantics remain unchanged.
 
+### Selected production citation files
+
+`build.cite` is opt-in and applies to existing `CITATION.cff`, `codemeta.json`
+and `inst/CITATION`. Production output builds prepare release-version updates
+before hooks and apply them after analysis, before the manifest and release
+histories. If citation files and README rendering are both selected, the README
+renders after citation updates and before release output capture so its generated
+files enter the manifest. Preview and disabled-output builds skip citation
+preparation. The build verifies the original bytes before replacement and includes
+each file in local recovery. For supported formats and fields, see
+[build configuration](configuration.qmd).
+
 ## VERSION-authoritative DESCRIPTION synchronization (source candidate)
 
 Project VERSION writes use the projr single-line form, including the leading
@@ -1382,7 +1402,8 @@ and excludes known failures. Different build and code revisions can be
 selected together. A top-level `proj reproduce` verifies the recorded release's tracked raw
 inputs, executes its local plain scripts and hooks in a detached clone using
 the selected build version, promotes outputs and compares their file bytes.
-The caller's source tree and publication destinations remain separate from the
+When production would update an existing citation file, replay stops before
+the start hooks. The caller's source tree and publication destinations remain separate from the
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.

@@ -33,7 +33,7 @@ The CLI keeps a requested checkout directory for inspection after execution fail
 With no `--path`, a successful replay keeps its clone under the temporary directory
 and reports its path. Inside the clone it restores the code
 revision's VERSION after execution. Renderer projects, individual documents,
-enabled R housekeeping (including detected README and renv actions), directory includes and dependency reconstruction for DESCRIPTION/renv.lock
+enabled R housekeeping (including detected README and renv actions), existing selected citation files, directory includes and dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. It requires raw inputs in the baseline checkout. Script output
 streams to stderr in human and machine modes.
