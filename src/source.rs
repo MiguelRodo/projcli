@@ -560,7 +560,7 @@ fn plan_remote(
             staging: None,
         })
     };
-    let producer_root = if let Some(definition) = &target.project {
+    if target.project.is_some() {
         anyhow::ensure!(
             matches!(context.credentials, ReadCredentials::Registered(_)),
             "An automatic fetch from a newly cloned project cannot read a local producer"
@@ -569,14 +569,7 @@ fn plan_remote(
             settings.version == "latest",
             "A producer dev source only supports version latest"
         );
-        Some(source_project::root(
-            context.root,
-            definition,
-            context.destinations,
-        )?)
-    } else {
-        None
-    };
+    }
     if settings.cue == "if-empty" {
         // Folders with files are left alone, so the remote is skipped (works offline).
         let mut present = true;
@@ -590,7 +583,8 @@ fn plan_remote(
             return Ok(());
         }
     }
-    if let Some((definition, root)) = target.project.as_ref().zip(producer_root) {
+    if let Some(definition) = &target.project {
+        let root = source_project::root(context.root, definition, context.destinations)?;
         let producer = Producer::open(root, definition)?;
         let version = producer.version();
         let mut directories = Vec::new();
@@ -746,8 +740,7 @@ fn plan_label(
             (snapshot.id, snapshot.files)
         }
         Payload::Producer(directory) => {
-            let files = get::hash_dir(directory, from)?;
-            source_project::require_directory(directory)?;
+            let files = crate::manifest::inventory_required(directory, false)?;
             (Some(get::snapshot_id(&files)), Some(files))
         }
     };

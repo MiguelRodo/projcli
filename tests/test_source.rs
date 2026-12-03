@@ -278,14 +278,14 @@ fn producer_dev_accepts_native_release_version_staging_and_protects_all_destinat
     let base = temporary.path().canonicalize().unwrap();
     let producer = base.join("producer");
     let consumer = base.join("consumer");
-    let staged = producer.join(".projr/v1.2.3/docs");
+    let staged = producer.join(".projr/v1.2.3/reports");
     fs::create_dir_all(&staged).unwrap();
     fs::create_dir_all(&consumer).unwrap();
     fs::write(staged.join("value.txt"), b"native stage").unwrap();
     fs::write(producer.join("VERSION"), b"v1.2.3\n").unwrap();
     fs::write(
         producer.join("_projr.yml"),
-        "directories: {docs: {path: docs}}\n",
+        "directories: {docs: {path: reports}}\n",
     )
     .unwrap();
     let config = "
@@ -323,6 +323,10 @@ remotes:
         let external = base.join("external.yml");
         fs::rename(producer.join("_projr.yml"), &external).unwrap();
         std::os::unix::fs::symlink(external, producer.join("_projr.yml")).unwrap();
+        success(proj(
+            &consumer,
+            &["source", "--remote", "first", "--cue", "if-empty"],
+        ));
         assert!(
             failure(proj(&consumer, &["source", "--remote", "first"]))
                 .to_ascii_lowercase()

@@ -6135,8 +6135,9 @@ transport; the CLI validates values and owns the workflow.
   named profile with its own staging cache, then fetch before the consumer's
   hooks. Missing and occupied stages, local conflicts and external staging
   rejection have disposable fixtures. A native R fixture built with projr 0.15.0
-  verifies fetches from actual upstream previews at both development and release
-  checkout versions. Release-stage project reads remain open.
+  verifies fetches from actual upstream previews at development and release
+  checkout versions, including docs staged under a custom path. Release-stage
+  project reads remain open.
 - **Ponytail (full).** Reuse the staging resolver, MD5 verification, source
   records, conflict handling and per-file installer. The producer lookup does
   not change cwd, evaluate producer code or write into the producer.

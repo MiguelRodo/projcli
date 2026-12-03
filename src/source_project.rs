@@ -156,15 +156,22 @@ impl Producer {
         if !paths::is_managed_output(label) {
             return Ok(None);
         }
-        let dir = physical(&self.stage.join(label))?;
-        match fs::symlink_metadata(&dir) {
-            Ok(metadata) if metadata.is_dir() => Ok(Some(dir)),
-            Ok(_) => anyhow::bail!("Producer dev output is not a directory: {dir}"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => {
-                Err(error).with_context(|| format!("Cannot inspect producer dev output {dir}"))
+        let directory = physical(&self.stage.join(label))?;
+        if label == "docs" && !yml::configuration_entry_exists(&directory)? {
+            // Native projr uses the configured project-relative docs path.
+            let configured = self.config.get_path(&self.root, label)?;
+            if let Ok(relative) = configured.strip_prefix(&self.root)
+                && !relative.as_str().is_empty()
+            {
+                let native = physical(&self.stage.join(relative))?;
+                anyhow::ensure!(
+                    native.starts_with(&self.stage),
+                    "Producer docs staging must be inside its preview directory"
+                );
+                return existing_directory(native);
             }
         }
+        existing_directory(directory)
     }
 
     /// Check for a producer writer or version transition after staging the reads.
@@ -228,6 +235,17 @@ pub(crate) fn require_directory(path: &Utf8Path) -> Result<()> {
         "Producer dev output changed type: {path}"
     );
     Ok(())
+}
+
+fn existing_directory(dir: Utf8PathBuf) -> Result<Option<Utf8PathBuf>> {
+    match fs::symlink_metadata(&dir) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some(dir)),
+        Ok(_) => anyhow::bail!("Producer dev output is not a directory: {dir}"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(error).with_context(|| format!("Cannot inspect producer dev output {dir}"))
+        }
+    }
 }
 
 fn check_claim(root: &Utf8Path) -> Result<()> {
