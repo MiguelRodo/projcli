@@ -854,6 +854,24 @@ pub(crate) struct DevTransition {
     description_development: Option<String>,
 }
 
+impl DevTransition {
+    fn matches_root(&self, root: &camino::Utf8Path) -> bool {
+        match self.schema {
+            1 => self.root == root.as_str(),
+            2 => self.root == blake3::hash(root.as_str().as_bytes()).to_hex().as_str(),
+            _ => false,
+        }
+    }
+
+    fn matches_release(&self, bytes: &[u8]) -> bool {
+        match self.schema {
+            1 => self.release.as_bytes() == bytes,
+            2 => self.release == blake3::hash(bytes).to_hex().as_str(),
+            _ => false,
+        }
+    }
+}
+
 fn transition_path(root: &camino::Utf8Path, git: &SystemGit) -> anyhow::Result<std::path::PathBuf> {
     let directory = std::path::PathBuf::from(git.run_cmd(&["rev-parse", "--absolute-git-dir"])?);
     anyhow::ensure!(
@@ -861,8 +879,8 @@ fn transition_path(root: &camino::Utf8Path, git: &SystemGit) -> anyhow::Result<s
         "Git metadata directory is invalid"
     );
     crate::path_safety::resolve_path(&directory, true)?;
-    let _ = root;
-    Ok(directory.join("projcli-dev-transition.json"))
+    let key = blake3::hash(root.as_str().as_bytes());
+    Ok(directory.join(format!("projcli-dev-transition-{key}.json")))
 }
 
 fn git_object_bytes(git: &SystemGit, object: &str) -> anyhow::Result<Vec<u8>> {
@@ -904,7 +922,11 @@ fn owned_dev_transition_matches(
     git: &SystemGit,
     description_dirty: bool,
 ) -> anyhow::Result<bool> {
-    let path = transition_path(root, git)?;
+    let mut path = transition_path(root, git)?;
+    if !path.try_exists()? {
+        // Earlier releases used a single witness, bound internally to the root and HEAD.
+        path.set_file_name("projcli-dev-transition.json");
+    }
     crate::path_safety::resolve_path(&path, true)?;
     let metadata = match std::fs::metadata(&path) {
         Ok(metadata) => metadata,
@@ -934,10 +956,9 @@ fn owned_dev_transition_matches(
         true
     };
     Ok(description_matches
-        && record.schema == 1
-        && record.root == root.as_str()
+        && record.matches_root(root)
         && record.head == git.run_cmd(&["rev-parse", "HEAD"])?
-        && record.release.as_bytes() == git_file_bytes(git)?
+        && record.matches_release(&git_file_bytes(git)?)
         && record.development.as_bytes() == std::fs::read(root.join("VERSION"))?)
 }
 
@@ -965,20 +986,29 @@ pub(crate) fn capture_dev_transition(
         "Committed VERSION must be a regular file"
     );
     if preview {
-        let mut cmd = git_command_in(Some(root), environment)?;
-        cmd.current_dir(root).args([
+        let paths: &[&str] = if sync_description {
+            &["VERSION", "DESCRIPTION"]
+        } else {
+            &["VERSION"]
+        };
+        let mut flags = vec!["ls-files", "-v", "--"];
+        flags.extend_from_slice(paths);
+        anyhow::ensure!(
+            git.run_cmd(&flags)?
+                .lines()
+                .all(|line| line.starts_with("H ")),
+            "Preview version repair requires normally tracked version files"
+        );
+        let mut status = vec![
+            "--no-optional-locks",
             "status",
             "--porcelain",
             "--untracked-files=no",
             "--",
-            "VERSION",
-        ]);
-        if sync_description {
-            cmd.arg("DESCRIPTION");
-        }
-        let result = cmd.output()?;
+        ];
+        status.extend_from_slice(paths);
         anyhow::ensure!(
-            result.status.success() && result.stdout.is_empty(),
+            git.run_cmd(&status)?.is_empty(),
             "Preview version repair requires clean tracked VERSION and synchronized DESCRIPTION"
         );
     }
@@ -1019,10 +1049,10 @@ pub(crate) fn capture_dev_transition(
         );
     }
     Ok(Some(DevTransition {
-        schema: 1,
-        root: root.to_string(),
+        schema: 2,
+        root: blake3::hash(root.as_str().as_bytes()).to_hex().to_string(),
         head: git.run_cmd(&["rev-parse", "HEAD"])?,
-        release: committed,
+        release: blake3::hash(committed.as_bytes()).to_hex().to_string(),
         development: crate::version::version_file_content(development),
         description_release,
         description_working_release,
@@ -1041,7 +1071,7 @@ pub(crate) fn record_dev_transition(
     };
     anyhow::ensure!(
         record.head == git.run_cmd(&["rev-parse", "HEAD"])?
-            && record.release.as_bytes() == git_file_bytes(&git)?,
+            && record.matches_release(&git_file_bytes(&git)?),
         "Git state changed during end hooks; development transition was not applied"
     );
     if let Some(expected) = &record.description_release {
