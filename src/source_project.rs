@@ -53,6 +53,14 @@ impl Definition {
         Ok(definition)
     }
 
+    fn path_from(&self, consumer: &Utf8Path) -> Result<Utf8PathBuf> {
+        let path = self
+            .path
+            .as_ref()
+            .context("A dev source requires a local producer path")?;
+        Ok(consumer.join(path))
+    }
+
     /// Whether the definition selects a local producer's preview output.
     pub(crate) fn is_dev(&self) -> bool {
         self.stage.as_deref() == Some("dev")
@@ -159,10 +167,18 @@ impl Producer {
         let directory = physical(&self.stage.join(label))?;
         if label == "docs" && !yml::configuration_entry_exists(&directory)? {
             // Native projr uses the configured project-relative docs path.
-            let configured = self.config.get_path(&self.root, label)?;
+            let configured = physical(&self.config.get_path(&self.root, label)?)?;
             if let Ok(relative) = configured.strip_prefix(&self.root)
                 && !relative.as_str().is_empty()
             {
+                anyhow::ensure!(
+                    self.config.directories.keys().all(|key| {
+                        key == "docs"
+                            || !paths::is_managed_output(key)
+                            || !path_safety::portable_paths_overlap(Utf8Path::new(key), relative)
+                    }),
+                    "Producer's native docs path overlaps another staged output"
+                );
                 let native = physical(&self.stage.join(relative))?;
                 anyhow::ensure!(
                     native.starts_with(&self.stage),
@@ -191,26 +207,39 @@ pub(crate) fn root(
     definition: &Definition,
     destinations: &[Utf8PathBuf],
 ) -> Result<Utf8PathBuf> {
-    let path = definition
-        .path
-        .as_ref()
-        .context("A dev source requires a local producer path")?;
-    let root = physical(&if path.is_absolute() {
-        path.clone()
-    } else {
-        consumer.join(path)
-    })?;
+    let root = physical(&definition.path_from(consumer)?)?;
+    check_destinations(consumer, &root, destinations)?;
+    Ok(root)
+}
+
+/// Protect an offline producer from writes made by a different source.
+/// Resolve its identity without opening its configuration or output files.
+pub(crate) fn protect(
+    consumer: &Utf8Path,
+    definition: &Definition,
+    destinations: &[Utf8PathBuf],
+) -> Result<()> {
+    let path = definition.path_from(consumer)?;
+    let root = Utf8PathBuf::try_from(path_safety::resolve_path(path.as_std_path(), false)?)?;
+    check_destinations(consumer, &root, destinations)
+}
+
+fn check_destinations(
+    consumer: &Utf8Path,
+    root: &Utf8Path,
+    destinations: &[Utf8PathBuf],
+) -> Result<()> {
     anyhow::ensure!(
-        path_safety::portable_path_key(consumer) != path_safety::portable_path_key(&root),
-        "A producer project cannot be the consumer checkout"
+        !path_safety::portable_path_key(consumer).starts_with(path_safety::portable_path_key(root)),
+        "A producer project cannot contain the consumer checkout"
     );
     for destination in destinations {
         anyhow::ensure!(
-            !path_safety::portable_paths_overlap(&root, &physical(destination)?),
+            !path_safety::portable_paths_overlap(root, &physical(destination)?),
             "Raw-input destination overlaps the producer project"
         );
     }
-    Ok(root)
+    Ok(())
 }
 
 fn checked_config(root: &Utf8Path, name: &str) -> Result<bool> {

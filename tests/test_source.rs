@@ -285,7 +285,7 @@ fn producer_dev_accepts_native_release_version_staging_and_protects_all_destinat
     fs::write(producer.join("VERSION"), b"v1.2.3\n").unwrap();
     fs::write(
         producer.join("_projr.yml"),
-        "directories: {docs: {path: reports}}\n",
+        "directories: {docs: {path: ../producer/reports}}\n",
     )
     .unwrap();
     let config = "
@@ -318,6 +318,35 @@ remotes:
         b"native stage"
     );
     assert_eq!(files(&producer), before);
+    let other = base.join("other");
+    let other_stage = other.join(".projr/v2.0.0-1/docs");
+    fs::create_dir_all(&other_stage).unwrap();
+    fs::write(other.join("VERSION"), b"v2.0.0-1\n").unwrap();
+    fs::write(
+        other.join("_projr.yml"),
+        "directories: {docs: {path: docs}}\n",
+    )
+    .unwrap();
+    fs::write(other_stage.join("other.txt"), b"other source").unwrap();
+    let error = failure(proj(&consumer, &["source", "--cue", "if-empty"]));
+    assert!(
+        error.contains("destination overlaps the producer"),
+        "{error}"
+    );
+    assert_eq!(files(&producer), before);
+
+    let original_config = fs::read(producer.join("_projr.yml")).unwrap();
+    fs::write(
+        producer.join("_projr.yml"),
+        "directories: {docs: {path: output}, output: {path: results}}\n",
+    )
+    .unwrap();
+    fs::create_dir(producer.join(".projr/v1.2.3/output")).unwrap();
+    assert!(
+        failure(proj(&consumer, &["source", "--remote", "first"]))
+            .contains("native docs path overlaps another staged output")
+    );
+    fs::write(producer.join("_projr.yml"), original_config).unwrap();
     #[cfg(unix)]
     {
         let external = base.join("external.yml");

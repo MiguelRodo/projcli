@@ -942,8 +942,18 @@ pub(crate) fn plan(
     };
     let mut plans = Vec::new();
     let mut conflicts = Vec::new();
-    for target in targets {
+    for target in &targets {
         plan_remote(&context, target, &mut plans, &mut conflicts)?;
+    }
+    let installs = plans
+        .iter()
+        .filter(|label| label.status == Status::Update)
+        .map(|label| label.path.clone())
+        .collect::<Vec<_>>();
+    if !installs.is_empty() {
+        for definition in targets.iter().filter_map(|target| target.project.as_ref()) {
+            source_project::protect(root, definition, &installs)?;
+        }
     }
     if !conflicts.is_empty() {
         return Err(Conflict(format!(
