@@ -262,6 +262,10 @@ github <- c(
 )
 unrelated <- file.path(root, "notes.txt")
 writeLines("untouched", unrelated)
+unrelated_alias <- file.path(root, "notes-copy.txt")
+if (.Platform$OS.type == "unix") {
+  stopifnot(file.link(unrelated, unrelated_alias))
+}
 Sys.setFileTime(unrelated, as.POSIXct("2001-01-01", tz = "UTC"))
 unrelated_mtime <- file.mtime(unrelated)
 dir.create(file.path(root, "output"))
@@ -335,6 +339,8 @@ stopifnot(
   !file.exists(file.path(root, "hook-ran"))
 )
 if (.Platform$OS.type == "unix") {
+  writeLines("disposable notes edit", unrelated)
+  stopifnot(identical(readLines(unrelated_alias), "disposable notes edit"))
   original_activation <- readLines(activation_copy)
   writeLines("# disposable activation edit", activation_path)
   stopifnot(identical(readLines(activation_copy), original_activation))

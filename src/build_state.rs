@@ -105,13 +105,17 @@ impl BuildState {
 
     /// On early native-check failure, keep entries with the original bytes and modes in place.
     /// An unreadable or changed entry still goes through the normal recovery path.
-    pub(crate) fn restore_changed(mut self, primary: anyhow::Error) -> anyhow::Error {
+    pub(crate) fn restore_changed(
+        mut self,
+        primary: anyhow::Error,
+        unlinked_paths: &[PathBuf],
+    ) -> anyhow::Error {
         self.entries.retain(|(target, saved)| {
             if crate::path_safety::resolve_path(target, true).is_err() {
                 return true;
             }
             let matches = match saved {
-                Some(saved) => crate::fs_utils::same_managed_tree(target, saved),
+                Some(saved) => crate::fs_utils::same_managed_tree(target, saved, unlinked_paths),
                 None => match fs::symlink_metadata(target) {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
                     result => result.map(|_| false),

@@ -4027,7 +4027,9 @@ Completed per-case observations are retained even if a later phase fails.
   checks dependencies with the captured run context after managed recovery
   capture and before Release setup. Callable settings and filters can write
   managed files. Early recovery preserves matching regular files and trees
-  in place and replaces newly linked files on Unix. Native renderer package
+  in place and restores the single-link requirement for R housekeeping paths
+  on Unix. Existing hard links in unrelated managed files keep their identity
+  if their content and permissions still match. Native renderer package
   probes retain their existing startup semantics.
 - **Ponytail (full).** One resolved action carries the phase selection through
   preflight, recovery and the existing R driver. The dependency check serves

@@ -270,11 +270,13 @@ pub(crate) fn close_owned_staging(staging: tempfile::TempDir) -> anyhow::Result<
 }
 
 /// Compare an existing managed path with a recovery copy by type, mode and bytes.
-/// Symbolic links and special files never match. On Unix, a hard-linked
-/// regular file also needs recovery. Read errors leave recovery to the caller.
+/// Symbolic links and special files never match. On Unix, regular files in
+/// previously link-free paths also need recovery if they acquired a hard link.
+/// Read errors leave recovery to the caller.
 pub(crate) fn same_managed_tree(
     current: &std::path::Path,
     original: &std::path::Path,
+    unlinked_paths: &[std::path::PathBuf],
 ) -> std::io::Result<bool> {
     let current_meta = fs::symlink_metadata(current)?;
     let original_meta = fs::symlink_metadata(original)?;
@@ -285,7 +287,9 @@ pub(crate) fn same_managed_tree(
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if current_meta.nlink() != 1 {
+            if current_meta.nlink() != 1
+                && unlinked_paths.iter().any(|path| current.starts_with(path))
+            {
                 return Ok(false);
             }
         }
@@ -301,7 +305,9 @@ pub(crate) fn same_managed_tree(
         for entry in fs::read_dir(original)? {
             let entry = entry?;
             let name = entry.file_name();
-            if !remaining.remove(&name) || !same_managed_tree(&current.join(name), &entry.path())? {
+            if !remaining.remove(&name)
+                || !same_managed_tree(&current.join(name), &entry.path(), unlinked_paths)?
+            {
                 return Ok(false);
             }
         }
