@@ -41,7 +41,8 @@ pub(crate) fn production_actions(
     Ok(actions)
 }
 
-fn enabled(actions: RBuildConfig) -> bool {
+/// Whether the resolved production action set needs an R housekeeping driver.
+pub(crate) fn enabled(actions: RBuildConfig) -> bool {
     actions.document || actions.readme == Some(true) || actions.renv_snapshot
 }
 
