@@ -186,7 +186,7 @@ fn prepare_inputs(
                 &record,
                 &templates,
                 destination.unwrap_or("archive"),
-                &env,
+                get::ReadCredentials::Default(&env),
                 &transfer,
             )?
             .context("The selected input archive is unavailable")?;

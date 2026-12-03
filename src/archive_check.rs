@@ -105,6 +105,7 @@ fn named(
                 root,
                 environment,
                 definition.repo.as_deref(),
+                definition.token.as_deref(),
             )?;
             Archive::Github { title, client, tag }
         });
