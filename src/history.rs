@@ -30,7 +30,7 @@ struct Files {
     rows: Vec<crate::manifest::ManifestRow>,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.starts_with("attempt-")
         && id.len() == 32
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

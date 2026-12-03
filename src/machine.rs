@@ -73,7 +73,7 @@ pub(crate) fn emit_argument_error() -> i32 {
 pub(crate) fn emit_capabilities() -> i32 {
     emit(Ok(json!({
         "capability_version": CAPABILITY_VERSION,
-        "machine_commands": ["capabilities", "init plan", "init readme", "init license", "init renv", "history", "reproduce compare", "restore", "source", "restore-repo", "get local", "get github", "remote restore", "remote verify", "remote versions", "remote download", "remote store", "remote github assets", "remote github upload", "remote github download", "remote github upload-directory", "remote github upload-metadata", "remote github download-directory", "path get", "version get", "version set", "yml read", "yml get", "yml parameter", "init", "ignore add", "ignore remove", "build", "build-dev"],
+        "machine_commands": ["capabilities", "init plan", "init readme", "init license", "init renv", "history", "reproduce", "reproduce checkout", "reproduce compare", "restore", "source", "restore-repo", "get local", "get github", "remote restore", "remote verify", "remote versions", "remote download", "remote store", "remote github assets", "remote github upload", "remote github download", "remote github upload-directory", "remote github upload-metadata", "remote github download-directory", "path get", "version get", "version set", "yml read", "yml get", "yml parameter", "init", "ignore add", "ignore remove", "build", "build-dev"],
         "non_interactive": true,
         "path_targets": ["safe", "final"],
         "path_fragments": true,
@@ -131,16 +131,31 @@ pub(crate) fn run(cli: &Cli) -> i32 {
                     "Cannot inspect existing project setup.",
                 )
             }),
-        Commands::Reproduce { command } => command
-            .run(&root)
-            .map(|report| json!({"comparison":report}))
-            .map_err(|error| {
-                eprintln!("Cannot compare outputs: {error:#}");
-                failure(
+        Commands::Reproduce { command, selection } => {
+            let (key, code, message) = match command {
+                None => (
+                    "replay",
+                    ErrorCode::CommandFailed,
+                    "Cannot replay the requested build.",
+                ),
+                Some(crate::ReproduceCommands::Compare { .. }) => (
+                    "comparison",
                     ErrorCode::QueryFailed,
                     "Cannot compare the requested build outputs.",
-                )
-            }),
+                ),
+                Some(crate::ReproduceCommands::Checkout(_)) => (
+                    "checkout",
+                    ErrorCode::CommandFailed,
+                    "Cannot prepare the requested build checkout.",
+                ),
+            };
+            crate::reproduce(&root, selection, command.as_ref())
+                .map(|result| json!({(key):result}))
+                .map_err(|error| {
+                    eprintln!("{message} {error:#}");
+                    failure(code, message)
+                })
+        }
         Commands::History { attempt, limit } => {
             proj::history::read(&root, attempt.as_deref(), *limit)
                 .map(|history| json!({"history":history}))

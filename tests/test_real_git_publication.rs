@@ -205,6 +205,26 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         assert_eq!(actual, expected);
     }
 
+    fn replay(&self, name: &str, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&self.root)
+            .args(["reproduce", "--path"])
+            .arg(
+                self.root
+                    .parent()
+                    .unwrap()
+                    .canonicalize()
+                    .unwrap()
+                    .join(name),
+            )
+            .args(args)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+            .output()
+            .unwrap()
+    }
+
     fn build(&self, fail_analysis: bool) -> Output {
         let output = self
             .command(env!("CARGO_BIN_EXE_proj"))
@@ -1191,6 +1211,603 @@ fn crlf_description_survives_git_lf_normalization_across_two_builds() {
             format!("Package: fixture\r\nVersion: {dev}\r\nTitle: Original\r\n").as_bytes()
         );
     }
+}
+
+#[test]
+fn reproduce_checkout_selects_build_and_code_independently_in_a_new_local_clone() {
+    let f = Fixture::new(false);
+    let seed = f.text(&["rev-parse", "HEAD"]);
+    let first = f.build(false);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let release = f.text(&["rev-parse", "HEAD"]);
+    let second = f.build(false);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let latest = f.text(&["rev-parse", "HEAD"]);
+    f.git(&["branch", "other", &seed]);
+    let before_status = f.git(&["status", "--porcelain"]);
+    let before_refs = f.git(&["show-ref"]);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let checkout = |name: &str, args: &[&str]| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&f.root)
+            .args(["reproduce", "checkout", "--path"])
+            .arg(parent.join(name))
+            .args(args)
+            .env("GIT_DIR", f.root.join("unusable-directory"))
+            .env("GIT_WORK_TREE", f.upstream.join("victim"))
+            .output()
+            .unwrap()
+    };
+    for (name, selectors, build, code, version) in [
+        ("default", vec![], &latest, &latest, "v1.2.5"),
+        (
+            "earlier",
+            vec!["--commit", &release[..10]],
+            &release,
+            &release,
+            "v1.2.4",
+        ),
+        (
+            "exact",
+            vec!["--branch", "analysis-fixture", "--version", "1.2.4"],
+            &release,
+            &release,
+            "v1.2.4",
+        ),
+        (
+            "other-code",
+            vec!["--commit", &seed, "--version", "v1.2.5"],
+            &latest,
+            &seed,
+            "v1.2.5",
+        ),
+    ] {
+        let out = checkout(name, &selectors);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let selected = &value["result"]["checkout"];
+        assert_eq!(selected["build_commit"], build.as_str());
+        assert_eq!(selected["code_commit"], code.as_str());
+        assert_eq!(selected["version"], version);
+        assert_eq!(selected["branch"], "analysis-fixture");
+        let head = f.git_at(&parent.join(name), &["rev-parse", "HEAD"]);
+        assert_eq!(String::from_utf8(head).unwrap().trim(), code);
+    }
+    // An existing destination survives. A failed selection creates no checkout.
+    fs::write(parent.join("default/kept"), "kept").unwrap();
+    assert!(!checkout("default", &[]).status.success());
+    assert_eq!(fs::read(parent.join("default/kept")).unwrap(), b"kept");
+    assert!(!checkout("missing", &["--commit", &seed]).status.success());
+    assert!(!parent.join("missing").exists());
+    assert!(
+        !checkout("missing", &["--version", "4.3.2"])
+            .status
+            .success()
+    );
+    assert!(!parent.join("missing").exists());
+    assert_eq!(f.git(&["status", "--porcelain"]), before_status);
+    assert_eq!(f.git(&["show-ref"]), before_refs);
+    assert!(!f.upstream.join("victim").exists());
+    assert!(
+        !checkout("off-branch", &["--branch", "other", "--commit", &latest])
+            .status
+            .success()
+    );
+    assert!(!parent.join("off-branch").exists());
+
+    let (receipt_name, mut receipt) = f.pending_receipt();
+    let receipt_path = format!(".projr/attempts/{receipt_name}");
+    receipt["snapshot_hash"] = serde_json::Value::String("0".repeat(64));
+    fs::write(
+        f.root.join(&receipt_path),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    f.git(&["add", "-f", "--", &receipt_path]);
+    f.git(&["commit", "-m", "retain broken receipt"]);
+    let out = checkout("broken", &["--version", "1.2.5"]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Invalid receipt"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!parent.join("broken").exists());
+}
+
+#[test]
+fn reproduce_executes_release_scripts_in_a_detached_clone_without_publishing_or_bumping() {
+    let f = Fixture::new(true);
+    // The recorded raw files are tracked in Git. The analysis must actually
+    // run at the selected version; the release's final result is also tracked.
+    fs::create_dir(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "known bytes").unwrap();
+    let config = f.root.join("_projr.yml");
+    let text = fs::read_to_string(&config)
+        .unwrap()
+        .replace("  cache:", "  raw: {path: raw, ignore: []}\n  cache:");
+    fs::write(config, text).unwrap();
+    fs::write(f.root.join("analysis.py"),r#"import os,json,subprocess
+from pathlib import Path
+def query(*args):
+    return json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'],'--machine',*args]))['result']
+out=Path(query('path','get','--label','output','results.csv')['path'])
+out.parent.mkdir(parents=True,exist_ok=True)
+out.write_bytes(Path('raw/in').read_bytes()+query('version','get')['text'].encode())
+print('analysis replay witness')
+"#).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "tracked raw inputs and analysis"]);
+    let build = f.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let release = f.text(&["rev-parse", "HEAD"]);
+    let version = fs::read(f.root.join("VERSION")).unwrap();
+    let refs = f.git_at(&f.upstream, &["show-ref"]);
+    let status = f.git(&["status", "--porcelain"]);
+    let parent = f.root.parent().unwrap().canonicalize().unwrap();
+    let replay = |name: &str, args: &[&str]| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--machine", "--project"])
+            .arg(&f.root)
+            .args(["reproduce", "--path"])
+            .arg(parent.join(name))
+            .args(args)
+            .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+            .output()
+            .unwrap()
+    };
+    // previous.csv was a stale tracked output that the original build retained.
+    // Its absence proves the clone really started clean.
+    let out = replay("run", &["--version", "1.2.4"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &value["result"]["replay"];
+    assert_eq!(report["comparison"]["exact"], false);
+    assert_eq!(report["comparison"]["directories"][0]["missing"], 1);
+    assert_eq!(report["comparison"]["directories"][0]["identical"], 1);
+    assert_eq!(report["checkout"]["build_commit"], release);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
+    let fork = parent.join("run");
+    assert_eq!(
+        fs::read(fork.join("released/results.csv")).unwrap(),
+        fs::read(f.root.join("released/results.csv")).unwrap()
+    );
+    assert!(!fork.join("released/previous.csv").exists());
+    assert_eq!(
+        f.git_at(&fork, &["show", "HEAD:VERSION"]),
+        fs::read(fork.join("VERSION")).unwrap()
+    );
+    assert_eq!(
+        f.git_at(&fork, &["rev-parse", "HEAD"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+    assert_eq!(f.git(&["status", "--porcelain"]), status);
+    assert_eq!(fs::read(f.root.join("VERSION")).unwrap(), version);
+
+    // Run the first release's code against a newer build's changed raw bytes.
+    // The baseline has no stale result; every generated file must now match.
+    fs::write(f.root.join("raw/in"), "next input").unwrap();
+    fs::remove_file(f.root.join("released/previous.csv")).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "change the raw input and remove the obsolete output",
+    ]);
+    let build = f.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let baseline_commit = f.text(&["rev-parse", "HEAD"]);
+    let refs = f.git_at(&f.upstream, &["show-ref"]);
+    let out = replay("exact", &["--commit", &release, "--version", "1.2.5"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &value["result"]["replay"];
+    assert_eq!(report["comparison"]["exact"], true);
+    assert_eq!(report["checkout"]["code_commit"], release);
+    assert_eq!(report["checkout"]["build_commit"], baseline_commit);
+    assert_eq!(
+        fs::read(parent.join("exact/raw/in")).unwrap(),
+        b"next input"
+    );
+    assert_eq!(
+        fs::read(parent.join("exact/released/results.csv")).unwrap(),
+        fs::read(f.root.join("released/results.csv")).unwrap()
+    );
+    assert_eq!(
+        fs::read(parent.join("exact/VERSION")).unwrap(),
+        f.git(&["show", &format!("{release}:VERSION")])
+    );
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+
+    // An unsupported dependency environment stops before the analysis.
+    fs::write(f.root.join("renv.lock"), "{}").unwrap();
+    f.git(&["add", "renv.lock"]);
+    f.git(&["commit", "-m", "declare dependency environment"]);
+    let code = f.text(&["rev-parse", "HEAD"]);
+    let out = replay("unsupported", &["--commit", &code, "--version", "1.2.5"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
+    assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn reproduce_requires_original_plan_and_all_recorded_raw_labels() {
+    let f = Fixture::new(false);
+    let ignore = f.root.join(".gitignore");
+    let mut ignored = fs::read_to_string(&ignore).unwrap();
+    ignored.push_str("_projr-local.yml\n");
+    fs::write(ignore, ignored).unwrap();
+    fs::write(f.root.join("hook.py"), "print('hook ran')\n").unwrap();
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {pre: [hook.py]}\n  scripts:"),
+    )
+    .unwrap();
+    let alternate = f.text(&["rev-parse", "HEAD"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "track hooks and leave local policy ignored"]);
+    fs::write(
+        f.root.join("_projr-local.yml"),
+        "parameters: {value: local}\ndirectories:\n  raw-hidden: {path: hidden, ignore: []}\n",
+    )
+    .unwrap();
+    fs::create_dir(f.root.join("hidden")).unwrap();
+    fs::write(f.root.join("hidden/value"), "input").unwrap();
+    f.git(&["add", "hidden/value"]);
+    f.git(&["commit", "-m", "track input bytes"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    for (name, args, message) in [
+        (
+            "same",
+            vec!["--version", "1.2.4"],
+            "Effective configuration differs",
+        ),
+        (
+            "alternate",
+            vec!["--version", "1.2.4", "--commit", &alternate],
+            "raw label missing",
+        ),
+    ] {
+        let out = f.replay(name, &args);
+        assert!(!out.status.success());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains(message), "{error}");
+        assert!(!error.contains("hook ran"), "{error}");
+    }
+}
+
+#[test]
+fn reproduce_verifies_raw_after_start_hooks_and_protects_unselected_scripts() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("  cache:", "  raw: {path: raw, ignore: []}\n  cache:")
+        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+    fs::write(&base, &config).unwrap();
+    fs::create_dir(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "seed").unwrap();
+    fs::write(
+        f.root.join("prepare.py"),
+        "with open('raw/in','ab') as f: f.write(b'append')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("analysis.py"), "print('analysis ran')\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "start hook prepares analysis input"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("twice", &[]);
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("differs from the recorded release after start hooks"),
+        "{error}"
+    );
+    assert!(!error.contains("analysis ran"), "{error}");
+    fs::write(
+        &base,
+        config.replace("  cache:", "  scripts-extra: {path: released}\n  cache:"),
+    )
+    .unwrap();
+    fs::write(f.root.join("released/extra.py"), "keep").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "alternate checkout overlaps unselected script group",
+    ]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let out = f.replay("overlap", &["--version", "1.2.4", "--commit", &head]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("overlaps the source"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read(f.root.parent().unwrap().join("overlap/released/extra.py")).unwrap(),
+        b"keep"
+    );
+}
+
+#[test]
+fn reproduce_validates_selected_source_bytes_and_promotes_empty_directories() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base)
+            .unwrap()
+            .replace("  scripts:", "  hooks: {post: [check.py]}\n  scripts:"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("check.py"),
+        "from pathlib import Path\nassert Path('released/empty').is_dir()\n",
+    )
+    .unwrap();
+    let script = f.root.join("analysis.py");
+    let analysis =
+        fs::read_to_string(&script).unwrap() + "\n(target.parent/'empty').mkdir(exist_ok=True)\n";
+    fs::write(&script, &analysis).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "post-hook consumes an empty output directory",
+    ]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("empty", &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        f.root
+            .parent()
+            .unwrap()
+            .join("empty/released/empty")
+            .is_dir()
+    );
+
+    // Git normalizes the original working copy's CRLF script to LF in the
+    // commit. Its paths and outputs still match, but the startup bytes differ.
+    fs::write(f.root.join(".gitattributes"), "analysis.py text eol=lf\n").unwrap();
+    fs::write(&script, analysis.replace('\n', "\r\n")).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "normalize script bytes when committing"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = f.replay("changed-source", &[]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Selected scripts or hooks differ"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hooks() {
+    let f = Fixture::new(false);
+    let config = f.root.join("_projr.yml");
+    let mut base = fs::read_to_string(&config).unwrap().replace(
+        "  scripts: [analysis.py]",
+        "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
+    );
+    base.push_str(
+        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+    );
+    fs::write(&config, base).unwrap();
+    fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
+    fs::write(f.root.join("start.Py"), "print('replay start hook')\n").unwrap();
+    fs::write(
+        f.root.join("other.py"),
+        "raise Exception('wrong pipeline')\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("README.Rmd"), "README opt-out fixture\n").unwrap();
+    fs::create_dir_all(f.root.join(".projr/config")).unwrap();
+    let profile = f.root.join(".projr/config/plain.yml");
+    fs::write(
+        &profile,
+        "build:\n  r: {readme: false}\n  cite: {cff: true}\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "tracked script-only profile and pipeline override",
+    ]);
+    let built = f
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args([
+            "--non-interactive",
+            "build",
+            "--profile",
+            "plain",
+            "--pipeline",
+            "selected",
+            "--description",
+            "pipeline override",
+        ])
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = f.replay("successful", &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("replay start hook"));
+    let result_dir = f
+        .root
+        .parent()
+        .unwrap()
+        .join("successful/released/results.csv");
+    assert_eq!(fs::read(result_dir).unwrap(), b"result\n84\n");
+
+    // Selecting an absent file above is a no-op; an existing citation must be
+    // rejected before the replay hook, even when its version is already current.
+    fs::write(f.root.join("CITATION.cff"), "version: '1.2.4'\n").unwrap();
+    f.git(&["add", "CITATION.cff"]);
+    f.git(&["commit", "-m", "select an authored citation"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay(
+        "selected-citation",
+        &["--version", "1.2.4", "--commit", &head],
+    );
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("Replay of citation updates"), "{error}");
+    assert!(!error.contains("replay start hook"), "{error}");
+    for name in ["automatic-readme", "automatic-renv"] {
+        if name == "automatic-readme" {
+            fs::write(&profile, "{}\n").unwrap();
+        } else {
+            fs::remove_file(f.root.join("README.Rmd")).unwrap();
+            fs::create_dir(f.root.join("renv")).unwrap();
+            fs::write(f.root.join("renv/activate.R"), "# fixture\n").unwrap();
+        }
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", name]);
+        let head = f.text(&["rev-parse", "HEAD"]);
+        let result = f.replay(name, &["--version", "1.2.4", "--commit", &head]);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("R package housekeeping"), "{error}");
+        assert!(!error.contains("replay start hook"), "{error}");
+    }
+}
+
+#[test]
+fn reproduce_retains_curated_package_data_and_checks_includes_before_hooks() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("  cache:", "  output-r-data: {}\n  cache:")
+        .replace("  scripts:", "  hooks: {pre: [start.py]}\n  scripts:");
+    fs::write(&base, &config).unwrap();
+    fs::create_dir(f.root.join("data")).unwrap();
+    fs::write(f.root.join("data/curated.rda"), b"curated dataset").unwrap();
+    fs::write(f.root.join("start.py"), "print('include guard witness')\n").unwrap();
+    let script = f.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap().replace(
+        "target.write_bytes(b'result\\n84\\n')",
+        "target.write_bytes(Path('data/curated.rda').read_bytes())",
+    );
+    fs::write(script, analysis).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "read tracked curated package data"]);
+    let built = f.build(false);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let replay = f.replay("curated", &[]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let clone = f.root.parent().unwrap().join("curated");
+    assert_eq!(
+        fs::read(clone.join("data/curated.rda")).unwrap(),
+        b"curated dataset"
+    );
+    assert_eq!(
+        fs::read(clone.join("released/results.csv")).unwrap(),
+        b"curated dataset"
+    );
+
+    fs::write(
+        base,
+        config.replace(
+            "  cache:",
+            "  output-copy: {path: copy, include: [output]}\n  cache:",
+        ),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "select directory includes in alternate revision",
+    ]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay("includes", &["--version", "1.2.4", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(error.contains("Replay of directory includes"), "{error}");
+    assert!(!error.contains("include guard witness"), "{error}");
 }
 
 #[test]

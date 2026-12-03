@@ -24,7 +24,7 @@ const DEPENDENCIES: &[&str] = &[
 ];
 
 /// One observed file; missing, linked, unreadable and limited evidence is explicit.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileEvidence {
     name: String,
@@ -221,6 +221,41 @@ fn observe(
     evidence
 }
 
+fn observe_sources(
+    root: &Utf8Path,
+    sources: &[Utf8PathBuf],
+    budget: &mut u64,
+) -> (Vec<FileEvidence>, usize) {
+    let mut seen = HashSet::<&Utf8PathBuf>::new();
+    let mut selected_sources = Vec::new();
+    let mut omitted = 0;
+    for path in sources {
+        if !seen.insert(path) {
+            continue;
+        }
+        if selected_sources.len() == MAX_SOURCES {
+            omitted += 1;
+            continue;
+        }
+        let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
+        let relative = identity
+            .as_ref()
+            .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
+            .and_then(|path| path.to_str())
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+        let outside = relative.is_none();
+        let safe_name = relative.filter(|name| {
+            name.len() <= 256
+                && !name.contains([':', '@', '?', '#'])
+                && !name.chars().any(char::is_control)
+        });
+        let name_redacted = safe_name.is_none();
+        let name = safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
+        selected_sources.push(observe(path, name, outside, name_redacted, budget));
+    }
+    (selected_sources, omitted)
+}
+
 impl Snapshot {
     /// Observe selected sources and fixed root dependency declarations within explicit byte/count caps.
     /// External source paths get opaque ordinal names; no personal absolute paths are serialized.
@@ -234,34 +269,7 @@ impl Snapshot {
         configuration: ConfigurationEvidence,
     ) -> Self {
         let mut budget = MAX_TOTAL_BYTES;
-        let mut seen = HashSet::<&Utf8PathBuf>::new();
-        let mut selected_sources = Vec::new();
-        let mut omitted = 0;
-        for path in sources {
-            if !seen.insert(path) {
-                continue;
-            }
-            if selected_sources.len() == MAX_SOURCES {
-                omitted += 1;
-                continue;
-            }
-            let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
-            let relative = identity
-                .as_ref()
-                .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
-                .and_then(|path| path.to_str())
-                .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
-            let outside = relative.is_none();
-            let safe_name = relative.filter(|name| {
-                name.len() <= 256
-                    && !name.contains([':', '@', '?', '#'])
-                    && !name.chars().any(char::is_control)
-            });
-            let name_redacted = safe_name.is_none();
-            let name =
-                safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
-            selected_sources.push(observe(path, name, outside, name_redacted, &mut budget));
-        }
+        let (selected_sources, omitted) = observe_sources(root, sources, &mut budget);
         let dependencies = DEPENDENCIES
             .iter()
             .map(|name| observe(&root.join(name), (*name).into(), false, false, &mut budget))
@@ -286,6 +294,38 @@ impl Snapshot {
             runners,
             configuration,
         }
+    }
+
+    /// Check the recorded startup plan before replaying that same code revision.
+    /// Captures with no effective fingerprint can still verify their source list and policy.
+    pub(crate) fn verify_replay_plan(
+        &self,
+        root: &Utf8Path,
+        sources: &[Utf8PathBuf],
+        policy: &ConfigurationEvidence,
+        combined: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let mut budget = MAX_TOTAL_BYTES;
+        let (selected, omitted) = observe_sources(root, sources, &mut budget);
+        anyhow::ensure!(
+            self.selected_sources == selected
+                && self.selected_sources_omitted == omitted
+                && !self.implicit_renderer_project,
+            "Selected scripts or hooks differ from the recorded startup evidence"
+        );
+        anyhow::ensure!(
+            self.configuration.policy_blake3 == policy.policy_blake3
+                && self
+                    .configuration
+                    .effective
+                    .as_ref()
+                    .is_none_or(|recorded| {
+                        Some(recorded) == policy.effective.as_ref()
+                            || recorded.matches_pre_renv(combined, &policy.policy_blake3)
+                    }),
+            "Effective configuration differs from the recorded build"
+        );
+        Ok(())
     }
 }
 
