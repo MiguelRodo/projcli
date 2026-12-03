@@ -351,11 +351,16 @@ pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
 }
 
 /// The GitHub API base and environment token used by restore and get.
-pub(crate) fn github_client(repository: &str) -> Result<GithubReleaseClient> {
-    let token = ["GITHUB_PAT", "GH_TOKEN", "GITHUB_TOKEN"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|v| !v.trim().is_empty()));
-    GithubReleaseClient::new(repository, &github_api(), token)
+pub(crate) fn github_client(
+    repository: &str,
+    name: Option<&str>,
+    environment: &crate::run_environment::RunEnvironment,
+) -> Result<GithubReleaseClient> {
+    let api = environment
+        .text("GITHUB_API_URL")
+        .unwrap_or("https://api.github.com");
+    let token = crate::git::github_api_token(environment, api, name, false)?;
+    GithubReleaseClient::new(repository, api, token)
 }
 
 /// `GITHUB_API_URL`, else the public API.
@@ -365,6 +370,8 @@ pub(crate) fn github_api() -> String {
 
 /// A GitHub Release target before any network request.
 pub(crate) struct GithubTarget {
+    /// Selected remote credential name.
+    pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
     pub(crate) prefix: Option<String>,
@@ -378,8 +385,9 @@ pub(crate) struct GithubTarget {
 pub(crate) fn github_source(
     target: GithubTarget,
     transfer: &Transfer<'_>,
+    environment: &crate::run_environment::RunEnvironment,
 ) -> Result<Option<Source>> {
-    let client = github_client(&target.repository)?;
+    let client = github_client(&target.repository, target.token.as_deref(), environment)?;
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
@@ -1068,6 +1076,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
 /// fields get needs, so another tool's extra keys do not block a download.
 #[derive(Default)]
 pub(crate) struct RemoteView {
+    pub(crate) token: Option<Value>,
     pub(crate) path: Option<String>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
@@ -1082,6 +1091,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let value = yml.get("remotes")?.get(provider)?.get(title)?;
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
+        token: value.get("token").cloned(),
         path: text("path"),
         tag: text("tag"),
         title: text("title"),
@@ -1349,7 +1359,11 @@ fn github_producer(
     labels: &[String],
     workspace: &Utf8Path,
 ) -> Result<Producer> {
-    let client = github_client(repository)?;
+    let client = github_client(
+        repository,
+        None,
+        &crate::run_environment::RunEnvironment::inherited(),
+    )?;
     let branch = match branch {
         Some(branch) => branch.to_owned(),
         None => client.default_branch()?,
@@ -1933,8 +1947,15 @@ pub(crate) fn resolve(
                     repository_name(&repository),
                     "Invalid GitHub repository: {repository}"
                 );
+                let selected = serde_json::json!({"token":view.token});
+                let token = if request.remote.is_some() {
+                    crate::git::configured_token_name(&selected)?.map(str::to_owned)
+                } else {
+                    None
+                };
                 if let Some(source) = github_source(
                     GithubTarget {
+                        token,
                         repository,
                         tag: target,
                         prefix: view.path.clone(),
@@ -1943,6 +1964,7 @@ pub(crate) fn resolve(
                         direct_tag: request.tag.is_some() && request.remote.is_none(),
                     },
                     transfer,
+                    &crate::run_environment::RunEnvironment::inherited(),
                 )? {
                     sources.push(source);
                 }

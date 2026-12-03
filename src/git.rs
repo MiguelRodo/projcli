@@ -246,58 +246,147 @@ pub fn get_github_token() -> anyhow::Result<String> {
 }
 
 pub(crate) fn get_github_token_in(environment: &RunEnvironment) -> anyhow::Result<String> {
-    // Track A: Environment Context Inspection
-    let env_vars = ["GITHUB_PAT", "GH_TOKEN", "GITHUB_TOKEN"];
-    for var in &env_vars {
-        if let Some(val) = environment.text(var) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Ok(trimmed.to_string());
-            }
-        }
-    }
+    github_api_token(environment, "https://api.github.com", None, true)?
+        .context("GitHub authentication token not found")
+}
 
-    // Track B: System Git Credential Helper Interrogation
-    let mut child = git_command_in(None, environment)?
-        .args(["credential", "fill"])
+/// Validate the non-secret token name before using it in a credential query.
+pub(crate) fn validate_token_name(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !name.trim().is_empty()
+            && name == name.trim()
+            && !name.chars().any(char::is_control)
+            && !["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+                .iter()
+                .any(|prefix| name.to_ascii_lowercase().starts_with(prefix)),
+        "GitHub token must be a printable name, never the token itself"
+    );
+    Ok(())
+}
+
+/// Read the configured name without echoing invalid or secret-looking values.
+pub(crate) fn configured_token_name(value: &serde_json::Value) -> anyhow::Result<Option<&str>> {
+    let Some(token) = value.get("token").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let name = token.as_str().context("GitHub token must be a name")?;
+    validate_token_name(name)?;
+    Ok(Some(name))
+}
+
+fn credential_token(
+    environment: &RunEnvironment,
+    name: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let Ok(mut git) = git_command_in(None, environment) else {
+        return Ok(None);
+    };
+    let mut child = git
+        .args(["-c", "credential.interactive=false", "credential", "fill"])
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .context("Failed to spawn git credential fill")?;
-
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(b"protocol=https\nhost=github.com\n\n");
+        let request = match name {
+            Some(name) => format!("protocol=https\nhost=github.com\nusername={name}\n\n"),
+            None => "protocol=https\nhost=github.com\n\n".to_owned(),
+        };
+        let _ = stdin.write_all(request.as_bytes());
     }
-
     let output = child
         .wait_with_output()
         .context("Failed to wait on git credential fill")?;
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            if let Some(password) = line.strip_prefix("password=") {
-                let trimmed = password.trim();
-                if !trimmed.is_empty() {
-                    return Ok(trimmed.to_string());
+    let response = String::from_utf8_lossy(&output.stdout);
+    let field = |prefix| response.lines().find_map(|line| line.strip_prefix(prefix));
+    if output.status.success()
+        && name.is_none_or(|name| field("username=") == Some(name))
+        && field("host=").is_none_or(|host| host.eq_ignore_ascii_case("github.com"))
+        && field("protocol=").is_none_or(|protocol| protocol == "https")
+    {
+        return Ok(field("password=")
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned));
+    }
+    Ok(None)
+}
+
+/// Select a token for a single configured GitHub API client. Only github.com's
+/// standard HTTPS origin can use Git or gh helpers. Anonymous reads without a
+/// selected name keep their existing environment-only lookup.
+pub(crate) fn github_api_token(
+    environment: &RunEnvironment,
+    api: &str,
+    name: Option<&str>,
+    required: bool,
+) -> anyhow::Result<Option<String>> {
+    let origin: ureq::http::Uri = api.parse().context("Invalid GitHub API base")?;
+    let public = origin.scheme_str() == Some("https")
+        && origin
+            .authority()
+            .is_some_and(|a| !a.as_str().contains('@'))
+        && origin
+            .host()
+            .is_some_and(|h| h.eq_ignore_ascii_case("api.github.com"))
+        && origin.port_u16().unwrap_or(443) == 443;
+    let from_env = |key: &str| {
+        environment
+            .text(key)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(name) = name {
+        validate_token_name(name)?;
+        let suffix: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
                 }
-            }
+            })
+            .collect();
+        if let Some(token) = from_env(&format!("GITHUB_PAT_{suffix}")) {
+            return Ok(Some(token));
+        }
+        if public && let Some(token) = credential_token(environment, Some(name))? {
+            return Ok(Some(token));
         }
     }
-
-    // Track C: GitHub CLI Engine Query
+    if let Some(token) = ["GITHUB_PAT", "GH_TOKEN", "GITHUB_TOKEN"]
+        .iter()
+        .find_map(|key| from_env(key))
+    {
+        return Ok(Some(token));
+    }
+    if !public || (!required && name.is_none()) {
+        anyhow::ensure!(
+            !required,
+            "A non-public GitHub API requires an explicit environment token; github.com credential helpers are not used"
+        );
+        return Ok(None);
+    }
+    if let Some(token) = credential_token(environment, None)? {
+        return Ok(Some(token));
+    }
     if let Ok(output) = environment
         .command("gh")
         .args(["auth", "token", "--hostname", "github.com"])
         .output()
+        && output.status.success()
     {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let trimmed = stdout.trim();
-            if !trimmed.is_empty() {
-                return Ok(trimmed.to_string());
-            }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let token = stdout.trim();
+        if !token.is_empty() {
+            return Ok(Some(token.to_owned()));
         }
+    }
+    if !required {
+        return Ok(None);
     }
 
     // Output structured error if token is missing

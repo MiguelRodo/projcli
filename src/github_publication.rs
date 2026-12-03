@@ -262,26 +262,22 @@ pub(crate) fn capture(
     environment: &crate::run_environment::RunEnvironment,
     templates: &crate::template::Templates,
 ) -> anyhow::Result<Vec<Target>> {
-    let mut connections: Vec<(Option<String>, String, GithubReleaseClient)> = Vec::new();
+    let mut connections = std::collections::BTreeMap::<_, (String, GithubReleaseClient)>::new();
     let mut tags = BTreeSet::new();
     let mut targets = Vec::new();
     for spec in specs {
         let tag = release_tag(&spec.title, &spec.routing, templates)?;
-        let (repository, client) = match connections
-            .iter()
-            .find(|(repo, _, _)| *repo == spec.routing.repo)
-        {
-            Some((_, repository, client)) => (repository.clone(), client.clone()),
-            None => {
-                let (repository, client) =
-                    connection(root, environment, spec.routing.repo.as_deref())?;
-                connections.push((
-                    spec.routing.repo.clone(),
-                    repository.clone(),
-                    client.clone(),
-                ));
-                (repository, client)
-            }
+        let route = (spec.routing.repo.clone(), spec.routing.token.clone());
+        let (repository, client) = match connections.entry(route) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry
+                .insert(connection(
+                    root,
+                    environment,
+                    spec.routing.repo.as_deref(),
+                    spec.routing.token.as_deref(),
+                )?)
+                .clone(),
         };
         anyhow::ensure!(
             tags.insert((repository.to_ascii_lowercase(), tag.clone())),
@@ -388,39 +384,16 @@ pub(crate) fn connection(
     root: &Utf8Path,
     environment: &crate::run_environment::RunEnvironment,
     repository_override: Option<&str>,
+    token_name: Option<&str>,
 ) -> anyhow::Result<(String, GithubReleaseClient)> {
     let api = environment
         .text("GITHUB_API_URL")
         .unwrap_or("https://api.github.com");
     let repository = crate::restore::repository_in(root, repository_override, api, environment)?;
-    let explicit = ["GITHUB_PAT", "GH_TOKEN", "GITHUB_TOKEN"]
-        .iter()
-        .find_map(|key| {
-            environment
-                .text(key)
-                .filter(|value| !value.trim().is_empty())
-                .map(str::to_owned)
-        });
-    let origin: ureq::http::Uri = api.parse().context("Invalid GitHub API base")?;
-    let public = origin.scheme_str() == Some("https")
-        && origin
-            .host()
-            .is_some_and(|host| host.eq_ignore_ascii_case("api.github.com"))
-        && origin.port_u16().unwrap_or(443) == 443;
-    let token = match explicit {
-        Some(token) => token,
-        None => {
-            anyhow::ensure!(
-                public,
-                "A non-public GitHub API requires an explicit environment token; github.com credential helpers are not used"
-            );
-            crate::git::get_github_token_in(environment)?
-        }
-    };
-
+    let token = crate::git::github_api_token(environment, api, token_name, true)?;
     Ok((
         repository.clone(),
-        GithubReleaseClient::new(&repository, api, Some(token))?,
+        GithubReleaseClient::new(&repository, api, token)?,
     ))
 }
 

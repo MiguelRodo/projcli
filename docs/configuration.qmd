@@ -643,6 +643,15 @@ version lookup.
 build.dest also accepts projr 0.9's name and list forms, global options and
 `github:`/`local:` qualified names; see [Remotes Configuration](#remotes-configuration).
 
+A registered GitHub destination may set `token: research-lab`. The value names
+a credential. For this example the CLI checks `GITHUB_PAT_RESEARCH_LAB`.
+On the standard public GitHub API it can then ask the installed Git credential
+helper for username `research-lab` on github.com. If the named token is
+unavailable, the existing default credential lookup applies. Custom API origins
+use environment credentials only. Put the secret in the environment or the
+appropriate credential store. Configured ordinary, tree CAS and Xet GitHub
+operations read the registration when selecting their Release client.
+
 Restore looks remotes up in the registry independently of build.dest, so a
 stale name in build.dest does not stop a restore.
 
