@@ -232,7 +232,7 @@ flowchart TB
   B{"Output build?"}
   C{"Analysis and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
-  H["Source, production only:<br/>selected renv snapshot and documentation;<br/>render existing README, then capture output inventory"]
+  H["Source, production only:<br/>selected renv snapshot and documentation;<br/>update citations, render README,<br/>then capture output inventory"]
   J{"Publication enabled?"}
   V["[R] Keep successful local release;<br/>close managed recovery boundary"]
   S["[R] Export configured local CAS<br/>destinations, if selected"]
@@ -435,7 +435,7 @@ flowchart TB
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]
-  E --> F["Capture output/docs and write manifest history<br/>Prepend BUILDLOG and CHANGELOG entries"]
+  E --> F["Update selected citation files and render README<br/>Capture output/docs and write manifest history<br/>Prepend BUILDLOG and CHANGELOG entries"]
   F --> G["Existing optional publication<br/>End hooks then next-dev"]
 ```
 
