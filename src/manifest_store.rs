@@ -6,7 +6,7 @@
 //! immutable `files-<sha256>.csv` lists whose identifier is the SHA-256 of their
 //! exact bytes. The byte format follows SATVILab/projr@ab3ce8a
 //! (R/manifest-store.R and src/manifest.cpp). File rows keep the existing MD5
-//! semantics of [`ManifestRow`]; SHA-256 only identifies CSV bytes.
+//! semantics of [`crate::manifest::ManifestRow`]. SHA-256 identifies CSV bytes.
 use crate::manifest::ManifestRow;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};

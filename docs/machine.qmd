@@ -75,3 +75,11 @@ an overall `exact` flag, and per-directory and per-file results. A comparison
 that finds differences returns `ok: true` and `exact: false`. An unreadable or
 invalid inventory produces `query_failed`. See the
 [comparison command](cli/reproduce.qmd).
+
+`reproduce checkout` returns `result.checkout` with the prepared clone's
+path and branch, build version, and exact build and code commits. Failure to
+select or prepare a checkout gives `command_failed`.
+
+`reproduce` returns `result.replay` containing `checkout`, `dependencies`
+and `comparison`. Scripts and hooks write their logs to stderr.
+An unsupported or failed replay returns `command_failed`.

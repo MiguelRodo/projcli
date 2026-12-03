@@ -174,6 +174,18 @@ pub(crate) fn projected_config(
     config.validate_and_resolve(root, false)
 }
 
+/// An ordinary local repository may have no GitHub origin.
+#[derive(Debug)]
+pub(crate) struct NoGithubOrigin(&'static str);
+
+impl std::fmt::Display for NoGithubOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NoGithubOrigin {}
+
 /// Resolve Git origin using an already captured environment and API host.
 pub(crate) fn repository_in(
     root: &Utf8Path,
@@ -188,7 +200,16 @@ pub(crate) fn repository_in(
     let output = command
         .current_dir(root)
         .args(["remote", "get-url", "origin"])
+        // Capture the origin even when analysis subprocesses stream to stderr.
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .output()?;
+    // git-remote reports a missing named remote with status 2.
+    if output.status.code() == Some(2) {
+        return Err(
+            NoGithubOrigin("Cannot resolve Git origin; set the remote's repo field").into(),
+        );
+    }
     anyhow::ensure!(
         output.status.success(),
         "Cannot resolve Git origin; set the remote's repo field"
@@ -196,14 +217,17 @@ pub(crate) fn repository_in(
     let url = std::str::from_utf8(&output.stdout)
         .context("Git origin is not UTF-8")?
         .trim();
-    let (host, path) = if let Some(url) = url.strip_prefix("https://") {
+    let (host, path) = if let Some(url) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("ssh://git@"))
+    {
         url.split_once('/')
             .context("Git origin is not a repository URL")?
     } else if let Some(url) = url.strip_prefix("git@") {
         url.split_once(':')
             .context("Git origin is not an SSH repository URL")?
     } else {
-        anyhow::bail!("Unsupported Git origin; set the remote's repo field");
+        return Err(NoGithubOrigin("Unsupported Git origin; set the remote's repo field").into());
     };
     let api: ureq::http::Uri = api.parse().context("Invalid API base")?;
     let expected = if api
@@ -216,7 +240,7 @@ pub(crate) fn repository_in(
     };
     anyhow::ensure!(
         host.eq_ignore_ascii_case(expected),
-        "Git origin does not match the API host; set the remote's repo field"
+        NoGithubOrigin("Git origin does not match the API host; set the remote's repo field")
     );
     Ok(path.strip_suffix(".git").unwrap_or(path).into())
 }
@@ -445,16 +469,37 @@ fn remote_source(
     request: &RestoreRequest,
     transfer: &crate::get::Transfer<'_>,
 ) -> anyhow::Result<Option<crate::get::Source>> {
-    let destination = request.destination.as_deref().unwrap_or("archive");
+    let record = crate::get::project_record(root, Some(version))?;
+    let head = crate::template::Templates::checkout(root);
+    let templates =
+        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
+    archive_source(
+        root,
+        raw,
+        &record,
+        &templates,
+        request.destination.as_deref().unwrap_or("archive"),
+        &crate::run_environment::RunEnvironment::inherited(),
+        transfer,
+    )
+}
+
+/// Resolve a read-only archive location using an already selected build's
+/// record, branch context and original repository for relative paths and origin.
+pub(crate) fn archive_source(
+    root: &Utf8Path,
+    raw: &Value,
+    record: &crate::get::Record,
+    templates: &crate::template::Templates,
+    destination: &str,
+    environment: &crate::run_environment::RunEnvironment,
+    transfer: &crate::get::Transfer<'_>,
+) -> anyhow::Result<Option<crate::get::Source>> {
     anyhow::ensure!(
         !destination.trim().is_empty() && !destination.chars().any(char::is_control),
         "Invalid restore destination"
     );
     let registered = |provider: &str, title: &str| raw["remotes"][provider].get(title).cloned();
-    let record = crate::get::project_record(root, Some(version))?;
-    let head = crate::template::Templates::checkout(root);
-    let templates =
-        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
     if let Some(title) = destination.strip_prefix("local:") {
         let value =
             registered("local", title).with_context(|| format!("Unknown local remote: {title}"))?;
@@ -469,7 +514,7 @@ fn remote_source(
         let base = match record.local.get(title) {
             Some(path) if Utf8Path::new(path).is_absolute() => Utf8PathBuf::from(path),
             Some(path) => root.join(path),
-            None => crate::publication::local_base(root, definition.path.as_deref(), &templates)?.1,
+            None => crate::publication::local_base(root, definition.path.as_deref(), templates)?.1,
         };
         return Ok(Some(crate::get::local_source(
             destination.to_owned(),
@@ -483,14 +528,7 @@ fn remote_source(
         None => (destination, false),
     };
     let api = crate::get::github_api();
-    let origin = || {
-        repository_in(
-            root,
-            None,
-            &api,
-            &crate::run_environment::RunEnvironment::inherited(),
-        )
-    };
+    let origin = || repository_in(root, None, &api, environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let target = match registered("github", title) {
@@ -521,7 +559,7 @@ fn remote_source(
                 Some((repository, tag)) => (repository.clone(), tag.clone()),
                 None => (
                     None,
-                    crate::github_publication::release_tag(title, &definition, &templates)?,
+                    crate::github_publication::release_tag(title, &definition, templates)?,
                 ),
             };
             crate::get::GithubTarget {

@@ -6,6 +6,35 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// Use ordinary drive or UNC syntax for tools such as Git and glob. Keep
+/// canonical identities for all filesystem checks.
+pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.as_std_path().components().next() {
+        match prefix.kind() {
+            std::path::Prefix::VerbatimDisk(_) => return Ok(path.as_str()[4..].to_string()),
+            std::path::Prefix::VerbatimUNC(server, share) => {
+                let tail = &path.as_str()[prefix
+                    .as_os_str()
+                    .to_str()
+                    .context("Non-UTF-8 path prefix")?
+                    .len()..];
+                return Ok(format!(
+                    "\\\\{}\\{}{}",
+                    server.to_str().context("Non-UTF-8 UNC server")?,
+                    share.to_str().context("Non-UTF-8 UNC share")?,
+                    tail
+                ));
+            }
+            std::path::Prefix::Verbatim(_) | std::path::Prefix::DeviceNS(_) => {
+                anyhow::bail!("Unsupported device namespace in a tool path")
+            }
+            _ => {}
+        }
+    }
+    Ok(path.to_string())
+}
+
 /// Resolves existing prefixes, optionally rejecting symlinks, without creating paths.
 /// Missing suffixes are retained; filesystem errors other than absence propagate.
 pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result<PathBuf> {

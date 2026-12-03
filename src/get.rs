@@ -157,6 +157,17 @@ fn missing(path: &Utf8Path) -> Result<bool> {
     }
 }
 
+fn legacy_groups(csv: &Utf8Path, label: &str) -> Result<BTreeMap<String, Vec<ManifestRow>>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for row in crate::manifest::read(csv)?
+        .into_iter()
+        .filter(|r| r.label == label)
+    {
+        groups.entry(row.version.clone()).or_default().push(row);
+    }
+    Ok(groups)
+}
+
 /// Reads one label's snapshot at `version` from a `.projr/manifests` store, or
 /// from a legacy four-column `manifest.csv` when the store is not ready
 /// (projr `.restore_build_snapshot`). None when the version is not recorded.
@@ -185,32 +196,16 @@ pub(crate) fn snapshot(
         let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
         (rows, hit.snapshot.clone(), versions)
     } else {
-        let history: Vec<_> = crate::manifest::read(csv)?
-            .into_iter()
-            .filter(|row| row.label == label)
-            .collect();
-        let rows: Vec<_> = history
-            .iter()
-            .filter(|row| row.version == version)
-            .cloned()
-            .collect();
-        if rows.is_empty() {
+        let groups = legacy_groups(csv, label)?;
+        let Some(rows) = groups.get(version).cloned() else {
             return Ok(None);
-        }
+        };
         let files = files_of(&rows)?;
-        let pairs: Vec<_> = files
-            .iter()
-            .map(|(name, hash)| (name.as_str(), hash.as_str()))
-            .collect();
-        let id = manifest_store::sha256_hex(&manifest_store::encode_files(&pairs));
-        let mut groups: BTreeMap<&str, Vec<ManifestRow>> = BTreeMap::new();
-        for row in &history {
-            groups.entry(&row.version).or_default().push(row.clone());
-        }
+        let id = snapshot_id(&files);
         let versions = groups
             .into_iter()
             .filter(|(_, group)| files_of(group).is_ok_and(|other| other == files))
-            .map(|(version, _)| version.to_owned())
+            .map(|(version, _)| version)
             .collect();
         (rows, id, versions)
     };
@@ -224,6 +219,28 @@ pub(crate) fn snapshot(
         rows,
         id: Some(id),
     }))
+}
+
+/// Load the archived file list whose identity was recorded by Git, at any version.
+pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<Option<Files>> {
+    if manifest_store::ready(&source.store)? {
+        let index = manifest_store::read_index(&source.store, Some(label))?;
+        if let Some(entry) = index.iter().find(|entry| entry.snapshot == id)
+            && !missing(&source.store.join(manifest_store::snapshot_path(entry)))?
+        {
+            // Expand this very entry: its content hash is checked without reopening the index.
+            let rows = manifest_store::expand(&source.store, std::slice::from_ref(entry))?;
+            return Ok(Some(files_of(&rows)?));
+        }
+    } else {
+        for rows in legacy_groups(&source.csv, label)?.values() {
+            let files = files_of(rows)?;
+            if snapshot_id(&files) == id {
+                return Ok(Some(files));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Versions in a store's index sharing `id`; a later upload can repair an archive.
@@ -472,6 +489,15 @@ fn copy_verified(
     Ok(false)
 }
 
+/// SHA-256 of the canonical sorted file list, including an empty snapshot.
+pub(crate) fn snapshot_id(files: &Files) -> String {
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+}
+
 fn same_names(left: &Files, right: &Files) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a.0 == b.0)
 }
@@ -505,11 +531,13 @@ fn fetch_directories(
     Ok(false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch(
     source: &Source,
     label: &str,
     version: &str,
     snapshot: &Snapshot,
+    source_has_record: bool,
     expected: &Files,
     dest: &Utf8Path,
     transfer: &Transfer<'_>,
@@ -553,6 +581,13 @@ fn fetch(
                 }
                 if expected.is_empty() {
                     path = Utf8PathBuf::from(format!("{path}-empty"));
+                }
+                if *archive && source_has_record && candidates.is_empty() && !missing(&path)? {
+                    anyhow::ensure!(
+                        fetch_directories(std::slice::from_ref(&path), dest, label, expected)?,
+                        "No matching files for {label}: the exact archive payload contradicts its recorded manifest"
+                    );
+                    return Ok(true);
                 }
                 if !candidates.contains(&path) {
                     candidates.push(path);
@@ -919,6 +954,19 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
     Err(failure.context(format!("Original files retained in {}", kept.join(", "))))
 }
 
+/// No source had payload bytes agreeing with the selected snapshot. Replay
+/// may fall back to a different provider only for this outcome.
+#[derive(Debug)]
+pub(crate) struct NoMatchingFiles(String);
+
+impl std::fmt::Display for NoMatchingFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoMatchingFiles {}
+
 /// Stages every label beside its destination, verifying each file's MD5 against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
@@ -937,19 +985,35 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        for source in request.sources {
-            let mut snap =
-                snapshot(&source.store, &source.csv, label, request.version)?.unwrap_or_default();
+        let snapshots = request
+            .sources
+            .iter()
+            .map(|source| snapshot(&source.store, &source.csv, label, request.version))
+            .collect::<Result<Vec<_>>>()?;
+        let mut ids = snapshots
+            .iter()
+            .flatten()
+            .filter_map(|snap| snap.id.as_deref());
+        if let Some(id) = ids.next() {
+            anyhow::ensure!(
+                ids.all(|other| other == id),
+                "Sources disagree about {label} at {}.",
+                request.version
+            );
+        }
+        for (source, snapshot) in request.sources.iter().zip(snapshots) {
+            let source_has_record = snapshot.is_some();
+            let mut snap = snapshot.unwrap_or_default();
             if source.metadata_like() {
+                if snap.files.is_none()
+                    && snap
+                        .id
+                        .as_ref()
+                        .is_some_and(|id| *id == snapshot_id(&existing))
+                {
+                    snap.files = Some(existing.clone());
+                }
                 project = Some(snap.clone());
-            }
-            let project_id = project.as_ref().and_then(|p| p.id.as_deref());
-            if let (Some(id), Some(project_id)) = (snap.id.as_deref(), project_id) {
-                anyhow::ensure!(
-                    id == project_id,
-                    "Sources disagree about {label} at {}.",
-                    request.version
-                );
             }
             match (&snap.files, project.as_ref().and_then(|p| p.files.as_ref())) {
                 (None, None) => continue,
@@ -970,6 +1034,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 );
             }
             expected = Some(files.clone());
+            if present && existing == files {
+                found = true;
+                break;
+            }
             // A recorded empty directory needs no payload from any source.
             if matches!(source.kind, Kind::Metadata) && !files.is_empty() {
                 continue;
@@ -978,10 +1046,6 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 snap.versions
                     .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
-            }
-            if present && existing == files {
-                found = true;
-                break;
             }
             if !request.overwrite
                 && existing.iter().any(|(name, hash)| {
@@ -1007,6 +1071,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 label,
                 request.version,
                 &snap,
+                source_has_record,
                 &files,
                 &dest,
                 transfer,
@@ -1018,8 +1083,10 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         }
         anyhow::ensure!(
             found,
-            "No matching files for {label} at {}. No matching archive was found.",
-            request.version
+            NoMatchingFiles(format!(
+                "No matching files for {label} at {}. No matching archive was found.",
+                request.version
+            ))
         );
         let staged_new = stages.last().is_some_and(|stage| {
             stage.index == index && stage.directory.path().join("new").is_dir()
@@ -1075,6 +1142,7 @@ pub(crate) struct RemoteView {
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
+    ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1091,6 +1159,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .get("path-append-label")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
     })
 }
@@ -1117,54 +1186,137 @@ fn buildlog_version(line: &str) -> Option<&str> {
     (version.starts_with('v') && check_version(version).is_ok()).then_some(version)
 }
 
+/// A dated release header and its body, up to the next such entry.
+pub(crate) struct BuildlogEntry<'a> {
+    pub(crate) header: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) body: Vec<&'a str>,
+}
+
+/// Iterate over a projr Markdown build log in its recorded order.
+pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
+    let mut lines = text.lines().peekable();
+    std::iter::from_fn(move || {
+        let (header, version) = lines
+            .by_ref()
+            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+        let mut body = Vec::new();
+        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+            body.push(line);
+        }
+        Some(BuildlogEntry {
+            header,
+            version,
+            body,
+        })
+    })
+}
+
+impl BuildlogEntry<'_> {
+    /// Generated section titles and Markdown titles in authored text outside code fences.
+    fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
+        let mut fence: Option<(char, usize)> = None;
+        self.body
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(move |(_, line)| {
+                let text = line.trim_start_matches(' ');
+                if line.len() - text.len() <= 3
+                    && let Some(marker @ ('`' | '~')) = text.chars().next()
+                {
+                    let length = text.chars().take_while(|c| *c == marker).count();
+                    if length >= 3 {
+                        match fence {
+                            None => fence = Some((marker, length)),
+                            Some((open, n))
+                                if open == marker
+                                    && length >= n
+                                    && text[length..].trim().is_empty() =>
+                            {
+                                fence = None
+                            }
+                            _ => {}
+                        }
+                        return false;
+                    }
+                }
+                fence.is_none() && line.starts_with("**") && line.ends_with("**")
+            })
+    }
+
+    /// The generated Metadata heading follows the entire free-form build description.
+    pub(crate) fn metadata_start(&self) -> Option<usize> {
+        self.headings()
+            .filter_map(|(index, line)| (line == "**Metadata**").then_some(index))
+            .last()
+    }
+
+    /// Read the fenced YAML belonging to a generated heading of this release.
+    pub(crate) fn yaml_block(&self, heading: &str) -> Result<Option<Value>> {
+        let start = self.metadata_start();
+        let mut found = None;
+        let mut description = false;
+        for (index, title) in self.headings().filter(|(i, _)| *i >= start.unwrap_or(0)) {
+            if title == "**Description**" {
+                description = true;
+            }
+            if title == heading {
+                anyhow::ensure!(
+                    found.replace(index).is_none(),
+                    "Duplicate {heading} in the build log for {}.",
+                    self.version
+                );
+            }
+        }
+        anyhow::ensure!(
+            found.is_none() || !description || start.is_some(),
+            "Cannot distinguish {heading} from the build description without its Metadata section"
+        );
+        let Some(at) = found else { return Ok(None) };
+        let mut lines = self.body[at + 1..]
+            .iter()
+            .copied()
+            .skip_while(|line| line.trim().is_empty());
+        anyhow::ensure!(
+            lines.next() == Some("```yaml"),
+            "Missing YAML for {heading} in the build log for {}.",
+            self.version
+        );
+        let mut yaml = Vec::new();
+        for line in lines {
+            if line == "```" {
+                return Ok(Some(serde_yaml::from_str(&yaml.join("\n")).with_context(
+                    || {
+                        format!(
+                            "Invalid YAML for {heading} in the build log for {}.",
+                            self.version
+                        )
+                    },
+                )?));
+            }
+            yaml.push(line);
+        }
+        anyhow::bail!("Incomplete YAML in the build log for {}.", self.version)
+    }
+}
+
 /// Reads a projr `.projr/BUILDLOG.md` entry: the newest one, or `version`'s
 /// (SATVILab/projr@5f915ef `R/get-project.R:1-48`). Its YAML blocks give the
 /// build's configuration and the destinations resolved from placeholders.
 pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Option<Record>> {
-    let lines: Vec<&str> = text.lines().collect();
-    let headers: Vec<_> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| buildlog_version(line).map(|version| (i, version.to_owned())))
-        .collect();
-    let position = match version {
-        None => 0,
-        Some(version) => match headers.iter().position(|(_, v)| v == version) {
-            Some(position) => position,
-            None => return Ok(None),
-        },
-    };
-    let Some((start, found)) = headers.get(position).cloned() else {
+    let Some(entry) =
+        buildlog_entries(text).find(|entry| version.is_none_or(|v| v == entry.version))
+    else {
         return Ok(None);
     };
-    let end = headers
-        .get(position + 1)
-        .map_or(lines.len(), |(next, _)| *next);
-    let entry = &lines[start..end];
-    let block = |heading: &str| -> Result<Option<Value>> {
-        let Some(at) = entry.iter().position(|line| *line == heading) else {
-            return Ok(None);
-        };
-        let rest = &entry[at + 1..];
-        let Some(open) = rest.iter().position(|line| *line == "```yaml") else {
-            return Ok(None);
-        };
-        let rest = &rest[open + 1..];
-        let close = rest
-            .iter()
-            .position(|line| *line == "```")
-            .with_context(|| format!("Incomplete YAML in the build log for {found}."))?;
-        Ok(Some(
-            serde_yaml::from_str(&rest[..close].join("\n"))
-                .with_context(|| format!("Invalid YAML in the build log for {found}."))?,
-        ))
-    };
+    let found = entry.version;
     let mut record = Record {
-        version: Some(found.clone()),
-        yml: block("**`projr` config**")?,
+        version: Some(found.to_owned()),
+        yml: entry.yaml_block("**`projr` config**")?,
         ..Default::default()
     };
-    if let Some(destinations) = block("**Resolved archive destinations**")? {
+    if let Some(destinations) = entry.yaml_block("**Resolved archive destinations**")? {
         let recorded = |provider: &str| -> Vec<(String, String)> {
             destinations
                 .get(provider)
@@ -1337,7 +1489,7 @@ struct Producer {
     metadata: Option<Source>,
 }
 
-const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
+pub(crate) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Reads a producer's metadata from one commit of a GitHub repository: its
 /// configuration, BUILDLOG and the manifest indexes and snapshots for the build
@@ -1733,6 +1885,74 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
+fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+    let mut titles: Vec<String> = Vec::new();
+    for value in [yml, current] {
+        for title in value
+            .get("remotes")
+            .and_then(|v| v.get(provider_key))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|map| map.keys())
+        {
+            if !titles.contains(title) {
+                titles.push(title.clone());
+            }
+        }
+    }
+    if !titles.iter().any(|title| title == "archive") {
+        titles.push("archive".into());
+    }
+    titles
+}
+
+/// Resolve all eligible local archive locations from the selected commit's
+/// configuration and build record. Relative paths belong to the original local
+/// producer. A detached scratch worktree cannot resolve the build's branch.
+pub(crate) fn replay_local_archives(
+    baseline: &Utf8Path,
+    producer_root: &Utf8Path,
+    version: &str,
+    branch: &str,
+    profile: &str,
+) -> Result<Vec<Source>> {
+    let mut producer = local_producer(baseline, Some(profile), Some(version))?;
+    producer.head = Some(format!("ref: refs/heads/{branch}"));
+    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
+    let mut sources = Vec::new();
+    for title in remote_titles(yml, &producer.yml, "local") {
+        let view = remote_view(yml, "local", &title)
+            .or_else(|| remote_view(&producer.yml, "local", &title));
+        if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
+            continue;
+        }
+        let Some((target, _)) = remote_target(
+            Provider::Local,
+            &title,
+            view.as_ref(),
+            &producer,
+            Some(version),
+            true,
+        )?
+        else {
+            continue;
+        };
+        // Build-time locations are concrete, including a literal leading "~".
+        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
+            producer_root.join(target)
+        } else {
+            producer_root.join(expand_home(&target))
+        };
+        sources.push(local_source(
+            format!("local:{title}"),
+            path,
+            view.as_ref().is_none_or(|v| v.archive),
+            view.as_ref().is_none_or(|v| v.append),
+        ));
+    }
+    Ok(sources)
+}
+
 /// Resolves a `proj get` request without installing anything. None when no
 /// selected source has published a manifest (a missing Release or local
 /// archive); listing, download and parse failures are errors.
@@ -1848,24 +2068,7 @@ pub(crate) fn resolve(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        let mut titles: Vec<String> = Vec::new();
-        for value in [yml, &producer.yml] {
-            for title in value
-                .get("remotes")
-                .and_then(|v| v.get(provider_key))
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|map| map.keys())
-            {
-                if !titles.contains(title) {
-                    titles.push(title.clone());
-                }
-            }
-        }
-        if !titles.iter().any(|title| title == "archive") {
-            titles.push("archive".into());
-        }
-        titles
+        remote_titles(yml, &producer.yml, provider_key)
     };
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {

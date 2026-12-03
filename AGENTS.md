@@ -66,7 +66,7 @@ The existing R package remains outside this effort's edit scope.
     - `docs/cli/yml.qmd` – Reference documentation for evaluating configuration properties.
     - `docs/cli/path.qmd` – Reference documentation for path resolution and temporary build cache locations.
     - `docs/cli/ignore.qmd` – Reference documentation for `proj ignore` logic, protected lists, and boundaries.
-    - `docs/cli/reproduce.qmd` – Compare executed checkout outputs with an exact recorded release.
+    - `docs/cli/reproduce.qmd` – Replay a local script build, prepare its checkout and compare its recorded outputs.
     - *Add new `docs/cli` qmds as needed, and update their functional descriptions here.*
 - Keep command reference pages aligned with implemented behavior and `--help`. Separately label approved target behavior, proposals and known gaps in the behavior contract. Do not rewrite approved behavior to match a defective implementation. Avoid blank pages or placeholders.
 
