@@ -41,60 +41,35 @@ impl BuildState {
                 anyhow::bail!("Private recovery storage overlaps disposable project cache");
             }
         }
-        // Callers provide the concrete managed files/directories, not a whole-project copy.
-        let mut selected: Vec<(PathBuf, PathBuf)> = paths
-            .iter()
-            .map(|path| {
-                let mut target = crate::path_safety::resolve_path(path, true)?;
-                // Also remove parent directories created solely for a previously absent target.
-                while !target.try_exists()? {
-                    let parent = target
-                        .parent()
-                        .context("Managed target has no existing ancestor")?;
-                    if parent.try_exists()? {
-                        break;
-                    }
-                    target = parent.to_owned();
-                }
-                Ok((recovery_path_identity(&target)?, target))
-            })
-            .collect::<anyhow::Result<_>>()?;
-        selected.sort();
-        selected.dedup();
-        let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (identity, target) in selected {
-            if let Some((parent_identity, parent_path)) = roots
-                .iter()
-                .find(|(parent, _)| identity.starts_with(parent))
-            {
-                if !target.starts_with(parent_path) {
-                    anyhow::bail!(
-                        "Ambiguous case-alias managed recovery paths overlap: {} and {}",
-                        parent_path.display(),
-                        target.display()
-                    );
-                }
-                debug_assert!(identity.starts_with(parent_identity));
-                continue;
-            }
-            for cache in &caches {
-                if recovery_paths_overlap(cache, &target)? {
-                    anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
-                }
-            }
-            if recovery_paths_overlap(&target, &recovery)? {
-                anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
-            }
-            roots.push((identity, target));
-        }
+        let roots = recovery_roots(&caches, paths, &recovery)?;
         // Validate the originally absent parents against caches before claims
         // create a store. Then capture only while the store claims are live.
+        let claims = acquire_claims()?;
+        let roots = if claims.is_empty() {
+            roots
+        } else {
+            // Parent creation may narrow the actual recovery paths. Never
+            // restore a shared ancestor of a store whose claim we hold.
+            recovery_roots(&caches, paths, &recovery)?
+        };
         let mut state = Self {
             backup,
             entries: Vec::new(),
-            claims: acquire_claims()?,
+            claims,
         };
-        for (_, target) in roots {
+        for target in roots {
+            for claim in &state.claims {
+                let store = claim
+                    .attempt()
+                    .claim_path()
+                    .ancestors()
+                    .nth(2)
+                    .context("Missing claimed CAS store")?;
+                anyhow::ensure!(
+                    !store.starts_with(&target) || store == target,
+                    "Preview recovery would replace an ancestor of a claimed CAS store"
+                );
+            }
             let saved = state.backup.path().join(state.entries.len().to_string());
             let original = match fs::symlink_metadata(&target) {
                 Ok(_) => {
@@ -184,6 +159,60 @@ impl BuildState {
             })
         }
     }
+}
+
+fn recovery_roots(
+    caches: &[PathBuf],
+    paths: &[PathBuf],
+    recovery: &Path,
+) -> anyhow::Result<Vec<PathBuf>> {
+    // Callers provide the concrete managed files/directories, not a whole-project copy.
+    let mut selected: Vec<(PathBuf, PathBuf)> = paths
+        .iter()
+        .map(|path| {
+            let mut target = crate::path_safety::resolve_path(path, true)?;
+            // Also remove parent directories created solely for a previously absent target.
+            while !target.try_exists()? {
+                let parent = target
+                    .parent()
+                    .context("Managed target has no existing ancestor")?;
+                if parent.try_exists()? {
+                    break;
+                }
+                target = parent.to_owned();
+            }
+            Ok((recovery_path_identity(&target)?, target))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    selected.sort();
+    selected.dedup();
+    let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (identity, target) in selected {
+        if let Some((parent_identity, parent_path)) = roots
+            .iter()
+            .find(|(parent, _)| identity.starts_with(parent))
+        {
+            if !target.starts_with(parent_path) {
+                anyhow::bail!(
+                    "Ambiguous case-alias managed recovery paths overlap: {} and {}",
+                    parent_path.display(),
+                    target.display()
+                );
+            }
+            debug_assert!(identity.starts_with(parent_identity));
+            continue;
+        }
+        for cache in caches {
+            if recovery_paths_overlap(cache, &target)? {
+                anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
+            }
+        }
+        if recovery_paths_overlap(&target, recovery)? {
+            anyhow::bail!("Managed build backup overlaps cache: {}", target.display());
+        }
+        roots.push((identity, target));
+    }
+    Ok(roots.into_iter().map(|(_, path)| path).collect())
 }
 
 // Comparison-only identity, never a filesystem operation path. ASCII folding
@@ -343,7 +372,7 @@ fn restore_claimed(
     let original = names(saved)?;
     let staged = tempfile::Builder::new()
         .prefix(".proj-restore-")
-        .tempdir_in(target.parent().context("Managed store has no parent")?)?;
+        .tempdir_in(target)?;
     for name in &original {
         if !under_claim(&target.join(name)) {
             copy_exact(&saved.join(name), &staged.path().join(name), &[])?;

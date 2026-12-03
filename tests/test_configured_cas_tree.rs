@@ -359,6 +359,18 @@ fn preview_claim_removes_only_directories_it_created_when_store_was_absent() {
     save(&root, &config);
     success(command(&root).arg("build-dev").output().unwrap());
     assert!(!store.parent().unwrap().exists());
+    config["dev"]["hooks"] = json!({"pre": ["sibling.py"]});
+    save(&root, &config);
+    fs::write(root.join("sibling.py"),
+        "from pathlib import Path\nparent = Path('../new-parent')\nassert (parent / 'store/.projr/build.lock').is_file()\nsibling = parent / 'sibling'\n(sibling / '.projr').mkdir(parents=True)\n(sibling / '.projr/build.lock').write_bytes(b'other writer')\n(sibling / 'payload').write_bytes(b'other data')\n").unwrap();
+    success(command(&root).arg("build-dev").output().unwrap());
+    assert!(!store.exists());
+    let sibling = store.parent().unwrap().join("sibling");
+    assert_eq!(
+        fs::read(sibling.join(".projr/build.lock")).unwrap(),
+        b"other writer"
+    );
+    assert_eq!(fs::read(sibling.join("payload")).unwrap(), b"other data");
 }
 
 #[test]

@@ -37,6 +37,25 @@ impl Attempt {
             && fs::read(&self.claim).is_ok_and(|bytes| bytes == self.bytes)
     }
 
+    fn exact_claim_name(&self) -> bool {
+        let Some(root) = self
+            .directory
+            .parent()
+            .and_then(camino::Utf8Path::from_path)
+        else {
+            return false;
+        };
+        match crate::path_safety::validate_native_names(root, ".projr/build.lock", false) {
+            Ok(()) => true,
+            Err(error) => {
+                error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+                    && fs::canonicalize(&self.claim).is_ok_and(|actual| actual == self.claim)
+            }
+        }
+    }
+
     /// Claims the writer exclusively; existing claims fail closed without mutation.
     pub(crate) fn acquire(root: &camino::Utf8Path) -> anyhow::Result<Self> {
         crate::path_safety::validate_native_names(root, ".projr/build.lock", false)?;
@@ -109,13 +128,18 @@ impl Attempt {
 impl Drop for Attempt {
     fn drop(&mut self) {
         // Arbitrary scripts are not a sandbox. Never remove a replaced/linked claim.
-        if self.owns_claim()
-            && let Err(error) = fs::remove_file(&self.claim)
-        {
-            log::warn!(
-                "Cannot release build writer claim {}: {error}",
-                self.claim.display()
-            );
+        if self.owns_claim() {
+            if !self.exact_claim_name() {
+                log::warn!(
+                    "Cannot verify exact build writer claim name {}",
+                    self.claim.display()
+                );
+            } else if let Err(error) = fs::remove_file(&self.claim) {
+                log::warn!(
+                    "Cannot release build writer claim {}: {error}",
+                    self.claim.display()
+                );
+            }
         }
         if self.created_directory {
             let _ = fs::remove_dir(&self.directory);
