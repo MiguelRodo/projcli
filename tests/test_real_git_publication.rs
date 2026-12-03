@@ -1917,13 +1917,35 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
             "  cache:",
             "  scripts-reports: {path: reports}\n  docs: {path: site, ignore: []}\n  cache:",
         )
-        .replace("scripts: [analysis.py]", "scripts: [scripts-reports]");
-    fs::write(config, yml).unwrap();
+        .replace(
+            "scripts: [analysis.py]",
+            "scripts: [scripts-reports, scratch.py]",
+        );
+    fs::write(
+        config,
+        format!("{yml}\nsettings: {{self-contained-html: false}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("scratch.py"),
+        "from pathlib import Path\nPath('site').mkdir(exist_ok=True)\nPath('site/discard.txt').write_text('analysis scratch')\n",
+    )
+    .unwrap();
     fs::create_dir_all(f.root.join("reports")).unwrap();
+    fs::write(
+        f.root.join("reports/sentinel.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>"#,
+    )
+    .unwrap();
     for (name, format) in &docs {
+        let image = if name.ends_with(".qmd") {
+            "![sentinel](sentinel.svg)"
+        } else {
+            ""
+        };
         fs::write(
             f.root.join("reports").join(name),
-            format!("---\ntitle: Replay fixture\n{format}\n---\n\nVerified document replay.\n"),
+            format!("---\ntitle: Replay fixture\n{format}\n---\n\nVerified document replay.\n\n{image}\n"),
         )
         .unwrap();
         fs::write(
@@ -1952,12 +1974,23 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
     );
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let checkout = f.root.parent().unwrap().join("rendered");
+    assert!(!f.root.join("site/discard.txt").exists());
+    assert!(!checkout.join("site/discard.txt").exists());
     let files = value["result"]["replay"]["comparison"]["files"]
         .as_array()
         .unwrap();
     for &(name, _) in &docs {
         let filename = Path::new(name).with_extension("html");
         let result = checkout.join("site/reports").join(&filename);
+        if name.ends_with(".qmd") {
+            for path in [&result, &f.root.join("site/reports").join(&filename)] {
+                assert!(
+                    fs::read_to_string(path)
+                        .unwrap()
+                        .contains(r#"src="sentinel.svg""#)
+                );
+            }
+        }
         assert!(
             fs::read_to_string(&result)
                 .unwrap()
@@ -1994,7 +2027,10 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
     let yml = fs::read_to_string(&config).unwrap();
     fs::write(
         &config,
-        yml.replace("[scripts-reports]", "[alter.py, scripts-reports]"),
+        yml.replace(
+            "[scripts-reports, scratch.py]",
+            "[alter.py, scripts-reports, scratch.py]",
+        ),
     )
     .unwrap();
     fs::write(f.root.join("alter.py"), format!(
@@ -2020,4 +2056,41 @@ fn reproduce_renders_standalone_documents_with_the_installed_native_renderers() 
         b"original native output"
     );
     assert!(!altered.join(target).with_extension("pdf").exists());
+    if target.ends_with(".qmd") {
+        fs::write(f.root.join("reports/format.yml"), "format: pdf\n").unwrap();
+        fs::write(
+            f.root.join("hook.py"),
+            "from pathlib import Path\nPath('hook-started').touch()\n",
+        )
+        .unwrap();
+        fs::write(
+            &config,
+            yml.replace("  scripts:", "  hooks: {pre: [hook.py]}\n  scripts:"),
+        )
+        .unwrap();
+        for key in ["metadata-file", "metadata-files"] {
+            fs::write(
+                f.root.join("reports").join(target),
+                format!("---\n{key}: format.yml\n---\nbody\n"),
+            )
+            .unwrap();
+            f.git(&["add", "-A"]);
+            f.git(&[
+                "commit",
+                "-m",
+                "standalone document depends on external format metadata",
+            ]);
+            let code = String::from_utf8(f.git(&["rev-parse", "HEAD"])).unwrap();
+            let out = f.replay(key, &["--version", "1.2.4", "--commit", code.trim()]);
+            assert!(!out.status.success());
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                error.contains("Individual rendering does not support external metadata"),
+                "{error}"
+            );
+            let failed_root = f.root.parent().unwrap().join(key);
+            assert!(!failed_root.join("hook-started").exists());
+            assert!(!failed_root.join("reports/report.pdf").exists());
+        }
+    }
 }

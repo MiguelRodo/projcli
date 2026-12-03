@@ -149,6 +149,7 @@ pub(crate) fn individual_output_options(
         "lib-dir",
         "keep_md",
         "keep-md",
+        "metadata-file",
         "metadata-files",
         "output_yaml",
         "output-yaml",

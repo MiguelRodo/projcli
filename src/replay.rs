@@ -310,6 +310,7 @@ fn analysis(
     let dirs = directories(root, &cfg, &sources)?;
     let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
     env.replay_at(root);
+    env.self_contained_html = cfg.settings.self_contained_html.unwrap_or(true);
     env.set_rscript(project.config.r.executable(root)?);
     let version =
         crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
@@ -426,7 +427,7 @@ fn analysis(
             },
         )?;
         if let Some(documents) = &documents {
-            documents.collect()?;
+            documents.collect(root, &cfg)?;
         }
         if let Some(saved_native) = native.take() {
             saved_native.restore_result(Ok(()))?;

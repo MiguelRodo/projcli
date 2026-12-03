@@ -20,7 +20,11 @@ script, hook or effective configuration before invoking any hook. Every raw labe
 the release inventory must have a mapping, including for a different code commit.
 It runs start hooks, checks the raw hashes again before analysis, then clears the clone's output, docs and cache
 directories, runs the scripts from the clone's root, copies staged output trees including empty subdirectories
-and runs end hooks. Child path and version queries use the selected build.
+and runs end hooks. A standalone Quarto render honors the checkout’s
+`settings.self-contained-html` setting. After a successful document render,
+the staged docs tree replaces the clone’s final docs contents. Standalone external
+metadata includes (`metadata-file` and `metadata-files`) fail before hooks.
+Child path and version queries use the selected build.
 A separately checked out copy of the release commit supplies the comparison
 baseline even when `--commit` selects different code. The result gives the
 checkout path, build and code revisions, dependency policy, and file and
