@@ -146,7 +146,7 @@ fn test_verify_remote_integrity() {
         dest: vec![],
         config: Default::default(), settings: Default::default(),
         directories: HashMap::new(),
-        git: proj::yml::ResolvedGitConfig { commit: false, push: false },
+        git: proj::yml::ResolvedGitConfig { commit: false, push: false, tag: false },
         restrictions: Default::default(),
         clear_output: None,
         output_run: None,

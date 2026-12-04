@@ -361,6 +361,11 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
     not yet acting:** a projcli build always stages new files, because its attempt
     records and receipts are new files that must be committed. projr's `false`
     would stage only already-tracked files (`git add --update`).
+  - **`tag`**: projr 0.16.1's boolean (default false; development source). With
+    `push: true`, a production build pushes the tag `v<version>` (for example
+    `v1.2.4`) at its build commit, in one atomic push with the branch: both land
+    or neither does. An existing remote tag at another commit therefore rejects
+    the whole push. Ignored without pushing. No local tag is created.
 - **`restrictions`**: Configuration block to enforce Git checks specifically during production builds:
   These are projr's keys (`SATVILab/projr@5f915ef:R/yml-restrictions.R`).
   - **`branch`**: Omitted or `true` allows any branch. `false` or `[]` blocks production builds on every branch; a list (or a single name, `branch: main`) allows only the named branches. Outside a Git repository the restriction does not apply, as in projr; inside one, a detached HEAD fails.

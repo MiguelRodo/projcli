@@ -604,12 +604,17 @@ pub struct GitConfig {
     /// projr `add-untracked`; validated, but builds always stage new files.
     #[serde(rename = "add-untracked")]
     pub add_untracked: Option<bool>,
+    /// projr 0.16.1 `build.git.tag`: push a `v<version>` tag atomically with
+    /// the build commit. Acts only when pushing.
+    pub tag: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedGitConfig {
     pub commit: bool,
     pub push: bool,
+    /// Push the build's `v<version>` tag with the commit (only when pushing).
+    pub tag: bool,
 }
 
 /// Represents the configuration for a single directory entry within `_projr.yml`.
@@ -737,7 +742,7 @@ fn default_ignore() -> IgnoreConfig {
 ///     config: GlobalConfig::default(),
 ///     settings: Default::default(),
 ///     directories: HashMap::new(),
-///     git: ResolvedGitConfig { commit: false, push: false },
+///     git: ResolvedGitConfig { commit: false, push: false, tag: false },
 ///     restrictions: RestrictionsConfig::default(),
 ///     clear_output: None,
 ///     output_run: None,
@@ -906,6 +911,7 @@ impl ProjConfig {
         let mut resolved_git = ResolvedGitConfig {
             commit: false,
             push: false,
+            tag: false,
         };
 
         if is_dev {
@@ -925,6 +931,8 @@ impl ProjConfig {
                 GitConfigOpt::Detailed(detail) => {
                     resolved_git.commit = detail.commit.unwrap_or(false);
                     resolved_git.push = detail.push.unwrap_or(false);
+                    // projr's `.yml_git_get_tag`: a tag needs pushing.
+                    resolved_git.tag = detail.tag.unwrap_or(false) && resolved_git.push;
                 }
             }
         }
@@ -1003,7 +1011,7 @@ impl ValidatedConfig {
     ///     config: GlobalConfig::default(),
     ///     settings: Default::default(),
     ///     directories: dirs,
-    ///     git: ResolvedGitConfig { commit: false, push: false },
+    ///     git: ResolvedGitConfig { commit: false, push: false, tag: false },
     ///     restrictions: RestrictionsConfig::default(),
     ///     clear_output: None,
     ///     output_run: None,
@@ -1652,6 +1660,7 @@ build:
                 commit: Some(true),
                 push: Some(false),
                 add_untracked: None,
+                tag: None,
             })
         );
     }
@@ -1688,6 +1697,7 @@ build:
             "build:\n  cite: {bib: true}\n",
             "build:\n  cite: yes-please\n",
             "build:\n  git: {add-untracked: maybe}\n",
+            "build:\n  git: {tag: maybe}\n",
             "build:\n  profile: other\n",
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");

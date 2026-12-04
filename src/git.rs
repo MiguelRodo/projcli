@@ -52,6 +52,8 @@ pub trait GitProvider {
     fn get_user_email(&self) -> Option<String>;
     fn commit_all(&self, message: &str) -> anyhow::Result<()>;
     fn push(&self, remote: &str, branch: &str) -> anyhow::Result<()>;
+    /// Pushes `refspecs` together; `atomic` makes the server accept all or none.
+    fn push_refs(&self, remote: &str, refspecs: &[&str], atomic: bool) -> anyhow::Result<()>;
     fn is_behind_remote(&self, remote: &str, branch: &str) -> anyhow::Result<bool>;
 }
 
@@ -150,22 +152,18 @@ impl SystemGit {
         &self,
         action: &str,
         remote: &str,
-        reference: Option<&str>,
+        references: &[&str],
+        atomic: bool,
     ) -> anyhow::Result<()> {
-        let mut arguments = if action == "push" {
-            vec![
-                action,
-                "--no-follow-tags",
-                "--recurse-submodules=no",
-                "--",
-                remote,
-            ]
-        } else {
-            vec![action, "--recurse-submodules=no", "--", remote]
-        };
-        if let Some(reference) = reference {
-            arguments.push(reference);
+        let mut arguments = vec![action];
+        if action == "push" {
+            if atomic {
+                arguments.push("--atomic");
+            }
+            arguments.push("--no-follow-tags");
         }
+        arguments.extend(["--recurse-submodules=no", "--", remote]);
+        arguments.extend(references);
         let url = if action == "push" {
             self.run_cmd(&["remote", "get-url", "--push", "--all", "--", remote])?
         } else {
@@ -234,12 +232,16 @@ impl GitProvider for SystemGit {
     }
 
     fn push(&self, remote: &str, branch: &str) -> anyhow::Result<()> {
-        self.network_command("push", remote, Some(branch))
+        self.network_command("push", remote, &[branch], false)
+    }
+
+    fn push_refs(&self, remote: &str, refspecs: &[&str], atomic: bool) -> anyhow::Result<()> {
+        self.network_command("push", remote, refspecs, atomic)
     }
 
     fn is_behind_remote(&self, remote: &str, branch: &str) -> anyhow::Result<bool> {
         // Fetch tracking info silently first
-        self.network_command("fetch", remote, None)?;
+        self.network_command("fetch", remote, &[], false)?;
 
         // Count the commits the local branch is behind the remote tracking branch
         let remote_target = format!("{}/{}", remote, branch);
@@ -634,7 +636,7 @@ pub(crate) fn fetch_remote_in(
         repo_path: root.to_owned(),
         environment: environment.clone(),
     }
-    .network_command("fetch", remote, None)
+    .network_command("fetch", remote, &[], false)
 }
 
 pub(crate) fn require_clean_git_in(

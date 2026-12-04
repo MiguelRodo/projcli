@@ -352,11 +352,29 @@ fn accepted(
             "FETCH_HEAD",
         ])
         .status()?;
-    match status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
+    let contained = match status.code() {
+        Some(0) => true,
+        Some(1) => false,
         _ => anyhow::bail!("Could not verify the published build commit"),
-    }
+    };
+    let Some(tag) = git_target.version_tag.as_deref().filter(|_| contained) else {
+        return Ok(contained);
+    };
+    // projr's `.git_publication_tag_accepted`: the remote tag names the
+    // build commit, directly or once peeled.
+    let reference = format!("refs/tags/{tag}");
+    let peeled = format!("{reference}^{{}}");
+    let listed = git(
+        root,
+        environment,
+        &["ls-remote", "--", &git_target.remote, &reference, &peeled],
+    )
+    .context("Cannot list the upstream version tag")?;
+    let listed = String::from_utf8_lossy(&listed);
+    Ok(listed.lines().any(|line| {
+        line == format!("{}\t{reference}", git_target.commit)
+            || line == format!("{}\t{peeled}", git_target.commit)
+    }))
 }
 
 /// Sends the destinations a pushed build left pending and returns its
@@ -436,9 +454,23 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         "Retry on the original branch with its original upstream"
     );
     anyhow::ensure!(
+        receipt
+            .git
+            .version_tag
+            .as_ref()
+            .is_none_or(|tag| *tag == receipt.version),
+        "Invalid pending publication version tag"
+    );
+    anyhow::ensure!(
         accepted(root, &environment, &receipt.git)?,
-        "The original upstream branch must contain build commit {} before publication",
-        receipt.git.commit
+        "The original upstream branch must contain build commit {}{} before publication",
+        receipt.git.commit,
+        receipt
+            .git
+            .version_tag
+            .as_ref()
+            .map(|tag| format!(" and tag {tag}"))
+            .unwrap_or_default()
     );
     let templates = crate::template::Templates::for_record(
         Some(receipt.version.clone()),

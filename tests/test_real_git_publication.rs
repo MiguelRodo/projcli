@@ -2999,3 +2999,121 @@ fn remotes_writing_project_manifests_keep_sending_before_the_commit() {
             .is_empty()
     );
 }
+
+impl Fixture {
+    /// Turns on `build.git.tag` and commits the change upstream.
+    fn with_version_tag(&self, push: bool) {
+        let config = fs::read_to_string(self.root.join("_projr.yml")).unwrap();
+        fs::write(
+            self.root.join("_projr.yml"),
+            config.replace(
+                &format!("push: {push}}}"),
+                &format!("push: {push}, tag: true}}"),
+            ),
+        )
+        .unwrap();
+        self.git(&["commit", "-am", "tag builds"]);
+        self.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    }
+
+    /// The upstream tag `name`'s target, if it exists.
+    fn upstream_tag(&self, name: &str) -> Option<String> {
+        let output = self.git_at(
+            &self.upstream,
+            &[
+                "for-each-ref",
+                "--format=%(objectname)",
+                &format!("refs/tags/{name}"),
+            ],
+        );
+        let text = String::from_utf8(output).unwrap().trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+#[test]
+fn a_tagged_build_pushes_its_version_tag_with_the_commit() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    fixture.with_version_tag(true);
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        fixture.upstream_tag("v1.2.4").as_deref(),
+        Some(build.as_str())
+    );
+    assert!(files_containing(&delivery, &build) > 0);
+}
+
+#[test]
+fn a_version_tag_needs_pushing() {
+    let fixture = Fixture::new(false);
+    fixture.with_version_tag(false);
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fixture.upstream_tag("v1.2.4"), None);
+}
+
+#[test]
+fn an_existing_version_tag_rejects_the_whole_push_and_retry_needs_both_refs() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    fixture.with_version_tag(true);
+    let initial = fixture.text(&["rev-parse", "HEAD"]);
+    let main =
+        String::from_utf8(fixture.git_at(&fixture.upstream, &["rev-parse", "refs/heads/main"]))
+            .unwrap()
+            .trim()
+            .to_owned();
+    fixture.git(&[
+        "push",
+        "fixture-upstream",
+        &format!("{initial}:refs/tags/v1.2.4"),
+    ]);
+    let result = fixture.build(false);
+    assert!(!result.status.success());
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    assert_ne!(build, initial);
+    // Atomic: the branch did not move either, and nothing was sent.
+    fixture.assert_upstream_refs(&main, &initial);
+    assert_eq!(
+        fixture.upstream_tag("v1.2.4").as_deref(),
+        Some(initial.as_str())
+    );
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+    assert_eq!(
+        fixture.pending_publication()["git"]["version_tag"],
+        "v1.2.4"
+    );
+
+    // The branch alone is not enough for a retry.
+    fixture.git(&["push", "fixture-upstream", &format!("{build}:{TARGET}")]);
+    let refused = fixture.retry();
+    assert!(!refused.status.success());
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(diagnostic.contains("and tag v1.2.4"), "{diagnostic}");
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+
+    fixture.git(&[
+        "push",
+        "--force",
+        "fixture-upstream",
+        &format!("{build}:refs/tags/v1.2.4"),
+    ]);
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(files_containing(&delivery, &build) > 0);
+}

@@ -37,7 +37,9 @@ it:
 4. checks that the copy's manifests and changelog are exactly those of the
    build commit, and that the commit's subject names the build version;
 5. checks that the current branch has the build's upstream and remote, then
-   fetches that branch and requires it to contain the build commit;
+   fetches that branch and requires it to contain the build commit (and, when
+   the build pushed a `build.git.tag` version tag, requires the upstream tag
+   to name that commit);
 6. rebuilds the ordinary local and GitHub destinations from the current
    configuration, with the build's profile, one-off archive request and
    `@version`, `@branch` and `@uuid` values, and requires the same send

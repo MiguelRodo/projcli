@@ -85,7 +85,7 @@ fn publish_git_in(
     message: &str,
     target: Option<&crate::git::PushTarget>,
 ) -> anyhow::Result<()> {
-    publish_git_recorded_in(root, environment, engine, message, target, None)
+    publish_git_recorded_in(root, environment, engine, message, target, None, None)
 }
 
 fn publish_git_recorded_in(
@@ -94,6 +94,7 @@ fn publish_git_recorded_in(
     engine: crate::yml::GitEngine,
     message: &str,
     target: Option<&crate::git::PushTarget>,
+    tag: Option<&str>,
     mut outcome: Option<&mut crate::attempt_log::GitOutcome>,
 ) -> anyhow::Result<()> {
     use crate::attempt_log::Status;
@@ -117,17 +118,20 @@ fn publish_git_recorded_in(
     }
     committed?;
     if let Some(target) = target {
-        push_recorded_in(root, environment, provider.as_ref(), target, outcome)?;
+        push_recorded_in(root, environment, provider.as_ref(), target, tag, outcome)?;
     }
     Ok(())
 }
 
 /// Push the current commit to the captured upstream, recording the outcome.
+/// With `tag` (projr 0.16.1 `build.git.tag`), the commit and
+/// `refs/tags/<tag>` are pushed atomically: both land or neither does.
 fn push_recorded_in(
     root: &camino::Utf8Path,
     environment: &RunEnvironment,
     provider: &dyn crate::git::GitProvider,
     target: &crate::git::PushTarget,
+    tag: Option<&str>,
     outcome: Option<&mut crate::attempt_log::GitOutcome>,
 ) -> anyhow::Result<()> {
     use crate::attempt_log::Status;
@@ -136,7 +140,15 @@ fn push_recorded_in(
     if let Some(outcome) = outcome.as_deref_mut() {
         outcome.push = Status::Started;
     }
-    let pushed = provider.push(&target.remote, &format!("HEAD:{}", target.reference));
+    let branch = format!("HEAD:{}", target.reference);
+    let pushed = match tag {
+        Some(tag) => provider.push_refs(
+            &target.remote,
+            &[&branch, &format!("HEAD:refs/tags/{tag}")],
+            true,
+        ),
+        None => provider.push(&target.remote, &branch),
+    };
     if let Some(outcome) = outcome {
         outcome.push = if pushed.is_ok() {
             Status::Completed
@@ -1957,6 +1969,9 @@ pub fn build_project_with_policies(
                 .unwrap_or_default();
             // A pushed build sends from the frozen payload of its receipt.
             let mut frozen: Option<camino::Utf8PathBuf> = None;
+            // projr 0.16.1: `build.git.tag` pushes `v<version>` with the commit.
+            let version_tag =
+                (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
             let publication = (|| -> anyhow::Result<()> {
                 let mut committed_transition = None;
                 if commit_first {
@@ -1971,6 +1986,7 @@ pub fn build_project_with_policies(
                         &environment,
                         config.config.git.engine,
                         &message,
+                        None,
                         None,
                         Some(&mut git_outcome),
                     )?;
@@ -2004,6 +2020,7 @@ pub fn build_project_with_policies(
                                         .head
                                         .clone()
                                         .context("The build commit has no recorded head")?,
+                                    version_tag: version_tag.clone(),
                                 },
                                 destinations: plan
                                     .iter()
@@ -2048,6 +2065,7 @@ pub fn build_project_with_policies(
                         &environment,
                         provider.as_ref(),
                         target,
+                        version_tag.as_deref(),
                         Some(&mut git_outcome),
                     )?;
                 }
@@ -2234,6 +2252,7 @@ pub fn build_project_with_policies(
                         config.config.git.engine,
                         &message,
                         push_target.as_ref(),
+                        version_tag.as_deref(),
                         Some(&mut git_outcome),
                     )?;
                     crate::git::capture_dev_transition(

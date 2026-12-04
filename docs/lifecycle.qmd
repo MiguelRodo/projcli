@@ -884,7 +884,7 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with a frozen copy of the payload"] --> P["Push to captured upstream"] --> S
+  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with a frozen copy of the payload"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
   D -->|"No"| S["Send ordinary local, then GitHub<br/>(from the frozen copy when pushing)"]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
@@ -900,7 +900,9 @@ records the push and send outcomes. The pending receipt is untracked and
 ignored. It holds no credentials or URLs: the Git remote is stored only as a
 digest of its credential-free URL. [proj publish retry](cli/publish.qmd) sends
 the remaining destinations from the frozen copy; it runs no hooks and does not
-bump the version. Removing the directory instead abandons the remaining sends. Without pushing no receipt is
+bump the version. Removing the directory instead abandons the remaining sends.
+With `build.git.tag`, the push carries the `v<version>` tag in the same atomic
+push, so a rejected tag also leaves the branch unchanged. Without pushing no receipt is
 written, as in projr, so a failed send does not block the next build. Every
 selected local destination inside the project is Git-ignored. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected
