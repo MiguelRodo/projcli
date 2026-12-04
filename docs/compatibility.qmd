@@ -9,6 +9,51 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## URL raw-input sources (projr 0.15.0/0.16.0)
+
+- **Same.** `remotes.url.<title>` takes `url`, `path`, `sha256`, `extract`
+  and `get`; it supplies raw labels through `build.source` with `version:
+  latest` only. The default file name is the URL's last segment without its
+  query. A SHA-256 pin is verified after the download, an unpinned download
+  warns, and a `.zip` with `extract: true` is unzipped in place of the archive.
+  The recorded version is the pin, else `latest`. A pinned download whose
+  record and local files match is skipped unless `cue: always`.
+  [projr 0.16.0 remote-download.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/remote-download.R#L1-L20) ·
+  [source.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/source.R#L915-L962) ·
+  [yml-check.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/yml-check.R#L636-L707)
+- **Different.** No projcli download size limit (projr 0.16.0 caps at 20 GiB;
+  user decision of 28 November). Credentials in the URL are rejected. A
+  `content` mapping to differently named remote labels is rejected (projr
+  ignores it). `extract` requires `path` to be a plain file name. Literal
+  loopback `http://` is accepted for fixtures. Discovery without `build.source`
+  or `--remote` does not consider url remotes. Errors name `url:<title>`, never
+  the URL. `proj source --version` other than `latest` is rejected for url
+  remotes (projr ignores it). The `get` block, a nested `path` with `extract`
+  and Windows device names are rejected when the configuration is read.
+- **Same, noted.** Pinned reuse compares the recorded remote, pin and files
+  only, so changing `path` or `extract` with the same `sha256` keeps the
+  installed files until `cue: always` (projr behaves the same).
+- **Gap.** Connection and response-header timeouts apply, but a server that
+  stalls mid-body is not timed out (ureq offers only a whole-body limit, which
+  would cap large downloads; see #963).
+- **Not yet.** Zenodo record/concept/draft sources and restore of recorded
+  Zenodo inputs; `projr_yml_remote_add_url()`-style registration commands.
+- **Tests.** `test_source_url` uses a loopback server that rejects any
+  `Authorization` header while `GITHUB_PAT` is set. It covers pinned
+  installation through a relative redirect, the record, BUILDLOG URL omission,
+  offline pinned reuse, checksum failure before hooks with no local change, an
+  unpinned warning, ZIP extraction, refusal of a redirect off loopback HTTP via
+  `proj source`, a rejected `--version`, and configuration rejections. Unit
+  tests in `source_url` cover definition parsing and RFC 3986 redirect
+  resolution (relative, dot-segment, absolute-path and protocol-relative);
+  `config_evidence` checks that url pins, names, extraction and `get` are
+  fingerprinted while the URL itself is not.
+- **Ponytail (full).** The download is inventoried and staged by the
+  producer-directory payload path (`get::copy_verified`). ZIP handling reuses
+  `github_zip::extract_zip`, and SHA-256 uses the existing `ring` dependency.
+  No new crate was added. Redirects and timeouts are local to the module,
+  without the GitHub client's global 120 s cap (#963).
+
 ## `build.readme` spelling (projr 0.16.0)
 
 - **Same.** `build.readme: false` skips the production README.Rmd render, and an
