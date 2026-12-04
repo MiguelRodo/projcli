@@ -214,6 +214,10 @@ pub(crate) struct Receipt {
     pub(crate) git: GitOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) final_outputs: Option<FinalOutputs>,
+    /// Provider operations run after the snapshot was sealed (push-first
+    /// publication); the snapshot lists them as `pending`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) operations: Option<Vec<Operation>>,
 }
 
 /// Fingerprints a phase's canonical CSV rows without copying large inventories into JSON.
@@ -395,6 +399,10 @@ pub(crate) struct AttemptLog {
     record: Record,
     sealed_hash: Option<String>,
     created_directory: bool,
+    /// Push-first: the durable receipt of destinations still to send.
+    pending: Option<crate::pending_publication::Pending>,
+    /// Operations run after sealing, for the Git receipt.
+    later: Vec<Operation>,
 }
 
 fn timestamp() -> String {
@@ -479,6 +487,8 @@ impl AttemptLog {
             record,
             sealed_hash: None,
             created_directory,
+            pending: None,
+            later: Vec::new(),
         })
     }
 
@@ -636,6 +646,32 @@ impl AttemptLog {
         if targets == 0 {
             return action();
         }
+        if self.sealed_hash.is_some() {
+            // The pending receipt, not the immutable snapshot, records entry.
+            if let Some(pending) = self.pending.as_mut() {
+                pending
+                    .mark(provider, crate::pending_publication::State::Started)
+                    .context("Cannot retain the pending publication before sending")?;
+            }
+            let result = action();
+            self.later.push(Operation {
+                provider: provider.into(),
+                configured_targets: targets,
+                status: if result.is_ok() {
+                    Status::Completed
+                } else {
+                    Status::Failed
+                },
+                known_data_effects: result.as_ref().ok().and_then(effects),
+            });
+            let evidence = match (&result, self.pending.as_mut()) {
+                (Ok(_), Some(pending)) => pending
+                    .mark(provider, crate::pending_publication::State::Done)
+                    .context("Cannot record a completed destination; the pending receipt remains"),
+                _ => Ok(()),
+            };
+            return retain_result(result, evidence);
+        }
         self.record.stage = "distribution".into();
         self.record.distribution_may_have_started = true;
         self.record.operations.push(Operation {
@@ -672,6 +708,40 @@ impl AttemptLog {
         self.save()?;
         self.sealed_hash = Some(blake3::hash(&read(&self.path)?).to_hex().to_string());
         Ok(())
+    }
+
+    /// Seal the snapshot with the publication plan still `pending`, before a
+    /// push-first commit: uploads follow the push.
+    pub(crate) fn seal_git_with_plan(&mut self, plan: &[(&str, usize)]) -> anyhow::Result<()> {
+        for (provider, targets) in plan {
+            self.record.operations.push(Operation {
+                provider: (*provider).into(),
+                configured_targets: *targets,
+                status: Status::Pending,
+                known_data_effects: None,
+            });
+        }
+        self.seal_git()
+    }
+
+    /// Track the saved pending receipt for the uploads that follow.
+    pub(crate) fn attach_pending(&mut self, pending: crate::pending_publication::Pending) {
+        self.pending = Some(pending);
+    }
+
+    /// Remove the pending receipt once every destination is done.
+    pub(crate) fn finish_pending(&mut self) -> anyhow::Result<()> {
+        match self.pending.take() {
+            Some(pending) => pending.finish(),
+            None => Ok(()),
+        }
+    }
+
+    /// The pending receipt's directory while one is held.
+    pub(crate) fn pending_path(&self) -> Option<Utf8PathBuf> {
+        self.pending
+            .as_ref()
+            .map(|pending| pending.path().to_owned())
     }
 
     /// Mark local finalization without rewriting a snapshot already offered to Git.
@@ -713,6 +783,7 @@ impl AttemptLog {
                     version_after,
                     git,
                     final_outputs: Some(outputs),
+                    operations: (!self.later.is_empty()).then(|| std::mem::take(&mut self.later)),
                 };
                 let path = self
                     .path

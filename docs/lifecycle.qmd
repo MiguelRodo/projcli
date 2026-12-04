@@ -862,3 +862,38 @@ projects (or updates an existing file); analysis, rendering and publication orde
 is unchanged by this metadata slice.
 
 Candidate script groups retain nested document/sidecar paths inside the single docs destination. Exact frozen native output paths generate source ignores; final docs are not blanket ignored. Remote fixtures cover grouped documents and complete Quarto websites; exact-commit outcomes are recorded in draft PR234.
+
+## Development source: commit and push before sending
+
+Source change (projr 0.16.0 `.build_post`, decision of 4 December 2026,
+MiguelRodo/issues#995). For a production build that commits and sends only to
+ordinary local or GitHub destinations, the build commit now comes first. A
+receipt is written next, then the push, then the sends. Builds with CAS or Xet
+destinations still send before committing, because those writers record Git
+locators during their send. This is not in any published preview.
+
+```{mermaid}
+%%| label: fig-lifecycle-push-first
+%%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
+%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and receipt, skips the bump and blocks the next production build."
+flowchart TB
+  A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
+  B --> C["Commit build"]
+  C --> D{"Push enabled?"}
+  D -->|"Yes"| R["Write .projr/pending-publications/&lt;uuid&gt;"] --> P["Push to captured upstream"] --> S
+  D -->|"No"| S["Send ordinary local, then GitHub"]
+  S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
+  P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
+  S -->|"Failure"| G["Keep pushed commit and receipt;<br/>partial effects remain"]
+  F --> Q["Next production build refused<br/>until the receipt is resolved"]
+  G --> Q
+```
+
+The committed snapshot lists the sends as `pending`. The later Git receipt
+records the push and send outcomes. The pending receipt is untracked and
+ignored. It holds no credentials or URLs: the Git remote is stored only as a
+digest of its credential-free URL. `proj publish retry` is not implemented
+yet, so for now the only way to clear a pending publication is to remove its
+directory, which abandons the remaining sends. `tests/test_real_git_publication.rs`
+uses a real bare upstream to cover a successful push-first build, a rejected
+push, a send failing after the push, and a commit-only build.

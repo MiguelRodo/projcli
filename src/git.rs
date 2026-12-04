@@ -100,6 +100,7 @@ impl SystemGit {
                 ":(top,glob)**/.projr/logs/local-failures/**",
                 ":(top,glob)**/.projr/dev/**",
                 ":(top,glob)**/.projr/v[0-9]*/**",
+                ":(top,glob)**/.projr/pending-publications/**",
             ])
             .output()?;
         anyhow::ensure!(
@@ -110,6 +111,7 @@ impl SystemGit {
             ":(top,exclude,glob)**/.projr/build.lock".to_owned(),
             ":(top,exclude,glob)**/.projr/logs/local-failures/**".to_owned(),
             ":(top,exclude,glob)**/.projr/dev/**".to_owned(),
+            ":(top,exclude,glob)**/.projr/pending-publications/**".to_owned(),
         ]);
         for row in listed
             .stdout
@@ -126,7 +128,9 @@ impl SystemGit {
                     continue;
                 }
                 let protected = match &components[index + 1..] {
-                    ["build.lock"] | ["logs", "local-failures", _, ..] => true,
+                    ["build.lock"]
+                    | ["logs", "local-failures", _, ..]
+                    | ["pending-publications", _, ..] => true,
                     [version, _, ..] if crate::paths::is_stage_name(version) => {
                         exclusions.insert(format!(":(top,exclude,glob)**/.projr/{version}/**"));
                         true
@@ -135,7 +139,7 @@ impl SystemGit {
                 };
                 anyhow::ensure!(
                     !protected || kind == b"? ",
-                    "Build writer claims, local failure diagnostics and disposable build staging must not be tracked by Git"
+                    "Build writer claims, local failure diagnostics, pending publications and disposable build staging must not be tracked by Git"
                 );
             }
         }
@@ -583,6 +587,29 @@ pub(crate) fn push_target_in(
         reference: target.1,
         endpoint: destinations,
     })
+}
+
+impl PushTarget {
+    /// The local branch being published.
+    pub(crate) fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// BLAKE3 of the push URL without user information, so a receipt can
+    /// recognise the same remote without retaining credentials or the URL.
+    pub(crate) fn remote_id(&self) -> String {
+        let endpoint = match self.endpoint.split_once("://") {
+            Some((scheme, rest)) => {
+                let end = rest.find('/').unwrap_or(rest.len());
+                let host = rest[..end]
+                    .rsplit_once('@')
+                    .map_or(&rest[..end], |(_, host)| host);
+                format!("{}://{}{}", scheme.to_ascii_lowercase(), host, &rest[end..])
+            }
+            None => self.endpoint.clone(),
+        };
+        blake3::hash(endpoint.as_bytes()).to_hex().to_string()
+    }
 }
 
 pub(crate) fn validate_push_target_in(

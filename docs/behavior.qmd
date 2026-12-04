@@ -580,6 +580,16 @@ an uncertain push; it never means the remote remained unchanged. Once this
 boundary is reached, framework error handling retains the earlier evidence.
 A crash with only a pending snapshot remains unresolved, without automatic retry.
 
+Development source (projr 0.16.0, decision of 4 December 2026): a committing
+production build whose destinations are all ordinary local or GitHub commits
+before it sends anything. When pushing is enabled, it first writes an
+untracked receipt under `.projr/pending-publications/<build-uuid>/` and pushes;
+only then does it send. The snapshot in the commit lists those sends as
+`pending`, and the Git receipt records their outcomes. A failed push or send
+keeps the commit and the receipt, skips the next-dev bump, and blocks the
+next production build until the receipt is resolved (retry is a follow-up).
+Builds with CAS or Xet destinations keep the order below.
+
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
 Git/end-hook/next-dev results go to a separate local outcome receipt, included in
 the next ordinary commit. There is no recursive log-only commit. Only an exact
