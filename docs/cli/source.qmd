@@ -189,7 +189,7 @@ bearer token only to the Zenodo API's own origin, never to another file host
 or a redirect. A fetch after `proj restore-repo` uses only `ZENODO_TOKEN`.
 `PROJR_ZENODO_API` (default `https://zenodo.org/api`) selects another HTTPS
 API and is read only from the process environment, never from the project's
-`_environment` files, so a checkout cannot redirect your token. Draft file URLs
+`_environment` files (which cannot set it), so a checkout cannot redirect your token. Draft file URLs
 must be under that API. Restoring recorded Zenodo inputs is not implemented yet.
 
 ## proj restore-repo
