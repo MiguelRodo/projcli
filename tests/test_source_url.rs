@@ -229,6 +229,11 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
         let options = zip::write::SimpleFileOptions::default();
         zip.start_file("a/b.txt", options).unwrap();
         zip.write_all(b"nested").unwrap();
+        // A read-only directory in the archive must still be placed and cleaned up.
+        zip.add_directory("locked/", options.unix_permissions(0o555))
+            .unwrap();
+        zip.start_file("locked/d.txt", options).unwrap();
+        zip.write_all(b"locked").unwrap();
         zip.start_file("c.txt", options).unwrap();
         zip.write_all(b"top").unwrap();
         zip.finish().unwrap();
@@ -258,6 +263,10 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
     assert!(stderr.contains("without a checksum"), "{stderr}");
     assert_eq!(fs::read(root.join("input/a/b.txt")).unwrap(), b"nested");
     assert_eq!(fs::read(root.join("input/c.txt")).unwrap(), b"top");
+    assert_eq!(
+        fs::read(root.join("input/locked/d.txt")).unwrap(),
+        b"locked"
+    );
     assert!(!root.join("input/bundle.zip").exists());
 
     // A url has no build versions to select.

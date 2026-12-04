@@ -601,6 +601,11 @@ and `extract`, and the ordinary `get` settings. Select them by title or
 malformed checksums are rejected when the configuration is read. See
 [downloads from a URL](cli/source.qmd#downloads-from-a-url).
 
+Zenodo sources use `remotes.zenodo.<title>` with exactly one of `record`,
+`concept` or `draft` (digits), optional `files`, `token` (a credential name),
+`extract` and `get`. Select them as `zenodo:<title>`; `version` must be
+`latest`. See [Zenodo records, concepts and drafts](cli/source.qmd#zenodo-records-concepts-and-drafts).
+
 ## Restore sources
 
 `proj restore` reads the checkout's manifest store and a registered remote: a

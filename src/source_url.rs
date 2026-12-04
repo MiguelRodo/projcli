@@ -26,7 +26,7 @@ pub(crate) struct Definition {
 
 const FIELDS: [&str; 5] = ["url", "path", "sha256", "extract", "get"];
 
-fn https_or_loopback(uri: &Uri) -> bool {
+pub(crate) fn https_or_loopback(uri: &Uri) -> bool {
     let loopback = uri
         .host()
         .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
@@ -35,7 +35,7 @@ fn https_or_loopback(uri: &Uri) -> bool {
     uri.scheme_str() == Some("https") || (uri.scheme_str() == Some("http") && loopback)
 }
 
-fn portable(path: &str) -> Result<Utf8PathBuf> {
+pub(crate) fn portable(path: &str) -> Result<Utf8PathBuf> {
     let candidate = Utf8Path::new(path);
     anyhow::ensure!(
         !path.is_empty()
@@ -136,12 +136,17 @@ impl Definition {
         self.sha256.clone().unwrap_or_else(|| "latest".into())
     }
 
+    /// The relative file name the download is saved as.
+    pub(crate) fn path(&self) -> &Utf8Path {
+        &self.path
+    }
+
     /// Whether a SHA-256 pin identifies the content.
     pub(crate) fn pinned(&self) -> bool {
         self.sha256.is_some()
     }
 
-    fn extracts(&self) -> bool {
+    pub(crate) fn extracts(&self) -> bool {
         self.extract
             && self
                 .path
@@ -153,7 +158,6 @@ impl Definition {
 /// A downloaded (and possibly extracted) private tree.
 pub(crate) struct Download {
     directory: Utf8PathBuf,
-    _extracted: Option<crate::github_zip::ExtractedZip>,
 }
 
 impl Download {
@@ -165,19 +169,31 @@ impl Download {
 
 const REDIRECTS: usize = 10;
 
-fn get(id: &str, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+/// Agent shared by source downloads and metadata reads: no automatic redirects,
+/// bounded connection and response-header waits, no whole-body cap.
+pub(crate) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(120)))
         .user_agent(concat!("projcli/", env!("CARGO_PKG_VERSION")))
         .build()
-        .into();
+        .into()
+}
+
+/// GET `url`, following redirects manually. `bearer` goes only to the first
+/// request and is never forwarded to a redirect target.
+fn get(id: &str, url: &str, bearer: Option<&str>) -> Result<ureq::http::Response<ureq::Body>> {
+    let agent = agent();
     let mut current: Uri = url.parse().context("Invalid url")?;
+    let mut bearer = bearer;
     for _ in 0..=REDIRECTS {
-        let response = agent
-            .get(current.to_string())
+        let mut request = agent.get(current.to_string());
+        if let Some(token) = bearer.take() {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = request
             .call()
             .map_err(|_| anyhow::anyhow!("{id}: the download request failed"))?;
         let status = response.status().as_u16();
@@ -204,7 +220,7 @@ fn get(id: &str, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
 
 /// Resolves a `Location` value against the current request URI (RFC 3986
 /// section 5.2): absolute, protocol-relative, absolute-path and relative forms.
-fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
+pub(crate) fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
     if location.contains("://") {
         return location
             .parse()
@@ -245,71 +261,133 @@ fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
     format!("{scheme}://{authority}{path}").parse().ok()
 }
 
-/// Downloads `definition` into a new directory under `workspace`, verifies any
-/// SHA-256 pin (warning when there is none) and extracts a ZIP when asked.
+/// A published checksum for one downloaded file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Checksum {
+    /// Lowercase hexadecimal SHA-256.
+    Sha256(String),
+    /// Lowercase hexadecimal MD5.
+    Md5(String),
+}
+
+/// One file to download into the private tree.
+pub(crate) struct RemoteFile {
+    pub(crate) url: String,
+    pub(crate) path: Utf8PathBuf,
+    pub(crate) checksum: Option<Checksum>,
+    /// Bearer token for this file's first request only.
+    pub(crate) bearer: Option<String>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Downloads `files` into a new directory under `workspace`, verifies each
+/// published checksum (warning when there is none) and, with `extract`, unzips
+/// each `.zip` into its own directory in place of the archive (projr
+/// `.download_fetch`). The `hint` names how to add a checksum in the warning.
 ///
 /// # Errors
 ///
-/// Network or HTTP failures, a checksum mismatch, an unsafe ZIP, or `extract`
-/// with a `path` that has parent directories.
-pub(crate) fn fetch(id: &str, definition: &Definition, workspace: &Utf8Path) -> Result<Download> {
+/// Network or HTTP failures, a checksum mismatch, an unsafe ZIP, or extracted
+/// entries that collide with other downloaded files.
+pub(crate) fn fetch_files(
+    id: &str,
+    files: &[RemoteFile],
+    extract: bool,
+    workspace: &Utf8Path,
+    hint: &str,
+) -> Result<Download> {
     let directory = tempfile::Builder::new()
-        .prefix("url-")
+        .prefix("download-")
         .tempdir_in(workspace)?
         .keep();
     let directory = Utf8PathBuf::try_from(directory).context("Workspace must be UTF-8")?;
-    let destination = directory.join(&definition.path);
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let response = get(id, &definition.url)?;
-    let mut reader = response.into_body().into_reader();
-    let mut output = fs::File::create_new(&destination)?;
-    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .map_err(|_| anyhow::anyhow!("{id}: the download was interrupted"))?;
-        if read == 0 {
-            break;
+    for file in files {
+        let destination = directory.join(&file.path);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
         }
-        digest.update(&buffer[..read]);
-        output.write_all(&buffer[..read])?;
+        let response = get(id, &file.url, file.bearer.as_deref())?;
+        let mut reader = response.into_body().into_reader();
+        let mut output = fs::File::create_new(&destination)
+            .with_context(|| format!("{id}: {} is listed twice", file.path))?;
+        let mut sha256 = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut md5 = md5::Context::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = reader
+                .read(&mut buffer)
+                .map_err(|_| anyhow::anyhow!("{id}: the download was interrupted"))?;
+            if read == 0 {
+                break;
+            }
+            match &file.checksum {
+                Some(Checksum::Md5(_)) => md5.consume(&buffer[..read]),
+                _ => sha256.update(&buffer[..read]),
+            }
+            output.write_all(&buffer[..read])?;
+        }
+        output.sync_all()?;
+        drop(output);
+        let matches = match &file.checksum {
+            Some(Checksum::Sha256(expected)) => *expected == hex(sha256.finish().as_ref()),
+            Some(Checksum::Md5(expected)) => *expected == hex(&md5.finalize().0),
+            None => {
+                eprintln!(
+                    "Downloaded {} from {id} without a checksum. {hint}",
+                    file.path
+                );
+                true
+            }
+        };
+        anyhow::ensure!(matches, "{id}: checksum mismatch for {}", file.path);
+        if extract
+            && file
+                .path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+        {
+            let extracted = crate::github_zip::extract_zip(&destination, u64::MAX)
+                .with_context(|| format!("{id}: cannot extract {}", file.path))?;
+            fs::remove_file(&destination)?;
+            let parent = destination.parent().context("Download has no directory")?;
+            // Moving a directory needs write access to it, and the private tree
+            // must stay removable: restore owner access before placing entries.
+            crate::github_zip::writable_owned_directories(extracted.path())?;
+            for entry in fs::read_dir(extracted.path())? {
+                let entry = entry?;
+                let target = parent.as_std_path().join(entry.file_name());
+                anyhow::ensure!(
+                    fs::symlink_metadata(&target).is_err(),
+                    "{id}: {} extracts over another downloaded file",
+                    file.path
+                );
+                fs::rename(entry.path(), &target).with_context(|| {
+                    format!("{id}: cannot place the extracted contents of {}", file.path)
+                })?;
+            }
+            extracted.close()?;
+        }
     }
-    output.sync_all()?;
-    drop(output);
-    let actual: String = digest
-        .finish()
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    match &definition.sha256 {
-        Some(expected) => anyhow::ensure!(
-            *expected == actual,
-            "{id}: checksum mismatch for {}",
-            definition.path
-        ),
-        None => eprintln!(
-            "Downloaded {} from {id} without a checksum. Set sha256 on the remote to verify it.",
-            definition.path
-        ),
-    }
-    if !definition.extracts() {
-        return Ok(Download {
-            directory,
-            _extracted: None,
-        });
-    }
-    let extracted = crate::github_zip::extract_zip(&destination, u64::MAX)
-        .with_context(|| format!("{id}: cannot extract {}", definition.path))?;
-    fs::remove_dir_all(&directory)?;
-    Ok(Download {
-        directory: Utf8PathBuf::try_from(extracted.path().to_owned())
-            .context("Extraction path must be UTF-8")?,
-        _extracted: Some(extracted),
-    })
+    Ok(Download { directory })
+}
+
+/// Downloads a url `definition` (see [`fetch_files`]).
+pub(crate) fn fetch(id: &str, definition: &Definition, workspace: &Utf8Path) -> Result<Download> {
+    fetch_files(
+        id,
+        &[RemoteFile {
+            url: definition.url.clone(),
+            path: definition.path.clone(),
+            checksum: definition.sha256.clone().map(Checksum::Sha256),
+            bearer: None,
+        }],
+        definition.extracts(),
+        workspace,
+        "Set sha256 on the remote to verify it.",
+    )
 }
 
 #[cfg(test)]

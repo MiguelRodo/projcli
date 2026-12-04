@@ -21,6 +21,8 @@ pub struct Registry {
     pub project: Map<String, Value>,
     /// Read-only HTTPS file downloads for `build.source` (projr 0.15 `url`).
     pub url: Map<String, Value>,
+    /// Read-only Zenodo records, concepts and drafts for `build.source`.
+    pub zenodo: Map<String, Value>,
     /// Modern local CAS definitions; legacy accepted CAS forms remain separately typed.
     pub cas: Map<String, Value>,
     /// Experimental local Xet definitions, independent of current uploads.
@@ -37,6 +39,7 @@ struct RegistryWire {
     github: Option<Map<String, Value>>,
     project: Option<Map<String, Value>>,
     url: Option<Map<String, Value>>,
+    zenodo: Option<Map<String, Value>>,
 }
 impl<'de> Deserialize<'de> for RemotesConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
@@ -85,6 +88,12 @@ impl<'de> Deserialize<'de> for RemotesConfig {
         for (title, definition) in &registry.url {
             crate::source_url::Definition::parse(definition).map_err(|error| {
                 serde::de::Error::custom(format!("Invalid remotes.url.{title}: {error:#}"))
+            })?;
+        }
+        registry.zenodo = wire.zenodo.unwrap_or_default();
+        for (title, definition) in &registry.zenodo {
+            crate::source_zenodo::Definition::parse(definition).map_err(|error| {
+                serde::de::Error::custom(format!("Invalid remotes.zenodo.{title}: {error:#}"))
             })?;
         }
         Ok(RemotesConfig {
@@ -144,6 +153,7 @@ pub(crate) fn validate_names(config: &ProjConfig) -> Result<()> {
         ("github", registry.github.keys().collect()),
         ("project", registry.project.keys().collect()),
         ("url", registry.url.keys().collect()),
+        ("zenodo", registry.zenodo.keys().collect()),
     ] {
         let mut names = HashSet::new();
         for title in titles {
@@ -200,6 +210,7 @@ pub(crate) fn resolve(
         "local" => local_titles(config).any(|known| known == title),
         "project" => config.remotes.registry.project.contains_key(title),
         "url" => config.remotes.registry.url.contains_key(title),
+        "zenodo" => config.remotes.registry.zenodo.contains_key(title),
         _ => config.remotes.registry.github.contains_key(title),
     };
     let (candidates, title): (&[&'static str], &str) = match reference.split_once(':') {
@@ -207,7 +218,8 @@ pub(crate) fn resolve(
         Some(("github", title)) if !title.is_empty() => (&["github"], title),
         Some(("project", title)) if !title.is_empty() => (&["project"], title),
         Some(("url", title)) if !title.is_empty() => (&["url"], title),
-        _ => (&["local", "github", "project", "url"], reference),
+        Some(("zenodo", title)) if !title.is_empty() => (&["zenodo"], title),
+        _ => (&["local", "github", "project", "url", "zenodo"], reference),
     };
     let types: Vec<&'static str> = candidates
         .iter()
@@ -267,8 +279,8 @@ fn choices(config: &ProjConfig) -> Result<Vec<Choice>> {
             "build.dest cannot publish to a read-only producer project"
         );
         anyhow::ensure!(
-            provider != "url",
-            "build.dest cannot publish to a read-only url remote"
+            !matches!(provider, "url" | "zenodo"),
+            "build.dest cannot publish to a read-only {provider} remote"
         );
         anyhow::ensure!(
             seen.insert((provider, title.clone())),
@@ -464,6 +476,7 @@ pub(crate) fn definition_of<'a>(
             .or_else(|| registry.xet.get(title)),
         "project" => registry.project.get(title),
         "url" => registry.url.get(title),
+        "zenodo" => registry.zenodo.get(title),
         _ => registry.github.get(title),
     }
 }

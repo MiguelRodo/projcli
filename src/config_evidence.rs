@@ -422,6 +422,30 @@ impl Fingerprint {
                 writer.write_all(b"source_urls")?;
                 writer.value(&Value::Object(reads), 0, false)?;
             }
+            // Zenodo sources: selector, files, extraction and fetch settings.
+            // The credential name selects access, not analysis input, so it is omitted.
+            if let Some(zenodo) = combined
+                .pointer("/remotes/zenodo")
+                .and_then(Value::as_object)
+                && !zenodo.is_empty()
+            {
+                let reads = zenodo
+                    .iter()
+                    .map(|(title, definition)| {
+                        let settings = ["record", "concept", "draft", "files", "extract", "get"]
+                            .into_iter()
+                            .filter_map(|field| {
+                                definition
+                                    .get(field)
+                                    .map(|value| (field.to_owned(), value.clone()))
+                            })
+                            .collect();
+                        (title.clone(), Value::Object(settings))
+                    })
+                    .collect();
+                writer.write_all(b"source_zenodo")?;
+                writer.value(&Value::Object(reads), 0, false)?;
+            }
             Ok(())
         })();
         Self {
@@ -544,6 +568,13 @@ mod tests {
             hash(&serde_json::json!({})),
             hash(&serde_json::json!({"remotes": {"url": {}}}))
         );
+        let zenodo = serde_json::json!({"remotes": {"zenodo": {"z": {"record": 1, "token": "a"}}}});
+        let mut renamed = zenodo.clone();
+        renamed["remotes"]["zenodo"]["z"]["token"] = Value::String("b".into());
+        assert_eq!(hash(&zenodo), hash(&renamed));
+        let mut record = zenodo.clone();
+        record["remotes"]["zenodo"]["z"]["record"] = 2.into();
+        assert_ne!(hash(&zenodo), hash(&record));
     }
 
     #[test]
