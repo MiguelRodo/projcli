@@ -42,7 +42,10 @@ projr_publish_retry <- function(
   )
   published <- .proj_query_value(reply, "published")
   if (!.proj_strings(published, scalar = TRUE, empty = FALSE)) {
-    .proj_error("invalid_protocol", "The CLI returned an invalid publication result.")
+    .proj_error(
+      "invalid_protocol",
+      "The CLI returned an invalid publication result."
+    )
   }
   invisible(TRUE)
 }
