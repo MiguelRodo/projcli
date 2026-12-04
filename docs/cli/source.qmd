@@ -153,7 +153,7 @@ in place is reused without network access unless `cue: always`.
 `version` must be `latest`, and `content` lists consumer labels only (there
 are no remote labels to map). No credentials are sent. Redirects, including
 relative ones, are followed up to ten times and may not leave HTTPS. A changed
-`path` or `extract` with the same `sha256` is not refetched until `cue: always`. Errors and the BUILDLOG name the remote
+`path` or `extract` with the same `sha256` is fetched again. Errors and the BUILDLOG name the remote
 (`url:survey`), never its URL. A url remote cannot be a `build.dest`
 destination, a `--version current` source or a discovered source; name it in
 `build.source` or with `--remote`. Plain `http://` is accepted only for literal
@@ -178,8 +178,10 @@ the latest version) or `draft` (an unpublished deposition, which needs a token).
 proj reads the record's metadata, downloads each selected file and checks it
 against Zenodo's published MD5 checksum; a file without a checksum warns. The
 recorded version is the record ID (for a concept, the latest record's ID), or
-`draft:<id>`. A published record already in place downloads no files again,
-although its metadata is still read; a draft is always downloaded.
+`draft:<id>`. A published record already in place, with the same `files` and
+`extract` selection, downloads no files again, although its metadata is still
+read; a draft is always downloaded. Metadata redirects are followed only
+within the API (Zenodo redirects a concept to its latest record).
 
 `ZENODO_TOKEN` (or `ZENODO_TOKEN_<NAME>` for `token: <name>`) is sent as a
 bearer token only to the Zenodo API's own origin, never to another file host

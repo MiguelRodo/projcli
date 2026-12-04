@@ -657,19 +657,38 @@ fn plan_remote(
             )?),
             DownloadSource::Url(_) => None,
         };
-        let (version, reusable) = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => (definition.version(), definition.pinned()),
-            (_, Some(resolved)) => (resolved.version.clone(), !resolved.mutable),
+        let (version, reusable, names, extract) = match (source, &resolved) {
+            (DownloadSource::Url(definition), _) => (
+                definition.version(),
+                definition.pinned(),
+                vec![definition.path()],
+                definition.extracts(),
+            ),
+            (DownloadSource::Zenodo(definition), Some(resolved)) => (
+                resolved.version.clone(),
+                !resolved.mutable,
+                resolved
+                    .files
+                    .iter()
+                    .map(|file| file.path.as_path())
+                    .collect(),
+                definition.extract(),
+            ),
             _ => unreachable!("Zenodo sources are resolved"),
         };
         if reusable && settings.cue != "always" {
-            // A pinned download already in place needs no network access.
+            // The same pinned content and selection already in place is not
+            // downloaded again (a Zenodo record's metadata is still read).
             let mut current = true;
             for label in &target.content {
                 let record = read_record(context.root, label)?;
                 current &= record.from.is_none()
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
+                    && record
+                        .files
+                        .as_ref()
+                        .is_some_and(|files| same_selection(files, &names, extract))
                     && record.files.as_ref() == Some(&local_files(context, label)?.1);
             }
             if current {
@@ -786,6 +805,24 @@ fn plan_remote(
         plans.push(plan.0);
     }
     Ok(())
+}
+
+/// Whether recorded files came from the same download selection: exactly the
+/// selected names without extraction; with extraction, every selected non-ZIP
+/// name and no selected ZIP itself (it would have been unzipped).
+fn same_selection(recorded: &Files, names: &[&Utf8Path], extract: bool) -> bool {
+    let recorded: std::collections::BTreeSet<&str> =
+        recorded.iter().map(|(name, _)| name.as_str()).collect();
+    if !extract {
+        return recorded.len() == names.len()
+            && names.iter().all(|name| recorded.contains(name.as_str()));
+    }
+    names.iter().all(|name| {
+        let zip = name
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+        recorded.contains(name.as_str()) != zip
+    })
 }
 
 enum Payload<'a> {

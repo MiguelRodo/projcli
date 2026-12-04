@@ -1368,8 +1368,9 @@ inventory, verified staging, conflict handling and installation. Credentials
 are never sent and redirects cannot leave HTTPS. Downloads have no projcli size
 limit (decision of 28 November). Read-only `remotes.zenodo` registrations
 (projr 0.15/0.16) resolve a record, a concept's latest record or a draft
-deposition through the Zenodo API, then download and MD5-verify the selected
-files through the same path. A token goes only to the API's own origin; the API
+deposition through the Zenodo API, then download the selected files through
+the same path, verifying each against its published MD5 checksum (a file
+without one is used with a warning). A token goes only to the API's own origin; the API
 base comes only from the process environment. Restore of recorded Zenodo inputs
 remains a separate slice.
 

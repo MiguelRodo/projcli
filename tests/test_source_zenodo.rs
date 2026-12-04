@@ -67,9 +67,18 @@ impl Server {
                     .get(&path)
                     .cloned()
                     .unwrap_or((404, b"{}".to_vec()));
+                // A redirect's body is its Location.
+                let (location, body) = if (300..400).contains(&status) {
+                    (
+                        format!("Location: {}\r\n", String::from_utf8(body).unwrap()),
+                        Vec::new(),
+                    )
+                } else {
+                    (String::new(), body)
+                };
                 write!(
                     stream,
-                    "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status} Fixture\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 )
                 .unwrap();
@@ -172,9 +181,10 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
             "/api/records/11".into(),
             (200, metadata.to_string().into_bytes()),
         );
+        // Zenodo redirects a concept's latest version to its record.
         routes.insert(
             "/api/records/40/versions/latest".into(),
-            (200, metadata.to_string().into_bytes()),
+            (301, b"/api/records/11".to_vec()),
         );
         routes.insert(
             "/api/records/11/files/data.csv/content".into(),
@@ -221,6 +231,15 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     assert_eq!(after.len(), before + 1, "metadata only");
     assert_eq!(after.last().unwrap().0, "/api/records/11");
 
+    // A changed file selection on the same record is downloaded.
+    consumer(
+        &root,
+        "{record: 11, files: [data.csv, other.csv]}",
+        "{study: {cue: if-change}}",
+    );
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+
     // A concept follows the latest version; a file on another host gets no token.
     fs::remove_dir_all(root.join("input")).unwrap();
     consumer(&root, "{concept: 40}", "study");
@@ -244,6 +263,17 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     assert!(error.contains("checksum mismatch for other.csv"), "{error}");
     assert!(!error.contains(&cdn.base), "{error}");
     assert!(!root.join("seen.txt").exists() && !root.join("input/other.csv").exists());
+
+    // Metadata redirected off the API origin is refused before contacting it.
+    let away = Server::start(Arc::new(Mutex::new(Routes::new())));
+    routes.lock().unwrap().insert(
+        "/api/records/12".into(),
+        (302, format!("{}/api/records/12", away.base).into_bytes()),
+    );
+    consumer(&root, "{record: 12}", "study");
+    let error = failure(proj(&root, &["build"], &env));
+    assert!(error.contains("outside its API"), "{error}");
+    assert!(away.requests().is_empty());
 
     // A missing requested file is named.
     consumer(&root, "{record: 11, files: [absent.csv]}", "study");

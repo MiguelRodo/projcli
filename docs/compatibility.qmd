@@ -22,12 +22,18 @@ below. Local R/Docker workloads have not been run.
   HTTPS without a query, and project environment files cannot set it. The
   recorded version is the record ID or `draft:<id>`. A published record whose
   record and local files match downloads no files. Unpublished checksums warn.
+  Metadata redirects are followed, as curl does for projr: a concept's
+  `versions/latest` answers 301 to its record.
   [projr 0.16.0 remote-download.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/remote-download.R#L21-L240) ·
   [env.R protected keys](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/env.R#L137-L154)
 - **Different.** No 20 GiB download limit (user decision of 28 November); the
   in-memory metadata response is bounded at 16 MiB. Tokens are never forwarded
   to a redirect. A fresh-clone fetch (`restore-repo`) ignores `token` names and
   uses only `ZENODO_TOKEN`. Duplicate file names in the metadata are rejected.
+  Metadata redirects must stay on the API origin (at most five). Reuse also
+  requires the recorded files to match the current `files`/`extract`
+  selection, so a changed selection is downloaded. projr reuses the earlier
+  files instead.
   Errors name `zenodo:<title>`, not URLs. The project-environment protection is
   applied to `PROJR_ZENODO_API` only so far; projcli still reads
   `GITHUB_API_URL` from `_environment` files (a separate follow-up).
@@ -36,7 +42,9 @@ below. Local R/Docker workloads have not been run.
   record each request's Authorization header. It covers record file selection
   with MD5 verification and token scoping, metadata-only reuse, concept
   resolution with a token-free foreign file host, a checksum failure before
-  hooks, a missing requested file, a named draft token being required, draft
+  hooks, a missing requested file, a changed selection being downloaded, a
+  concept redirect, metadata redirected off the API origin refused before
+  contact, a named draft token being required, draft
   re-download, refusal of a draft URL off the API origin before contacting it,
   and configuration rejections. Unit tests cover definitions, checksums and
   percent decoding. The protection of `PROJR_ZENODO_API` from environment
@@ -44,7 +52,9 @@ below. Local R/Docker workloads have not been run.
   has no integration test, which would need the real zenodo.org.
 - **Ponytail (full).** The url fetcher was generalised to several files with
   MD5 or SHA-256 checksums and first-request-only bearer tokens. ZIP
-  extraction now merges into the file's directory. No new crate was added.
+  extraction now merges into the file's directory after restoring owner
+  access to the private extracted tree; `test_source_url` covers a ZIP with a
+  read-only directory. No new crate was added.
 
 ## URL raw-input sources (projr 0.15.0/0.16.0)
 
@@ -67,9 +77,9 @@ below. Local R/Docker workloads have not been run.
   the URL. `proj source --version` other than `latest` is rejected for url
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
-- **Same, noted.** Pinned reuse compares the recorded remote, pin and files
-  only, so changing `path` or `extract` with the same `sha256` keeps the
-  installed files until `cue: always` (projr behaves the same).
+- **Different (since the Zenodo slice).** Pinned reuse also requires the
+  recorded files to match the `path`/`extract` selection, so changing either
+  with the same `sha256` downloads again. projr keeps the earlier files.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).

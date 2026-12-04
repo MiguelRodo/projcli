@@ -374,7 +374,7 @@ impl Drop for ExtractedZip {
         }
     }
 }
-fn writable_owned_directories(path: &std::path::Path) -> anyhow::Result<()> {
+pub(crate) fn writable_owned_directories(path: &std::path::Path) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         #[cfg(unix)]

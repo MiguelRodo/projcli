@@ -200,18 +200,42 @@ fn token(definition: &Definition, credentials: ReadCredentials<'_>) -> Result<Op
     Ok(value)
 }
 
+/// Reads JSON metadata, following up to five redirects within the API origin
+/// (Zenodo answers a concept's `versions/latest` with a redirect to the record).
 fn metadata(id: &str, url: &str, token: Option<&str>) -> Result<Value> {
-    let mut request = crate::source_url::agent()
-        .get(url)
-        .header("Accept", "application/json");
-    if let Some(token) = token {
-        request = request.header("Authorization", format!("Bearer {token}"));
+    let agent = crate::source_url::agent();
+    let mut current: Uri = url.parse().context("Invalid Zenodo URL")?;
+    let api_origin = origin(&current);
+    let mut response = None;
+    for _ in 0..=5 {
+        let mut request = agent
+            .get(current.to_string())
+            .header("Accept", "application/json");
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let answer = request
+            .call()
+            .map_err(|_| anyhow::anyhow!("{id}: the Zenodo request failed"))?;
+        let status = answer.status().as_u16();
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            anyhow::ensure!(status == 200, "{id}: Zenodo returned HTTP {status}");
+            response = Some(answer);
+            break;
+        }
+        let next = answer
+            .headers()
+            .get("Location")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|location| crate::source_url::redirect_target(&current, location))
+            .with_context(|| format!("{id}: Zenodo redirected without a valid location"))?;
+        anyhow::ensure!(
+            origin(&next) == api_origin,
+            "{id}: Zenodo redirected metadata outside its API"
+        );
+        current = next;
     }
-    let response = request
-        .call()
-        .map_err(|_| anyhow::anyhow!("{id}: the Zenodo request failed"))?;
-    let status = response.status().as_u16();
-    anyhow::ensure!(status == 200, "{id}: Zenodo returned HTTP {status}");
+    let response = response.with_context(|| format!("{id}: too many Zenodo redirects"))?;
     let mut body = Vec::new();
     response
         .into_body()

@@ -136,12 +136,17 @@ impl Definition {
         self.sha256.clone().unwrap_or_else(|| "latest".into())
     }
 
+    /// The relative file name the download is saved as.
+    pub(crate) fn path(&self) -> &Utf8Path {
+        &self.path
+    }
+
     /// Whether a SHA-256 pin identifies the content.
     pub(crate) fn pinned(&self) -> bool {
         self.sha256.is_some()
     }
 
-    fn extracts(&self) -> bool {
+    pub(crate) fn extracts(&self) -> bool {
         self.extract
             && self
                 .path
@@ -215,7 +220,7 @@ fn get(id: &str, url: &str, bearer: Option<&str>) -> Result<ureq::http::Response
 
 /// Resolves a `Location` value against the current request URI (RFC 3986
 /// section 5.2): absolute, protocol-relative, absolute-path and relative forms.
-fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
+pub(crate) fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
     if location.contains("://") {
         return location
             .parse()
@@ -348,6 +353,9 @@ pub(crate) fn fetch_files(
                 .with_context(|| format!("{id}: cannot extract {}", file.path))?;
             fs::remove_file(&destination)?;
             let parent = destination.parent().context("Download has no directory")?;
+            // Moving a directory needs write access to it, and the private tree
+            // must stay removable: restore owner access before placing entries.
+            crate::github_zip::writable_owned_directories(extracted.path())?;
             for entry in fs::read_dir(extracted.path())? {
                 let entry = entry?;
                 let target = parent.as_std_path().join(entry.file_name());
