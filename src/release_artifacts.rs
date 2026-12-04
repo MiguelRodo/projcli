@@ -138,10 +138,10 @@ fn git_archive(
 ) -> Result<()> {
     let status = crate::git::git_command_in(Some(root), environment)?
         .current_dir(root)
-        .args(["archive", &format!("--format={format}"), "--output"])
-        .arg(output)
+        .args(["archive", &format!("--format={format}")])
         .arg(commit)
-        .stdout(std::process::Stdio::null())
+        // proj writes the file: Git for Windows cannot open verbatim paths.
+        .stdout(fs::File::create(output)?)
         .status()
         .context("Cannot run git archive")?;
     anyhow::ensure!(status.success(), "git archive of the build commit failed");
@@ -162,7 +162,7 @@ fn package(
         Some(commit) => {
             extracted = tempfile::Builder::new()
                 .prefix("proj-package-source-")
-                .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+                .tempdir_in(temporary_root()?)?;
             let base =
                 Utf8Path::from_path(extracted.path()).context("Temporary path must be UTF-8")?;
             let archive = base.join("source.zip");
@@ -202,6 +202,18 @@ fn package(
         "Could not build the R source package"
     );
     Ok(())
+}
+
+/// The system temporary directory, resolved on Unix (macOS reaches it through
+/// the `/var` link, which managed writes refuse). Windows keeps the plain path:
+/// Git and R do not accept verbatim (`\\?\`) paths.
+pub(crate) fn temporary_root() -> Result<std::path::PathBuf> {
+    let path = std::env::temp_dir();
+    if cfg!(windows) {
+        Ok(path)
+    } else {
+        Ok(fs::canonicalize(path)?)
+    }
 }
 
 /// The `R` executable beside the configured `Rscript` (`R.home("bin")`).

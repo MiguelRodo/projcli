@@ -2137,7 +2137,7 @@ pub fn build_project_with_policies(
                 let _workspace = if output_run && frozen.is_none() && !generated.is_empty() {
                     let workspace = tempfile::Builder::new()
                         .prefix("proj-artifacts-")
-                        .tempdir_in(std::fs::canonicalize(std::env::temp_dir())?)?;
+                        .tempdir_in(crate::release_artifacts::temporary_root()?)?;
                     let path = camino::Utf8Path::from_path(workspace.path())
                         .context("Artifact workspace path must be UTF-8")?
                         .to_owned();
