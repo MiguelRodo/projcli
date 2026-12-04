@@ -312,11 +312,23 @@ impl Fingerprint {
                 } else {
                     &null
                 };
-                writer.value(
-                    combined.pointer(path).unwrap_or(default),
-                    0,
-                    path == "/parameters",
-                )?;
+                // projr 0.16's build.readme hashes at its earlier build.r.readme
+                // position so fingerprints recorded before the rename still match.
+                let r_actions;
+                let value = match (path, combined.pointer("/build/readme")) {
+                    ("/build/r", Some(readme)) => {
+                        let mut actions = combined
+                            .pointer(path)
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        actions.insert("readme".into(), readme.clone());
+                        r_actions = Value::Object(actions);
+                        &r_actions
+                    }
+                    _ => combined.pointer(path).unwrap_or(default),
+                };
+                writer.value(value, 0, path == "/parameters")?;
             }
             if let Some(cite) = combined.pointer("/build/cite")
                 && (cite.as_bool() == Some(true)
@@ -485,12 +497,28 @@ mod tests {
 
     #[test]
     fn r_housekeeping_actions_are_bound_to_the_effective_fingerprint() {
-        for action in ["document", "readme", "renv-snapshot"] {
+        for action in ["document", "renv-snapshot"] {
             let mut enabled = serde_json::json!({"build":{"r":{}}});
             enabled["build"]["r"][action] = Value::Bool(true);
             let mut disabled = enabled.clone();
             disabled["build"]["r"][action] = Value::Bool(false);
             assert_ne!(hash(&enabled), hash(&disabled), "{action}");
+        }
+        let enabled = serde_json::json!({"build":{"readme":true}});
+        let disabled = serde_json::json!({"build":{"readme":false}});
+        assert_ne!(hash(&enabled), hash(&disabled));
+        // Records written under the earlier build.r.readme spelling still match.
+        for (current, earlier) in [
+            (
+                serde_json::json!({"build":{"readme":false}}),
+                serde_json::json!({"build":{"r":{"readme":false}}}),
+            ),
+            (
+                serde_json::json!({"build":{"readme":true,"r":{"document":true}}}),
+                serde_json::json!({"build":{"r":{"document":true,"readme":true}}}),
+            ),
+        ] {
+            assert_eq!(hash(&current), hash(&earlier));
         }
     }
 
