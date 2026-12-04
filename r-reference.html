@@ -410,6 +410,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/publish.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Retry a pending publication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Reproduce a local build</span></a>
   </div>
@@ -869,6 +875,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td>proj_history(attempt=NULL, limit=20, …)</td>
 <td>Read recorded build outcomes (<a href="./cli/history.html">proj history</a>).</td>
 </tr>
+<tr class="odd">
+<td>projr_publish_retry(project=NULL, version=NULL, …)</td>
+<td>Send what a pushed build left pending (<a href="./cli/publish.html">proj publish retry</a>).</td>
+</tr>
 </tbody>
 </table>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_restore</span>(<span class="at">label =</span> <span class="st">"raw-data"</span>, <span class="at">project =</span> <span class="st">"."</span>)</span>
@@ -876,7 +886,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_source</span>(<span class="at">remote =</span> <span class="st">"github:archive"</span>, <span class="at">conflict =</span> <span class="st">"remote"</span>, <span class="at">project =</span> <span class="st">"."</span>)</span>
 <span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="fu">proj_history</span>(<span class="at">limit =</span> <span class="dv">5</span>, <span class="at">project =</span> <span class="st">"."</span>)<span class="sc">$</span>entries</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Names, arguments and return values follow projr 0.9, so existing calls keep working: projr_restore returns invisible TRUE, or FALSE when no raw directory is declared; projr_get_* return a named vector of absolute directory paths; projr_source and projr_restore_repo return invisible TRUE. The common backend/binary/env/timeout controls apply, and every function except the restore-repo pair takes project. Relative out, path and clone directories resolve against the R working directory, as in projr.</p>
-<p>Differences from projr: profile is a projcli addition, and the R session’s PROJR_PROFILE is not forwarded (pass profile or env). destination also accepts <code>local:&lt;title&gt;</code>. projr_source never asks about conflicting local files, even in an interactive session; without conflict, the configured policy applies. A failed clone or fetch in projr_restore_repo signals projcli_error instead of returning FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the CLI only through env. proj_history has no projr equivalent. All but proj_history need a CLI newer than preview.6; an older CLI fails with unsupported_command naming the command. Help topics: help(“projr_restore”), help(“projr_get”), help(“projr_source”) and help(“proj_history”), package=“projcli”.</p>
+<p>Differences from projr: profile is a projcli addition, and the R session’s PROJR_PROFILE is not forwarded (pass profile or env). destination also accepts <code>local:&lt;title&gt;</code>. projr_source never asks about conflicting local files, even in an interactive session; without conflict, the configured policy applies. A failed clone or fetch in projr_restore_repo signals projcli_error instead of returning FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the CLI only through env. proj_history has no projr equivalent. All but proj_history need a CLI newer than preview.6; an older CLI fails with unsupported_command naming the command. Help topics: help(“projr_restore”), help(“projr_get”), help(“projr_source”), help(“proj_history”) and help(“projr_publish_retry”), package=“projcli”. projr_publish_retry returns invisible TRUE once every pending destination is sent and needs a CLI that advertises publish retry.</p>
 </section>
 <section id="dependencies" class="level2">
 <h2 class="anchored" data-anchor-id="dependencies">Dependencies</h2>

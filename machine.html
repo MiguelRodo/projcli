@@ -410,6 +410,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/publish.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Retry a pending publication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Reproduce a local build</span></a>
   </div>
@@ -608,7 +614,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> <span class="at">--machine</span> <span class="at">--project</span> . version get</span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> <span class="at">--machine</span> <span class="at">--project</span> . yml read</span>
 <span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> <span class="at">--machine</span> <span class="at">--project</span> . build-dev</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Successful queries return <code>{ "path": "..." }</code>, <code>{ "version": { "major": 1, "minor": 2, "patch": 3, "dev": 0 }, "text": "v1.2.3" }</code>, or <code>{ "validated": true }</code>. Configuration queries validate without returning raw configuration or parameter values. Other existing command families reuse the ordinary CLI in a noninteractive subprocess and return <code>{ "completed": true }</code> only when that command succeeds. Unsupported command arguments fail; capability flags explicitly report absent preview isolation, attempt/release records and direct R/IDE parity.</p>
+<p>Successful queries return <code>{ "path": "..." }</code>, <code>{ "version": { "major": 1, "minor": 2, "patch": 3, "dev": 0 }, "text": "v1.2.3" }</code>, or <code>{ "validated": true }</code>. Configuration queries validate without returning raw configuration or parameter values. Other existing command families reuse the ordinary CLI in a noninteractive subprocess and return <code>{ "completed": true }</code> only when that command succeeds. <code>publish retry</code> returns <code>{ "published": "v1.2.3" }</code>. Unsupported command arguments fail; capability flags explicitly report absent preview isolation, attempt/release records and direct R/IDE parity.</p>
 <p>Stable error codes are <code>invalid_arguments</code>, <code>project_selection_failed</code>, <code>query_failed</code>, <code>command_failed</code>, and <code>worker_unavailable</code>. Messages are static; raw config, environment values, command arguments and chained domain errors are not copied into protocol errors. This transport reuses existing <code>anyhow</code> domain handling tracked by issue87; it does not promise a finer domain-error taxonomy. With <code>--machine</code>, help/version display requests return capability negotiation.</p>
 <p>All command progress and child stdout/stderr go to stderr, streamed directly without accumulating logs in memory. Machine mode closes child stdin and enables noninteractive policy. Child logs are user/third-party output and are not a secret redaction service; avoid printing credentials in scripts. No environment/config dump is included in the machine result. Callers must keep stdout and stderr separate.</p>
 <p>A failed publication can follow successful local analysis. <code>command_failed</code> is not a rollback or retry instruction: inspect local state/diagnostics before retrying. No analysis-free publication retry or successful release record is invented here.</p>

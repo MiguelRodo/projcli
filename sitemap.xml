@@ -2,150 +2,154 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://miguelrodo.github.io/projcli/features.html</loc>
-    <lastmod>2026-12-04T13:40:13.675Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.181Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/python.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/preview-status.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/storage-design.html</loc>
-    <lastmod>2026-12-04T13:40:13.686Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/xet-storage.html</loc>
-    <lastmod>2026-12-04T13:40:13.686Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/cli/remote.html</loc>
-    <lastmod>2026-12-04T13:40:13.664Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.169Z</lastmod>
   </url>
   <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/source.html</loc>
-    <lastmod>2026-12-04T13:40:13.665Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/ignore.html</loc>
-    <lastmod>2026-12-04T13:40:13.663Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/reproduce.html</loc>
-    <lastmod>2026-12-04T13:40:13.664Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/build.html</loc>
-    <lastmod>2026-12-04T13:40:13.658Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/get.html</loc>
-    <lastmod>2026-12-04T13:40:13.659Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/tutorial.html</loc>
-    <lastmod>2026-12-04T13:40:13.686Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/index.html</loc>
-    <lastmod>2026-12-04T13:40:13.681Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/release-preview6-notes.html</loc>
-    <lastmod>2026-12-04T13:40:13.685Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/release-candidate.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/r-wrapper-cran.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/install.html</loc>
-    <lastmod>2026-12-04T13:40:13.681Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/legacy-audit-20261020.html</loc>
-    <lastmod>2026-12-04T13:40:13.682Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/remote-compatibility.html</loc>
-    <lastmod>2026-12-04T13:40:13.685Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/release-preview-notes.html</loc>
-    <lastmod>2026-12-04T13:40:13.685Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cas-github.html</loc>
-    <lastmod>2026-12-04T13:40:13.658Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/flow.html</loc>
-    <lastmod>2026-12-04T13:40:13.681Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/behavior.html</loc>
-    <lastmod>2026-12-04T13:40:13.658Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/configuration.html</loc>
-    <lastmod>2026-12-04T13:40:13.671Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/compatibility.html</loc>
-    <lastmod>2026-12-04T13:40:13.671Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/machine.html</loc>
-    <lastmod>2026-12-04T13:40:13.683Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/errors.html</loc>
-    <lastmod>2026-12-04T13:40:13.659Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/init.html</loc>
-    <lastmod>2026-12-04T13:40:13.663Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/history.html</loc>
-    <lastmod>2026-12-04T13:40:13.659Z</lastmod>
-  </url>
-  <url>
-    <loc>https://miguelrodo.github.io/projcli/cli/path.html</loc>
-    <lastmod>2026-12-04T13:40:13.664Z</lastmod>
+    <loc>https://miguelrodo.github.io/projcli/cli/publish.html</loc>
+    <lastmod>2026-12-04T14:30:44.168Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/cli/yml.html</loc>
-    <lastmod>2026-12-04T13:40:13.665Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.169Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/path.html</loc>
+    <lastmod>2026-12-04T14:30:44.168Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/history.html</loc>
+    <lastmod>2026-12-04T14:30:44.162Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/init.html</loc>
+    <lastmod>2026-12-04T14:30:44.168Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/errors.html</loc>
+    <lastmod>2026-12-04T14:30:44.162Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/machine.html</loc>
+    <lastmod>2026-12-04T14:30:44.189Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/compatibility.html</loc>
+    <lastmod>2026-12-04T14:30:44.176Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/configuration.html</loc>
+    <lastmod>2026-12-04T14:30:44.177Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/behavior.html</loc>
+    <lastmod>2026-12-04T14:30:44.161Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/flow.html</loc>
+    <lastmod>2026-12-04T14:30:44.187Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cas-github.html</loc>
+    <lastmod>2026-12-04T14:30:44.161Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/release-preview-notes.html</loc>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/remote-compatibility.html</loc>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/legacy-audit-20261020.html</loc>
+    <lastmod>2026-12-04T14:30:44.189Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/install.html</loc>
+    <lastmod>2026-12-04T14:30:44.187Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/r-wrapper-cran.html</loc>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/release-candidate.html</loc>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/release-preview6-notes.html</loc>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/index.html</loc>
+    <lastmod>2026-12-04T14:30:44.187Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/tutorial.html</loc>
+    <lastmod>2026-12-04T14:30:44.192Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/get.html</loc>
+    <lastmod>2026-12-04T14:30:44.162Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/build.html</loc>
+    <lastmod>2026-12-04T14:30:44.162Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/reproduce.html</loc>
+    <lastmod>2026-12-04T14:30:44.169Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/ignore.html</loc>
+    <lastmod>2026-12-04T14:30:44.167Z</lastmod>
+  </url>
+  <url>
+    <loc>https://miguelrodo.github.io/projcli/cli/source.html</loc>
+    <lastmod>2026-12-04T14:30:44.169Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/cli/version.html</loc>
-    <lastmod>2026-12-04T13:40:13.665Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.169Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/release-delivery.html</loc>
-    <lastmod>2026-12-04T13:40:13.685Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.191Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/r-frontend.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/development-quality.html</loc>
-    <lastmod>2026-12-04T13:40:13.671Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.177Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/lifecycle.html</loc>
-    <lastmod>2026-12-04T13:40:13.682Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.189Z</lastmod>
   </url>
   <url>
     <loc>https://miguelrodo.github.io/projcli/r-reference.html</loc>
-    <lastmod>2026-12-04T13:40:13.684Z</lastmod>
+    <lastmod>2026-12-04T14:30:44.190Z</lastmod>
   </url>
 </urlset>

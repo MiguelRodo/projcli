@@ -410,6 +410,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/publish.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Retry a pending publication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Reproduce a local build</span></a>
   </div>
@@ -868,33 +874,38 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td><code>proj_history()</code></td>
 </tr>
 <tr class="odd">
+<td><code>publish_retry(*, version)</code></td>
+<td><code>publish retry</code></td>
+<td><code>projr_publish_retry()</code></td>
+</tr>
+<tr class="even">
 <td><code>init(*, description_file, readme_rmd, renv, citation, title, purpose, contact_name, contact_email, code_license, copyright_holder, author_family, author_given, author_name, git, github)</code></td>
 <td><code>init</code></td>
 <td><code>projr_init()</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>init_plan()</code></td>
 <td><code>init plan</code></td>
 <td><code>projr_init_plan()</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>init_readme(readme_rmd=False, title=None, purpose=None)</code></td>
 <td><code>init readme</code></td>
 <td><code>projr_init_readme()</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>init_license(license, label=None, first_name=None, last_name=None)</code></td>
 <td><code>init license</code></td>
 <td><code>projr_init_license()</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>init_renv()</code></td>
 <td><code>init renv</code></td>
 <td><code>projr_init_renv()</code></td>
 </tr>
 </tbody>
 </table>
-<p>Return values: <code>cli()</code> returns the protocol envelope (a dict with <code>result</code>); build, version-set and init helpers return <code>True</code> once proj confirms completion; <code>yml_get()</code> returns a dict, <code>param_get()</code> the JSON value (or <code>None</code> when absent), <code>path_get()</code> and <code>version_get()</code> strings, <code>init_plan()</code> a dict of booleans, and <code>restore()</code>, <code>get_local()</code>, <code>get_github()</code>, <code>source()</code>, <code>restore_repo()</code> and <code>history()</code> the CLI’s result dict for that command (R returns TRUE/FALSE or named paths for some of these).</p>
+<p>Return values: <code>cli()</code> returns the protocol envelope (a dict with <code>result</code>); build, version-set and init helpers return <code>True</code> once proj confirms completion; <code>yml_get()</code> returns a dict, <code>param_get()</code> the JSON value (or <code>None</code> when absent), <code>path_get()</code> and <code>version_get()</code> strings, <code>init_plan()</code> a dict of booleans, and <code>restore()</code>, <code>get_local()</code>, <code>get_github()</code>, <code>source()</code>, <code>restore_repo()</code> and <code>history()</code> the CLI’s result dict for that command (R returns TRUE/FALSE or named paths for some of these). <code>publish_retry()</code> returns the published version string.</p>
 <p>Argument notes:</p>
 <ul>
 <li><code>msg</code>: any description text (multi-line allowed); it becomes the commit message.</li>

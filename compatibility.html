@@ -375,6 +375,12 @@ ul.task-list li input[type="checkbox"] {
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./cli/publish.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Retry a pending publication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./cli/reproduce.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">Reproduce a local build</span></a>
   </div>
@@ -551,6 +557,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
+  <li><a href="#publication-retry-slice-2-projr-0.16.2" id="toc-publication-retry-slice-2-projr-0.16.2" class="nav-link" data-scroll-target="#publication-retry-slice-2-projr-0.16.2">Publication retry, slice 2 (projr 0.16.2)</a></li>
   <li><a href="#push-first-publication-slice-1-projr-0.16.0" id="toc-push-first-publication-slice-1-projr-0.16.0" class="nav-link" data-scroll-target="#push-first-publication-slice-1-projr-0.16.0">Push-first publication, slice 1 (projr 0.16.0)</a></li>
   <li><a href="#protected-environment-keys-projr-0.16.0" id="toc-protected-environment-keys-projr-0.16.0" class="nav-link" data-scroll-target="#protected-environment-keys-projr-0.16.0">Protected environment keys (projr 0.16.0)</a></li>
   <li><a href="#zenodo-raw-input-sources-projr-0.15.00.16.0" id="toc-zenodo-raw-input-sources-projr-0.15.00.16.0" class="nav-link" data-scroll-target="#zenodo-raw-input-sources-projr-0.15.00.16.0">Zenodo raw-input sources (projr 0.15.0/0.16.0)</a></li>
@@ -751,6 +758,30 @@ ul.task-list li input[type="checkbox"] {
 <h1>projr compatibility and change log</h1>
 <p>The <a href="./behavior.html">behavior contract</a> owns current product decisions. This log records comparison evidence, implementation differences and gaps. Update it in every focused PR; do not infer runtime parity from similar source or green Rust CI.</p>
 <p>Relationship labels are <strong>same</strong>, <strong>different</strong>, <strong>new</strong>, and <strong>unverified</strong>. Each entry states whether that label concerns documented intent, static source, or executed behavior. No comparative R runtime tests have been run for the entries below. Local R/Docker workloads have not been run.</p>
+<section id="publication-retry-slice-2-projr-0.16.2" class="level2">
+<h2 class="anchored" data-anchor-id="publication-retry-slice-2-projr-0.16.2">Publication retry, slice 2 (projr 0.16.2)</h2>
+<ul>
+<li><strong>Same.</strong> <code>proj publish retry [--version V]</code> follows <code>projr_publish_retry()</code>. It holds the build claim and refuses a tracked receipt. It selects the current branch’s receipt, requiring a version when there are several. It checks the frozen payload’s digest and that its manifests and changelog equal the build commit’s. It fetches the original upstream branch and requires it to contain the build commit. It rebuilds the destinations from the current configuration with the build’s profile, one-off archive request and placeholder values, and refuses changed settings (“Restore the original destination settings…”). It then sends each unfinished destination, marking the receipt, and removes it. It runs no scripts or hooks, does not push and leaves the checkout version alone. The build freezes, like <code>.pub_pending_start</code>, every label’s CSV-recorded files (MD5-checked), <code>.projr/manifests</code> and <code>CHANGELOG.md</code> into <code>files/</code>, and its first sends already read that copy, as projr’s do. R gains <code>projr_publish_retry(project, version)</code> and Python <code>publish_retry(version=)</code>. <a href="https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/publication-retry.R">projr 0.16.2 publication-retry.R</a></li>
+<li><strong>Different.</strong>
+<ul>
+<li>The receipt saves a BLAKE3 digest of each destination’s send settings rather than projr’s digest of its whole send plan, plus the build’s profile, <code>HEAD</code> text, times and one-off archive request (no URLs or credentials).</li>
+<li>A destination entered before a failure is resent in full. projr compares per-destination history tokens to skip completed work (<code>own_result</code>) and refuses when another build published there in between. projcli records no such tokens yet (#945/#962).</li>
+<li>The build’s attempt receipt is not updated after a retry.</li>
+<li>The blocking message now names the retry command. Receipts from slice 1 (no frozen copy) cannot be retried.</li>
+<li>The frozen copy reads labels from <code>files/labels/&lt;encoded label&gt;/</code>. projr names them by digest. Both are private layouts. Label directories take their source’s mode, always keeping owner write so the receipt can be removed (untested).</li>
+<li>The subject check also accepts projcli’s description-free <code>Build v1.2.4</code>; projr requires <code>Build v1.2.4:</code>. A changelog absent from both the commit and the copy is accepted; projr requires a tracked <code>CHANGELOG.md</code>.</li>
+<li>Changed settings include each GitHub destination’s API origin and Release branch. A destination that now writes projcli manifests is refused.</li>
+<li>Without history tokens, a retry to a <code>latest</code> destination can replace a newer build published by another checkout; projr refuses that case.</li>
+</ul></li>
+<li><strong>Tests.</strong> <code>tests/test_real_git_publication.rs</code>:
+<ul>
+<li>a rejected push, then retries refused for a missing upstream commit, changed destination settings and a tampered copy, each with nothing sent; then a successful retry after the commit is upstream, after which the next build succeeds;</li>
+<li>a send failing after the push, then a retry that sends the frozen bytes although the working-tree output was edited.</li>
+</ul>
+<code>tests/test_configured_github_publication.rs</code> covers a mocked GitHub upload failing after a real local push, then <code>publish retry --version 1.2.4</code> uploading the archive. <code>tests/test_machine_interface.rs</code> covers the capability list. The R parity test and Python unit tests cover argument vectors. Not covered: several receipts on one branch, retry after a partial archive-structure send, and live GitHub.</li>
+<li><strong>Ponytail (full) review.</strong> The send functions gained one <code>frozen</code> input instead of a second retry-only send path. Destination guards still resolve against the project root, and only manifests, the changelog and label sources come from the copy. Retry reuses the build’s own destination resolution, Release preparation and providers.</li>
+</ul>
+</section>
 <section id="push-first-publication-slice-1-projr-0.16.0" class="level2">
 <h2 class="anchored" data-anchor-id="push-first-publication-slice-1-projr-0.16.0">Push-first publication, slice 1 (projr 0.16.0)</h2>
 <ul>
@@ -759,7 +790,7 @@ ul.task-list li input[type="checkbox"] {
 <ul>
 <li>projcli writes the receipt between the commit and the push. projr plans after the commit, then writes the receipt, then pushes, which is the same visible order.</li>
 <li>The receipt records destination groups (<code>ordinary_local</code>, <code>github_release</code>), not projr’s per-title keys with history tokens.</li>
-<li>It does not yet hold frozen copies of the payload; retry will add them.</li>
+<li>It does not yet hold frozen copies of the payload; slice 2 (above) adds them.</li>
 <li>A new production build is refused while a receipt has unsent destinations. projr leaves that to the retry command. A receipt whose destinations are all done (a failed cleanup) does not block.</li>
 <li>The receipt is created right after the commit, before the dev-transition capture, which shortens the window in which a commit can exist without one. projr has a similar window.</li>
 <li>The Git and staging exclusion is literal (<code>.projr/pending-publications/**</code>) and fails closed if Git tracks it.</li>
@@ -768,7 +799,7 @@ ul.task-list li input[type="checkbox"] {
 </ul></li>
 <li><p><strong>Same (ignore).</strong> Every selected local destination inside the project is now Git- and R-build-ignored, as projr’s <code>.ignore_auto_dest_local</code> does for every <code>build.dest</code> local title. Earlier, projcli did this only for the one-off archive. Without it, a commit-first build would leave an in-project archive untracked and fail the next build’s clean-tree check. A remote’s <code>ignore</code> field is still unsupported.</p></li>
 <li><p><strong>New evidence contract.</strong> The committed attempt snapshot lists the sends as <code>pending</code>. The <code>&lt;id&gt;.git.json</code> receipt gains an optional <code>operations</code> list with their outcomes; older receipts still decode.</p></li>
-<li><p><strong>Not yet.</strong> <code>projr_publish_retry()</code> (<code>proj publish retry</code>) and its frozen payload, push-first for CAS/Xet, and the per-destination history recheck (#945/#962).</p></li>
+<li><p><strong>Not yet.</strong> Push-first for CAS/Xet, and the per-destination history recheck (#945/#962). Retry and the frozen payload are slice 2 (above).</p></li>
 <li><p><strong>Tests.</strong> <code>tests/test_real_git_publication.rs</code> uses a real bare upstream and isolated Git configuration. It covers:</p>
 <ul>
 <li>push-first success: upstream at the build commit, the archive naming that commit, pending operations in the snapshot and completed ones in the receipt, no leftover directory;</li>
