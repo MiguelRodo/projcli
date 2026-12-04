@@ -61,6 +61,7 @@ impl LocalPublication {
             "always": self.always,
             "inspect_none": self.inspect_none,
             "inspect_manifest": self.inspect_manifest,
+            "metadata": self.metadata.is_some(),
         })
     }
     /// Freeze both local publication histories before analysis or any provider write.

@@ -56,7 +56,10 @@ impl Target {
     pub(crate) fn fingerprint(&self) -> serde_json::Value {
         serde_json::json!({
             "title": self.spec.title,
+            "api": self.client.api(),
             "repository": self.repository,
+            "branch": self.spec.routing.branch,
+            "metadata": self.spec.metadata.is_some(),
             "tag": self.tag,
             "labels": self.spec.labels,
             "prefix": self.spec.prefix,

@@ -46,7 +46,11 @@ it:
    starts and finishes, then removes the receipt.
 
 Nothing is sent if any check fails. A retry runs no scripts or hooks, never
-pushes and leaves the checkout's version and files unchanged. If a send fails
+pushes and leaves the checkout's version and tracked files unchanged (a local
+destination inside the project is Git-ignored). The settings compared include
+each GitHub destination's API origin and Release branch, and a destination
+that would write projcli manifests (a `manifest` field) is refused, since that
+writes project files after the build commit. If a send fails
 again, the receipt stays for another retry. GitHub tokens come from the
 environment, as for builds.
 
@@ -59,7 +63,9 @@ Limits:
 - A destination already entered before a failure is sent again in full. projr
   instead compares the destination's history with the receipt and skips work
   already done, and also refuses when another build has published there since.
-  projcli does not yet record per-destination history tokens.
+  projcli does not yet record per-destination history tokens, so a retry to a
+  `latest` destination can replace a newer build that another checkout
+  published in the meantime.
 - The receipt's own attempt evidence (`.projr/attempts/<id>.git.json`) is not
   updated; `proj history` still shows the build's failed send.
 - A retry cannot push for you. Push the build commit first, for example after

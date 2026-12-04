@@ -2811,6 +2811,24 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
         diagnostic.contains("Restore the original destination settings"),
         "{diagnostic}"
     );
+    // Opting into projcli manifests would write project references after the
+    // commit, so it is a changed setting too.
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace(
+            "content: [output]",
+            "content: [output]\n      manifest: auto",
+        ),
+    )
+    .unwrap();
+    let refused = fixture.retry();
+    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains("Restore the original destination settings"),
+        "{diagnostic}"
+    );
+    assert!(!fixture.root.join(".projr/remotes").exists());
     let receipt = fs::read_dir(fixture.root.join(".projr/pending-publications"))
         .unwrap()
         .next()

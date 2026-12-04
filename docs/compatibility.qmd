@@ -40,7 +40,16 @@ below. Local R/Docker workloads have not been run.
   - The blocking message now names the retry command. Receipts from slice 1
     (no frozen copy) cannot be retried.
   - The frozen copy reads labels from `files/labels/<encoded label>/`. projr
-    names them by digest. Both are private layouts.
+    names them by digest. Both are private layouts. Label directories take
+    their source's mode, always keeping owner write so the receipt can be
+    removed (untested).
+  - The subject check also accepts projcli's description-free `Build v1.2.4`;
+    projr requires `Build v1.2.4:`. A changelog absent from both the commit and
+    the copy is accepted; projr requires a tracked `CHANGELOG.md`.
+  - Changed settings include each GitHub destination's API origin and Release
+    branch. A destination that now writes projcli manifests is refused.
+  - Without history tokens, a retry to a `latest` destination can replace a
+    newer build published by another checkout; projr refuses that case.
 - **Tests.** `tests/test_real_git_publication.rs`:
   - a rejected push, then retries refused for a missing upstream commit,
     changed destination settings and a tampered copy, each with nothing sent;

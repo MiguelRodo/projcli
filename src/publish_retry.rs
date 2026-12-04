@@ -92,6 +92,7 @@ impl Targets {
                 .join(LABELS)
                 .join(crate::manifest_store::encode_component(&label));
             fs::create_dir_all(&destination)?;
+            let mut directories = std::collections::BTreeSet::from([Utf8PathBuf::new()]);
             let mut expected = Vec::new();
             for row in history
                 .iter()
@@ -106,8 +107,18 @@ impl Targets {
                 );
                 let to = destination.join(&row.r#fn);
                 fs::create_dir_all(to.parent().context("Frozen file has no directory")?)?;
+                let mut relative = Utf8Path::new(&row.r#fn).parent();
+                while let Some(directory) = relative.filter(|d| !d.as_str().is_empty()) {
+                    directories.insert(directory.to_owned());
+                    relative = directory.parent();
+                }
                 fs::copy(&from, &to).with_context(|| format!("Cannot freeze {from}"))?;
                 expected.push((row.r#fn.clone(), row.hash.clone()));
+            }
+            // Sends copy directory modes from their source, which is now
+            // this copy; apply them once every file is in place.
+            for directory in directories.iter().rev() {
+                copy_mode(&source.join(directory), &destination.join(directory))?;
             }
             expected.sort();
             let mut actual = crate::manifest::inventory_directory(&destination, false)?;
@@ -131,6 +142,27 @@ impl Targets {
             fs::copy(&changelog, payload.join("CHANGELOG.md"))?;
         }
         Ok(())
+    }
+}
+
+/// Gives `to` the permissions of the directory `from`, when it exists, keeping
+/// the owner's write access so the receipt can still be removed.
+fn copy_mode(from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+    match fs::symlink_metadata(from) {
+        Ok(metadata) if metadata.is_dir() => {
+            let mut permissions = metadata.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                permissions.set_mode(permissions.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
+            permissions.set_readonly(false);
+            Ok(fs::set_permissions(to, permissions)?)
+        }
+        Ok(_) => anyhow::bail!("Publication source {from} must be a directory"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -415,7 +447,9 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     );
     let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
     anyhow::ensure!(
-        targets.plan(&receipt.version)? == saved.plan,
+        targets.plan(&receipt.version)? == saved.plan
+            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
+            && !targets.github.iter().any(|t| t.writes_project_metadata()),
         "Restore the original destination settings for this build before retrying publication"
     );
     targets.read_from(&payload)?;
