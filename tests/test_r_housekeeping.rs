@@ -16,7 +16,7 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     }
     let config: proj::yml::BuildConfig = serde_yaml::from_str("r: {document: true}").unwrap();
     assert!(config.r.document);
-    assert!(config.r.readme.is_none() && !config.r.renv_snapshot);
+    assert!(config.readme.is_none() && !config.r.renv_snapshot);
     let temp = tempfile::tempdir().unwrap();
     let root = camino::Utf8Path::from_path(temp.path()).unwrap();
     fs::write(
@@ -33,7 +33,7 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
     let config: proj::yml::ProjConfig = serde_json::from_value(combined).unwrap();
     assert!(
         !config.build.r.document
-            && config.build.r.readme == Some(true)
+            && config.build.readme == Some(true)
             && config.build.renv == proj::yml::RenvSnapshot::PreAndPost
     );
     fs::write(
@@ -53,6 +53,9 @@ fn r_actions_are_strict_independent_booleans_and_merge_per_action() {
             "r: {document: null}",
             "r: {readme: null}",
             "r: {renv-snapshot: null}",
+            "readme: null",
+            "readme: 'no'",
+            "readme: false\n  r: {readme: false}",
             "r: {document: 'true'}",
             "renv: 'true'",
             "renv: [auto]",
@@ -584,4 +587,32 @@ printf 'complete\n' > "${10}"
             );
         }
     }
+}
+
+#[test]
+fn projr_016_build_readme_spelling_merges_with_the_earlier_r_spelling_per_layer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let merged = |base: &str, profile: &str| {
+        fs::write(root.join("_projr.yml"), format!("build:\n  {base}\n")).unwrap();
+        fs::write(
+            root.join("_projr-test.yml"),
+            format!("build:\n  {profile}\n"),
+        )
+        .unwrap();
+        let combined = proj::yml::get_combined_yml(Some("test"), root).unwrap();
+        assert!(
+            combined["build"]
+                .get("r")
+                .is_none_or(|r| r.get("readme").is_none())
+        );
+        serde_json::from_value::<proj::yml::ProjConfig>(combined)
+            .unwrap()
+            .build
+            .readme
+    };
+    assert_eq!(merged("readme: false", "scripts: []"), Some(false));
+    assert_eq!(merged("r: {readme: true}", "readme: false"), Some(false));
+    assert_eq!(merged("readme: true", "r: {readme: false}"), Some(false));
+    assert_eq!(merged("r: {document: true}", "scripts: []"), None);
 }
