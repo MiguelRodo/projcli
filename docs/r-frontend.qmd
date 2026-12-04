@@ -149,9 +149,9 @@ Choose production tasks independently:
 
 ~~~yaml
 build:
+  readme: true
   r:
     document: true
-    readme: true
   renv: auto
 ~~~
 
