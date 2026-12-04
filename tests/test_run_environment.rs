@@ -300,3 +300,61 @@ fn unicode_case_aliases_cannot_override_inherited_windows_environment_keys() {
         }
     }
 }
+
+#[test]
+fn project_environment_files_cannot_set_user_only_destinations() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    fs::write(root.join("_projr.yml"), "build:\n  scripts: [show.py]\n").unwrap();
+    fs::write(
+        root.join("_environment"),
+        "GITHUB_API_URL=http://127.0.0.1:1\nPROJR_ZENODO_API=http://127.0.0.1:1\nhf_endpoint=http://127.0.0.1:1\nPROJR_BUILD_X=1\nXDG_CONFIG_HOME=/tmp/x\nPROJCLI_KEPT=yes\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.py"),
+        "import os, json\nkeys = ['GITHUB_API_URL', 'PROJR_ZENODO_API', 'HF_ENDPOINT', 'hf_endpoint', 'PROJR_BUILD_X', 'XDG_CONFIG_HOME', 'PROJCLI_KEPT']\nopen('seen.json', 'w').write(json.dumps({k: os.environ.get(k) for k in keys}))\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    for key in [
+        "GITHUB_API_URL",
+        "PROJR_ZENODO_API",
+        "HF_ENDPOINT",
+        "PROJR_BUILD_X",
+        "XDG_CONFIG_HOME",
+        "PROJCLI_KEPT",
+        "PROJR_PROFILE",
+        "QUARTO_PROFILE",
+    ] {
+        command.env_remove(key);
+    }
+    let output = command
+        .current_dir(root)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        .args(["--non-interactive", "build-dev"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("seen.json")).unwrap()).unwrap();
+    assert_eq!(seen["PROJCLI_KEPT"], "yes");
+    for key in [
+        "GITHUB_API_URL",
+        "PROJR_ZENODO_API",
+        "HF_ENDPOINT",
+        "hf_endpoint",
+        "PROJR_BUILD_X",
+        "XDG_CONFIG_HOME",
+    ] {
+        assert!(
+            seen[key].is_null(),
+            "{key} came from a project file: {seen}"
+        );
+    }
+}

@@ -1,7 +1,7 @@
-use std::collections::HashMap;
-use std::{fs, ffi::OsString};
 use anyhow::Context;
 use camino::Utf8Path;
+use std::collections::HashMap;
+use std::{ffi::OsString, fs};
 
 /// Legacy process-global environment guard.
 ///
@@ -84,7 +84,13 @@ impl EnvGuard {
             let mut search_idx = 0;
             while let Some(relative_idx) = value_part[search_idx..].find('#') {
                 let absolute_idx = search_idx + relative_idx;
-                if absolute_idx == 0 || value_part[..absolute_idx].chars().last().unwrap().is_whitespace() {
+                if absolute_idx == 0
+                    || value_part[..absolute_idx]
+                        .chars()
+                        .last()
+                        .unwrap()
+                        .is_whitespace()
+                {
                     value_part = &value_part[..absolute_idx];
                     break;
                 }
@@ -94,7 +100,10 @@ impl EnvGuard {
 
             let mut value = value_part.trim();
             // Strip surrounding quotes
-            if value.len() >= 2 && ((value.starts_with('"') && value.ends_with('"')) || (value.starts_with('\'') && value.ends_with('\''))) {
+            if value.len() >= 2
+                && ((value.starts_with('"') && value.ends_with('"'))
+                    || (value.starts_with('\'') && value.ends_with('\'')))
+            {
                 value = &value[1..value.len() - 1];
             }
             return Some((key, value.to_string()));
@@ -103,12 +112,16 @@ impl EnvGuard {
     }
 
     /// Loads environment variables from the given file, setting them via `track_and_set`
-    /// only if they are not already set in the current process.
+    /// only if they are not already set in the current process. Keys that only
+    /// the user may set (API destinations and approval locations, as in projr
+    /// 0.16.0) are skipped.
     pub fn load_file(&mut self, path: &Utf8Path) -> anyhow::Result<()> {
         let entries = read_environment_file(path)?;
         // Validate the entire file before applying any assignment from it.
         for (key, value) in entries {
-            if std::env::var_os(&key).is_none() { self.track_and_set(&key, &value)?; }
+            if std::env::var_os(&key).is_none() && !crate::run_environment::user_only(&key) {
+                self.track_and_set(&key, &value)?;
+            }
         }
         Ok(())
     }
@@ -130,11 +143,18 @@ impl EnvGuard {
     /// drop(guard);
     /// assert!(!root.join(".gitignore").exists());
     /// ```
-    pub fn activate_for_preview(explicit_profile: Option<&str>, base_dir: &Utf8Path) -> anyhow::Result<Self> {
+    pub fn activate_for_preview(
+        explicit_profile: Option<&str>,
+        base_dir: &Utf8Path,
+    ) -> anyhow::Result<Self> {
         Self::activate_inner(explicit_profile, base_dir, false)
     }
 
-    fn activate_inner(explicit_profile: Option<&str>, base_dir: &Utf8Path, update_ignores: bool) -> anyhow::Result<Self> {
+    fn activate_inner(
+        explicit_profile: Option<&str>,
+        base_dir: &Utf8Path,
+        update_ignores: bool,
+    ) -> anyhow::Result<Self> {
         let mut guard = Self::new();
 
         // Temporarily handle PROJR_PROFILE swap if explicitly overridden for this build run
@@ -157,7 +177,9 @@ impl EnvGuard {
         files_to_load.push(local_env_file.clone());
 
         for profile in profiles {
-            if !profile.chars().all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-') {
+            if !profile.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '_' || character == '-'
+            }) {
                 anyhow::bail!("Invalid environment profile name");
             }
             files_to_load.push(base_dir.join(format!("_environment-{}", profile)));
@@ -166,21 +188,32 @@ impl EnvGuard {
         files_to_load.push(base_dir.join("_environment"));
 
         for file in files_to_load {
-            if crate::yml::configuration_entry_exists(&file)? { guard.load_file(&file)?; }
+            if crate::yml::configuration_entry_exists(&file)? {
+                guard.load_file(&file)?;
+            }
         }
 
         let required_file = base_dir.join("_environment.required");
         if crate::yml::configuration_entry_exists(&required_file)? {
-            let text = fs::read_to_string(&required_file)
-                .with_context(|| format!("Cannot read required environment file {required_file}"))?;
+            let text = fs::read_to_string(&required_file).with_context(|| {
+                format!("Cannot read required environment file {required_file}")
+            })?;
             for (index, key) in required_environment_keys(&text)? {
                 if std::env::var_os(&key).is_none() {
-                    anyhow::bail!("Required environment variable is missing (entry {} in {required_file})", index + 1);
+                    anyhow::bail!(
+                        "Required environment variable is missing (entry {} in {required_file})",
+                        index + 1
+                    );
                 }
             }
         }
         if update_ignores && crate::yml::configuration_entry_exists(&local_env_file)? {
-            crate::ignore::add_manual_ignores(base_dir, &["_environment.local".to_string()], true, crate::ignore::IgnoreType::All)?;
+            crate::ignore::add_manual_ignores(
+                base_dir,
+                &["_environment.local".to_string()],
+                true,
+                crate::ignore::IgnoreType::All,
+            )?;
         }
 
         Ok(guard)
@@ -202,14 +235,17 @@ impl EnvGuard {
 }
 
 pub(crate) fn read_environment_file(path: &Utf8Path) -> anyhow::Result<Vec<(String, String)>> {
-    let text = fs::read_to_string(path).with_context(|| format!("Cannot read environment file {path}"))?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("Cannot read environment file {path}"))?;
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
         if let Some((key, value)) = EnvGuard::parse_line(line) {
-        validate_assignment(&key, &value).with_context(|| format!("Invalid environment assignment at {path}:{}", index + 1))?;
-        entries.push((key, value));
+            validate_assignment(&key, &value).with_context(|| {
+                format!("Invalid environment assignment at {path}:{}", index + 1)
+            })?;
+            entries.push((key, value));
         } else if line.contains('\0') {
-        anyhow::bail!("Invalid environment assignment at {path}:{}", index + 1);
+            anyhow::bail!("Invalid environment assignment at {path}:{}", index + 1);
         }
     }
     Ok(entries)
@@ -219,13 +255,20 @@ pub(crate) fn required_environment_keys(text: &str) -> anyhow::Result<Vec<(usize
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') { continue; }
-        let key = if let Some((key, _)) = trimmed.split_once('=') { key.trim() }
-            else {
-                trimmed.split_once('#').filter(|(before, _)| before.chars().last().is_some_and(char::is_whitespace))
-                    .map_or(trimmed, |(before, _)| before).trim()
-            };
-        validate_assignment(key, trimmed).with_context(|| format!("Invalid required environment entry at line {}", index + 1))?;
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let key = if let Some((key, _)) = trimmed.split_once('=') {
+            key.trim()
+        } else {
+            trimmed
+                .split_once('#')
+                .filter(|(before, _)| before.chars().last().is_some_and(char::is_whitespace))
+                .map_or(trimmed, |(before, _)| before)
+                .trim()
+        };
+        validate_assignment(key, trimmed)
+            .with_context(|| format!("Invalid required environment entry at line {}", index + 1))?;
         entries.push((index, key.to_owned()));
     }
     Ok(entries)
@@ -234,7 +277,9 @@ pub(crate) fn required_environment_keys(text: &str) -> anyhow::Result<Vec<(usize
 fn validate_assignment(key: &str, value: &str) -> anyhow::Result<()> {
     #[cfg(windows)]
     if !key.is_ascii() {
-        anyhow::bail!("Non-ASCII environment assignment keys are unsupported on Windows; inherited native keys and values are preserved");
+        anyhow::bail!(
+            "Non-ASCII environment assignment keys are unsupported on Windows; inherited native keys and values are preserved"
+        );
     }
     if key.is_empty() || key.contains('=') || key.contains('\0') || value.contains('\0') {
         anyhow::bail!("Invalid environment key or value");

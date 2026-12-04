@@ -8,6 +8,25 @@ use std::{
     process::Command,
 };
 
+/// Keys a checkout's `_environment` files cannot set: approval locations and
+/// destinations for API credentials belong to the user (projr 0.16.0 `R/env.R`
+/// `.env_var_set_line`). Matched case-insensitively, as on Windows.
+const USER_ONLY: [&str; 8] = [
+    "R_USER_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "PROJR_RUN_CONFIG",
+    "PROJR_MAX_DOWNLOAD_SIZE",
+    "PROJR_UV_VERSION",
+    "GITHUB_API_URL",
+    "PROJR_ZENODO_API",
+    "HF_ENDPOINT",
+];
+
+pub(crate) fn user_only(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    key.starts_with("PROJR_BUILD_") || USER_ONLY.contains(&key.as_str())
+}
+
 // Intentionally no Debug implementation: values may include credentials.
 #[derive(Clone)]
 pub(crate) struct RunEnvironment {
@@ -74,7 +93,7 @@ impl RunEnvironment {
         for file in files {
             if crate::yml::configuration_entry_exists(&file)? {
                 for (key, value) in crate::env::read_environment_file(&file)? {
-                    if environment.value(&key).is_none() {
+                    if environment.value(&key).is_none() && !user_only(&key) {
                         environment.set(&key, value);
                     }
                 }
