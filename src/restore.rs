@@ -266,7 +266,8 @@ pub struct RestoreRequest {
 pub struct RestoreOutcome {
     /// The build version restored; None when no raw directory is declared.
     pub version: Option<String>,
-    /// The remote consulted (`github:owner/repo@tag` or `local:<title>`), if any.
+    /// The remote consulted (`github:owner/repo@tag` or `local:<title>`), if any;
+    /// without a usable archive, the recorded `zenodo:<title>` origins used.
     pub source: Option<String>,
     /// Each label's final directory.
     pub labels: Vec<crate::get::Installed>,
@@ -389,9 +390,16 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             .collect();
         // Without an explicit destination, the Zenodo record a build recorded
         // for a raw label is a fallback after the archive.
+        // A CAS/Xet archive never falls back to Zenodo (projr `!cas`).
+        let cas_archive = ["github", "local"].iter().any(|provider| {
+            matches!(
+                raw["remotes"][provider]["archive"]["structure"].as_str(),
+                Some("cas" | "xet")
+            )
+        });
         let origins = match request.destination {
-            None => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
-            Some(_) => Vec::new(),
+            None if !cas_archive => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
+            _ => Vec::new(),
         };
         let covered = wanted
             .iter()
@@ -407,8 +415,10 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             Err(_) if covered => {}
             Err(error) => return Err(error),
         }
-        if consulted.is_none() {
-            consulted = origins.first().map(|origin| origin.name.clone());
+        if consulted.is_none() && !origins.is_empty() {
+            let mut names: Vec<&str> = origins.iter().map(|origin| origin.name.as_str()).collect();
+            names.dedup();
+            consulted = Some(names.join(", "));
         }
         sources.extend(origins);
     }

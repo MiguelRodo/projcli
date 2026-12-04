@@ -53,7 +53,12 @@ below. Local R/Docker workloads have not been run.
   logs no raw configuration (by design), so the current
   `remotes.zenodo.<title>` supplies `files`, `extract` and `token`; the
   manifest check still decides every installed byte. A definition that no
-  longer parses is skipped. `proj restore --destination` no longer defaults
+  longer parses is skipped. As in projr, a CAS/Xet `archive` registration
+  disables the fallback, `proj source --version current` without `--remote`
+  uses it, and an archive error is hidden whenever every label has an origin
+  (even one the checkout has no snapshot for, which then reports "No matching
+  files"). The reported source is the archive, or the Zenodo origins when no
+  archive could be read. `proj restore --destination` no longer defaults
   to the literal `archive` (it is the same lookup), and the R frontend's
   `projr_restore(destination = NULL)` matches projr's signature.
 - **Not yet.** projr 0.16.0's default destination selection (the one
@@ -72,7 +77,11 @@ below. Local R/Docker workloads have not been run.
   sequence), no network for matching files, Zenodo bytes that pass their own
   checksum but not the manifest being refused without touching local files,
   no fallback for an explicit destination, a draft restore needing the token,
-  and a changed draft ID making no request. Unit tests cover definitions, checksums and
+  a changed draft ID making no request, and `proj source --version current`
+  reporting the archive error when another raw label has no origin, then
+  restoring the Zenodo label alone. An archive that resolves but lacks the
+  label, and Zenodo returning a different version, are not separately
+  tested. Unit tests cover definitions, checksums and
   percent decoding. The protection of `PROJR_ZENODO_API` from environment
   files holds by construction (it is read from the process environment) and
   has no integration test, which would need the real zenodo.org.

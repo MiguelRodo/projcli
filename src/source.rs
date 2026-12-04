@@ -1598,25 +1598,29 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
         request.conflict.as_deref() != Some("local"),
         "--version current restores the recorded files; use --conflict error or remote."
     );
+    // No --remote is restore's default, so recorded Zenodo origins apply (projr
+    // `.source_current` passes no destination).
     let destination = match &request.remote {
-        None => "archive".to_owned(),
-        Some(remote) => match crate::remote_registry::resolve(config, remote, "--remote")? {
-            ("github", title) => title,
-            ("project", _) => {
-                anyhow::bail!("Producer dev sources cannot restore a recorded release")
-            }
-            ("url" | "zenodo", _) => {
-                anyhow::bail!("A download source cannot restore a recorded release")
-            }
-            (_, title) => format!("local:{title}"),
-        },
+        None => None,
+        Some(remote) => Some(
+            match crate::remote_registry::resolve(config, remote, "--remote")? {
+                ("github", title) => title,
+                ("project", _) => {
+                    anyhow::bail!("Producer dev sources cannot restore a recorded release")
+                }
+                ("url" | "zenodo", _) => {
+                    anyhow::bail!("A download source cannot restore a recorded release")
+                }
+                (_, title) => format!("local:{title}"),
+            },
+        ),
     };
     let outcome = crate::restore::restore(
         root,
         &crate::restore::RestoreRequest {
             labels: request.labels.clone(),
             version: None,
-            destination: Some(destination.clone()),
+            destination: destination.clone(),
             clear: request.conflict.as_deref() == Some("remote"),
             profile: request.profile.clone(),
         },
@@ -1630,7 +1634,8 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
                 remote: outcome
                     .source
                     .clone()
-                    .unwrap_or_else(|| destination.clone()),
+                    .or_else(|| destination.clone())
+                    .unwrap_or_else(|| "archive".to_owned()),
                 version: outcome.version.clone(),
                 status: if installed.status == "installed" {
                     "update"

@@ -516,6 +516,69 @@ fn restore_of_a_recorded_draft_needs_the_same_draft_and_a_token() {
     consumer(&root, "{draft: 10}", "study");
     let before = api.requests().len();
     let error = failure(proj(&root, &["restore"], &env));
+    assert!(error.contains("Cannot resolve Git origin"), "{error}");
     assert!(!error.contains(&api.base), "{error}");
     assert_eq!(api.requests().len(), before);
+}
+
+#[test]
+fn source_current_uses_recorded_origins_only_when_every_label_has_one() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let data = b"x\n".to_vec();
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert(
+            "/api/records/11".into(),
+            (
+                200,
+                serde_json::json!({
+                    "id": 11,
+                    "files": [{"key": "data.csv", "checksum": format!("md5:{}", md5(&data)),
+                               "links": {"self": format!("{}/api/records/11/files/data.csv/content", api.base)}}]
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+        );
+        routes.insert(
+            "/api/records/11/files/data.csv/content".into(),
+            (200, data.clone()),
+        );
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    let env = [("PROJR_ZENODO_API", api_url.as_str())];
+    consumer(&root, "{record: 11}", "study");
+    // A second raw label that the build did not fetch from Zenodo.
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config.replace(
+            "  raw-data: {path: input}\n",
+            "  raw-data: {path: input}\n  raw-extra: {path: extra}\n",
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("extra/notes.txt"), b"local").unwrap();
+    success(proj(&root, &["build"], &env));
+    fs::remove_dir_all(root.join("input")).unwrap();
+    fs::remove_dir_all(root.join("extra")).unwrap();
+
+    // raw-extra has no recorded origin, so the archive's own error is reported.
+    let before = api.requests().len();
+    let error = failure(proj(&root, &["source", "--version", "current"], &env));
+    assert!(error.contains("Cannot resolve Git origin"), "{error}");
+    assert_eq!(api.requests().len(), before);
+    assert!(!root.join("input").exists());
+
+    // Selecting only the Zenodo label restores it through proj source.
+    success(proj(
+        &root,
+        &["source", "--version", "current", "--label", "raw-data"],
+        &env,
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
 }
