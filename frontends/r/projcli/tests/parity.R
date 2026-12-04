@@ -42,7 +42,8 @@ fake <- function(
     "restore-repo" = list(
       restore_repo = list(path = "/abs/clone", source = list(labels = list()))
     ),
-    "history" = list(history = list(entries = list()))
+    "history" = list(history = list(entries = list())),
+    "publish retry" = list(published = "v1.2.3")
   )
   list(result = result)
 }
@@ -155,6 +156,11 @@ stopifnot(identical(
 ))
 projr_restore()
 stopifnot(identical(last("restore"), character()))
+stopifnot(isTRUE(projr_publish_retry(version = "1.2.3")))
+stopifnot(identical(last("publish retry"), "--version=1.2.3"))
+projr_publish_retry()
+stopifnot(identical(last("publish retry"), character()))
+code(projr_publish_retry(version = c("1", "2")), "invalid_arguments")
 paths <- projr_get_local(path = "../producer", label = "raw-data", out = "got")
 stopifnot(
   identical(paths, c("raw-data" = "/abs/raw")),

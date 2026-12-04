@@ -1,0 +1,502 @@
+//! `proj publish retry` (projr 0.16.0 `projr_publish_retry`,
+//! SATVILab/projr@859d7ca1 `R/publication-retry.R`).
+//!
+//! A pushed production build whose sends failed leaves a receipt under
+//! `.projr/pending-publications/<build-uuid>/` with a frozen copy of what it
+//! publishes. A retry checks that copy against the pushed build commit,
+//! rebuilds the same ordinary local and GitHub destinations from the current
+//! configuration (refusing changed send settings), and sends the destinations
+//! still pending. It runs no scripts or hooks and leaves the checkout version
+//! alone.
+use crate::pending_publication::{self, Pending, State};
+use crate::run_environment::RunEnvironment;
+use anyhow::{Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use std::collections::BTreeMap;
+use std::fs;
+
+/// Where label files sit inside a frozen payload.
+const LABELS: &str = "labels";
+
+/// The ordinary local and GitHub destinations of one build.
+pub(crate) struct Targets {
+    pub(crate) ordinary: Vec<crate::publication::LocalPublication>,
+    pub(crate) github: Vec<crate::github_publication::Target>,
+}
+
+impl Targets {
+    /// BLAKE3 of the version and every destination's send settings.
+    pub(crate) fn plan(&self, version: &str) -> Result<String> {
+        let value = serde_json::json!({
+            "version": version,
+            "ordinary": self.ordinary.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
+            "github": self.github.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
+        });
+        Ok(blake3::hash(&serde_json::to_vec(&value)?)
+            .to_hex()
+            .to_string())
+    }
+
+    /// Each label once, with the directory the build publishes it from.
+    fn labels(&self) -> Result<BTreeMap<String, Utf8PathBuf>> {
+        let mut labels = BTreeMap::new();
+        let all = self
+            .ordinary
+            .iter()
+            .flat_map(|t| t.labels())
+            .chain(self.github.iter().flat_map(|t| t.labels()));
+        for (label, source) in all {
+            if let Some(previous) = labels.insert(label.clone(), source.clone()) {
+                anyhow::ensure!(
+                    previous == *source,
+                    "Label {label} is published from two directories"
+                );
+            }
+        }
+        Ok(labels)
+    }
+
+    /// Makes every destination read its labels from `payload`.
+    pub(crate) fn read_from(&mut self, payload: &Utf8Path) -> Result<()> {
+        let sources: BTreeMap<_, _> = self
+            .labels()?
+            .into_keys()
+            .map(|label| {
+                let frozen = payload
+                    .join(LABELS)
+                    .join(crate::manifest_store::encode_component(&label));
+                (label, frozen)
+            })
+            .collect();
+        for target in &mut self.ordinary {
+            target.read_from(&sources);
+        }
+        for target in &mut self.github {
+            target.read_from(&sources);
+        }
+        Ok(())
+    }
+
+    /// Copies what the build publishes into `payload`: each label's files
+    /// recorded for `version` in the project CSV (verified by MD5), the
+    /// project's `.projr/manifests` and `CHANGELOG.md`.
+    ///
+    /// # Errors
+    ///
+    /// A link or special file, a file that differs from its recorded hash, or
+    /// a copy failure.
+    pub(crate) fn freeze(&self, root: &Utf8Path, payload: &Utf8Path, version: &str) -> Result<()> {
+        let history = crate::manifest_store::read_project(root)?;
+        for (label, source) in self.labels()? {
+            let destination = payload
+                .join(LABELS)
+                .join(crate::manifest_store::encode_component(&label));
+            fs::create_dir_all(&destination)?;
+            let mut directories = std::collections::BTreeSet::from([Utf8PathBuf::new()]);
+            let mut expected = Vec::new();
+            for row in history
+                .iter()
+                .filter(|row| row.label == label && row.version == version && !row.r#fn.is_empty())
+            {
+                let from = source.join(&row.r#fn);
+                crate::path_safety::resolve_path(from.as_std_path(), true)?;
+                anyhow::ensure!(
+                    fs::symlink_metadata(&from)?.is_file(),
+                    "Cannot freeze {label}/{}: not a regular file",
+                    row.r#fn
+                );
+                let to = destination.join(&row.r#fn);
+                fs::create_dir_all(to.parent().context("Frozen file has no directory")?)?;
+                let mut relative = Utf8Path::new(&row.r#fn).parent();
+                while let Some(directory) = relative.filter(|d| !d.as_str().is_empty()) {
+                    directories.insert(directory.to_owned());
+                    relative = directory.parent();
+                }
+                fs::copy(&from, &to).with_context(|| format!("Cannot freeze {from}"))?;
+                expected.push((row.r#fn.clone(), row.hash.clone()));
+            }
+            // Sends copy directory modes from their source, which is now
+            // this copy; apply them once every file is in place.
+            for directory in directories.iter().rev() {
+                copy_mode(&source.join(directory), &destination.join(directory))?;
+            }
+            expected.sort();
+            let mut actual = crate::manifest::inventory_directory(&destination, false)?;
+            actual.sort();
+            anyhow::ensure!(
+                actual == expected,
+                "Files of {label} changed after the build recorded its manifest"
+            );
+        }
+        copy_tree(
+            &root.join(".projr/manifests"),
+            &payload.join(".projr/manifests"),
+        )?;
+        let changelog = root.join("CHANGELOG.md");
+        if fs::symlink_metadata(&changelog).is_ok() {
+            crate::path_safety::resolve_path(changelog.as_std_path(), true)?;
+            anyhow::ensure!(
+                fs::symlink_metadata(&changelog)?.is_file(),
+                "CHANGELOG.md must be a regular file"
+            );
+            fs::copy(&changelog, payload.join("CHANGELOG.md"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Gives `to` the permissions of the directory `from`, when it exists, keeping
+/// the owner's write access so the receipt can still be removed.
+fn copy_mode(from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+    match fs::symlink_metadata(from) {
+        Ok(metadata) if metadata.is_dir() => {
+            let mut permissions = metadata.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                permissions.set_mode(permissions.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
+            permissions.set_readonly(false);
+            Ok(fs::set_permissions(to, permissions)?)
+        }
+        Ok(_) => anyhow::bail!("Publication source {from} must be a directory"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Copies a directory of regular files, refusing links and special files.
+fn copy_tree(from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+    if fs::symlink_metadata(from).is_err() {
+        return Ok(());
+    }
+    crate::path_safety::resolve_path(from.as_std_path(), true)?;
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Manifest names must be UTF-8"))?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&from.join(&name), &to.join(&name))?;
+        } else {
+            anyhow::ensure!(
+                kind.is_file(),
+                "Cannot freeze a linked or special manifest file {name}"
+            );
+            fs::copy(from.join(&name), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// The ordinary local and GitHub destinations the configuration selects for
+/// one production build, resolved as the build resolves them.
+pub(crate) fn configured(
+    root: &Utf8Path,
+    environment: &RunEnvironment,
+    archive: &crate::one_off_archive::OneOffArchives,
+    templates: &crate::template::Templates,
+) -> Result<(Targets, Vec<String>)> {
+    let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
+    let (combined, _) = crate::yml::get_combined_layers(Some(selected_profile), root)
+        .context("Failed to read project configuration")?;
+    let directory_order = crate::run_context::directory_order(&combined);
+    let project_config: crate::yml::ProjConfig =
+        serde_json::from_value(combined).context("Failed to deserialize combined configuration")?;
+    let config = project_config.validate_and_resolve(root, false)?;
+    let mut destinations = crate::remote_registry::selected(&project_config)?;
+    let one_off = crate::one_off_archive::selected(&project_config, &directory_order, archive)?;
+    for (provider, value) in &one_off {
+        let selected = if *provider == "local" {
+            &mut destinations.local
+        } else {
+            &mut destinations.github
+        };
+        selected
+            .get_or_insert_default()
+            .insert(crate::one_off_archive::TITLE.into(), value.clone());
+    }
+    anyhow::ensure!(
+        config.dest.is_empty()
+            && destinations.legacy_cas.is_empty()
+            && destinations.cas.is_empty()
+            && destinations.xet.is_empty()
+            && destinations.github_xet.is_empty()
+            && destinations.github_cas.is_empty(),
+        "Restore the original destination settings for this build before retrying publication"
+    );
+    let ordinary =
+        crate::publication::configured(root, destinations.local.as_ref(), &config, templates)?;
+    let specs = crate::github_publication::validate(root, destinations.github.as_ref(), &config)?;
+    let github = crate::github_publication::capture(root, specs, environment, templates)?;
+    let eligible = config.directories.keys().cloned().collect();
+    Ok((Targets { ordinary, github }, eligible))
+}
+
+fn git(root: &Utf8Path, environment: &RunEnvironment, args: &[&str]) -> Result<Vec<u8>> {
+    let output = crate::git::git_command_in(Some(root), environment)?
+        .current_dir(root)
+        .args(args)
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Git {} failed",
+        args.first().copied().unwrap_or_default()
+    );
+    Ok(output.stdout)
+}
+
+/// The project-relative files under `directory` in a payload.
+fn files(base: &Utf8Path, directory: &Utf8Path, found: &mut Vec<String>) -> Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let path = Utf8PathBuf::try_from(entry?.path())?;
+        if path.is_dir() {
+            files(base, &path, found)?;
+        } else {
+            found.push(path.strip_prefix(base)?.as_str().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
+/// projr's `.pub_pending_verify_build`: the frozen manifests and changelog
+/// are those of the build commit.
+fn verify_build(
+    root: &Utf8Path,
+    environment: &RunEnvironment,
+    payload: &Utf8Path,
+    receipt: &pending_publication::Receipt,
+) -> Result<()> {
+    let commit = &receipt.git.commit;
+    let subject = git(root, environment, &["show", "-s", "--format=%s", commit])?;
+    let subject = String::from_utf8_lossy(&subject);
+    let subject = subject.trim_end();
+    let expected = format!("Build {}", receipt.version);
+    anyhow::ensure!(
+        subject == expected || subject.starts_with(&format!("{expected}:")),
+        "The saved version differs from the original Git build"
+    );
+    let tracked = git(
+        root,
+        environment,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            commit,
+            "--",
+            ".projr/manifests",
+            "CHANGELOG.md",
+        ],
+    )?;
+    let mut tracked: Vec<String> = tracked
+        .split(|b| *b == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    tracked.sort();
+    let mut saved = Vec::new();
+    let manifests = payload.join(".projr/manifests");
+    if manifests.is_dir() {
+        files(payload, &manifests, &mut saved)?;
+    }
+    if payload.join("CHANGELOG.md").is_file() {
+        saved.push("CHANGELOG.md".into());
+    }
+    saved.sort();
+    anyhow::ensure!(
+        tracked == saved,
+        "The saved manifests or changelog differ from the Git build"
+    );
+    for path in &saved {
+        let committed = git(root, environment, &["show", &format!("{commit}:./{path}")])?;
+        anyhow::ensure!(
+            committed == fs::read(payload.join(path))?,
+            "The saved manifests or changelog differ from the Git build"
+        );
+    }
+    Ok(())
+}
+
+/// The upstream branch contains the build commit (projr's
+/// `.git_publication_accepted`).
+fn accepted(
+    root: &Utf8Path,
+    environment: &RunEnvironment,
+    git_target: &pending_publication::GitTarget,
+) -> Result<bool> {
+    git(
+        root,
+        environment,
+        &[
+            "fetch",
+            "--no-tags",
+            "--recurse-submodules=no",
+            "--",
+            &git_target.remote,
+            &git_target.reference,
+        ],
+    )
+    .context("Cannot fetch the upstream branch")?;
+    let status = crate::git::git_command_in(Some(root), environment)?
+        .current_dir(root)
+        .args([
+            "merge-base",
+            "--is-ancestor",
+            &git_target.commit,
+            "FETCH_HEAD",
+        ])
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => anyhow::bail!("Could not verify the published build commit"),
+    }
+}
+
+/// Sends the destinations a pushed build left pending and returns its
+/// version.
+///
+/// `version` selects the receipt when this branch has several. Holds the
+/// project's build claim throughout. Runs no scripts or hooks and leaves the
+/// checkout version unchanged.
+///
+/// # Errors
+///
+/// No (or more than one) matching receipt, a tracked or changed payload, a
+/// build commit the upstream branch does not contain, changed destination
+/// settings, or a failed send (the receipt then stays for another retry).
+///
+/// ```no_run
+/// proj::publish_retry::retry(camino::Utf8Path::new("."), Some("1.2.3")).unwrap();
+/// ```
+pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
+    let resolved = crate::project::resolve_project_root(Some(project_root))?;
+    let root = resolved.as_path();
+    let _attempt = crate::attempt::Attempt::acquire(root)
+        .with_context(|| format!("Cannot acquire build writer ownership at {root}"))?;
+    let probe = RunEnvironment::resolve(None, root)?;
+    // Receipts belong to the checkout that built them, never to a clone.
+    anyhow::ensure!(
+        git(
+            root,
+            &probe,
+            &["ls-files", "--", pending_publication::DIRECTORY]
+        )?
+        .is_empty(),
+        "Pending publication state must be untracked"
+    );
+    let branch = String::from_utf8(git(
+        root,
+        &probe,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+    )?)?
+    .trim()
+    .to_owned();
+    let wanted = version.map(|v| format!("v{}", v.trim_start_matches('v')));
+    let mut matching: Vec<_> = pending_publication::list(root)?
+        .into_iter()
+        .filter(|(_, receipt)| {
+            receipt.git.branch == branch && wanted.as_ref().is_none_or(|v| *v == receipt.version)
+        })
+        .collect();
+    anyhow::ensure!(
+        !matching.is_empty(),
+        "No pending publication for this branch and version"
+    );
+    anyhow::ensure!(
+        matching.len() == 1,
+        "Multiple pending publications. Supply the build version"
+    );
+    let (path, receipt) = matching.remove(0);
+    let saved = receipt.retry.clone().context(
+        "This pending publication predates proj publish retry; send it yourself and remove its receipt",
+    )?;
+    let mut pending = Pending::open(path, receipt.clone());
+    let payload = pending.payload();
+    anyhow::ensure!(
+        pending_publication::digest(&payload)? == saved.files,
+        "The saved publication files have changed. Nothing was sent"
+    );
+    let mut environment = RunEnvironment::resolve(saved.profile.as_deref(), root)
+        .context("Failed to resolve the build environment")?;
+    environment.set(crate::PROJECT_ROOT_ENV, root.as_str());
+    verify_build(root, &environment, &payload, &receipt)?;
+    let current = crate::git::push_target_in(root, &environment)?;
+    anyhow::ensure!(
+        current.branch() == receipt.git.branch
+            && current.remote == receipt.git.remote
+            && current.reference == receipt.git.reference
+            && current.remote_id() == receipt.git.remote_id,
+        "Retry on the original branch with its original upstream"
+    );
+    anyhow::ensure!(
+        accepted(root, &environment, &receipt.git)?,
+        "The original upstream branch must contain build commit {} before publication",
+        receipt.git.commit
+    );
+    let templates = crate::template::Templates::for_record(
+        Some(receipt.version.clone()),
+        saved.head.clone(),
+        Some(receipt.id.clone()),
+    );
+    let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
+    anyhow::ensure!(
+        targets.plan(&receipt.version)? == saved.plan
+            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
+            && !targets.github.iter().any(|t| t.writes_project_metadata()),
+        "Restore the original destination settings for this build before retrying publication"
+    );
+    targets.read_from(&payload)?;
+    for target in &mut targets.ordinary {
+        target.capture_history()?;
+    }
+    crate::github_publication::prepare_releases(
+        &mut targets.github,
+        &receipt.version,
+        &mut Vec::new(),
+    )?;
+    let build = crate::publication_history::Build {
+        build_version: receipt.version.trim_start_matches('v').to_owned(),
+        run_id: receipt.id.clone(),
+        started_at: saved.started_at.clone(),
+        finished_at: saved.finished_at.clone(),
+        published_at: String::new(),
+        source_commit: receipt.git.commit.clone(),
+        source_branch: saved.source_branch.clone(),
+        source_upstream: String::new(),
+        source_git_remotes: "{}".into(),
+    };
+    for destination in &receipt.destinations {
+        if destination.state == State::Done {
+            continue;
+        }
+        pending.mark(&destination.provider, State::Started)?;
+        match destination.provider.as_str() {
+            "ordinary_local" => {
+                crate::publication::publish_local(
+                    root,
+                    &targets.ordinary,
+                    &receipt.version,
+                    Some((&build, &eligible)),
+                    Some(&payload),
+                )?;
+            }
+            "github_release" => crate::github_publication::publish(
+                root,
+                &targets.github,
+                &receipt.version,
+                Some(&payload),
+            )?,
+            other => anyhow::bail!("Unknown pending destination {other}"),
+        }
+        pending.mark(&destination.provider, State::Done)?;
+    }
+    pending.finish()?;
+    Ok(receipt.version)
+}

@@ -40,6 +40,36 @@ impl Target {
     pub(crate) fn writes_project_metadata(&self) -> bool {
         self.spec.metadata.is_some()
     }
+    /// Labels and the directories their files are read from.
+    pub(crate) fn labels(&self) -> &[(String, Utf8PathBuf)] {
+        &self.spec.labels
+    }
+    /// Reads every label from `sources` (a frozen publication payload).
+    pub(crate) fn read_from(&mut self, sources: &std::collections::BTreeMap<String, Utf8PathBuf>) {
+        for (label, source) in &mut self.spec.labels {
+            if let Some(frozen) = sources.get(label) {
+                *source = frozen.clone();
+            }
+        }
+    }
+    /// The settings that decide what a send does, without credentials.
+    pub(crate) fn fingerprint(&self) -> serde_json::Value {
+        serde_json::json!({
+            "title": self.spec.title,
+            "api": self.client.api(),
+            "repository": self.repository,
+            "branch": self.spec.routing.branch,
+            "metadata": self.spec.metadata.is_some(),
+            "tag": self.tag,
+            "labels": self.spec.labels,
+            "prefix": self.spec.prefix,
+            "append": self.spec.append,
+            "latest": self.spec.latest,
+            "strategy": self.spec.strategy,
+            "inspection": self.spec.inspection,
+            "always": self.spec.always,
+        })
+    }
     /// Configured entry name.
     pub(crate) fn title(&self) -> &str {
         &self.spec.title
@@ -597,11 +627,16 @@ fn download_data(
 /// Prepare all data/metadata archives, then upload data before shared metadata.
 /// Existing canonical data merges selected bytes, retaining remote-only files.
 /// Replacement is delete-then-upload, with honest partial/uncertain failure.
-pub(crate) fn publish(root: &Utf8Path, targets: &[Target], version: &str) -> anyhow::Result<()> {
+pub(crate) fn publish(
+    root: &Utf8Path,
+    targets: &[Target],
+    version: &str,
+    frozen: Option<&Utf8Path>,
+) -> anyhow::Result<()> {
     if targets.is_empty() {
         return Ok(());
     }
-    let history = crate::manifest_store::read_project(root)?;
+    let history = crate::manifest_store::read_project(frozen.unwrap_or(root))?;
     let mut prepared: Vec<Vec<(String, Option<tempfile::NamedTempFile>, bool)>> = Vec::new();
     let mut records: Vec<Option<crate::github_manifest::Prepared>> = Vec::new();
     let mut metadata_ids: Vec<Option<u64>> = Vec::new();
@@ -801,7 +836,8 @@ pub(crate) fn publish(root: &Utf8Path, targets: &[Target], version: &str) -> any
                     target.spec.always,
                     &target.spec.inspection,
                 );
-                let effects = crate::publication::publish_local(root, &[mirror], version, None)?;
+                let effects =
+                    crate::publication::publish_local(root, &[mirror], version, None, frozen)?;
                 for label in &effects {
                     let full = mirror_path(stage, &target.spec, &label, version, false);
                     let empty_path = mirror_path(stage, &target.spec, &label, version, true);

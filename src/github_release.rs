@@ -125,6 +125,10 @@ fn json<T: serde::de::DeserializeOwned>(response: Response<ureq::Body>) -> anyho
 }
 
 impl GithubReleaseClient {
+    /// The API origin requests go to (no credentials).
+    pub(crate) fn api(&self) -> &str {
+        &self.api
+    }
     /// Creates a client for owner/repository and an explicit REST API base.
     /// A base path such as /api/v3 is preserved. URL queries/fragments, invalid
     /// repositories, token newlines and non-HTTPS non-loopback bases are errors.

@@ -35,6 +35,7 @@ website:
           - cli/init.qmd
           - cli/build.qmd
           - cli/history.qmd
+          - cli/publish.qmd
           - cli/reproduce.qmd
           - cli/remote.qmd
           - cli/get.qmd

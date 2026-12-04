@@ -91,6 +91,8 @@ pub(crate) mod pending_publication;
 /// Configured ordinary publication, separate from CAS storage.
 pub mod publication;
 pub mod publication_history;
+/// `proj publish retry`: resend a pushed build's pending destinations.
+pub mod publish_retry;
 
 /// Configured ordinary GitHub Release publication through guarded ZIP staging.
 pub mod github_publication;

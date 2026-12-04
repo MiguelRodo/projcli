@@ -22,7 +22,8 @@ Successful queries return `{ "path": "..." }`, `{ "version": { "major": 1,
 `{ "validated": true }`. Configuration queries validate without returning raw
 configuration or parameter values. Other existing command families reuse the
 ordinary CLI in a noninteractive subprocess and return `{ "completed": true }`
-only when that command succeeds. Unsupported command arguments fail; capability
+only when that command succeeds. `publish retry` returns `{ "published": "v1.2.3" }`.
+Unsupported command arguments fail; capability
 flags explicitly report absent preview isolation, attempt/release records and
 direct R/IDE parity.
 

@@ -8,6 +8,12 @@
 //! visible and is never silently skipped by a later build. The receipt holds
 //! only data: no credentials, URLs or command arguments (the Git remote is a
 //! digest of its credential-free URL).
+//!
+//! Beside it, `files/` freezes what the build publishes, as projr's
+//! `.pub_pending_start` does: every label's CSV-selected files, the build's
+//! `.projr/manifests` and `CHANGELOG.md`. The first send and every
+//! `proj publish retry` read only that copy, so a retry sends exactly the
+//! bytes the build recorded.
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
@@ -16,6 +22,8 @@ use std::{fs, io::Write};
 /// The checkout-relative directory holding pending receipts.
 pub(crate) const DIRECTORY: &str = ".projr/pending-publications";
 const FILE: &str = "publication.json";
+/// The frozen payload inside a receipt directory.
+const PAYLOAD: &str = "files";
 const LIMIT: u64 = 1_048_576;
 
 /// The progress of one destination group.
@@ -61,6 +69,29 @@ pub(crate) struct Receipt {
     pub(crate) version: String,
     pub(crate) git: GitTarget,
     pub(crate) destinations: Vec<Destination>,
+    /// What `proj publish retry` needs to rebuild the same publication.
+    /// Absent in receipts written before retry existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retry: Option<Retry>,
+}
+
+/// The build context a retry restores; data only.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Retry {
+    /// The selected projr profile, if any.
+    pub(crate) profile: Option<String>,
+    /// The checkout `HEAD` text the build's `@branch` placeholder used.
+    pub(crate) head: Option<String>,
+    pub(crate) started_at: String,
+    pub(crate) finished_at: String,
+    pub(crate) source_branch: String,
+    /// The build's one-off archive request.
+    pub(crate) archive: crate::one_off_archive::OneOffArchives,
+    /// BLAKE3 of the destinations' send settings.
+    pub(crate) plan: String,
+    /// BLAKE3 of the frozen payload.
+    pub(crate) files: String,
 }
 
 /// A saved receipt and its directory.
@@ -100,7 +131,11 @@ impl Pending {
     ///
     /// An invalid or duplicate build ID, an empty plan, a linked directory or
     /// a write failure.
-    pub(crate) fn create(root: &Utf8Path, receipt: Receipt) -> Result<Self> {
+    pub(crate) fn create(
+        root: &Utf8Path,
+        mut receipt: Receipt,
+        freeze: impl FnOnce(&Utf8Path) -> Result<()>,
+    ) -> Result<Self> {
         anyhow::ensure!(
             valid_id(&receipt.id) && !receipt.destinations.is_empty(),
             "Invalid pending publication"
@@ -121,6 +156,12 @@ impl Pending {
             .prefix(".preparing-")
             .tempdir_in(&directory)?;
         let staged = Utf8Path::from_path(stage.path()).context("Receipt path must be UTF-8")?;
+        let payload = staged.join(PAYLOAD);
+        fs::create_dir(&payload)?;
+        freeze(&payload)?;
+        if let Some(retry) = &mut receipt.retry {
+            retry.files = digest(&payload)?;
+        }
         write_private(&staged.join(FILE), &receipt)?;
         fs::rename(stage.path(), &path).context("Cannot install the pending publication")?;
         // The renamed directory is ours now; do not let the guard remove it.
@@ -131,6 +172,16 @@ impl Pending {
     /// The receipt's directory, for messages.
     pub(crate) fn path(&self) -> &Utf8Path {
         &self.path
+    }
+
+    /// The frozen payload sends read from.
+    pub(crate) fn payload(&self) -> Utf8PathBuf {
+        self.path.join(PAYLOAD)
+    }
+
+    /// Opens a listed receipt to resume it.
+    pub(crate) fn open(path: Utf8PathBuf, receipt: Receipt) -> Self {
+        Self { path, receipt }
     }
 
     /// Durably moves the first unfinished `provider` entry to `state`.
@@ -170,6 +221,53 @@ impl Pending {
         }
         Ok(())
     }
+}
+
+/// BLAKE3 over a payload's relative paths, kinds and file bytes, in path
+/// order. Links and special files are refused.
+///
+/// # Errors
+///
+/// A link, special file or unreadable entry.
+pub(crate) fn digest(payload: &Utf8Path) -> Result<String> {
+    fn visit(
+        base: &Utf8Path,
+        directory: &Utf8Path,
+        entries: &mut Vec<(String, Option<blake3::Hash>)>,
+    ) -> Result<()> {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = Utf8PathBuf::try_from(entry.path())?;
+            let relative = path.strip_prefix(base)?.as_str().replace('\\', "/");
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                entries.push((relative, None));
+                visit(base, &path, entries)?;
+            } else {
+                anyhow::ensure!(
+                    kind.is_file(),
+                    "The pending publication holds a link or special file: {relative}"
+                );
+                let mut hasher = blake3::Hasher::new();
+                hasher.update_reader(fs::File::open(&path)?)?;
+                entries.push((relative, Some(hasher.finalize())));
+            }
+        }
+        Ok(())
+    }
+    let mut entries = Vec::new();
+    visit(payload, payload, &mut entries)?;
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = blake3::Hasher::new();
+    for (path, hash) in entries {
+        hasher.update(&(path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        match hash {
+            Some(hash) => hasher.update(b"f").update(hash.as_bytes()),
+            None => hasher.update(b"d"),
+        };
+    }
+    Ok(hasher.finalize().to_hex().to_string())
 }
 
 /// Reads one pending receipt.
@@ -248,12 +346,13 @@ pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
         }
         anyhow::bail!(
             "Publication of {} (build commit {}) is pending for {}. Its receipt is {path}. \
-             projcli cannot resend it yet (proj publish retry is planned): push the build \
-             commit and send those destinations yourself, or accept that they stay \
-             unsent. Then remove that directory before building again.",
+             Make sure the upstream branch contains the build commit, then run \
+             `proj publish retry --version {}`. To give up on those destinations \
+             instead, remove that directory before building again.",
             receipt.version,
             receipt.git.commit,
-            pending.join(", ")
+            pending.join(", "),
+            receipt.version.trim_start_matches('v')
         );
     }
     Ok(())

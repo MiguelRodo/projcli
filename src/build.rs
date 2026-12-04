@@ -1943,6 +1943,20 @@ pub fn build_project_with_policies(
                 && xet.is_empty()
                 && github_xet.is_empty()
                 && github_cas.is_empty();
+            // Shared by the publication history and a pending receipt.
+            let finished_at = chrono::Utc::now().to_rfc3339();
+            let source_branch = templates
+                .raw_branch()
+                .ok()
+                .filter(|name| {
+                    name.len() <= 128
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+                })
+                .unwrap_or_default();
+            // A pushed build sends from the frozen payload of its receipt.
+            let mut frozen: Option<camino::Utf8PathBuf> = None;
             let publication = (|| -> anyhow::Result<()> {
                 let mut committed_transition = None;
                 if commit_first {
@@ -1964,38 +1978,65 @@ pub fn build_project_with_policies(
                 if let (true, Some(target)) = (commit_first, &push_target) {
                     // The receipt exists before the push, so neither a failed
                     // push nor a failed send leaves the publication invisible.
-                    let pending = crate::pending_publication::Pending::create(
-                        project_root,
-                        crate::pending_publication::Receipt {
-                            format: 1,
-                            id: templates
-                                .uuid()
-                                .context("Missing publication UUID")?
-                                .to_owned(),
-                            attempt_id: attempt.id().to_owned(),
-                            version: initial_version.to_string(true),
-                            git: crate::pending_publication::GitTarget {
-                                branch: target.branch().to_owned(),
-                                remote: target.remote.clone(),
-                                reference: target.reference.clone(),
-                                remote_id: target.remote_id(),
-                                commit: git_outcome
-                                    .head
-                                    .clone()
-                                    .context("The build commit has no recorded head")?,
+                    let version = initial_version.to_string(true);
+                    let mut targets = crate::publish_retry::Targets {
+                        ordinary: std::mem::take(&mut ordinary),
+                        github: std::mem::take(&mut github),
+                    };
+                    let plan_digest = targets.plan(&version);
+                    let created = plan_digest.and_then(|plan_digest| {
+                        crate::pending_publication::Pending::create(
+                            project_root,
+                            crate::pending_publication::Receipt {
+                                format: 1,
+                                id: templates
+                                    .uuid()
+                                    .context("Missing publication UUID")?
+                                    .to_owned(),
+                                attempt_id: attempt.id().to_owned(),
+                                version: initial_version.to_string(true),
+                                git: crate::pending_publication::GitTarget {
+                                    branch: target.branch().to_owned(),
+                                    remote: target.remote.clone(),
+                                    reference: target.reference.clone(),
+                                    remote_id: target.remote_id(),
+                                    commit: git_outcome
+                                        .head
+                                        .clone()
+                                        .context("The build commit has no recorded head")?,
+                                },
+                                destinations: plan
+                                    .iter()
+                                    .map(|(provider, targets)| {
+                                        crate::pending_publication::Destination {
+                                            provider: (*provider).to_owned(),
+                                            targets: *targets,
+                                            state: crate::pending_publication::State::Pending,
+                                        }
+                                    })
+                                    .collect(),
+                                retry: Some(crate::pending_publication::Retry {
+                                    profile: Some(profile_text.clone()),
+                                    head: templates.head().map(str::to_owned),
+                                    started_at: attempt.started_at().into(),
+                                    finished_at: finished_at.clone(),
+                                    source_branch: source_branch.clone(),
+                                    archive: selection.archive.clone(),
+                                    plan: plan_digest,
+                                    files: String::new(),
+                                }),
                             },
-                            destinations: plan
-                                .iter()
-                                .map(|(provider, targets)| {
-                                    crate::pending_publication::Destination {
-                                        provider: (*provider).to_owned(),
-                                        targets: *targets,
-                                        state: crate::pending_publication::State::Pending,
-                                    }
-                                })
-                                .collect(),
-                        },
-                    )?;
+                            |payload| targets.freeze(project_root, payload, &version),
+                        )
+                    });
+                    let pending = created.and_then(|pending| {
+                        targets.read_from(&pending.payload())?;
+                        Ok(pending)
+                    });
+                    ordinary = targets.ordinary;
+                    github = targets.github;
+                    let pending = pending?;
+                    frozen = Some(pending.payload());
                     log.attach_pending(pending);
                     let provider = create_git_provider_in(
                         config.config.git.engine,
@@ -2021,7 +2062,6 @@ pub fn build_project_with_policies(
                     )?;
                 }
                 if config.output_run.unwrap_or(true) {
-                    let timestamp = chrono::Utc::now().to_rfc3339();
                     let local_publication = crate::publication_history::Build {
                         build_version: initial_version.to_string(false),
                         run_id: templates
@@ -2029,7 +2069,7 @@ pub fn build_project_with_policies(
                             .context("Missing publication UUID")?
                             .to_owned(),
                         started_at: attempt.started_at().into(),
-                        finished_at: timestamp,
+                        finished_at: finished_at.clone(),
                         published_at: String::new(),
                         // A committed build is the source of what it sends.
                         source_commit: if commit_first {
@@ -2038,16 +2078,7 @@ pub fn build_project_with_policies(
                             observed_head.clone()
                         }
                         .unwrap_or_default(),
-                        source_branch: templates
-                            .raw_branch()
-                            .ok()
-                            .filter(|name| {
-                                name.len() <= 128
-                                    && name
-                                        .bytes()
-                                        .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
-                            })
-                            .unwrap_or_default(),
+                        source_branch: source_branch.clone(),
                         source_upstream: String::new(),
                         source_git_remotes: "{}".into(),
                     };
@@ -2065,6 +2096,7 @@ pub fn build_project_with_policies(
                                 &ordinary,
                                 &initial_version.to_string(true),
                                 Some((&local_publication, &eligible)),
+                                frozen.as_deref(),
                             )
                         },
                         |effects| Some(effects.len()),
@@ -2081,6 +2113,7 @@ pub fn build_project_with_policies(
                                 project_root,
                                 &github,
                                 &initial_version.to_string(true),
+                                frozen.as_deref(),
                             )
                         },
                         |_| None,

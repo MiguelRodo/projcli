@@ -37,6 +37,33 @@ impl LocalPublication {
     pub(crate) fn writes_project_metadata(&self) -> bool {
         self.metadata.is_some()
     }
+    /// Labels and the directories their files are read from.
+    pub(crate) fn labels(&self) -> &[(String, Utf8PathBuf)] {
+        &self.labels
+    }
+    /// Reads every label from `sources` (a frozen publication payload).
+    pub(crate) fn read_from(&mut self, sources: &BTreeMap<String, Utf8PathBuf>) {
+        for (label, source) in &mut self.labels {
+            if let Some(frozen) = sources.get(label) {
+                *source = frozen.clone();
+            }
+        }
+    }
+    /// The settings that decide what a send does, without credentials.
+    pub(crate) fn fingerprint(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name,
+            "base": self.base,
+            "labels": self.labels,
+            "append": self.append,
+            "archive": self.archive,
+            "strategy": self.strategy,
+            "always": self.always,
+            "inspect_none": self.inspect_none,
+            "inspect_manifest": self.inspect_manifest,
+            "metadata": self.metadata.is_some(),
+        })
+    }
     /// Freeze both local publication histories before analysis or any provider write.
     pub(crate) fn capture_history(&mut self) -> anyhow::Result<()> {
         self.history = Some(crate::publication_history::History::capture(&self.base)?);
@@ -735,13 +762,17 @@ pub(crate) fn publish_local(
     targets: &[LocalPublication],
     version: &str,
     publication: Option<(&crate::publication_history::Build, &[String])>,
+    frozen: Option<&Utf8Path>,
 ) -> anyhow::Result<Vec<String>> {
     if targets.is_empty() {
         return Ok(Vec::new());
     }
     let mut data_effects = Vec::new();
-    let history = crate::manifest_store::read_project(root)?;
-    let changelog = root.join("CHANGELOG.md");
+    // A pending publication reads the build's manifests and changelog from its
+    // frozen payload; destination guards still use the project root.
+    let inputs = frozen.unwrap_or(root);
+    let history = crate::manifest_store::read_project(inputs)?;
+    let changelog = inputs.join("CHANGELOG.md");
     let changelog = if changelog.try_exists()? {
         crate::path_safety::resolve_path(changelog.as_std_path(), true)?;
         anyhow::ensure!(

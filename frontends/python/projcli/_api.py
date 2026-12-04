@@ -435,6 +435,39 @@ def restore(
     return _mapping(cli("restore", args, **_transport(project, binary, env, timeout)), "restore")
 
 
+def publish_retry(
+    *,
+    version: Optional[str] = None,
+    project: Optional[PathLike] = None,
+    binary: Optional[PathLike] = None,
+    env: Optional[Mapping[str, str]] = None,
+    timeout: Optional[float] = None,
+) -> str:
+    """Send what a pushed build left unpublished (``proj publish retry``).
+
+    Sends the pending destinations from the copy of the build's files frozen
+    in the checkout's ``.projr/pending-publications/`` receipt. The upstream
+    branch must already contain the build commit, and the destination settings
+    must match the build's. Runs no scripts or hooks.
+
+    Args:
+        version: Build version, with or without a leading v; needed when this
+            branch has several pending publications.
+
+    Returns:
+        The published build version, such as ``"v1.2.3"``.
+    """
+    reply = cli(
+        "publish retry",
+        _option("version", version, "version"),
+        **_transport(project, binary, env, timeout),
+    )
+    published = _value(reply, "published")
+    if not isinstance(published, str) or not published:
+        raise ProtocolError("invalid_protocol", "The CLI publish result is invalid.")
+    return published
+
+
 def _get_common(labels, version, out, overwrite, profile) -> list:
     args = _label_options(labels) + _option("version", version, "version")
     if out is not None:

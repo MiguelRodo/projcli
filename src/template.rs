@@ -56,6 +56,11 @@ impl Templates {
         }
     }
 
+    /// The checkout `HEAD` text `@branch` uses.
+    pub(crate) fn head(&self) -> Option<&str> {
+        self.head.as_deref()
+    }
+
     /// The build UUID, when one was generated.
     pub(crate) fn uuid(&self) -> Option<&str> {
         self.uuid.as_deref()

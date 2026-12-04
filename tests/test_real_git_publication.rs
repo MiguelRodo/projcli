@@ -361,6 +361,16 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         delivery
     }
 
+    /// Runs `proj publish retry`.
+    fn retry(&self) -> Output {
+        self.command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--non-interactive", "--project"])
+            .arg(&self.root)
+            .args(["publish", "retry"])
+            .output()
+            .unwrap()
+    }
+
     /// The single pending-publication receipt.
     fn pending_publication(&self) -> serde_json::Value {
         let entries: Vec<_> = fs::read_dir(self.root.join(".projr/pending-publications"))
@@ -2772,6 +2782,88 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
         "{diagnostic}"
     );
     assert_eq!(fixture.text(&["rev-parse", "HEAD"]), build);
+
+    // A retry sends nothing while the upstream lacks the build commit.
+    let refused = fixture.retry();
+    assert!(!refused.status.success());
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains(&format!("must contain build commit {build}")),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+    fixture.git(&["push", "fixture-upstream", &format!("+{build}:{TARGET}")]);
+
+    // Changed send settings or a changed frozen copy are refused.
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace(
+            "content: [output]",
+            "content: [output]\n      structure: latest",
+        ),
+    )
+    .unwrap();
+    let refused = fixture.retry();
+    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains("Restore the original destination settings"),
+        "{diagnostic}"
+    );
+    // Opting into projcli manifests would write project references after the
+    // commit, so it is a changed setting too.
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace(
+            "content: [output]",
+            "content: [output]\n      manifest: auto",
+        ),
+    )
+    .unwrap();
+    let refused = fixture.retry();
+    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains("Restore the original destination settings"),
+        "{diagnostic}"
+    );
+    assert!(!fixture.root.join(".projr/remotes").exists());
+    let receipt = fs::read_dir(fixture.root.join(".projr/pending-publications"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let extra = receipt.join("files/labels/output/extra.txt");
+    fs::write(&extra, "not built").unwrap();
+    let refused = fixture.retry();
+    fs::remove_file(&extra).unwrap();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains("have changed. Nothing was sent"),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+
+    // Once the commit is upstream, the retry sends the frozen build.
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(String::from_utf8_lossy(&retried.stdout).contains("v1.2.4"));
+    assert!(files_containing(&delivery, &build) > 0);
+    assert!(delivery.join("output/v1.2.4/results.csv").is_file());
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), build);
+    let next = fixture.build(false);
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
 }
 
 #[cfg(unix)]
@@ -2797,6 +2889,22 @@ fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {
     assert_eq!(receipt["git"]["push"], "completed");
     assert_eq!(receipt["operations"][0]["status"], "failed");
     assert_eq!(receipt["status"], "failed");
+
+    // A retry resends the started destination from the frozen copy, even
+    // after the working tree's outputs change.
+    fs::write(fixture.root.join("released/results.csv"), "edited later\n").unwrap();
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(files_containing(&delivery, &build) > 0);
+    assert_ne!(
+        fs::read_to_string(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        "edited later\n"
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
 }
 
 #[test]

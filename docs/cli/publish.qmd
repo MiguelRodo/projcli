@@ -1,0 +1,74 @@
+---
+title: "Retry a pending publication"
+---
+
+This command is in development source, after installed preview.6. It follows
+projr 0.16's `projr_publish_retry()`
+([publication-retry.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/publication-retry.R)).
+
+~~~bash
+proj publish retry
+proj publish retry --version 1.2.4
+proj --machine publish retry --version 1.2.4
+~~~
+
+A committing, pushing production build whose destinations are all ordinary
+local or GitHub commits and pushes before it sends anything (see
+[proj build](build.qmd)). Before the push it writes an untracked receipt under
+`.projr/pending-publications/<build-uuid>/`. The receipt includes `files/`, a
+frozen copy of what the build publishes:
+
+- each label's files recorded for the build in the project CSV, checked
+  against their MD5 hashes;
+- the project's `.projr/manifests`;
+- `CHANGELOG.md`.
+
+The build's own sends read from this copy. If the push or a send fails, the
+receipt stays, and the next production build is refused until it is resolved.
+
+`proj publish retry` resolves it. It selects the receipt for the current branch.
+Pass `--version` (with or without a leading `v`) when there are several. In order,
+it:
+
+1. holds the project's build claim (`.projr/build.lock`);
+2. refuses a receipt that Git tracks, so a clone never acts on another
+   checkout's state;
+3. checks the frozen copy against the digest saved when it was made;
+4. checks that the copy's manifests and changelog are exactly those of the
+   build commit, and that the commit's subject names the build version;
+5. checks that the current branch has the build's upstream and remote, then
+   fetches that branch and requires it to contain the build commit;
+6. rebuilds the ordinary local and GitHub destinations from the current
+   configuration, with the build's profile, one-off archive request and
+   `@version`, `@branch` and `@uuid` values, and requires the same send
+   settings;
+7. sends every destination that is not done, marking the receipt as each
+   starts and finishes, then removes the receipt.
+
+Nothing is sent if any check fails. A retry runs no scripts or hooks, never
+pushes and leaves the checkout's version and tracked files unchanged (a local
+destination inside the project is Git-ignored). The settings compared include
+each GitHub destination's API origin and Release branch, and a destination
+that would write projcli manifests (a `manifest` field) is refused, since that
+writes project files after the build commit. If a send fails
+again, the receipt stays for another retry. GitHub tokens come from the
+environment, as for builds.
+
+The result is `{"published": "v1.2.4"}`, and with `--machine` the same value
+inside the protocol envelope. The R adapter's `projr_publish_retry(project,
+version)` and Python's `publish_retry(version=...)` call this command.
+
+Limits:
+
+- A destination already entered before a failure is sent again in full. projr
+  instead compares the destination's history with the receipt and skips work
+  already done, and also refuses when another build has published there since.
+  projcli does not yet record per-destination history tokens, so a retry to a
+  `latest` destination can replace a newer build that another checkout
+  published in the meantime.
+- The receipt's own attempt evidence (`.projr/attempts/<id>.git.json`) is not
+  updated; `proj history` still shows the build's failed send.
+- A retry cannot push for you. Push the build commit first, for example after
+  integrating a diverged upstream.
+- Receipts written before this command existed cannot be retried: send them
+  yourself and remove their directory.
