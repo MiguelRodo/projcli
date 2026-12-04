@@ -51,7 +51,10 @@ Each kind comes from the first of the local and base files that names it, so a
 local file that sets only `quarto` keeps the base file's projr profiles.
 `profile.renv` is an error ("not supported yet", as in projr), and named profile
 files cannot contain the key. `QUARTO_PROFILE` no longer selects projr profiles (it,
-or `profile.quarto`, still selects `_environment-<profile>` files, as in projr);
+or `profile.quarto`, still selects `_environment-<profile>` files, as in projr;
+these files cannot set API destinations such as `GITHUB_API_URL`,
+`PROJR_ZENODO_API` or `HF_ENDPOINT`, nor `PROJR_BUILD_*` keys, which only your
+own environment can set);
 Quarto reads it itself. When it is unset, a build records the configured Quarto
 profiles in its frozen run context before hooks and passes them to every Quarto
 command it runs (render and inspection), as projr passes them to

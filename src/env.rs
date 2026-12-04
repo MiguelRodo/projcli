@@ -103,12 +103,14 @@ impl EnvGuard {
     }
 
     /// Loads environment variables from the given file, setting them via `track_and_set`
-    /// only if they are not already set in the current process.
+    /// only if they are not already set in the current process. Keys that only
+    /// the user may set (API destinations and approval locations, as in projr
+    /// 0.16.0) are skipped.
     pub fn load_file(&mut self, path: &Utf8Path) -> anyhow::Result<()> {
         let entries = read_environment_file(path)?;
         // Validate the entire file before applying any assignment from it.
         for (key, value) in entries {
-            if std::env::var_os(&key).is_none() { self.track_and_set(&key, &value)?; }
+            if std::env::var_os(&key).is_none() && !crate::run_environment::user_only(&key) { self.track_and_set(&key, &value)?; }
         }
         Ok(())
     }

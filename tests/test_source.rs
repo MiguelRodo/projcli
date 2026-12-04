@@ -1076,16 +1076,15 @@ fn build_source_uses_the_frozen_api_origin_and_named_credential() {
     );
     fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nbuild:\n  scripts: []\n  git: false\n  source: archive\n  restrictions: {not_behind_remote: false}\nremotes:\n  github:\n    archive: {token: research-lab}\n").unwrap();
     let api = Server::with_token(release("archive", &github_assets()), Some("scoped-fixture"));
+    // Environment files may hold credentials, but only the user chooses the API.
     fs::write(
         root.join("_environment.local"),
-        format!(
-            "GITHUB_API_URL={}\nGITHUB_PAT_RESEARCH_LAB=scoped-fixture\n",
-            api.base
-        ),
+        "GITHUB_PAT_RESEARCH_LAB=scoped-fixture\n",
     )
     .unwrap();
     success(
         command(&root)
+            .env("GITHUB_API_URL", &api.base)
             .env("GITHUB_PAT", "default-fixture")
             .args(["build", "--non-interactive"])
             .output()

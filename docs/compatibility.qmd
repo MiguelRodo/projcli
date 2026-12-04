@@ -9,6 +9,29 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Protected environment keys (projr 0.16.0)
+
+- **Same.** Project `_environment`, `_environment-<profile>` and
+  `_environment.local` files cannot set `GITHUB_API_URL`, `PROJR_ZENODO_API`,
+  `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
+  `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION` or any `PROJR_BUILD_*` key.
+  These are skipped silently, and the user's own environment still applies.
+  Credentials such as `GITHUB_PAT_<NAME>` or `ZENODO_TOKEN` may still come
+  from these files.
+  [projr 0.16.0 env.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/env.R#L130-L165)
+- **Different.** projcli matches the names case-insensitively on every
+  platform; projr does so only on Windows. The filter also applies to the
+  library `EnvGuard::load_file`. Before this change, projcli read
+  `GITHUB_API_URL` from these files.
+- **Tests.** `test_run_environment` runs a development build whose script
+  reports the keys it received from an `_environment` file. The protected
+  keys, including a lowercase spelling, are absent and an ordinary key is
+  present. The test fails without the filter. `test_source` now supplies the
+  GitHub API from the process environment and the named credential from
+  `_environment.local`.
+- **Ponytail (full).** One shared predicate is used by both environment-file
+  readers; no new configuration.
+
 ## Zenodo raw-input sources (projr 0.15.0/0.16.0)
 
 - **Same.** `remotes.zenodo.<title>` takes exactly one of `record`, `concept`
@@ -34,9 +57,9 @@ below. Local R/Docker workloads have not been run.
   requires the recorded files to match the current `files`/`extract`
   selection, so a changed selection is downloaded. projr reuses the earlier
   files instead.
-  Errors name `zenodo:<title>`, not URLs. The project-environment protection is
-  applied to `PROJR_ZENODO_API` only so far; projcli still reads
-  `GITHUB_API_URL` from `_environment` files (a separate follow-up).
+  Errors name `zenodo:<title>`, not URLs. `PROJR_ZENODO_API` is read from the
+  process environment, and project `_environment` files cannot set it (see
+  the protected environment keys entry).
 - **Not yet.** `projr_restore()` retrieval of recorded Zenodo records/drafts.
 - **Tests.** `test_source_zenodo` uses loopback API and file-host fixtures that
   record each request's Authorization header. It covers record file selection
@@ -143,8 +166,9 @@ below. Local R/Docker workloads have not been run.
   checks distinct credential selection for two Release tags in the same repo.
   The existing non-public API fixture checks that public credential helpers
   stay unused. Command-level fixtures in `test_source` exercise an active
-  credential with a historical tag, a named credential and API endpoint in
-  `_environment.local` during a build, and default-only discovery and download
+  credential with a historical tag, a named credential in `_environment.local`
+  with the API endpoint from the process environment during a build, and
+  default-only discovery and download
   from a fresh clone. The branch-read fixture in `test_restore_get` checks
   default credentials when the remote producer names a different account.
   These checks use disposable credentials and a mock API.
