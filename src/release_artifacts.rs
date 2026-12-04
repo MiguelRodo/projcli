@@ -28,8 +28,9 @@ fn code_name(version: &str) -> String {
 }
 
 /// Refuse generated content a build cannot produce, before any hook runs
-/// (projr `.build_release_check`). `code` needs the build commit to exist when
-/// the build sends; `package` needs a root `DESCRIPTION`.
+/// (projr `.build_release_check`). A committing build must commit before it
+/// sends, so both artifacts come from the build commit; `code` also needs
+/// build commits and Git, and `package` a root `DESCRIPTION` and R.
 pub(crate) fn check(
     root: &Utf8Path,
     environment: &RunEnvironment,
@@ -37,26 +38,31 @@ pub(crate) fn check(
     commits: bool,
     commit_before_send: bool,
 ) -> Result<()> {
+    if labels.is_empty() {
+        return Ok(());
+    }
     if labels.iter().any(|label| label == "code") {
         anyhow::ensure!(
             commits,
             "Publishing code requires a Git checkout and build commits (build.git.commit)"
         );
         anyhow::ensure!(
-            commit_before_send,
-            "Publishing code needs the build commit, but this build sends before committing \
-             (it has CAS, Xet or manifest-writing destinations)"
-        );
-        anyhow::ensure!(
             crate::git::is_git_installed_in(environment),
             "Publishing code requires the Git executable"
         );
     }
+    anyhow::ensure!(
+        !commits || commit_before_send,
+        "Publishing {} needs the build commit, but this build sends before committing \
+         (it has CAS, Xet or manifest-writing destinations)",
+        labels.join(" and ")
+    );
     if labels.iter().any(|label| label == "package") {
         anyhow::ensure!(
             fs::symlink_metadata(root.join("DESCRIPTION")).is_ok_and(|m| m.is_file()),
             "Publishing package requires an R package DESCRIPTION at the project root"
         );
+        r_executable(environment)?;
     }
     Ok(())
 }
@@ -65,7 +71,7 @@ pub(crate) fn check(
 /// and records its manifest row (MD5) in `<workspace>/.projr/manifests`.
 ///
 /// `code` archives `commit`; `package` builds from `commit` when there is one,
-/// otherwise from the project directory.
+/// otherwise (a build without commits) from the project directory.
 ///
 /// # Errors
 ///

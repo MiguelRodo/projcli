@@ -248,20 +248,21 @@ Content may list `code` or `package` even when neither is a declared directory
 commit and before sending:
 
 - `code` is `source-v<version>.tar.gz`, a `git archive` of the build commit. It
-  requires `build.git.commit` and a build that commits before sending (no CAS,
-  Xet or `manifest`-writing destination in the same build).
+  requires `build.git.commit`.
 - `package` is the `R CMD build --no-build-vignettes --no-manual
   --no-resave-data` source tarball of the build commit, or of the project
-  directory when the build does not commit. It requires a root `DESCRIPTION`
+  directory when `build.git.commit` is off. It requires a root `DESCRIPTION`
   and R; `R` is the executable beside the configured `Rscript`. With
   `settings.sync-description-version` (the default) the tarball carries the
   build version.
 
 Each artifact is published under its own label with a manifest row, like a
 directory. The rows are written to the destination's manifests only, never to
-the project's `.projr/manifests`. These checks run before any hook. Only
-ordinary local destinations accept `code` and `package` so far; GitHub, CAS and
-Xet destinations refuse them before hooks. A declared directory named `code` or
+the project's `.projr/manifests`. A committing build that sends before its
+commit (it has a CAS, Xet or `manifest`-writing destination) refuses both
+items. Only ordinary local destinations without a `manifest` field accept
+`code` and `package` so far; GitHub, CAS and Xet destinations refuse them. All
+of these checks, including finding R, run before any hook. A declared directory named `code` or
 `package` keeps its ordinary meaning everywhere.
 
 ```yaml

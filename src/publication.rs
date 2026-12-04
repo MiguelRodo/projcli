@@ -69,6 +69,7 @@ impl LocalPublication {
             "inspect_none": self.inspect_none,
             "inspect_manifest": self.inspect_manifest,
             "metadata": self.metadata.is_some(),
+            "generated": self.generated,
         })
     }
     /// Freeze both local publication histories before analysis or any provider write.
@@ -274,6 +275,12 @@ pub(crate) fn configured(
         let metadata = crate::ordinary_manifest::Policy::parse(&definition)?
             .map(|policy| policy.locations(root, &base, title))
             .transpose()?;
+        // Their catalogue would record artifacts the project never commits.
+        anyhow::ensure!(
+            generated.is_empty() || metadata.is_none(),
+            "Publishing {} to local destination {title} with a manifest field is not supported yet",
+            generated.join(" and ")
+        );
         targets.push(LocalPublication {
             title: title.clone(),
             name,

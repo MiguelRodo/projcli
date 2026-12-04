@@ -608,8 +608,9 @@ the receipt when pushing or a private temporary workspace otherwise. Their
 manifest rows go only to that copy and the destination, never to the project's
 `.projr/manifests`. `remotes.content` (projr 0.16.2) supplies content for
 selected remotes that declare none. Only ordinary local destinations accept
-these items so far; GitHub, CAS and Xet destinations refuse them before hooks,
-as do builds that cannot provide the commit `code` needs. A retry checks the
+these items so far; GitHub, CAS, Xet and `manifest`-field destinations refuse
+them before hooks, as do committing builds that send before their commit and
+builds without the commit `code` needs. A retry checks the
 frozen artifacts against the copied manifest rows instead of the commit.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final

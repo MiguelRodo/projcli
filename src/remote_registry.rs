@@ -452,14 +452,6 @@ fn selected_definition(
         crate::release_artifacts::is_generated(label, |name| config.directories.contains_key(name))
     };
     let declared_content = value.get("content");
-    if let (Some(kind), Some(Value::Array(labels))) = (kind, declared_content) {
-        for label in labels.iter().filter_map(Value::as_str) {
-            anyhow::ensure!(
-                !generated(label),
-                "Publishing {label} to {kind} destination {title} is not supported yet"
-            );
-        }
-    }
     let mut value = value.clone();
     let mapping = value
         .as_object_mut()
@@ -492,18 +484,10 @@ fn selected_definition(
         }
         let context = serde_json::json!({ "directories": directories });
         for label in &labels {
-            if generated(label) {
-                if let Some(kind) = kind {
-                    anyhow::bail!(
-                        "Publishing {label} to {kind} destination {title} is not supported yet"
-                    );
-                }
-            } else {
-                anyhow::ensure!(
-                    config.directories.contains_key(label),
-                    "Destination references an undeclared label: {label}"
-                );
-            }
+            anyhow::ensure!(
+                generated(label) || config.directories.contains_key(label),
+                "Destination references an undeclared label: {label}"
+            );
             if let Some(content) = declared_content {
                 anyhow::ensure!(
                     crate::restore::content_has(Some(content), label, &context)?,
@@ -517,24 +501,26 @@ fn selected_definition(
         let content = match &config.remotes.registry.content {
             Some(labels) => {
                 for label in labels {
-                    if generated(label) {
-                        if let Some(kind) = kind {
-                            anyhow::bail!(
-                                "Publishing {label} to {kind} destination {title} is not supported yet"
-                            );
-                        }
-                    } else {
-                        anyhow::ensure!(
-                            config.directories.contains_key(label),
-                            "remotes.content references an undeclared label: {label}"
-                        );
-                    }
+                    anyhow::ensure!(
+                        generated(label) || config.directories.contains_key(label),
+                        "remotes.content references an undeclared label: {label}"
+                    );
                 }
                 serde_json::to_value(labels)?
             }
             None => Value::Bool(true),
         };
         mapping.insert("content".into(), content);
+    }
+    // Check the effective content only: a build.dest subset may leave out
+    // generated items the remote declares.
+    if let (Some(kind), Some(Value::Array(labels))) = (kind, mapping.get("content")) {
+        for label in labels.iter().filter_map(Value::as_str) {
+            anyhow::ensure!(
+                !generated(label),
+                "Publishing {label} to {kind} destination {title} is not supported yet"
+            );
+        }
     }
     Ok(value)
 }
@@ -630,7 +616,10 @@ pub(crate) fn selected(config: &ProjConfig) -> Result<Selected> {
                 for label in labels {
                     anyhow::ensure!(
                         !crate::release_artifacts::is_generated(&label, |name| {
-                            config.directories.contains_key(name)
+                            config
+                                .directories
+                                .keys()
+                                .any(|declared| declared.eq_ignore_ascii_case(name))
                         }),
                         "Publishing {label} to legacy CAS destination {title} is not supported yet"
                     );
@@ -741,6 +730,15 @@ mod tests {
         dest(&mut config, serde_json::json!(["R"]));
         let error = selected(&config).err().unwrap().to_string();
         assert!(error.contains("package to GitHub destination R is not supported yet"));
+        // Only the effective content counts: a build.dest subset without it passes.
+        config.remotes.registry.github.insert(
+            "R".into(),
+            serde_json::json!({"content":["output","package"]}),
+        );
+        dest(&mut config, serde_json::json!({"R":{"content":["output"]}}));
+        assert!(selected(&config).is_ok());
+        dest(&mut config, serde_json::json!(["R"]));
+        assert!(selected(&config).is_err());
         config.directories.insert(
             "package".into(),
             serde_json::from_value(serde_json::json!({"path":"pkg"})).unwrap(),

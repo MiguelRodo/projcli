@@ -3332,6 +3332,42 @@ fn code_is_refused_for_github_and_cas_destinations() {
 }
 
 #[test]
+fn package_is_refused_before_hooks_when_a_committing_build_sends_first() {
+    let fixture = Fixture::new(false);
+    let delivery = fixture.with_local_content("[output, package]");
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    // A destination with a manifest field makes the build send before committing.
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("dest: [delivery]", "dest: [delivery, catalogued]"),
+    )
+    .unwrap();
+    refused(
+        &fixture,
+        "    catalogued:\n      path: ../catalogued\n      content: [output]\n      manifest: remote\n",
+        "Publishing package needs the build commit, but this build sends before committing",
+    );
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+}
+
+#[test]
+fn generated_content_is_refused_on_a_destination_with_a_manifest_field() {
+    let fixture = Fixture::new(false);
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("commit: true", "commit: false"),
+    )
+    .unwrap();
+    fixture.with_local_content("[output, package]");
+    refused(
+        &fixture,
+        "      manifest: remote\n",
+        "Publishing package to local destination delivery with a manifest field is not supported yet",
+    );
+}
+
+#[test]
 fn package_publishes_the_r_source_tarball_built_from_the_commit() {
     let available = Command::new("R")
         .arg("--version")

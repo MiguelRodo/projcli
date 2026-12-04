@@ -548,6 +548,12 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         Some(receipt.id.clone()),
     );
     let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
+    anyhow::ensure!(
+        targets.plan(&receipt.version)? == saved.plan
+            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
+            && !targets.github.iter().any(|t| t.writes_project_metadata()),
+        "Restore the original destination settings for this build before retrying publication"
+    );
     verify_build(root, &environment, &payload, &receipt, &targets.generated())?;
     let current = crate::git::push_target_in(root, &environment)?;
     anyhow::ensure!(
@@ -575,12 +581,6 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
             .as_ref()
             .map(|tag| format!(" and tag {tag}"))
             .unwrap_or_default()
-    );
-    anyhow::ensure!(
-        targets.plan(&receipt.version)? == saved.plan
-            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
-            && !targets.github.iter().any(|t| t.writes_project_metadata()),
-        "Restore the original destination settings for this build before retrying publication"
     );
     targets.read_from(&payload)?;
     for target in &mut targets.ordinary {

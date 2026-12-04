@@ -36,9 +36,13 @@ below. Local R/Docker workloads have not been run.
   - Only ordinary local destinations send the artifacts. GitHub (Release
     items, the implied `@version` tag), CAS, Xet and legacy CAS destinations
     refuse `code`/`package` before hooks with "not supported yet".
-  - Send-first builds (CAS, Xet or manifest-writing destinations) have no
-    commit when they send, so `code` is refused before hooks and `package`
-    builds from the project directory.
+  - Committing send-first builds (CAS, Xet or manifest-writing destinations)
+    have no commit when they send, so both items are refused before hooks;
+    projr always commits first. `package` builds from the project directory
+    only when `build.git.commit` is off, as in projr.
+  - A local destination with a `manifest` field refuses `code`/`package`, so
+    its projcli catalogue never lists files the project does not commit.
+  - R is probed before hooks (projr finds a missing R when building).
   - The package source is a `git archive --format=zip` extraction (projr
     untars a tar archive); `R` is resolved beside the configured `Rscript`
     through `R.home("bin")`. R's output goes to standard error; the error
@@ -54,11 +58,13 @@ below. Local R/Docker workloads have not been run.
   manifests and commit do not; a pushed build whose send fails freezes the
   archive and its rows in the receipt and `proj publish retry` sends it;
   `remotes.content` fills a remote without content while explicit content
-  wins; `code` without build commits, and on GitHub and CAS destinations, fails
-  before any script runs, leaving HEAD, VERSION and the destination
-  unchanged; `package` publishes `artpkg_1.2.4.tar.gz` built from the commit
+  wins; `code` without build commits, and on GitHub and CAS destinations,
+  `package` in a committing build with a manifest-writing destination, and
+  `package` on a destination with a `manifest` field all fail before any
+  script runs, leaving HEAD, VERSION and the destination unchanged; `package` publishes `artpkg_1.2.4.tar.gz` built from the commit
   (skipped when `R` is absent). Unit tests cover the artifact name, the
-  declared-label rule, the `remotes.content` default and the GitHub refusal.
+  declared-label rule, the `remotes.content` default and the GitHub refusal of
+  effective content only (a `build.dest` subset without `package` passes).
 - **Not yet.** GitHub Release items, Release creation after the push and the
   `@version` implied tag (slice B); S3/Hugging Face destinations; a test of a
   tampered frozen artifact on retry (the payload digest refuses it first);
