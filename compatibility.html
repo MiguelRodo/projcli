@@ -551,6 +551,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
+  <li><a href="#push-first-publication-slice-1-projr-0.16.0" id="toc-push-first-publication-slice-1-projr-0.16.0" class="nav-link" data-scroll-target="#push-first-publication-slice-1-projr-0.16.0">Push-first publication, slice 1 (projr 0.16.0)</a></li>
   <li><a href="#protected-environment-keys-projr-0.16.0" id="toc-protected-environment-keys-projr-0.16.0" class="nav-link" data-scroll-target="#protected-environment-keys-projr-0.16.0">Protected environment keys (projr 0.16.0)</a></li>
   <li><a href="#zenodo-raw-input-sources-projr-0.15.00.16.0" id="toc-zenodo-raw-input-sources-projr-0.15.00.16.0" class="nav-link" data-scroll-target="#zenodo-raw-input-sources-projr-0.15.00.16.0">Zenodo raw-input sources (projr 0.15.0/0.16.0)</a></li>
   <li><a href="#url-raw-input-sources-projr-0.15.00.16.0" id="toc-url-raw-input-sources-projr-0.15.00.16.0" class="nav-link" data-scroll-target="#url-raw-input-sources-projr-0.15.00.16.0">URL raw-input sources (projr 0.15.0/0.16.0)</a></li>
@@ -750,6 +751,37 @@ ul.task-list li input[type="checkbox"] {
 <h1>projr compatibility and change log</h1>
 <p>The <a href="./behavior.html">behavior contract</a> owns current product decisions. This log records comparison evidence, implementation differences and gaps. Update it in every focused PR; do not infer runtime parity from similar source or green Rust CI.</p>
 <p>Relationship labels are <strong>same</strong>, <strong>different</strong>, <strong>new</strong>, and <strong>unverified</strong>. Each entry states whether that label concerns documented intent, static source, or executed behavior. No comparative R runtime tests have been run for the entries below. Local R/Docker workloads have not been run.</p>
+<section id="push-first-publication-slice-1-projr-0.16.0" class="level2">
+<h2 class="anchored" data-anchor-id="push-first-publication-slice-1-projr-0.16.0">Push-first publication, slice 1 (projr 0.16.0)</h2>
+<ul>
+<li><p><strong>Same.</strong> A committing production build commits before sending archives. With pushing enabled, it saves an untracked receipt under <code>.projr/pending-publications/&lt;build-uuid&gt;/</code> before pushing, and sends only after the push succeeds. The receipt marks each destination as it is entered and completed, and is removed when all are done. A failed push or send keeps the commit and the receipt, and the archive history records the build commit as its source. <code>.projr/pending-publications/</code> is in the managed <code>.gitignore</code> block, as in projr. <a href="https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/build.R#L697-L776">projr 0.16.0 build.R</a> · <a href="https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/publication-retry.R">publication-retry.R</a></p></li>
+<li><p><strong>Different.</strong></p>
+<ul>
+<li>projcli writes the receipt between the commit and the push. projr plans after the commit, then writes the receipt, then pushes, which is the same visible order.</li>
+<li>The receipt records destination groups (<code>ordinary_local</code>, <code>github_release</code>), not projr’s per-title keys with history tokens.</li>
+<li>It does not yet hold frozen copies of the payload; retry will add them.</li>
+<li>A new production build is refused while a receipt has unsent destinations. projr leaves that to the retry command. A receipt whose destinations are all done (a failed cleanup) does not block.</li>
+<li>The receipt is created right after the commit, before the dev-transition capture, which shortens the window in which a commit can exist without one. projr has a similar window.</li>
+<li>The Git and staging exclusion is literal (<code>.projr/pending-publications/**</code>) and fails closed if Git tracks it.</li>
+<li>Builds with CAS, Xet or legacy CAS <code>dest</code> targets keep the send-first order, because those writers record Git locators while sending. projr commits those locators separately (<code>Record CAS snapshot ...</code>).</li>
+<li>Ordinary local or GitHub remotes that opt into projcli manifests (a <code>manifest</code> field) also keep send-first, because their send writes <code>.projr/remotes/</code> references that belong in the build commit. projr has no such field.</li>
+</ul></li>
+<li><p><strong>Same (ignore).</strong> Every selected local destination inside the project is now Git- and R-build-ignored, as projr’s <code>.ignore_auto_dest_local</code> does for every <code>build.dest</code> local title. Earlier, projcli did this only for the one-off archive. Without it, a commit-first build would leave an in-project archive untracked and fail the next build’s clean-tree check. A remote’s <code>ignore</code> field is still unsupported.</p></li>
+<li><p><strong>New evidence contract.</strong> The committed attempt snapshot lists the sends as <code>pending</code>. The <code>&lt;id&gt;.git.json</code> receipt gains an optional <code>operations</code> list with their outcomes; older receipts still decode.</p></li>
+<li><p><strong>Not yet.</strong> <code>projr_publish_retry()</code> (<code>proj publish retry</code>) and its frozen payload, push-first for CAS/Xet, and the per-destination history recheck (#945/#962).</p></li>
+<li><p><strong>Tests.</strong> <code>tests/test_real_git_publication.rs</code> uses a real bare upstream and isolated Git configuration. It covers:</p>
+<ul>
+<li>push-first success: upstream at the build commit, the archive naming that commit, pending operations in the snapshot and completed ones in the receipt, no leftover directory;</li>
+<li>a rejected push: nothing sent, the receipt with every destination pending and no upstream URL, never staged, and the next build refused;</li>
+<li>a send failing after the push, on an unwritable destination;</li>
+<li>a commit-only build;</li>
+<li>two consecutive builds with an in-project destination, which stays ignored and untracked.</li>
+</ul>
+<p><code>tests/test_configured_github_publication.rs</code> covers a committing build that sends to a mocked GitHub Release after its commit, with pending operations in the snapshot and completed ones in the receipt. Not covered: <code>output_run: false</code> with a commit, a mixed CAS plus ordinary build, a failed send in a commit-only build, and GitHub combined with a real push.</p>
+<p>The managed ignore block tests include the new entry.</p></li>
+<li><p><strong>Ponytail (full).</strong> A single module (<code>src/pending_publication.rs</code>), no new crate. The push step was split out of <code>publish_git_recorded_in</code> so both orders share it.</p></li>
+</ul>
+</section>
 <section id="protected-environment-keys-projr-0.16.0" class="level2">
 <h2 class="anchored" data-anchor-id="protected-environment-keys-projr-0.16.0">Protected environment keys (projr 0.16.0)</h2>
 <ul>

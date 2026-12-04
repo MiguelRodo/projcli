@@ -579,6 +579,7 @@ ul.task-list li input[type="checkbox"] {
   </ul></li>
   <li><a href="#m4-draft-r-session-boundary" id="toc-m4-draft-r-session-boundary" class="nav-link" data-scroll-target="#m4-draft-r-session-boundary">M4 draft: R session boundary</a></li>
   <li><a href="#experimental-local-xet-candidate" id="toc-experimental-local-xet-candidate" class="nav-link" data-scroll-target="#experimental-local-xet-candidate">Experimental local Xet candidate</a></li>
+  <li><a href="#development-source-commit-and-push-before-sending" id="toc-development-source-commit-and-push-before-sending" class="nav-link" data-scroll-target="#development-source-commit-and-push-before-sending">Development source: commit and push before sending</a></li>
   </ul>
 </nav>
     </div>
@@ -1331,6 +1332,42 @@ Figure&nbsp;13: Unmerged experimental Xet provider at the existing distribution 
 <p>Source candidate: release and next-dev VERSION writes synchronize existing DESCRIPTION by default; previews and pre-distribution recovery retain exact prior bytes. The settings.sync-description-version switch is captured before hooks.</p>
 <p>Init is a separate incremental setup workflow, documented in <a href="./cli/init.html">project setup</a>. Its opt-in renv action is not a build dependency restore. The existing production ignore-preparation stage now creates automatic .Rbuildignore only for DESCRIPTION projects (or updates an existing file); analysis, rendering and publication order is unchanged by this metadata slice.</p>
 <p>Candidate script groups retain nested document/sidecar paths inside the single docs destination. Exact frozen native output paths generate source ignores; final docs are not blanket ignored. Remote fixtures cover grouped documents and complete Quarto websites; exact-commit outcomes are recorded in draft PR234.</p>
+</section>
+<section id="development-source-commit-and-push-before-sending" class="level2">
+<h2 class="anchored" data-anchor-id="development-source-commit-and-push-before-sending">Development source: commit and push before sending</h2>
+<p>Source change (projr 0.16.0 <code>.build_post</code>, decision of 4 December 2026, MiguelRodo/issues#995). For a production build that commits and sends only to ordinary local or GitHub destinations, the build commit now comes first. A receipt is written next, then the push, then the sends. Builds with CAS or Xet destinations, or with ordinary remotes that opt into projcli manifests (a <code>manifest</code> field), still send before committing, because those writers record project references during their send. This is not in any published preview.</p>
+<div class="cell" data-layout-align="default">
+<div class="cell-output-display">
+<div id="fig-lifecycle-push-first" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-lifecycle-push-first-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div>
+
+<pre class="mermaid mermaid-js" data-fig-alt="After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build." data-label="fig-lifecycle-push-first">%%{init: {"htmlLabels": false}}%%
+flowchart TB
+  classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
+  linkStyle default stroke:#26343f,color:#26343f
+  A["[R] Local success; keep release;&lt;br/&gt;close managed recovery"] --&gt; B["Seal snapshot&lt;br/&gt;(sends pending)"]
+  B --&gt; C["Commit build"]
+  C --&gt; D{"Push enabled?"}
+  D --&gt;|"Yes"| R["Write .projr/pending-publications/build-uuid"] --&gt; P["Push to captured upstream"] --&gt; S
+  D --&gt;|"No"| S["Send ordinary local, then GitHub"]
+  S --&gt; X["Remove receipt"] --&gt; H["End hooks"] --&gt; N["Next-development bump"]
+  P --&gt;|"Failure"| F["Keep commit and receipt;&lt;br/&gt;skip bump; nothing sent"]
+  S --&gt;|"Failure"| G["Keep commit (and receipt if pushing);&lt;br/&gt;skip bump; partial effects remain"]
+  F --&gt; Q["With a receipt: next production&lt;br/&gt;build refused until it is resolved"]
+  G --&gt; Q
+</pre>
+</div>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-lifecycle-push-first-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;14: Development source: commit, receipt and push before ordinary sends.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>The committed snapshot lists the sends as <code>pending</code>. The later Git receipt records the push and send outcomes. The pending receipt is untracked and ignored. It holds no credentials or URLs: the Git remote is stored only as a digest of its credential-free URL. <code>proj publish retry</code> is not implemented yet, so for now the only way to clear a pending publication is to remove its directory, which abandons the remaining sends. Without pushing no receipt is written, as in projr, so a failed send does not block the next build. Every selected local destination inside the project is Git-ignored. <code>tests/test_real_git_publication.rs</code> uses a real bare upstream to cover a successful push-first build, a rejected push, a send failing after the push, and a commit-only build.</p>
 
 
 </section>
