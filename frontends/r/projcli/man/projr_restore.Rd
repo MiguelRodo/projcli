@@ -2,7 +2,7 @@
 \alias{projr_restore}
 \title{Restore the Raw Inputs Used by a Checked-out Build}
 \usage{
-projr_restore(label = NULL, version = NULL, destination = "archive",
+projr_restore(label = NULL, version = NULL, destination = NULL,
   clear = FALSE, profile = NULL, backend = "cli", project = NULL,
   binary = NULL, env = character(), timeout = Inf)
 }
@@ -12,7 +12,9 @@ projr_restore(label = NULL, version = NULL, destination = "archive",
 error, as in projr.}
 \item{version}{Exact build version; NULL uses the checkout's completed build.}
 \item{destination}{A registered GitHub title, a concrete Release tag, or the projcli
-extension local:<title> for a registered local remote.}
+extension local:<title> for a registered local remote. NULL reads archive, then
+each raw label's Zenodo record or draft recorded by the build (as in projr 0.16.0);
+an explicit destination never falls back to Zenodo.}
 \item{clear}{Replace local files that differ from the build, including extra files.
 FALSE fills missing files and fails if local changes would be lost.}
 \item{profile}{projcli extension: profiles for this project's configuration. The R

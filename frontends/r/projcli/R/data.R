@@ -77,6 +77,9 @@
 #' @param version Exact build version; NULL uses the checkout's build.
 #' @param destination A registered GitHub title, a concrete Release tag, or
 #'   the projcli extension `local:<title>` for a registered local remote.
+#'   NULL reads `archive`, then each raw label's Zenodo record or draft
+#'   recorded by the build (as in projr 0.16.0); an explicit destination
+#'   never falls back to Zenodo.
 #' @param clear Replace local files that differ from the build, including extra
 #'   files. FALSE fills missing files and fails if local changes would be lost.
 #' @param profile projcli extension: profiles for this project's configuration.
@@ -88,7 +91,7 @@
 projr_restore <- function(
   label = NULL,
   version = NULL,
-  destination = "archive",
+  destination = NULL,
   clear = FALSE,
   profile = NULL,
   backend = "cli",

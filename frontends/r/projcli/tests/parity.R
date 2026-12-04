@@ -154,7 +154,7 @@ stopifnot(identical(
   )
 ))
 projr_restore()
-stopifnot(identical(last("restore"), "--destination=archive"))
+stopifnot(identical(last("restore"), character()))
 paths <- projr_get_local(path = "../producer", label = "raw-data", out = "got")
 stopifnot(
   identical(paths, c("raw-data" = "/abs/raw")),

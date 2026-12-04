@@ -330,6 +330,15 @@ pub(crate) enum Kind {
         archive: bool,
         direct_tag: bool,
     },
+    /// The Zenodo record or draft a build recorded for one raw label, consulted
+    /// after every archive (projr 0.16.0 `.restore_zenodo_sources`). Its
+    /// snapshot is the checkout's own manifest.
+    Zenodo {
+        label: String,
+        definition: Box<crate::source_zenodo::Definition>,
+        version: String,
+        environment: Box<RunEnvironment>,
+    },
 }
 
 /// One manifest source in priority order.
@@ -561,6 +570,37 @@ fn fetch(
     }
     match &source.kind {
         Kind::Metadata => Ok(true),
+        Kind::Zenodo {
+            definition,
+            version: recorded,
+            environment,
+            ..
+        } => {
+            if expected.is_empty() {
+                return Ok(true);
+            }
+            let resolved = crate::source_zenodo::resolve(
+                &source.name,
+                definition,
+                ReadCredentials::Registered(environment),
+            )?;
+            anyhow::ensure!(
+                resolved.version == *recorded,
+                "Zenodo did not return the recorded version for {label}."
+            );
+            let download = crate::source_url::fetch_files(
+                &source.name,
+                &resolved.files,
+                definition.extract(),
+                transfer.workspace,
+                "Zenodo published no checksum for it.",
+            )?;
+            anyhow::ensure!(
+                copy_verified(download.directory(), dest, label, expected)?,
+                "Zenodo {recorded} files for {label} do not match the build manifest."
+            );
+            Ok(true)
+        }
         Kind::Project { dirs, .. } => {
             let Some(path) = dirs.get(label) else {
                 return Ok(false);
@@ -1012,6 +1052,11 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
             );
         }
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
+            if let Kind::Zenodo { label: own, .. } = &source.kind
+                && own != label
+            {
+                continue;
+            }
             let source_has_record = snapshot.is_some();
             let mut snap = snapshot.unwrap_or_default();
             if source.metadata_like() {
@@ -1185,6 +1230,8 @@ pub(crate) struct Record {
     pub(crate) local: BTreeMap<String, String>,
     /// The build's merged configuration (projr BUILDLOG only).
     pub(crate) yml: Option<Value>,
+    /// Each raw label's recorded source: `remote`, `version` (BUILDLOG only).
+    pub(crate) raw_sources: Option<Value>,
 }
 
 fn buildlog_version(line: &str) -> Option<&str> {
@@ -1324,6 +1371,7 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
     let mut record = Record {
         version: Some(found.to_owned()),
         yml: entry.yaml_block("**`projr` config**")?,
+        raw_sources: entry.yaml_block("**Raw-input sources**")?,
         ..Default::default()
     };
     if let Some(destinations) = entry.yaml_block("**Resolved archive destinations**")? {

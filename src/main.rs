@@ -78,9 +78,10 @@ pub enum Commands {
         /// Exact build version; default: the checkout's completed build.
         #[arg(long)]
         version: Option<String>,
-        /// Registered GitHub title, concrete Release tag, or local:<title>.
-        #[arg(long, default_value = "archive")]
-        destination: String,
+        /// Registered GitHub title, concrete Release tag, or local:<title>
+        /// (default: archive, then each label's recorded Zenodo record).
+        #[arg(long)]
+        destination: Option<String>,
         /// Replace local files that differ from the build, including extra files.
         #[arg(long)]
         clear: bool,
@@ -1661,7 +1662,7 @@ fn restore_build(
         &proj::restore::RestoreRequest {
             labels: labels.clone(),
             version: version.clone(),
-            destination: Some(destination.clone()),
+            destination: destination.clone(),
             clear: *clear,
             profile: profile.clone(),
         },

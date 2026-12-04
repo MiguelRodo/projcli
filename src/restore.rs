@@ -381,11 +381,36 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     };
     let mut sources = vec![project];
     let mut consulted = None;
-    if release.iter().any(|needed| *needed)
-        && let Some(source) = remote_source(root, &raw, &version, request, &transfer)?
-    {
-        consulted = Some(source.name.clone());
-        sources.push(source);
+    let mut archive = None;
+    if release.iter().any(|needed| *needed) {
+        let wanted: Vec<&str> = (0..labels.len())
+            .filter(|i| release[*i])
+            .map(|i| labels[i].as_str())
+            .collect();
+        // Without an explicit destination, the Zenodo record a build recorded
+        // for a raw label is a fallback after the archive.
+        let origins = match request.destination {
+            None => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
+            Some(_) => Vec::new(),
+        };
+        let covered = wanted
+            .iter()
+            .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
+        match remote_source(root, &raw, &version, request, &transfer) {
+            Ok(Some(source)) => {
+                consulted = Some(source.name.clone());
+                archive = Some(sources.len());
+                sources.push(source);
+            }
+            Ok(None) => {}
+            // Every label has a recorded Zenodo origin, so the archive is optional.
+            Err(_) if covered => {}
+            Err(error) => return Err(error),
+        }
+        if consulted.is_none() {
+            consulted = origins.first().map(|origin| origin.name.clone());
+        }
+        sources.extend(origins);
     }
     let selected: Vec<usize> = (0..labels.len()).filter(|i| todo[*i]).collect();
     let mut installed = Vec::new();
@@ -406,8 +431,8 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     }
     // Record snapshots recovered from the remote in the checkout's manifest store.
     let mut recovered = Vec::new();
-    if sources.len() > 1 {
-        let remote = &sources[sources.len() - 1];
+    if let Some(at) = archive {
+        let remote = &sources[at];
         let project = &sources[0];
         for index in 0..labels.len() {
             let known = snapshots[index]
@@ -456,6 +481,69 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         source: consulted,
         labels: outcomes,
     })
+}
+
+fn origin_label(source: &crate::get::Source) -> &str {
+    match &source.kind {
+        crate::get::Kind::Zenodo { label, .. } => label,
+        _ => "",
+    }
+}
+
+/// The recorded Zenodo origin of each raw label (projr 0.16.0
+/// `.restore_zenodo_sources`, `R/restore-build.R`): the build log's raw-input
+/// source names `zenodo:<title>` and a record ID or `draft:<id>`. The definition
+/// comes from the build's logged configuration (a projr BUILDLOG), else from
+/// the current one, since projcli logs no raw configuration. Only that exact
+/// record, or the same draft, is eligible; the checkout's manifest still decides
+/// which files and bytes are installed.
+fn zenodo_origins(
+    root: &Utf8Path,
+    raw: &Value,
+    version: &str,
+    labels: &[&str],
+    project: &crate::get::Source,
+) -> anyhow::Result<Vec<crate::get::Source>> {
+    let Some(record) = crate::get::local_buildlog_record(root, Some(version))? else {
+        return Ok(Vec::new());
+    };
+    let Some(recorded) = record.raw_sources.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let environment = crate::run_environment::RunEnvironment::inherited();
+    let mut origins = Vec::new();
+    for label in labels {
+        let origin = &recorded[*label];
+        let (Some(remote), Some(release)) = (
+            origin.get("remote").and_then(Value::as_str),
+            origin.get("version").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(title) = remote.strip_prefix("zenodo:") else {
+            continue;
+        };
+        let config = record.yml.as_ref().unwrap_or(raw);
+        let Some(definition) = config["remotes"]["zenodo"]
+            .get(title)
+            .and_then(|value| crate::source_zenodo::Definition::parse(value).ok())
+            .and_then(|definition| definition.recorded(release))
+        else {
+            continue;
+        };
+        origins.push(crate::get::Source {
+            kind: crate::get::Kind::Zenodo {
+                label: (*label).to_owned(),
+                definition: Box::new(definition),
+                version: release.to_owned(),
+                environment: Box::new(environment.clone()),
+            },
+            store: project.store.clone(),
+            csv: project.csv.clone(),
+            name: remote.to_owned(),
+        });
+    }
+    Ok(origins)
 }
 
 /// The remote `restore --destination` names. A registered GitHub title uses the

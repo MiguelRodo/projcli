@@ -12,7 +12,7 @@ build's manifest (MD5 per file) before any destination changes.
 ## proj restore
 
 ```bash
-proj restore                               # every raw directory, GitHub "archive"
+proj restore                               # every raw directory, GitHub "archive", then Zenodo
 proj restore --label raw-data,raw-ref      # selected labels (repeat or comma-separate)
 proj restore --version 1.2.0               # an older build
 proj restore --destination reports         # a registered GitHub remote title
@@ -25,7 +25,7 @@ proj restore --clear                       # replace local changes
 |---|---|---|
 | `--label` | every declared label starting with `raw` | Labels to restore. With no raw label, restore does nothing. |
 | `--version` | the checkout's version | An exact build version, with or without `v`. |
-| `--destination` | `archive` | A registered GitHub title, a concrete Release tag, or `local:<title>`. `github:<title>` names a GitHub title explicitly. |
+| `--destination` | `archive`, then recorded Zenodo records | A registered GitHub title, a concrete Release tag, or `local:<title>`. `github:<title>` names a GitHub title explicitly. An explicit destination never falls back to Zenodo. |
 | `--clear` | off | Allow replacing local files that differ from the build, including extra files. |
 | `--profile` | the projr profile order | Profiles for the checkout's configuration. |
 
@@ -53,6 +53,22 @@ remote either. Other labels come from the destination:
 - `local:<title>` reads a registered local remote at its recorded path (or its
   path template with the recorded `@uuid`). projr restores only from GitHub; this
   is a projcli addition.
+
+Without `--destination`, a raw label whose build fetched it from a Zenodo
+record or draft (`build.source` with a `remotes.zenodo` remote, as named under
+**Raw-input sources** in `.projr/BUILDLOG.md`) can also come from that exact
+record, as in projr 0.16.0. The archive is tried first. If it cannot be read
+at all (for example, without a Git origin) and every label needing a download has a
+recorded Zenodo origin, restore continues without it. A recorded record ID
+is fetched as that record, even when the remote now names a concept with a
+newer version; a recorded draft is used only while the remote still names
+the same draft, and needs `ZENODO_TOKEN` (or its named token). The
+remote's `files` and `extract` come from the build's logged configuration
+in a projr BUILDLOG, else from the current configuration (projcli logs no
+raw configuration). The downloaded files must match the checkout's
+manifest exactly ("Zenodo <id> files for <label> do not match the build
+manifest" otherwise), so a changed draft or selection stops the restore
+before anything is installed, even with `--clear`.
 
 When the exact version's archive is missing, an archive of an earlier version
 with the identical file list is used. A remote's own `manifests/` (or

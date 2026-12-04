@@ -37,7 +37,28 @@ below. Local R/Docker workloads have not been run.
   Errors name `zenodo:<title>`, not URLs. The project-environment protection is
   applied to `PROJR_ZENODO_API` only so far; projcli still reads
   `GITHUB_API_URL` from `_environment` files (a separate follow-up).
-- **Not yet.** `projr_restore()` retrieval of recorded Zenodo records/drafts.
+- **Same (restore).** `proj restore` without `--destination` adds each raw
+  label's recorded `zenodo:<title>` origin (BUILDLOG **Raw-input sources**,
+  version a record ID or `draft:<id>`) after the archive. A recorded record
+  is fetched as that record, dropping a concept; a draft is used only while
+  the definition names the same draft. Zenodo must return the recorded
+  version, and the files must equal the checkout's manifest snapshot before
+  any install. An archive that cannot be resolved is skipped only when every
+  label to download has such an origin. An explicit destination never uses
+  Zenodo.
+  [projr 0.16.0 restore-build.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/restore-build.R#L159-L300) ·
+  [get-install.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/get-install.R#L215-L345)
+- **Different (restore).** projr takes the definition from the build's logged
+  configuration. projcli does so for a projr BUILDLOG, but its own BUILDLOG
+  logs no raw configuration (by design), so the current
+  `remotes.zenodo.<title>` supplies `files`, `extract` and `token`; the
+  manifest check still decides every installed byte. A definition that no
+  longer parses is skipped. `proj restore --destination` no longer defaults
+  to the literal `archive` (it is the same lookup), and the R frontend's
+  `projr_restore(destination = NULL)` matches projr's signature.
+- **Not yet.** projr 0.16.0's default destination selection (the one
+  registered remote whose `content` holds the labels, or `local:archive`
+  when only that is registered); projcli still defaults to GitHub `archive`.
 - **Tests.** `test_source_zenodo` uses loopback API and file-host fixtures that
   record each request's Authorization header. It covers record file selection
   with MD5 verification and token scoping, metadata-only reuse, concept
@@ -46,7 +67,12 @@ below. Local R/Docker workloads have not been run.
   concept redirect, metadata redirected off the API origin refused before
   contact, a named draft token being required, draft
   re-download, refusal of a draft URL off the API origin before contacting it,
-  and configuration rejections. Unit tests cover definitions, checksums and
+  and configuration rejections. Restore tests cover a concept build restored
+  from its recorded record after the concept moved on (exact request
+  sequence), no network for matching files, Zenodo bytes that pass their own
+  checksum but not the manifest being refused without touching local files,
+  no fallback for an explicit destination, a draft restore needing the token,
+  and a changed draft ID making no request. Unit tests cover definitions, checksums and
   percent decoding. The protection of `PROJR_ZENODO_API` from environment
   files holds by construction (it is read from the process environment) and
   has no integration test, which would need the real zenodo.org.
@@ -83,8 +109,7 @@ below. Local R/Docker workloads have not been run.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
-- **Not yet.** Zenodo record/concept/draft sources and restore of recorded
-  Zenodo inputs; `projr_yml_remote_add_url()`-style registration commands.
+- **Not yet.** `projr_yml_remote_add_url()`-style registration commands.
 - **Tests.** `test_source_url` uses a loopback server that rejects any
   `Authorization` header while `GITHUB_PAT` is set. It covers pinned
   installation through a relative redirect, the record, BUILDLOG URL omission,
