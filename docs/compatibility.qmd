@@ -9,6 +9,71 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Release artifacts, slice A (projr 0.16.1/0.16.2)
+
+- **Same.** Destination content may list `code` or `package` when no
+  directory has that name (`.dest_generated_items`). `code` is
+  `source-v<version>.tar.gz` from `git archive --format=tar.gz` of the build
+  commit; `package` runs `R CMD build --no-build-vignettes --no-manual
+  --no-resave-data` in the label directory on an extraction of the build
+  commit, or on the project directory without a commit. Each artifact gets a
+  label/fn/version/MD5 row in the workspace copy of the manifests only, and
+  sends read the label from that workspace. A pushed build generates the
+  artifacts into the receipt payload (`.pub_pending_start`); a retry checks
+  them against the payload's rows instead of the commit
+  (`.pub_pending_verify_build`). Before hooks, `code` needs build commits and
+  `package` a root `DESCRIPTION` (`.build_release_check`). `remotes.content`
+  is the content of a selected remote with no content of its own or from
+  `build.dest`. A declared `code`/`package` directory keeps its ordinary
+  meaning. `build.package` stays accepted and ignored (projr drops it on read).
+  [build-release.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/build-release.R) ·
+  [dest-send.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/dest-send.R#L541-L566) ·
+  [publication-retry.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/publication-retry.R#L75-L84) ·
+  [yml-dest.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/yml-dest.R#L645-L657) ·
+  [yml-check.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/yml-check.R#L398-L406) ·
+  [yml.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/yml.R#L232-L235)
+- **Different.**
+  - Only ordinary local destinations send the artifacts. GitHub (Release
+    items, the implied `@version` tag), CAS, Xet and legacy CAS destinations
+    refuse `code`/`package` before hooks with "not supported yet".
+  - Committing send-first builds (CAS, Xet or manifest-writing destinations)
+    have no commit when they send, so both items are refused before hooks;
+    projr always commits first. `package` builds from the project directory
+    only when `build.git.commit` is off, as in projr.
+  - A local destination with a `manifest` field refuses `code`/`package`, so
+    its projcli catalogue never lists files the project does not commit.
+  - R is probed before hooks (projr finds a missing R when building).
+  - The package source is a `git archive --format=zip` extraction (projr
+    untars a tar archive); `R` is resolved beside the configured `Rscript`
+    through `R.home("bin")`. R's output goes to standard error; the error
+    message does not repeat it.
+  - Without a receipt, projcli copies the manifests and changelog into the
+    temporary workspace and sends only the generated labels from it; other
+    labels still read the live tree, as before.
+  - `remotes.content` also accepts a single label string (projr's character
+    vector); its labels must be declared or `code`/`package`.
+- **Tests.** `tests/test_real_git_publication.rs`: a committing build sends
+  `code/v1.2.4/source-v1.2.4.tar.gz` byte-identical to `git archive` of the
+  build commit, the destination manifests hold its MD5 row and the project's
+  manifests and commit do not; a pushed build whose send fails freezes the
+  archive and its rows in the receipt and `proj publish retry` sends it;
+  `remotes.content` fills a remote without content while explicit content
+  wins; `code` without build commits, and on GitHub and CAS destinations,
+  `package` in a committing build with a manifest-writing destination, and
+  `package` on a destination with a `manifest` field all fail before any
+  script runs, leaving HEAD, VERSION and the destination unchanged; `package` publishes `artpkg_1.2.4.tar.gz` built from the commit
+  (skipped when `R` is absent). Unit tests cover the artifact name, the
+  declared-label rule, the `remotes.content` default and the GitHub refusal of
+  effective content only (a `build.dest` subset without `package` passes).
+- **Not yet.** GitHub Release items, Release creation after the push and the
+  `@version` implied tag (slice B); S3/Hugging Face destinations; a test of a
+  tampered frozen artifact on retry (the payload digest refuses it first);
+  `package` on Windows and macOS.
+- **Ponytail (full) review.** One small module (`release_artifacts.rs`) with
+  the existing freeze copy reused for the workspace; generated labels get a
+  placeholder source that sends always redirect, so `publish_local` is
+  unchanged. No new receipt fields or manifest formats.
+
 ## Version tags (projr 0.16.1 `build.git.tag`)
 
 - **Same.** `build.git.tag` is a validated boolean. It acts only when pushing

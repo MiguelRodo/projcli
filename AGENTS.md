@@ -908,6 +908,14 @@ in the local failure diagnostic.
 Restore reads recorded destinations; build.source fetching and pipelines are
 implemented in their own slices.
 
+Release artifacts (projr 0.16.1, slice A): undeclared `code`/`package` content
+is generated after the commit and before sends, into the receipt payload or a
+private temporary workspace, with manifest rows only there and at the
+destination, never in the project's `.projr/manifests`. Only ordinary local
+destinations send them; GitHub/CAS/Xet refuse them before hooks until slice B.
+`remotes.content` defaults selected remotes without content. Never download or
+install R; a declared `code`/`package` directory keeps its ordinary meaning.
+
 ## projr 0.9 configuration layout (26 November 2026)
 
 `_projr.yml` is the only base name (no `_proj.yml` alias). Read each layer from the

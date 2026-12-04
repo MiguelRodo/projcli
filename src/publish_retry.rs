@@ -56,6 +56,11 @@ impl Targets {
         Ok(labels)
     }
 
+    /// The generated `code`/`package` labels any destination sends, sorted.
+    pub(crate) fn generated(&self) -> Vec<String> {
+        generated(&self.ordinary)
+    }
+
     /// Makes every destination read its labels from `payload`.
     pub(crate) fn read_from(&mut self, payload: &Utf8Path) -> Result<()> {
         let sources: BTreeMap<_, _> = self
@@ -79,15 +84,27 @@ impl Targets {
 
     /// Copies what the build publishes into `payload`: each label's files
     /// recorded for `version` in the project CSV (verified by MD5), the
-    /// project's `.projr/manifests` and `CHANGELOG.md`.
+    /// project's `.projr/manifests` and `CHANGELOG.md`, then generates the
+    /// `code`/`package` artifacts from `commit` (see [`stage_artifacts`]).
     ///
     /// # Errors
     ///
-    /// A link or special file, a file that differs from its recorded hash, or
-    /// a copy failure.
-    pub(crate) fn freeze(&self, root: &Utf8Path, payload: &Utf8Path, version: &str) -> Result<()> {
+    /// A link or special file, a file that differs from its recorded hash, a
+    /// copy failure or a failed artifact build.
+    pub(crate) fn freeze(
+        &self,
+        root: &Utf8Path,
+        payload: &Utf8Path,
+        version: &str,
+        environment: &RunEnvironment,
+        commit: Option<&str>,
+    ) -> Result<()> {
         let history = crate::manifest_store::read_project(root)?;
+        let generated = self.generated();
         for (label, source) in self.labels()? {
+            if generated.contains(&label) {
+                continue;
+            }
             let destination = payload
                 .join(LABELS)
                 .join(crate::manifest_store::encode_component(&label));
@@ -128,20 +145,68 @@ impl Targets {
                 "Files of {label} changed after the build recorded its manifest"
             );
         }
-        copy_tree(
-            &root.join(".projr/manifests"),
-            &payload.join(".projr/manifests"),
-        )?;
-        let changelog = root.join("CHANGELOG.md");
-        if fs::symlink_metadata(&changelog).is_ok() {
-            crate::path_safety::resolve_path(changelog.as_std_path(), true)?;
-            anyhow::ensure!(
-                fs::symlink_metadata(&changelog)?.is_file(),
-                "CHANGELOG.md must be a regular file"
-            );
-            fs::copy(&changelog, payload.join("CHANGELOG.md"))?;
-        }
-        Ok(())
+        stage_artifacts(root, payload, environment, commit, version, &generated)
+    }
+}
+
+/// The generated `code`/`package` labels of `targets`, sorted and unique.
+pub(crate) fn generated(targets: &[crate::publication::LocalPublication]) -> Vec<String> {
+    let labels: std::collections::BTreeSet<_> = targets
+        .iter()
+        .flat_map(|target| target.generated().iter().cloned())
+        .collect();
+    labels.into_iter().collect()
+}
+
+/// Copies the project's `.projr/manifests` and `CHANGELOG.md` into
+/// `workspace`, then writes the `generated` artifacts under
+/// `workspace/labels/` and records them in the workspace manifests only
+/// (projr `.build_publication_artifacts`). Sends of those labels read from
+/// the workspace; the project's own manifests never record them.
+///
+/// # Errors
+///
+/// A linked or special metadata file, a copy failure or a failed artifact build.
+pub(crate) fn stage_artifacts(
+    root: &Utf8Path,
+    workspace: &Utf8Path,
+    environment: &RunEnvironment,
+    commit: Option<&str>,
+    version: &str,
+    generated: &[String],
+) -> Result<()> {
+    copy_tree(
+        &root.join(".projr/manifests"),
+        &workspace.join(".projr/manifests"),
+    )?;
+    let changelog = root.join("CHANGELOG.md");
+    if fs::symlink_metadata(&changelog).is_ok() {
+        crate::path_safety::resolve_path(changelog.as_std_path(), true)?;
+        anyhow::ensure!(
+            fs::symlink_metadata(&changelog)?.is_file(),
+            "CHANGELOG.md must be a regular file"
+        );
+        fs::copy(&changelog, workspace.join("CHANGELOG.md"))?;
+    }
+    crate::release_artifacts::generate(root, environment, commit, version, generated, workspace)
+}
+
+/// Makes `targets` read their generated labels from `workspace`.
+pub(crate) fn read_generated_from(
+    targets: &mut [crate::publication::LocalPublication],
+    workspace: &Utf8Path,
+) {
+    let sources: BTreeMap<_, _> = generated(targets)
+        .into_iter()
+        .map(|label| {
+            let path = workspace
+                .join(LABELS)
+                .join(crate::manifest_store::encode_component(&label));
+            (label, path)
+        })
+        .collect();
+    for target in targets {
+        target.read_from(&sources);
     }
 }
 
@@ -264,12 +329,14 @@ fn files(base: &Utf8Path, directory: &Utf8Path, found: &mut Vec<String>) -> Resu
 }
 
 /// projr's `.pub_pending_verify_build`: the frozen manifests and changelog
-/// are those of the build commit.
+/// are those of the build commit. Generated artifacts were made after that
+/// commit, so their files must instead match the payload's manifest rows.
 fn verify_build(
     root: &Utf8Path,
     environment: &RunEnvironment,
     payload: &Utf8Path,
     receipt: &pending_publication::Receipt,
+    generated: &[String],
 ) -> Result<()> {
     let commit = &receipt.git.commit;
     let subject = git(root, environment, &["show", "-s", "--format=%s", commit])?;
@@ -294,10 +361,19 @@ fn verify_build(
             "CHANGELOG.md",
         ],
     )?;
+    let artifact = |path: &String| {
+        generated.iter().any(|label| {
+            path.starts_with(&format!(
+                ".projr/manifests/{}/",
+                crate::manifest_store::encode_component(label)
+            ))
+        })
+    };
     let mut tracked: Vec<String> = tracked
         .split(|b| *b == 0)
         .filter(|path| !path.is_empty())
         .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|path| !artifact(path))
         .collect();
     tracked.sort();
     let mut saved = Vec::new();
@@ -305,6 +381,7 @@ fn verify_build(
     if manifests.is_dir() {
         files(payload, &manifests, &mut saved)?;
     }
+    saved.retain(|path| !artifact(path));
     if payload.join("CHANGELOG.md").is_file() {
         saved.push("CHANGELOG.md".into());
     }
@@ -318,6 +395,27 @@ fn verify_build(
         anyhow::ensure!(
             committed == fs::read(payload.join(path))?,
             "The saved manifests or changelog differ from the Git build"
+        );
+    }
+    for label in generated {
+        let mut expected: Vec<_> =
+            crate::manifest_store::read(&manifests, Some(label), Some(&receipt.version))?
+                .into_iter()
+                .map(|row| (row.r#fn, row.hash))
+                .collect();
+        expected.sort();
+        let directory = payload
+            .join(LABELS)
+            .join(crate::manifest_store::encode_component(label));
+        let mut actual = if directory.is_dir() {
+            crate::manifest::inventory_directory(&directory, false)?
+        } else {
+            Vec::new()
+        };
+        actual.sort();
+        anyhow::ensure!(
+            !expected.is_empty() && actual == expected,
+            "The saved {label} artifact differs from its manifest"
         );
     }
     Ok(())
@@ -444,7 +542,19 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     let mut environment = RunEnvironment::resolve(saved.profile.as_deref(), root)
         .context("Failed to resolve the build environment")?;
     environment.set(crate::PROJECT_ROOT_ENV, root.as_str());
-    verify_build(root, &environment, &payload, &receipt)?;
+    let templates = crate::template::Templates::for_record(
+        Some(receipt.version.clone()),
+        saved.head.clone(),
+        Some(receipt.id.clone()),
+    );
+    let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
+    anyhow::ensure!(
+        targets.plan(&receipt.version)? == saved.plan
+            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
+            && !targets.github.iter().any(|t| t.writes_project_metadata()),
+        "Restore the original destination settings for this build before retrying publication"
+    );
+    verify_build(root, &environment, &payload, &receipt, &targets.generated())?;
     let current = crate::git::push_target_in(root, &environment)?;
     anyhow::ensure!(
         current.branch() == receipt.git.branch
@@ -471,18 +581,6 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
             .as_ref()
             .map(|tag| format!(" and tag {tag}"))
             .unwrap_or_default()
-    );
-    let templates = crate::template::Templates::for_record(
-        Some(receipt.version.clone()),
-        saved.head.clone(),
-        Some(receipt.id.clone()),
-    );
-    let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
-    anyhow::ensure!(
-        targets.plan(&receipt.version)? == saved.plan
-            && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
-            && !targets.github.iter().any(|t| t.writes_project_metadata()),
-        "Restore the original destination settings for this build before retrying publication"
     );
     targets.read_from(&payload)?;
     for target in &mut targets.ordinary {

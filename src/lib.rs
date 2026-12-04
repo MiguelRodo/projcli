@@ -93,6 +93,8 @@ pub mod publication;
 pub mod publication_history;
 /// `proj publish retry`: resend a pushed build's pending destinations.
 pub mod publish_retry;
+/// `code` and `package` release artifacts generated for ordinary local destinations.
+pub(crate) mod release_artifacts;
 
 /// Configured ordinary GitHub Release publication through guarded ZIP staging.
 pub mod github_publication;

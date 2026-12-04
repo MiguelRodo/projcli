@@ -600,6 +600,19 @@ leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
 remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
 
+Release artifacts (projr 0.16.1, development source). Destination content may
+list `code` or `package` when no directory has that name. A production build
+then generates `source-v<version>.tar.gz` (a `git archive` of the build commit)
+or the `R CMD build` source tarball after the commit and before any send, into
+the receipt when pushing or a private temporary workspace otherwise. Their
+manifest rows go only to that copy and the destination, never to the project's
+`.projr/manifests`. `remotes.content` (projr 0.16.2) supplies content for
+selected remotes that declare none. Only ordinary local destinations accept
+these items so far; GitHub, CAS, Xet and `manifest`-field destinations refuse
+them before hooks, as do committing builds that send before their commit and
+builds without the commit `code` needs. A retry checks the
+frozen artifacts against the copied manifest rows instead of the commit.
+
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
 Git/end-hook/next-dev results go to a separate local outcome receipt, included in
 the next ordinary commit. There is no recursive log-only commit. Only an exact

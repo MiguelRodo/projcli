@@ -327,7 +327,8 @@ pub struct BuildConfig {
     pub git: GitConfigOpt,
     /// Existing citation files to update with the production release version.
     pub cite: Option<CiteConfig>,
-    /// projr legacy key with no projr reader; accepted and ignored.
+    /// Obsolete projr key, dropped on read since projr 0.16.1; accepted and ignored.
+    /// Select `package` as destination content to publish an R source package.
     pub package: Option<Value>,
     #[serde(default)]
     pub restrictions: RestrictionsConfig,

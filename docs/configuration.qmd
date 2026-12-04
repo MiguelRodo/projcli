@@ -239,6 +239,44 @@ option words `content`, `cue`, `inspect`, `strategy`, `conflict` and `version`
 cannot be remote titles. When profiles are merged, the highest-precedence
 `build.dest` replaces lower ones whole rather than merging mappings.
 
+`remotes.content` (projr 0.16.2) is a list of labels used as the content of a
+selected remote that has no `content` of its own and gets none from
+`build.dest`. Content in `build.dest` or on the remote wins.
+
+Content may list `code` or `package` even when neither is a declared directory
+(projr 0.16.1). A production build then generates the artifact after its Git
+commit and before sending:
+
+- `code` is `source-v<version>.tar.gz`, a `git archive` of the build commit. It
+  requires `build.git.commit`.
+- `package` is the `R CMD build --no-build-vignettes --no-manual
+  --no-resave-data` source tarball of the build commit, or of the project
+  directory when `build.git.commit` is off. It requires a root `DESCRIPTION`
+  and R; `R` is the executable beside the configured `Rscript`. With
+  `settings.sync-description-version` (the default) the tarball carries the
+  build version.
+
+Each artifact is published under its own label with a manifest row, like a
+directory. The rows are written to the destination's manifests only, never to
+the project's `.projr/manifests`. A committing build that sends before its
+commit (it has a CAS, Xet or `manifest`-writing destination) refuses both
+items. Only ordinary local destinations without a `manifest` field accept
+`code` and `package` so far; GitHub, CAS and Xet destinations refuse them. All
+of these checks, including finding R, run before any hook. A declared directory named `code` or
+`package` keeps its ordinary meaning everywhere.
+
+```yaml
+remotes:
+  content: [output, code]
+  local:
+    delivery:
+      path: ../delivery
+build:
+  dest: [delivery]
+  git:
+    commit: true
+```
+
 Inline archives under `build.local` or `build.github` were removed in projr 0.9
 and fail with its guidance: define each archive under `remotes.<type>.<title>`
 and list it under `build.dest`. projcli's own earlier forms are not migrated.
@@ -352,8 +390,9 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   `version` or conventional `R package version …` note. Parsing that file requires
   an installed Rscript. Dynamic expressions such as `meta$Version` continue to
   resolve when R reads the citation. Missing citation files are skipped.
-- **`package`**: accepted and ignored. projr 0.9 lists it as a valid build key but
-  has no reader for it.
+- **`package`**: accepted and ignored. projr 0.16.1 drops this obsolete key on
+  read. To publish an R source package, list `package` as destination content
+  (see [Remotes Configuration](#remotes-configuration)).
 - **`git`**: An optional Git integration configuration. This can be a boolean toggle or an object mapping out detailed toggles:
   - **`commit`**: Defaults to false, including inside an existing Git repository. Explicit true requires initially clean Git state and commits once after successful local build; an unchanged staged index is a successful no-op.
   - **`push`**: Defaults to false. Explicit true publishes HEAD to the current branch's configured upstream remote/reference. Missing upstream or custom push-only routing fails before build writes; origin/main is never invented.
