@@ -586,9 +586,13 @@ before it sends anything. When pushing is enabled, it first writes an
 untracked receipt under `.projr/pending-publications/<build-uuid>/` and pushes;
 only then does it send. The snapshot in the commit lists those sends as
 `pending`, and the Git receipt records their outcomes. A failed push or send
-keeps the commit and the receipt, skips the next-dev bump, and blocks the
-next production build until the receipt is resolved (retry is a follow-up).
-Builds with CAS or Xet destinations keep the order below.
+keeps the commit and skips the next-dev bump. When pushing, the receipt also
+remains and blocks the next production build until it is resolved (retry is a
+follow-up). Without pushing there is no receipt, as in projr: a failed send
+is reported, and the next build goes ahead without resending it. Every
+selected local destination inside the project is Git-ignored, so no send
+leaves untracked files. Builds with CAS or Xet destinations keep the order
+below.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
 Git/end-hook/next-dev results go to a separate local outcome receipt, included in
@@ -1439,9 +1443,9 @@ projcli differences: a registered `archive` that is a CAS or Xet store is
 rejected for one-off use (projr has no such stores); the base file keeps its
 existing bytes where the layout allows rather than always being re-serialised.
 Known gaps: the R frontend (`frontends/r/projcli`) has no matching arguments;
-projr also Git-ignores every selected local `build.dest` folder inside the
-project, which projcli does only for the one-off archive; a remote's `ignore`
-field is not supported.
+a remote's `ignore` field is not supported. (Every selected local destination
+inside the project is now Git- and R-build-ignored, as projr does, so that
+commit-first builds never leave it untracked.)
 
 ## Compare an executed checkout with a release inventory
 

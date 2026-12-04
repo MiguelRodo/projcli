@@ -1863,3 +1863,58 @@ fn buildlog_only_restore_uses_the_recorded_github_repository() {
     );
     server.finish();
 }
+
+#[test]
+fn committing_builds_commit_before_uploading_github_archives() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    fs::write(
+        root.join("home/gitconfig"),
+        "[user]\n  name = Fixture\n  email = fixture@example.invalid\n[commit]\n  gpgsign = false\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "home/\n").unwrap();
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config.replace("  git: false\n", "  git: {commit: true}\n"),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let output = command(&root, "git").args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-m", "fixture"]);
+    success(invoke(&server, &root, &["build", "--non-interactive"]));
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "Build v1.2.4");
+    assert!(
+        server
+            .state
+            .lock()
+            .unwrap()
+            .uploads
+            .contains(&"output-v1.2.4.zip".to_owned())
+    );
+    let receipts: Vec<_> = fs::read_dir(root.join(".projr/attempts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().ends_with(".git.json"))
+        .collect();
+    assert_eq!(receipts.len(), 1);
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipts[0]).unwrap()).unwrap();
+    assert_eq!(receipt["operations"][0]["provider"], "github_release");
+    assert_eq!(receipt["operations"][0]["status"], "completed");
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&git(&["show", &format!("HEAD:.projr/attempts/{id}.json")])).unwrap();
+    assert_eq!(snapshot["operations"][0]["status"], "pending");
+    assert!(!root.join(".projr/pending-publications").exists());
+    server.finish();
+}

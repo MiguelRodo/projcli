@@ -746,9 +746,11 @@ pub fn build_project_with_policies(
             &config,
             &templates,
         )?;
-        // projr Git-ignores the one-off local archive (`.ignore_auto_dest_local`).
-        // Even when it sends nothing this build (empty content).
-        let archive_ignores = one_off
+        // projr Git-ignores every local destination the build sends to, including
+        // the one-off archive, even when it sends nothing this build
+        // (`.ignore_auto_dest_local`). A destination inside the project is then
+        // never left untracked after a commit-first build sends to it.
+        let mut archive_ignores = one_off
             .iter()
             .filter(|(provider, _)| *provider == "local")
             .map(|(_, value)| {
@@ -760,6 +762,13 @@ pub fn build_project_with_policies(
                 .map(|(_, base)| base)
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
+        for target in &ordinary {
+            let (_, base) =
+                crate::publication::local_base(project_root, Some(&target.path), &templates)?;
+            if !archive_ignores.contains(&base) {
+                archive_ignores.push(base);
+            }
+        }
         let github_specs = crate::github_publication::validate(
             project_root,
             destinations.github.as_ref(),
@@ -1946,14 +1955,6 @@ pub fn build_project_with_policies(
                         None,
                         Some(&mut git_outcome),
                     )?;
-                    committed_transition = crate::git::capture_dev_transition(
-                        project_root,
-                        &environment,
-                        &initial_version,
-                        &next_version,
-                        sync_description,
-                        false,
-                    )?;
                 }
                 if let (true, Some(target)) = (commit_first, &push_target) {
                     // The receipt exists before the push, so neither a failed
@@ -2002,6 +2003,16 @@ pub fn build_project_with_policies(
                         provider.as_ref(),
                         target,
                         Some(&mut git_outcome),
+                    )?;
+                }
+                if commit_first {
+                    committed_transition = crate::git::capture_dev_transition(
+                        project_root,
+                        &environment,
+                        &initial_version,
+                        &next_version,
+                        sync_description,
+                        false,
                     )?;
                 }
                 if config.output_run.unwrap_or(true) {

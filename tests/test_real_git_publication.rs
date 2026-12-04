@@ -2809,3 +2809,38 @@ fn commit_only_builds_commit_before_sending_without_a_pending_receipt() {
     assert_eq!(receipt["git"]["push"], "not_requested");
     assert_eq!(receipt["operations"][0]["status"], "completed");
 }
+
+#[test]
+fn a_local_destination_inside_the_project_is_ignored_so_builds_stay_consecutive() {
+    let fixture = Fixture::new(true);
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("  restrictions:\n", "  dest: [delivery]\n  restrictions:\n")
+            + "remotes:\n  local:\n    delivery:\n      path: delivery\n      content: [output]\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "add an in-project destination"]);
+    fixture.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    for _ in 0..2 {
+        let result = fixture.build(false);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert!(
+        fixture
+            .root
+            .join("delivery/output/v1.2.4/results.csv")
+            .is_file()
+    );
+    assert!(
+        fs::read_to_string(fixture.root.join(".gitignore"))
+            .unwrap()
+            .contains("delivery/**")
+    );
+    assert!(fixture.git(&["ls-files", "delivery"]).is_empty());
+}

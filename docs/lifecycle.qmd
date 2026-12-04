@@ -875,7 +875,7 @@ locators during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and receipt, skips the bump and blocks the next production build."
+%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build."
 flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
@@ -884,8 +884,8 @@ flowchart TB
   D -->|"No"| S["Send ordinary local, then GitHub"]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
-  S -->|"Failure"| G["Keep pushed commit and receipt;<br/>partial effects remain"]
-  F --> Q["Next production build refused<br/>until the receipt is resolved"]
+  S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]
+  F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
 ```
 
@@ -894,6 +894,8 @@ records the push and send outcomes. The pending receipt is untracked and
 ignored. It holds no credentials or URLs: the Git remote is stored only as a
 digest of its credential-free URL. `proj publish retry` is not implemented
 yet, so for now the only way to clear a pending publication is to remove its
-directory, which abandons the remaining sends. `tests/test_real_git_publication.rs`
+directory, which abandons the remaining sends. Without pushing no receipt is
+written, as in projr, so a failed send does not block the next build. Every
+selected local destination inside the project is Git-ignored. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected
 push, a send failing after the push, and a commit-only build.

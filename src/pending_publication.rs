@@ -106,7 +106,11 @@ impl Pending {
             "Invalid pending publication"
         );
         let directory = root_directory(root)?;
-        fs::create_dir_all(&directory)?;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&directory)?;
         let path = directory.join(&receipt.id);
         anyhow::ensure!(
             fs::symlink_metadata(&path).is_err(),
@@ -231,17 +235,22 @@ pub(crate) fn list(root: &Utf8Path) -> Result<Vec<(Utf8PathBuf, Receipt)>> {
 ///
 /// A pending receipt exists, or the directory cannot be read.
 pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
-    if let Some((path, receipt)) = list(root)?.into_iter().next() {
+    for (path, receipt) in list(root)? {
         let pending: Vec<&str> = receipt
             .destinations
             .iter()
             .filter(|entry| entry.state != State::Done)
             .map(|entry| entry.provider.as_str())
             .collect();
+        // A receipt whose sends all completed only missed its cleanup.
+        if pending.is_empty() {
+            continue;
+        }
         anyhow::bail!(
             "Publication of {} (build commit {}) is pending for {}. Its receipt is {path}. \
-             Publish the pending destinations, or remove that directory to abandon them, \
-             before building again.",
+             projcli cannot resend it yet (proj publish retry is planned): push the build \
+             commit and send those destinations yourself, or accept that they stay \
+             unsent. Then remove that directory before building again.",
             receipt.version,
             receipt.git.commit,
             pending.join(", ")

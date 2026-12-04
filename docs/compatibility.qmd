@@ -28,13 +28,23 @@ below. Local R/Docker workloads have not been run.
   - The receipt records destination groups (`ordinary_local`,
     `github_release`), not projr's per-title keys with history tokens.
   - It does not yet hold frozen copies of the payload; retry will add them.
-  - A new production build is refused while a receipt is pending. projr
-    leaves that to the retry command.
+  - A new production build is refused while a receipt has unsent
+    destinations. projr leaves that to the retry command. A receipt whose
+    destinations are all done (a failed cleanup) does not block.
+  - The receipt is created right after the commit, before the dev-transition
+    capture, which shortens the window in which a commit can exist without
+    one. projr has a similar window.
   - The Git and staging exclusion is literal (`.projr/pending-publications/**`)
     and fails closed if Git tracks it.
   - Builds with CAS, Xet or legacy CAS `dest` targets keep the send-first
     order, because those writers record Git locators while sending. projr
     commits those locators separately (`Record CAS snapshot ...`).
+- **Same (ignore).** Every selected local destination inside the project is
+  now Git- and R-build-ignored, as projr's `.ignore_auto_dest_local` does for
+  every `build.dest` local title. Earlier, projcli did this only for the
+  one-off archive. Without it, a commit-first build would leave an in-project
+  archive untracked and fail the next build's clean-tree check. A remote's
+  `ignore` field is still unsupported.
 - **New evidence contract.** The committed attempt snapshot lists the sends
   as `pending`. The `<id>.git.json` receipt gains an optional `operations`
   list with their outcomes; older receipts still decode.
@@ -49,7 +59,15 @@ below. Local R/Docker workloads have not been run.
   - a rejected push: nothing sent, the receipt with every destination
     pending and no upstream URL, never staged, and the next build refused;
   - a send failing after the push, on an unwritable destination;
-  - a commit-only build.
+  - a commit-only build;
+  - two consecutive builds with an in-project destination, which stays
+    ignored and untracked.
+
+  `tests/test_configured_github_publication.rs` covers a committing build
+  that sends to a mocked GitHub Release after its commit, with pending
+  operations in the snapshot and completed ones in the receipt. Not covered:
+  `output_run: false` with a commit, a mixed CAS plus ordinary build, a failed
+  send in a commit-only build, and GitHub combined with a real push.
 
   The managed ignore block tests include the new entry.
 - **Ponytail (full).** A single module (`src/pending_publication.rs`), no new
