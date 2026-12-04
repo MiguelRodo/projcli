@@ -53,7 +53,10 @@ pub trait GitProvider {
     fn commit_all(&self, message: &str) -> anyhow::Result<()>;
     fn push(&self, remote: &str, branch: &str) -> anyhow::Result<()>;
     /// Pushes `refspecs` together; `atomic` makes the server accept all or none.
-    fn push_refs(&self, remote: &str, refspecs: &[&str], atomic: bool) -> anyhow::Result<()>;
+    fn push_refs(&self, remote: &str, refspecs: &[&str], atomic: bool) -> anyhow::Result<()> {
+        let _ = (remote, refspecs, atomic);
+        anyhow::bail!("This Git provider cannot push several refs")
+    }
     fn is_behind_remote(&self, remote: &str, branch: &str) -> anyhow::Result<bool>;
 }
 
@@ -153,16 +156,30 @@ impl SystemGit {
         action: &str,
         remote: &str,
         references: &[&str],
-        atomic: bool,
+        flags: &[&str],
     ) -> anyhow::Result<()> {
+        self.network_output(action, remote, references, flags)
+            .map(|_| ())
+    }
+
+    /// Runs a remote Git operation with the configured credentials and
+    /// returns its standard output.
+    fn network_output(
+        &self,
+        action: &str,
+        remote: &str,
+        references: &[&str],
+        flags: &[&str],
+    ) -> anyhow::Result<String> {
         let mut arguments = vec![action];
+        arguments.extend(flags);
         if action == "push" {
-            if atomic {
-                arguments.push("--atomic");
-            }
             arguments.push("--no-follow-tags");
         }
-        arguments.extend(["--recurse-submodules=no", "--", remote]);
+        if action != "ls-remote" {
+            arguments.push("--recurse-submodules=no");
+        }
+        arguments.extend(["--", remote]);
         arguments.extend(references);
         let url = if action == "push" {
             self.run_cmd(&["remote", "get-url", "--push", "--all", "--", remote])?
@@ -185,14 +202,9 @@ impl SystemGit {
             None
         };
         if let Some(token) = token {
-            execute_authenticated_git_in(
-                &arguments,
-                token,
-                Some(&self.repo_path),
-                &self.environment,
-            )
+            authenticated_git_output_in(&arguments, token, Some(&self.repo_path), &self.environment)
         } else {
-            self.run_cmd(&arguments).map(|_| ())
+            self.run_cmd(&arguments)
         }
     }
 }
@@ -232,16 +244,21 @@ impl GitProvider for SystemGit {
     }
 
     fn push(&self, remote: &str, branch: &str) -> anyhow::Result<()> {
-        self.network_command("push", remote, &[branch], false)
+        self.network_command("push", remote, &[branch], &[])
     }
 
     fn push_refs(&self, remote: &str, refspecs: &[&str], atomic: bool) -> anyhow::Result<()> {
-        self.network_command("push", remote, refspecs, atomic)
+        self.network_command(
+            "push",
+            remote,
+            refspecs,
+            if atomic { &["--atomic"] } else { &[] },
+        )
     }
 
     fn is_behind_remote(&self, remote: &str, branch: &str) -> anyhow::Result<bool> {
         // Fetch tracking info silently first
-        self.network_command("fetch", remote, &[], false)?;
+        self.network_command("fetch", remote, &[], &[])?;
 
         // Count the commits the local branch is behind the remote tracking branch
         let remote_target = format!("{}/{}", remote, branch);
@@ -456,6 +473,16 @@ pub(crate) fn execute_authenticated_git_in(
     current_dir: Option<&camino::Utf8Path>,
     environment: &RunEnvironment,
 ) -> anyhow::Result<()> {
+    authenticated_git_output_in(args, token, current_dir, environment).map(|_| ())
+}
+
+/// [`execute_authenticated_git_in`], returning standard output.
+fn authenticated_git_output_in(
+    args: &[&str],
+    token: &str,
+    current_dir: Option<&camino::Utf8Path>,
+    environment: &RunEnvironment,
+) -> anyhow::Result<String> {
     if token.contains(['\0', '\n', '\r']) {
         anyhow::bail!("Git token must be a single non-NUL line");
     }
@@ -480,7 +507,7 @@ pub(crate) fn execute_authenticated_git_in(
             output.status
         );
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 pub(crate) fn tracking_target_in(
@@ -627,6 +654,32 @@ pub(crate) fn validate_push_target_in(
     Ok(())
 }
 
+/// Requires that `remote` has no tag `tag` (read-only `git ls-remote`, with
+/// the same credentials as the push).
+pub(crate) fn require_new_tag_in(
+    root: &camino::Utf8Path,
+    environment: &RunEnvironment,
+    remote: &str,
+    tag: &str,
+) -> anyhow::Result<()> {
+    let listed = SystemGit {
+        repo_path: root.to_owned(),
+        environment: environment.clone(),
+    }
+    .network_output(
+        "ls-remote",
+        remote,
+        &[&format!("refs/tags/{tag}")],
+        &["--tags"],
+    )
+    .context("Cannot list the upstream tags for build.git.tag")?;
+    anyhow::ensure!(
+        listed.trim().is_empty(),
+        "The upstream already has tag {tag}; build.git.tag would reject the push"
+    );
+    Ok(())
+}
+
 pub(crate) fn fetch_remote_in(
     root: &camino::Utf8Path,
     remote: &str,
@@ -636,7 +689,7 @@ pub(crate) fn fetch_remote_in(
         repo_path: root.to_owned(),
         environment: environment.clone(),
     }
-    .network_command("fetch", remote, &[], false)
+    .network_command("fetch", remote, &[], &[])
 }
 
 pub(crate) fn require_clean_git_in(

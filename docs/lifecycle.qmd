@@ -902,7 +902,9 @@ digest of its credential-free URL. [proj publish retry](cli/publish.qmd) sends
 the remaining destinations from the frozen copy; it runs no hooks and does not
 bump the version. Removing the directory instead abandons the remaining sends.
 With `build.git.tag`, the push carries the `v<version>` tag in the same atomic
-push, so a rejected tag also leaves the branch unchanged. Without pushing no receipt is
+push, so a rejected tag also leaves the branch unchanged; an existing upstream
+tag is detected before hooks. Send-first builds (CAS, Xet or manifest-writing
+remotes) also push the tag, after their sends. Without pushing no receipt is
 written, as in projr, so a failed send does not block the next build. Every
 selected local destination inside the project is Git-ignored. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected

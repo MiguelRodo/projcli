@@ -140,11 +140,17 @@ fn push_recorded_in(
     if let Some(outcome) = outcome.as_deref_mut() {
         outcome.push = Status::Started;
     }
-    let branch = format!("HEAD:{}", target.reference);
+    // Push the recorded build commit explicitly, as projr does, so the pushed
+    // commit and the receipt's match even if a hook moved HEAD.
+    let source = outcome
+        .as_deref()
+        .and_then(|outcome| outcome.head.clone())
+        .unwrap_or_else(|| "HEAD".into());
+    let branch = format!("{source}:{}", target.reference);
     let pushed = match tag {
         Some(tag) => provider.push_refs(
             &target.remote,
-            &[&branch, &format!("HEAD:refs/tags/{tag}")],
+            &[&branch, &format!("{source}:refs/tags/{tag}")],
             true,
         ),
         None => provider.push(&target.remote, &branch),
@@ -1339,6 +1345,20 @@ pub fn build_project_with_policies(
             }
             Ok(())
         };
+        // build.git.tag: the atomic push needs `v<version>` free upstream, so a
+        // predictable rejection fails here, before hooks and before any send.
+        // projr creates a Release whose tag is `@version` only after the push;
+        // projcli creates missing Releases before hooks, which would create
+        // that tag first, so the combination is refused for now.
+        if let (true, Some(target)) = (config.git.tag, &push_target) {
+            let tag = initial_version.to_string(true);
+            anyhow::ensure!(
+                !github.iter().any(|release| release.tag == tag),
+                "build.git.tag cannot be combined with a GitHub Release tagged {tag} yet: \
+                 the Release would create the tag before the build commit exists"
+            );
+            crate::git::require_new_tag_in(project_root, &environment, &target.remote, &tag)?;
+        }
         // Prepare the one-off archive registration before any remote effect.
         let registration = crate::one_off_archive::prepare(
             project_root,

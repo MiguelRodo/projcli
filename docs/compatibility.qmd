@@ -18,25 +18,39 @@ below. Local R/Docker workloads have not been run.
   commit rejects both refs. The pending receipt records `version_tag`, and
   `proj publish retry` requires the upstream tag (or its peeled object) to
   name the build commit, as `.git_publication_tag_accepted` does with
-  `git ls-remote`.
+  `git ls-remote`. Both refspecs name the recorded build commit, not `HEAD`.
   [projr 0.16.2 git-publication.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/git-publication.R#L77-L127) ·
   [build.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/build.R#L736-L760)
 - **Different.**
-  - projr also implies the tag when a GitHub destination with `code` or
-    `package` release items uses the Release ID `@version`. projcli has no
-    release items yet, so that waits for the `code`/`package` content slice.
+  - projr creates Releases only after a pushed build's push, and implies the
+    tag when a GitHub destination with `code` or `package` release items uses
+    the Release ID `@version`. projcli creates missing Releases before hooks,
+    so it refuses `build.git.tag` together with a GitHub destination whose
+    Release tag equals `v<version>` (the Release would create the tag first).
+    Release items and the implied tag wait for the `code`/`package` slice.
+  - Before hooks, projcli checks with `git ls-remote` (using the push
+    credentials) that the upstream has no `v<version>` tag, so a predictable
+    rejection fails before any analysis or send. projr finds it at the push.
   - projr re-checks acceptance after a push error (a lost response can hide a
     successful push) before reporting. projcli reports the push failure and
     leaves the receipt, so a retry performs that check.
   - The send-first order (builds with CAS/Xet or manifest-writing remotes)
-    also pushes the tag; projr pushes only after commit-first planning.
+    also pushes the tag, after its sends; a tag created upstream during the
+    build then rejects the push after distribution, without a receipt.
   - The attempt receipt does not yet record the tag.
-- **Tests.** `tests/test_real_git_publication.rs`: a tagged push-first build
-  pushes `v1.2.4` at the build commit; `tag: true` without pushing pushes no
-  tag; an existing remote tag rejects the whole push (the branch stays, nothing
-  is sent, the receipt records the tag), a retry is refused while only the
-  branch is upstream, and succeeds once the tag names the build commit. The
-  yml unit test rejects a non-boolean `tag`.
+- **Tests.** `tests/test_real_git_publication.rs`:
+  - a tagged push-first build pushes `v1.2.4` at the build commit;
+  - `tag: true` without pushing pushes no tag;
+  - an existing upstream tag fails before the build (no commit, no output);
+  - a tag created upstream during the build rejects the whole push (the
+    branch stays, nothing is sent, the receipt records the tag), a retry is
+    refused while only the branch is upstream, and succeeds once the tag
+    names the build commit.
+
+  `tests/test_configured_github_publication.rs` refuses `build.git.tag` with a
+  Release tagged `@version` before hooks, creating no Release. The yml unit
+  test rejects a non-boolean `tag`. Not covered: the tag on the send-first
+  path.
 - **Ponytail (full) review.** One `push_refs` provider method and an optional
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.

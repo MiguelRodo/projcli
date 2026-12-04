@@ -3064,21 +3064,27 @@ fn a_version_tag_needs_pushing() {
 }
 
 #[test]
-fn an_existing_version_tag_rejects_the_whole_push_and_retry_needs_both_refs() {
+fn a_tag_created_during_the_build_rejects_the_whole_push_and_retry_needs_both_refs() {
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_destination();
     fixture.with_version_tag(true);
-    let initial = fixture.text(&["rev-parse", "HEAD"]);
     let main =
         String::from_utf8(fixture.git_at(&fixture.upstream, &["rev-parse", "refs/heads/main"]))
             .unwrap()
             .trim()
             .to_owned();
-    fixture.git(&[
-        "push",
-        "fixture-upstream",
-        &format!("{initial}:refs/tags/v1.2.4"),
-    ]);
+    // The tag appears upstream during the build, after the preflight check.
+    let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
+    fs::write(
+        fixture.root.join("analysis.py"),
+        analysis
+            + "subprocess.check_call(['git','push','-q','fixture-upstream',\n"
+            + "    'HEAD:refs/tags/v1.2.4'],cwd=Path(__file__).resolve().parent)\n",
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "race the version tag"]);
+    fixture.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    let initial = fixture.text(&["rev-parse", "HEAD"]);
     let result = fixture.build(false);
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
@@ -3116,4 +3122,26 @@ fn an_existing_version_tag_rejects_the_whole_push_and_retry_needs_both_refs() {
         String::from_utf8_lossy(&retried.stderr)
     );
     assert!(files_containing(&delivery, &build) > 0);
+}
+
+#[test]
+fn an_existing_upstream_version_tag_fails_before_the_build() {
+    let fixture = Fixture::new(true);
+    fixture.with_version_tag(true);
+    let initial = fixture.text(&["rev-parse", "HEAD"]);
+    fixture.git(&[
+        "push",
+        "fixture-upstream",
+        &format!("{initial}:refs/tags/v1.2.4"),
+    ]);
+    let result = fixture.build(false);
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        diagnostic.contains("already has tag v1.2.4"),
+        "{diagnostic}"
+    );
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), initial);
+    assert!(!fixture.root.join("released/results.csv").exists());
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
 }
