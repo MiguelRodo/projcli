@@ -1918,8 +1918,9 @@ pub fn build_project_with_policies(
             };
             // projr 0.16.0 commits (and pushes) the build before sending archives
             // (`.build_post`). projcli does so for ordinary local and GitHub
-            // destinations; CAS/Xet writers record Git locators during their
-            // send, so builds with them keep sending before the commit.
+            // destinations. CAS/Xet writers, and ordinary remotes that opt into
+            // projcli manifests, write project references during their send, so
+            // builds with them keep sending before the commit.
             let output_run = config.output_run.unwrap_or(true);
             let plan: Vec<(&str, usize)> = [
                 (
@@ -1933,6 +1934,10 @@ pub fn build_project_with_policies(
             .collect();
             let commit_first = config.git.commit
                 && !plan.is_empty()
+                && !ordinary
+                    .iter()
+                    .any(|target| target.writes_project_metadata())
+                && !github.iter().any(|target| target.writes_project_metadata())
                 && config.dest.is_empty()
                 && cas_trees.is_empty()
                 && xet.is_empty()

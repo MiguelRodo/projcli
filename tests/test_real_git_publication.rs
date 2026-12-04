@@ -2851,3 +2851,43 @@ fn a_local_destination_inside_the_project_is_ignored_so_builds_stay_consecutive(
     );
     assert!(fixture.git(&["ls-files", "delivery"]).is_empty());
 }
+
+#[test]
+fn remotes_writing_project_manifests_keep_sending_before_the_commit() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace(
+            "      content: [output]\n",
+            "      content: [output]\n      manifest: auto\n",
+        ),
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "opt into projcli manifests"]);
+    fixture.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    for _ in 0..2 {
+        let result = fixture.build(false);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        // Send-first: the project references written while sending are in
+        // the build commit, so nothing is left behind and no receipt exists.
+        assert!(!fixture.root.join(".projr/pending-publications").exists());
+        assert!(
+            fixture
+                .text(&["status", "--porcelain", "--", ".projr/remotes"])
+                .is_empty()
+        );
+        let build = fixture.text(&["rev-parse", "HEAD"]);
+        assert_eq!(files_containing(&delivery, &build), 0);
+    }
+    assert!(
+        !fixture
+            .text(&["ls-files", "--", ".projr/remotes"])
+            .is_empty()
+    );
+}

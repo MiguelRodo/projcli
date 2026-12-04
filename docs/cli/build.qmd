@@ -266,8 +266,9 @@ receipt remains and the next production build is refused until it is
 resolved. `proj publish retry` is planned; until then, push the commit and
 send those destinations yourself, or accept that they stay unsent, then remove
 the receipt directory. Without pushing, no receipt is written, so a failed
-send does not block the next build. Builds with CAS or Xet destinations still
-send before committing.
+send does not block the next build. Builds with CAS or Xet destinations, or
+with ordinary remotes that set a `manifest` field, still send before
+committing.
 
 No-op commit behavior is tested at the Git provider boundary: unchanged files
 produce no extra commit, while a real change does. A normal production CLI build

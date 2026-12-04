@@ -869,8 +869,9 @@ Source change (projr 0.16.0 `.build_post`, decision of 4 December 2026,
 MiguelRodo/issues#995). For a production build that commits and sends only to
 ordinary local or GitHub destinations, the build commit now comes first. A
 receipt is written next, then the push, then the sends. Builds with CAS or Xet
-destinations still send before committing, because those writers record Git
-locators during their send. This is not in any published preview.
+destinations, or with ordinary remotes that opt into projcli manifests (a
+`manifest` field), still send before committing, because those writers record
+project references during their send. This is not in any published preview.
 
 ```{mermaid}
 %%| label: fig-lifecycle-push-first

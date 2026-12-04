@@ -39,6 +39,10 @@ below. Local R/Docker workloads have not been run.
   - Builds with CAS, Xet or legacy CAS `dest` targets keep the send-first
     order, because those writers record Git locators while sending. projr
     commits those locators separately (`Record CAS snapshot ...`).
+  - Ordinary local or GitHub remotes that opt into projcli manifests (a
+    `manifest` field) also keep send-first, because their send writes
+    `.projr/remotes/` references that belong in the build commit. projr has
+    no such field.
 - **Same (ignore).** Every selected local destination inside the project is
   now Git- and R-build-ignored, as projr's `.ignore_auto_dest_local` does for
   every `build.dest` local title. Earlier, projcli did this only for the

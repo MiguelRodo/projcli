@@ -591,7 +591,8 @@ remains and blocks the next production build until it is resolved (retry is a
 follow-up). Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
 selected local destination inside the project is Git-ignored, so no send
-leaves untracked files. Builds with CAS or Xet destinations keep the order
+leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
+remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
