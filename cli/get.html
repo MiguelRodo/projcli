@@ -616,7 +616,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p><code>proj restore</code> brings back the raw inputs a checked-out build used. <code>proj get local</code> and <code>proj get github</code> copy directories from another analysis’s build. Both follow projr 0.9 (<code>projr_restore()</code>, <code>projr_get_local()</code>, <code>projr_get_github()</code>, SATVILab/projr@5f915ef <code>R/restore-build.R</code>, <code>R/get.R</code>, <code>R/get-install.R</code>, <code>R/get-project.R</code>) and share one download path. Every file is checked against the build’s manifest (MD5 per file) before any destination changes.</p>
 <section id="proj-restore" class="level2">
 <h2 class="anchored" data-anchor-id="proj-restore">proj restore</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore                               <span class="co"># every raw directory, GitHub "archive"</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore                               <span class="co"># every raw directory, GitHub "archive", then Zenodo</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore <span class="at">--label</span> raw-data,raw-ref      <span class="co"># selected labels (repeat or comma-separate)</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore <span class="at">--version</span> 1.2.0               <span class="co"># an older build</span></span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> restore <span class="at">--destination</span> reports         <span class="co"># a registered GitHub remote title</span></span>
@@ -649,8 +649,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 <tr class="odd">
 <td><code>--destination</code></td>
-<td><code>archive</code></td>
-<td>A registered GitHub title, a concrete Release tag, or <code>local:&lt;title&gt;</code>. <code>github:&lt;title&gt;</code> names a GitHub title explicitly.</td>
+<td><code>archive</code>, then recorded Zenodo records</td>
+<td>A registered GitHub title, a concrete Release tag, or <code>local:&lt;title&gt;</code>. <code>github:&lt;title&gt;</code> names a GitHub title explicitly. An explicit destination never falls back to Zenodo.</td>
 </tr>
 <tr class="even">
 <td><code>--clear</code></td>
@@ -672,6 +672,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>An unregistered name is a Release tag in the checkout’s repository (its Git <code>origin</code>). Both its archive asset (<code>&lt;label&gt;-v&lt;version&gt;.zip</code>) and its latest asset (<code>&lt;label&gt;.zip</code>) are tried.</li>
 <li><code>local:&lt;title&gt;</code> reads a registered local remote at its recorded path (or its path template with the recorded <code>@uuid</code>). projr restores only from GitHub; this is a projcli addition.</li>
 </ul>
+<p>Without <code>--destination</code>, a raw label whose build fetched it from a Zenodo record or draft (<code>build.source</code> with a <code>remotes.zenodo</code> remote, as named under <strong>Raw-input sources</strong> in <code>.projr/BUILDLOG.md</code>) can also come from that exact record, as in projr 0.16.0. The archive is tried first. If it cannot be read at all (for example, without a Git origin) and every label needing a download has a recorded Zenodo origin, restore continues without it. A recorded record ID is fetched as that record, even when the remote now names a concept with a newer version; a recorded draft is used only while the remote still names the same draft, and needs <code>ZENODO_TOKEN</code> (or its named token). The remote’s <code>files</code> and <code>extract</code> come from the build’s logged configuration in a projr BUILDLOG, else from the current configuration (projcli logs no raw configuration). The downloaded files must match the checkout’s manifest exactly (“Zenodo <id> files for <label> do not match the build manifest” otherwise), so a changed draft or selection stops the restore before anything is installed, even with <code>--clear</code>.</label></id></p>
 <p>When the exact version’s archive is missing, an archive of an earlier version with the identical file list is used. A remote’s own <code>manifests/</code> (or <code>manifest.zip</code>) must agree with the checkout’s snapshot (“Sources disagree” otherwise); a Release without a manifest relies on the checkout’s snapshot alone. Snapshot identifiers and file rows are validated before installation. A valid snapshot checksum still requires a safe relative filename on every file row. A snapshot found only at the remote is added to the checkout’s manifest store. A missing <code>VERSION</code> is written. Nothing else in the project changes.</p>
 </section>
 <section id="proj-get-local-and-proj-get-github" class="level2">
