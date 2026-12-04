@@ -296,11 +296,12 @@ nonempty PROJR_PROFILE, then the `profile` key of the local file, then of the
 base file (projr `R/profile.R:223-270`). Earlier profiles still win; local config is
 highest. Named profile files cannot set the key. QUARTO_PROFILE no longer selects
 projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
-files before the projr profiles, as in projr. Those files cannot set API
+files before the projr profiles, as in projr. When projcli loads `_environment`,
+`_environment-<profile>` or `_environment.local`, it ignores API
 destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,
 `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
 `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION`, `PROJR_BUILD_*`), as in projr
-0.16.0. The key's `quarto` entry is frozen into the run context when
+0.16.0; Quarto's own loading of these files for the code it renders is unchanged. The key's `quarto` entry is frozen into the run context when
 QUARTO_PROFILE is unset and passed to every Quarto command (not to scripts or hooks),
 with `--output-dir` for project renders whenever a Quarto profile applies.
 The private per-run PROJ_RUN_CONTEXT snapshot carries only root, effective profiles,

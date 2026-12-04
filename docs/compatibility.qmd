@@ -15,7 +15,9 @@ below. Local R/Docker workloads have not been run.
   `_environment.local` files cannot set `GITHUB_API_URL`, `PROJR_ZENODO_API`,
   `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
   `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION` or any `PROJR_BUILD_*` key.
-  These are skipped silently, and the user's own environment still applies.
+  When projcli loads these files it skips them silently, and the user's own
+  environment still applies. Quarto's own loading of these files into the code
+  it renders is unchanged, as in projr.
   Credentials such as `GITHUB_PAT_<NAME>` or `ZENODO_TOKEN` may still come
   from these files.
   [projr 0.16.0 env.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/env.R#L130-L165)
