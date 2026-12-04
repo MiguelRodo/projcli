@@ -234,7 +234,7 @@ impl Canonical {
 impl Fingerprint {
     /// Fingerprint alias-normalized merged parameters, directories, ordered scripts/hooks,
     /// the production pipeline selection and definitions, `build.source` with the
-    /// remotes' own `get` settings, and directory and pipeline declaration order. Omit provider/auth/metadata/dev-only config. Redact sensitive
+    /// remotes' own `get` settings (and url sources' pin, name and extraction, never their URL), and directory and pipeline declaration order. Omit provider/auth/metadata/dev-only config. Redact sensitive
     /// parameter subtrees and credential-bearing/uncertain URLs before hashing. No raw value,
     /// key, path or URL is retained. This recognizer is not universal secret detection.
     pub(crate) fn capture(combined: &Value) -> Self {
@@ -388,6 +388,28 @@ impl Fingerprint {
                 writer.write_all(b"source_projects")?;
                 writer.value(&Value::Object(reads), 0, false)?;
             }
+            // url sources: pin, saved name, extraction and fetch settings; never
+            // the URL itself, which can carry a signed query.
+            if let Some(urls) = combined.pointer("/remotes/url").and_then(Value::as_object)
+                && !urls.is_empty()
+            {
+                let reads = urls
+                    .iter()
+                    .map(|(title, definition)| {
+                        let settings = ["sha256", "path", "extract", "get"]
+                            .into_iter()
+                            .filter_map(|field| {
+                                definition
+                                    .get(field)
+                                    .map(|value| (field.to_owned(), value.clone()))
+                            })
+                            .collect();
+                        (title.clone(), Value::Object(settings))
+                    })
+                    .collect();
+                writer.write_all(b"source_urls")?;
+                writer.value(&Value::Object(reads), 0, false)?;
+            }
             Ok(())
         })();
         Self {
@@ -470,6 +492,30 @@ mod tests {
             disabled["build"]["r"][action] = Value::Bool(false);
             assert_ne!(hash(&enabled), hash(&disabled), "{action}");
         }
+    }
+
+    #[test]
+    fn url_source_settings_are_bound_but_the_url_is_not() {
+        let base = serde_json::json!({
+            "remotes": {"url": {"d": {"url": "https://h/x?sig=1", "sha256": "a", "get": {"cue": "if-change"}}}}
+        });
+        let mut url = base.clone();
+        url["remotes"]["url"]["d"]["url"] = Value::String("https://h/x?sig=2".into());
+        assert_eq!(hash(&base), hash(&url));
+        for (field, value) in [
+            ("sha256", serde_json::json!("b")),
+            ("extract", serde_json::json!(true)),
+            ("path", serde_json::json!("y")),
+            ("get", serde_json::json!({"cue": "always"})),
+        ] {
+            let mut changed = base.clone();
+            changed["remotes"]["url"]["d"][field] = value;
+            assert_ne!(hash(&base), hash(&changed), "{field}");
+        }
+        assert_eq!(
+            hash(&serde_json::json!({})),
+            hash(&serde_json::json!({"remotes": {"url": {}}}))
+        );
     }
 
     #[test]

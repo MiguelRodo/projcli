@@ -634,6 +634,10 @@ fn plan_remote(
         return producer.finish();
     }
     if let Some(definition) = &target.url {
+        anyhow::ensure!(
+            settings.version == "latest",
+            "{id} has no build versions, so version must be latest. Pin a url with sha256."
+        );
         let version = definition.version();
         if definition.pinned() && settings.cue != "always" {
             // A pinned download already in place needs no network access.

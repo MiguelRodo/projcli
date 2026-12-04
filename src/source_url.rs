@@ -46,7 +46,8 @@ fn portable(path: &str) -> Result<Utf8PathBuf> {
         }),
         "must be a relative file path without '..', ':' or backslashes"
     );
-    Ok(candidate.to_owned())
+    anyhow::ensure!(!path.ends_with('/'), "must name a file, not a directory");
+    crate::path_safety::portable_relative(path)
 }
 
 impl Definition {
@@ -108,12 +109,25 @@ impl Definition {
             Some(Value::Bool(extract)) => *extract,
             Some(_) => anyhow::bail!("extract must be true or false"),
         };
-        Ok(Self {
+        if let Some(get) = map.get("get").filter(|get| !get.is_null()) {
+            let get = get.as_object().context("get must be a mapping")?;
+            crate::source::check_fetch(get, "get")?;
+        }
+        let definition = Self {
             url,
             path,
             sha256,
             extract,
-        })
+        };
+        anyhow::ensure!(
+            !definition.extracts()
+                || definition
+                    .path
+                    .parent()
+                    .is_none_or(|p| p.as_str().is_empty()),
+            "extract needs path to be a file name without directories"
+        );
+        Ok(definition)
     }
 
     /// The fetch record's version: the SHA-256 pin, else `latest` (projr's
@@ -176,24 +190,8 @@ fn get(id: &str, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .with_context(|| format!("{id}: a redirect has no valid location"))?;
-        let next: Uri = if location.starts_with('/') && !location.starts_with("//") {
-            let mut parts = current.clone().into_parts();
-            parts.path_and_query = Some(
-                location
-                    .parse()
-                    .ok()
-                    .with_context(|| format!("{id}: a redirect has no valid location"))?,
-            );
-            Uri::from_parts(parts)
-                .ok()
-                .with_context(|| format!("{id}: a redirect has no valid location"))?
-        } else {
-            location
-                .parse()
-                .ok()
-                .filter(|uri: &Uri| uri.scheme().is_some() && uri.host().is_some())
-                .with_context(|| format!("{id}: a redirect has no valid location"))?
-        };
+        let next = redirect_target(&current, location)
+            .with_context(|| format!("{id}: a redirect has no valid location"))?;
         anyhow::ensure!(
             https_or_loopback(&next)
                 && (next.scheme_str() == Some("https") || current.scheme_str() == Some("http")),
@@ -202,6 +200,49 @@ fn get(id: &str, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
         current = next;
     }
     anyhow::bail!("{id}: too many redirects")
+}
+
+/// Resolves a `Location` value against the current request URI (RFC 3986
+/// section 5.2): absolute, protocol-relative, absolute-path and relative forms.
+fn redirect_target(current: &Uri, location: &str) -> Option<Uri> {
+    if location.contains("://") {
+        return location
+            .parse()
+            .ok()
+            .filter(|uri: &Uri| uri.scheme().is_some() && uri.host().is_some());
+    }
+    let scheme = current.scheme_str()?;
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("{scheme}://{rest}")
+            .parse()
+            .ok()
+            .filter(|uri: &Uri| uri.host().is_some());
+    }
+    let authority = current.authority()?.as_str();
+    let path = if location.starts_with('/') {
+        location.to_owned()
+    } else {
+        let base = current.path();
+        let mut segments: Vec<&str> = base[..base.rfind('/').unwrap_or(0)].split('/').collect();
+        let split = location.find(['?', '#']).unwrap_or(location.len());
+        let (relative, query) = location.split_at(split);
+        for segment in relative.split('/') {
+            match segment {
+                "." => {}
+                ".." => {
+                    if segments.len() > 1 {
+                        segments.pop();
+                    }
+                }
+                other => segments.push(other),
+            }
+        }
+        if segments.len() == 1 {
+            segments.push("");
+        }
+        format!("{}{query}", segments.join("/"))
+    };
+    format!("{scheme}://{authority}{path}").parse().ok()
 }
 
 /// Downloads `definition` into a new directory under `workspace`, verifies any
@@ -261,13 +302,6 @@ pub(crate) fn fetch(id: &str, definition: &Definition, workspace: &Utf8Path) -> 
             _extracted: None,
         });
     }
-    anyhow::ensure!(
-        definition
-            .path
-            .parent()
-            .is_none_or(|parent| parent.as_str().is_empty()),
-        "{id}: extract needs path to be a file name without directories"
-    );
     let extracted = crate::github_zip::extract_zip(&destination, u64::MAX)
         .with_context(|| format!("{id}: cannot extract {}", definition.path))?;
     fs::remove_dir_all(&directory)?;
@@ -289,7 +323,7 @@ mod tests {
         assert_eq!(ok.path, "data.csv");
         assert_eq!(ok.version(), "latest");
         let pinned = parse(serde_json::json!({
-            "url": "https://example.org/z", "path": "sub/z.zip", "sha256": "AB".repeat(32), "extract": true
+            "url": "https://example.org/z", "path": "z.zip", "sha256": "AB".repeat(32), "extract": true
         }))
         .unwrap();
         assert_eq!(pinned.version(), "ab".repeat(32));
@@ -306,9 +340,27 @@ mod tests {
             serde_json::json!({"url": "https://example.org/f", "sha256": "abc"}),
             serde_json::json!({"url": "https://example.org/f", "extract": "yes"}),
             serde_json::json!({"url": "https://example.org/f", "token": "x"}),
+            serde_json::json!({"url": "https://example.org/aux.csv"}),
+            serde_json::json!({"url": "https://example.org/f", "path": "sub/x.zip", "extract": true}),
+            serde_json::json!({"url": "https://example.org/f", "get": {"cue": "bogus"}}),
             serde_json::json!({"path": "f"}),
         ] {
             assert!(parse(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn redirects_resolve_like_a_browser() {
+        let base: Uri = "https://host.example/a/b/file.csv?x=1".parse().unwrap();
+        let resolve = |location: &str| redirect_target(&base, location).unwrap().to_string();
+        assert_eq!(resolve("data.csv"), "https://host.example/a/b/data.csv");
+        assert_eq!(
+            resolve("../v2/d.csv?s=1"),
+            "https://host.example/a/v2/d.csv?s=1"
+        );
+        assert_eq!(resolve("/root.csv"), "https://host.example/root.csv");
+        assert_eq!(resolve("//cdn.example/x"), "https://cdn.example/x");
+        assert_eq!(resolve("http://other.example/y"), "http://other.example/y");
+        assert_eq!(resolve("../../../../z"), "https://host.example/z");
     }
 }

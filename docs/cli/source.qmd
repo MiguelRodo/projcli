@@ -151,8 +151,9 @@ Its recorded version is the SHA-256 pin, or `latest`. A pinned download already
 in place is reused without network access unless `cue: always`.
 
 `version` must be `latest`, and `content` lists consumer labels only (there
-are no remote labels to map). No credentials are sent. Redirects are followed
-up to ten times and may not leave HTTPS. Errors and the BUILDLOG name the remote
+are no remote labels to map). No credentials are sent. Redirects, including
+relative ones, are followed up to ten times and may not leave HTTPS. A changed
+`path` or `extract` with the same `sha256` is not refetched until `cue: always`. Errors and the BUILDLOG name the remote
 (`url:survey`), never its URL. A url remote cannot be a `build.dest`
 destination, a `--version current` source or a discovered source; name it in
 `build.source` or with `--remote`. Plain `http://` is accepted only for literal

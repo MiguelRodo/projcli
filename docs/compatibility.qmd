@@ -27,7 +27,15 @@ below. Local R/Docker workloads have not been run.
   ignores it). `extract` requires `path` to be a plain file name. Literal
   loopback `http://` is accepted for fixtures. Discovery without `build.source`
   or `--remote` does not consider url remotes. Errors name `url:<title>`, never
-  the URL.
+  the URL. `proj source --version` other than `latest` is rejected for url
+  remotes (projr ignores it). The `get` block, a nested `path` with `extract`
+  and Windows device names are rejected when the configuration is read.
+- **Same, noted.** Pinned reuse compares the recorded remote, pin and files
+  only, so changing `path` or `extract` with the same `sha256` keeps the
+  installed files until `cue: always` (projr behaves the same).
+- **Gap.** Connection and response-header timeouts apply, but a server that
+  stalls mid-body is not timed out (ureq offers only a whole-body limit, which
+  would cap large downloads; see #963).
 - **Not yet.** Zenodo record/concept/draft sources and restore of recorded
   Zenodo inputs; `projr_yml_remote_add_url()`-style registration commands.
 - **Tests.** `test_source_url` uses a loopback server that rejects any
@@ -35,8 +43,11 @@ below. Local R/Docker workloads have not been run.
   installation through a relative redirect, the record, BUILDLOG URL omission,
   offline pinned reuse, checksum failure before hooks with no local change, an
   unpinned warning, ZIP extraction, refusal of a redirect off loopback HTTP via
-  `proj source`, and configuration rejections. The unit tests in
-  `source_url` cover definition parsing.
+  `proj source`, a rejected `--version`, and configuration rejections. Unit
+  tests in `source_url` cover definition parsing and RFC 3986 redirect
+  resolution (relative, dot-segment, absolute-path and protocol-relative);
+  `config_evidence` checks that url pins, names, extraction and `get` are
+  fingerprinted while the URL itself is not.
 - **Ponytail (full).** The download is inventoried and staged by the
   producer-directory payload path (`get::copy_verified`). ZIP handling reuses
   `github_zip::extract_zip`, and SHA-256 uses the existing `ring` dependency.

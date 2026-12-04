@@ -260,6 +260,13 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
     assert_eq!(fs::read(root.join("input/c.txt")).unwrap(), b"top");
     assert!(!root.join("input/bundle.zip").exists());
 
+    // A url has no build versions to select.
+    let error = failure(proj(
+        &root,
+        &["source", "--remote", "url:data", "--version", "1.2"],
+    ));
+    assert!(error.contains("version must be latest"), "{error}");
+
     // proj source fetches again; a redirect off loopback HTTP is refused.
     let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
     fs::write(
