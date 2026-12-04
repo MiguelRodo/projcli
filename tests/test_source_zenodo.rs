@@ -375,3 +375,210 @@ fn zenodo_configuration_is_validated() {
     let error = failure(proj(&root, &["build"], &[]));
     assert!(error.contains("read-only zenodo remote"), "{error}");
 }
+
+#[test]
+fn restore_fetches_the_recorded_record_when_no_archive_exists() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let data = b"a,b\n1,2\n".to_vec();
+    let listing = |id: u32, bytes: &[u8]| {
+        serde_json::json!({
+            "id": id,
+            "files": [{"key": "data.csv", "checksum": format!("md5:{}", md5(bytes)),
+                       "links": {"self": format!("{}/api/records/{id}/files/data.csv/content", api.base)}}]
+        })
+        .to_string()
+        .into_bytes()
+    };
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert("/api/records/11".into(), (200, listing(11, &data)));
+        routes.insert(
+            "/api/records/40/versions/latest".into(),
+            (301, b"/api/records/11".to_vec()),
+        );
+        routes.insert(
+            "/api/records/11/files/data.csv/content".into(),
+            (200, data.clone()),
+        );
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    let env = [("PROJR_ZENODO_API", api_url.as_str())];
+    consumer(&root, "{concept: 40}", "study");
+    success(proj(&root, &["build"], &env));
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    assert!(log.contains("zenodo:study"), "{log}");
+
+    // A newer version of the concept appears; restore still wants record 11.
+    routes.lock().unwrap().insert(
+        "/api/records/40/versions/latest".into(),
+        (301, b"/api/records/12".to_vec()),
+    );
+    fs::remove_dir_all(root.join("input")).unwrap();
+    let before = api.requests().len();
+    success(proj(&root, &["restore"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+    let paths: Vec<String> = api.requests()[before..]
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/api/records/11", "/api/records/11/files/data.csv/content"]
+    );
+
+    // Matching files need no network access at all.
+    let before = api.requests().len();
+    success(proj(&root, &["restore"], &env));
+    assert_eq!(api.requests().len(), before);
+
+    // Bytes that pass Zenodo's own checksum but not the build manifest are refused,
+    // leaving the destination untouched.
+    let changed = b"a,b\n3,4\n".to_vec();
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert("/api/records/11".into(), (200, listing(11, &changed)));
+        routes.insert(
+            "/api/records/11/files/data.csv/content".into(),
+            (200, changed.clone()),
+        );
+    }
+    fs::write(root.join("input/data.csv"), b"local edit").unwrap();
+    let error = failure(proj(&root, &["restore", "--clear"], &env));
+    assert!(
+        error.contains("Zenodo 11 files for raw-data do not match the build manifest"),
+        "{error}"
+    );
+    assert!(!error.contains(&api.base), "{error}");
+    assert_eq!(
+        fs::read(root.join("input/data.csv")).unwrap(),
+        b"local edit"
+    );
+
+    // An explicit destination never falls back to Zenodo.
+    let error = failure(proj(
+        &root,
+        &["restore", "--clear", "--destination", "local:missing"],
+        &env,
+    ));
+    assert!(error.contains("Unknown local remote"), "{error}");
+}
+
+#[test]
+fn restore_of_a_recorded_draft_needs_the_same_draft_and_a_token() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let data = b"draft data".to_vec();
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert(
+            "/api/deposit/depositions/9".into(),
+            (
+                200,
+                serde_json::json!({
+                    "id": 9, "submitted": false,
+                    "files": [{"filename": "x.csv", "checksum": md5(&data),
+                               "links": {"download": format!("{}/api/files/bucket/x.csv", api.base)}}]
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+        );
+        routes.insert("/api/files/bucket/x.csv".into(), (200, data.clone()));
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    let env = [
+        ("PROJR_ZENODO_API", api_url.as_str()),
+        ("ZENODO_TOKEN", "zen-secret"),
+    ];
+    consumer(&root, "{draft: 9}", "study");
+    success(proj(&root, &["build"], &env));
+    fs::remove_dir_all(root.join("input")).unwrap();
+
+    // Without the token the draft cannot be read.
+    let error = failure(proj(
+        &root,
+        &["restore"],
+        &[("PROJR_ZENODO_API", api_url.as_str())],
+    ));
+    assert!(error.contains("ZENODO_TOKEN"), "{error}");
+    assert!(!root.join("input/x.csv").exists());
+
+    success(proj(&root, &["restore"], &env));
+    assert_eq!(fs::read(root.join("input/x.csv")).unwrap(), data);
+
+    // A configuration that now names another draft is not the recorded origin.
+    fs::remove_dir_all(root.join("input")).unwrap();
+    consumer(&root, "{draft: 10}", "study");
+    let before = api.requests().len();
+    let error = failure(proj(&root, &["restore"], &env));
+    assert!(error.contains("Cannot resolve Git origin"), "{error}");
+    assert!(!error.contains(&api.base), "{error}");
+    assert_eq!(api.requests().len(), before);
+}
+
+#[test]
+fn source_current_uses_recorded_origins_only_when_every_label_has_one() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let data = b"x\n".to_vec();
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert(
+            "/api/records/11".into(),
+            (
+                200,
+                serde_json::json!({
+                    "id": 11,
+                    "files": [{"key": "data.csv", "checksum": format!("md5:{}", md5(&data)),
+                               "links": {"self": format!("{}/api/records/11/files/data.csv/content", api.base)}}]
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+        );
+        routes.insert(
+            "/api/records/11/files/data.csv/content".into(),
+            (200, data.clone()),
+        );
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    let env = [("PROJR_ZENODO_API", api_url.as_str())];
+    consumer(&root, "{record: 11}", "study");
+    // A second raw label that the build did not fetch from Zenodo.
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config.replace(
+            "  raw-data: {path: input}\n",
+            "  raw-data: {path: input}\n  raw-extra: {path: extra}\n",
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("extra")).unwrap();
+    fs::write(root.join("extra/notes.txt"), b"local").unwrap();
+    success(proj(&root, &["build"], &env));
+    fs::remove_dir_all(root.join("input")).unwrap();
+    fs::remove_dir_all(root.join("extra")).unwrap();
+
+    // raw-extra has no recorded origin, so the archive's own error is reported.
+    let before = api.requests().len();
+    let error = failure(proj(&root, &["source", "--version", "current"], &env));
+    assert!(error.contains("Cannot resolve Git origin"), "{error}");
+    assert_eq!(api.requests().len(), before);
+    assert!(!root.join("input").exists());
+
+    // Selecting only the Zenodo label restores it through proj source.
+    success(proj(
+        &root,
+        &["source", "--version", "current", "--label", "raw-data"],
+        &env,
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+}

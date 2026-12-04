@@ -422,7 +422,8 @@ def restore(
     Args:
         labels: Label or labels; None restores the CLI default (raw).
         version: Exact build version; None uses the checkout's version.
-        destination: Recorded destination title; None uses ``archive``.
+        destination: Recorded destination title; None uses ``archive``, then
+            each raw label's recorded Zenodo record or draft.
         clear: Discard destination-only files after staging succeeds.
 
     Returns:

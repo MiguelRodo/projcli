@@ -126,6 +126,29 @@ impl Definition {
     pub(crate) fn extract(&self) -> bool {
         self.extract
     }
+
+    /// The definition that fetches exactly the `version` a build recorded:
+    /// a record ID (from a record or a concept), or `draft:<id>` only for this
+    /// same draft (projr 0.16.0 `.restore_zenodo_sources`). `None` when the
+    /// version is malformed or names another draft.
+    pub(crate) fn recorded(&self, version: &str) -> Option<Self> {
+        let (draft, id) = match version.strip_prefix("draft:") {
+            Some(id) => (true, id),
+            None => (false, version),
+        };
+        if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let selector = match (&self.selector, draft) {
+            (Selector::Draft(own), true) if own == id => Selector::Draft(id.to_owned()),
+            (_, true) => return None,
+            (_, false) => Selector::Record(id.to_owned()),
+        };
+        Some(Self {
+            selector,
+            ..self.clone()
+        })
+    }
 }
 
 /// Metadata resolved before any file download.
@@ -462,6 +485,28 @@ mod tests {
         ] {
             assert!(parse(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn recorded_versions_pin_a_record_or_the_same_draft() {
+        let parse = |value: Value| Definition::parse(&value).unwrap();
+        let concept = parse(serde_json::json!({"concept": 45, "files": "a.csv"}));
+        let pinned = concept.recorded("123").unwrap();
+        assert_eq!(pinned.selector, Selector::Record("123".into()));
+        assert_eq!(pinned.files, concept.files);
+        assert!(concept.recorded("draft:7").is_none());
+        assert!(concept.recorded("1.2.3").is_none());
+        assert!(concept.recorded("draft:").is_none());
+        let draft = parse(serde_json::json!({"draft": 7}));
+        assert_eq!(
+            draft.recorded("draft:7").unwrap().selector,
+            Selector::Draft("7".into())
+        );
+        assert!(draft.recorded("draft:8").is_none());
+        assert_eq!(
+            draft.recorded("9").unwrap().selector,
+            Selector::Record("9".into())
+        );
     }
 
     #[test]

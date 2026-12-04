@@ -76,7 +76,8 @@ during the fetch stops it before anything changes. This is not crash-atomic: a
 killed process can leave a label partly updated. `--version current` delegates to
 [`proj restore`](get.qmd): `--conflict remote` maps to `--clear`, `local` is an
 error, and `--remote` names the destination (a local remote too, as with
-`proj restore --destination local:<title>`).
+`proj restore --destination local:<title>`). Without `--remote` it uses
+restore's default, including each label's recorded Zenodo record.
 
 `proj source` holds the project's build claim (`.projr/build.lock`), so it cannot
 run during a build or alongside a restore. The result lists each label:

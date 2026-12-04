@@ -1376,8 +1376,10 @@ limit (decision of 28 November). Read-only `remotes.zenodo` registrations
 deposition through the Zenodo API, then download the selected files through
 the same path, verifying each against its published MD5 checksum (a file
 without one is used with a warning). A token goes only to the API's own origin; the API
-base comes only from the process environment. Restore of recorded Zenodo inputs
-remains a separate slice.
+base comes only from the process environment. `proj restore` without
+`--destination` falls back from the archive to each raw label's recorded
+Zenodo record (or the same draft) and verifies it against the checkout's
+manifest, as projr 0.16.0's `projr_restore()` does.
 
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
