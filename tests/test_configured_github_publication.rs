@@ -1917,3 +1917,74 @@ fn committing_builds_commit_before_uploading_github_archives() {
     assert!(!root.join(".projr/pending-publications").exists());
     server.finish();
 }
+
+#[test]
+fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    let remote = tempfile::tempdir().unwrap();
+    fs::write(root.join(".gitignore"), "home/\n").unwrap();
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config.replace("  git: false\n", "  git: {commit: true, push: true}\n"),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let output = command(&root, "git").args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let upstream = remote.path().join("upstream.git");
+    let init = command(&root, "git")
+        .args(["init", "--bare", "-q"])
+        .arg(&upstream)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&[
+        "remote",
+        "add",
+        "fixture-upstream",
+        upstream.to_str().unwrap(),
+    ]);
+    git(&["add", "-A"]);
+    git(&["commit", "-m", "fixture"]);
+    git(&["push", "-q", "-u", "fixture-upstream", "HEAD"]);
+    server.state.lock().unwrap().fail_data = true;
+    let failed = invoke(&server, &root, &["build", "--non-interactive"]);
+    assert!(!failed.status.success());
+    let diagnostic = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        diagnostic.contains("publication is pending"),
+        "{diagnostic}"
+    );
+    let build = git(&["rev-parse", "HEAD"]);
+    assert_eq!(git(&["rev-parse", "@{upstream}"]), build);
+    assert!(root.join(".projr/pending-publications").is_dir());
+
+    server.state.lock().unwrap().fail_data = false;
+    success(invoke(
+        &server,
+        &root,
+        &["publish", "retry", "--version", "1.2.4"],
+    ));
+    assert!(
+        server
+            .state
+            .lock()
+            .unwrap()
+            .uploads
+            .contains(&"output-v1.2.4.zip".to_owned())
+    );
+    assert!(!root.join(".projr/pending-publications").exists());
+    assert_eq!(git(&["rev-parse", "HEAD"]), build);
+    server.finish();
+}

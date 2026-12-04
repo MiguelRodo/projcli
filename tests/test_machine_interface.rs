@@ -51,6 +51,7 @@ fn capability_negotiation_does_not_load_a_project() {
         "init readme",
         "init license",
         "init renv",
+        "publish retry",
     ] {
         assert!(
             result["result"]["machine_commands"]

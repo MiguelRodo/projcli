@@ -433,6 +433,8 @@ class FakeCliTests(Base):
             self.last_argv()[2:], ["restore-repo", "--label=raw-data", "--", "o/r", "dir"]
         )
         self.assertEqual(self.call(projcli.restore), {"labels": ["raw-data"]})
+        self.assertEqual(self.call(projcli.publish_retry, version="1.2.3"), "v1.2.3")
+        self.assertEqual(self.last_argv()[2:], ["publish", "retry", "--version=1.2.3"])
         self.assertEqual(self.call(projcli.param_get, "model"), {"seed": 42})
         self.assertEqual(self.call(projcli.yml_get), {"build": {"git": False}})
         self.assertTrue(self.call(projcli.yml_check))

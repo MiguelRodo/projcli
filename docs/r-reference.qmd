@@ -150,6 +150,7 @@ Explicit creation is available through projr_init(description_file=TRUE). Help t
 | projr_restore_repo(repo, path=NULL, label=NULL, remote=NULL, ...) | Clone a GitHub project, then fetch its inputs. |
 | projr_restore_repo_wd(repo, label=NULL, remote=NULL, ...) | The same, into the R working directory. |
 | proj_history(attempt=NULL, limit=20, ...) | Read recorded build outcomes ([proj history](cli/history.qmd)). |
+| projr_publish_retry(project=NULL, version=NULL, ...) | Send what a pushed build left pending ([proj publish retry](cli/publish.qmd)). |
 
 ~~~r
 projr_restore(label = "raw-data", project = ".")
@@ -175,7 +176,9 @@ FALSE; a completed clone is kept. GitHub tokens and GITHUB_SERVER_URL reach the 
 only through env. proj_history has no projr equivalent. All but proj_history need a
 CLI newer than preview.6; an older CLI fails with unsupported_command naming the
 command. Help topics: help("projr_restore"), help("projr_get"),
-help("projr_source") and help("proj_history"), package="projcli".
+help("projr_source"), help("proj_history") and help("projr_publish_retry"),
+package="projcli". projr_publish_retry returns invisible TRUE once every pending
+destination is sent and needs a CLI that advertises publish retry.
 
 ## Dependencies {#dependencies}
 

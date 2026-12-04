@@ -876,7 +876,7 @@ project references during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build."
+%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt with a frozen payload copy when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build until proj publish retry verifies the copy against the upstream build commit and sends what is pending, which removes the receipt."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -884,22 +884,25 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid"] --> P["Push to captured upstream"] --> S
-  D -->|"No"| S["Send ordinary local, then GitHub"]
+  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with a frozen copy of the payload"] --> P["Push to captured upstream"] --> S
+  D -->|"No"| S["Send ordinary local, then GitHub<br/>(from the frozen copy when pushing)"]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
   S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]
   F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
+  Q --> T["proj publish retry: verify the copy against<br/>the build commit, require it upstream and<br/>unchanged settings; send what is pending"]
+  T --> Z["Remove receipt;<br/>no hooks or bump"]
 ```
 
 The committed snapshot lists the sends as `pending`. The later Git receipt
 records the push and send outcomes. The pending receipt is untracked and
 ignored. It holds no credentials or URLs: the Git remote is stored only as a
-digest of its credential-free URL. `proj publish retry` is not implemented
-yet, so for now the only way to clear a pending publication is to remove its
-directory, which abandons the remaining sends. Without pushing no receipt is
+digest of its credential-free URL. [proj publish retry](cli/publish.qmd) sends
+the remaining destinations from the frozen copy; it runs no hooks and does not
+bump the version. Removing the directory instead abandons the remaining sends. Without pushing no receipt is
 written, as in projr, so a failed send does not block the next build. Every
 selected local destination inside the project is Git-ignored. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected
-push, a send failing after the push, and a commit-only build.
+push and its refused and successful retries, a send failing after the push and
+its retry from the frozen copy, and a commit-only build.

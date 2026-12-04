@@ -587,8 +587,11 @@ untracked receipt under `.projr/pending-publications/<build-uuid>/` and pushes;
 only then does it send. The snapshot in the commit lists those sends as
 `pending`, and the Git receipt records their outcomes. A failed push or send
 keeps the commit and skips the next-dev bump. When pushing, the receipt also
-remains and blocks the next production build until it is resolved (retry is a
-follow-up). Without pushing there is no receipt, as in projr: a failed send
+remains and blocks the next production build until it is resolved. The
+receipt holds a frozen copy of the label files, manifests and changelog that
+every send reads, and `proj publish retry` (projr 0.16 `projr_publish_retry()`)
+sends the remaining destinations from it once the upstream contains the build
+commit and the destination settings are unchanged. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
 selected local destination inside the project is Git-ignored, so no send
 leaves untracked files. Builds with CAS or Xet destinations, or with ordinary

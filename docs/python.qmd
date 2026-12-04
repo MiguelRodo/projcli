@@ -170,6 +170,7 @@ by accident.
 | `source(labels=None, *, remote, version, cue, strategy, inspect, conflict, profile)` | `source` | `projr_source()` |
 | `restore_repo(repo, path=None, *, labels, remote)` | `restore-repo` | `projr_restore_repo()`, `projr_restore_repo_wd()` |
 | `history(attempt=None, limit=20)` | `history` | `proj_history()` |
+| `publish_retry(*, version)` | `publish retry` | `projr_publish_retry()` |
 | `init(*, description_file, readme_rmd, renv, citation, title, purpose, contact_name, contact_email, code_license, copyright_holder, author_family, author_given, author_name, git, github)` | `init` | `projr_init()` |
 | `init_plan()` | `init plan` | `projr_init_plan()` |
 | `init_readme(readme_rmd=False, title=None, purpose=None)` | `init readme` | `projr_init_readme()` |
@@ -182,7 +183,7 @@ build, version-set and init helpers return `True` once proj confirms completion;
 `path_get()` and `version_get()` strings, `init_plan()` a dict of booleans, and
 `restore()`, `get_local()`, `get_github()`, `source()`, `restore_repo()` and
 `history()` the CLI's result dict for that command (R returns TRUE/FALSE or named
-paths for some of these).
+paths for some of these). `publish_retry()` returns the published version string.
 
 Argument notes:
 

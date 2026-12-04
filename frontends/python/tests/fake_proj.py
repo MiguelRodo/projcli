@@ -17,6 +17,7 @@ COMMANDS = [
     "init renv",
     "history",
     "restore",
+    "publish retry",
     "source",
     "restore-repo",
     "get local",
@@ -106,7 +107,7 @@ def main():
     if "--project" in args[:4]:
         position = 4
     command = args[position]
-    if command in ("path", "version", "yml", "init", "get") and len(args) > position + 1:
+    if command in ("path", "version", "yml", "init", "get", "publish") and len(args) > position + 1:
         subcommand = args[position + 1]
         if not subcommand.startswith("-"):
             command += " " + subcommand
@@ -125,6 +126,8 @@ def main():
         reply({"initialization": {name: False for name in fields}})
     if command == "history":
         reply({"history": {"entries": []}})
+    if command == "publish retry":
+        reply({"published": "v1.2.3"})
     if command in ("restore", "source", "restore-repo", "get local", "get github"):
         key = {"restore-repo": "restore_repo", "get local": "get", "get github": "get"}
         reply({key.get(command, command): {"labels": ["raw-data"]}})

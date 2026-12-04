@@ -9,6 +9,58 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Publication retry, slice 2 (projr 0.16.2)
+
+- **Same.** `proj publish retry [--version V]` follows `projr_publish_retry()`.
+  It holds the build claim and refuses a tracked receipt. It selects the
+  current branch's receipt, requiring a version when there are several. It
+  checks the frozen payload's digest and that its manifests and changelog
+  equal the build commit's. It fetches the original upstream branch and
+  requires it to contain the build commit. It rebuilds the destinations from
+  the current configuration with the build's profile, one-off archive request
+  and placeholder values, and refuses changed settings ("Restore the original
+  destination settings..."). It then sends each unfinished destination,
+  marking the receipt, and removes it. It runs no scripts or hooks, does not
+  push and leaves the checkout version alone. The build freezes, like
+  `.pub_pending_start`, every label's CSV-recorded files (MD5-checked),
+  `.projr/manifests` and `CHANGELOG.md` into `files/`, and its first sends
+  already read that copy, as projr's do. R gains
+  `projr_publish_retry(project, version)` and Python `publish_retry(version=)`.
+  [projr 0.16.2 publication-retry.R](https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/publication-retry.R)
+- **Different.**
+  - The receipt saves a BLAKE3 digest of each destination's send settings
+    rather than projr's digest of its whole send plan, plus the build's
+    profile, `HEAD` text, times and one-off archive request (no URLs or
+    credentials).
+  - A destination entered before a failure is resent in full. projr compares
+    per-destination history tokens to skip completed work (`own_result`) and
+    refuses when another build published there in between. projcli records no
+    such tokens yet (#945/#962).
+  - The build's attempt receipt is not updated after a retry.
+  - The blocking message now names the retry command. Receipts from slice 1
+    (no frozen copy) cannot be retried.
+  - The frozen copy reads labels from `files/labels/<encoded label>/`. projr
+    names them by digest. Both are private layouts.
+- **Tests.** `tests/test_real_git_publication.rs`:
+  - a rejected push, then retries refused for a missing upstream commit,
+    changed destination settings and a tampered copy, each with nothing sent;
+    then a successful retry after the commit is upstream, after which the next
+    build succeeds;
+  - a send failing after the push, then a retry that sends the frozen bytes
+    although the working-tree output was edited.
+
+  `tests/test_configured_github_publication.rs` covers a mocked GitHub upload
+  failing after a real local push, then `publish retry --version 1.2.4`
+  uploading the archive. `tests/test_machine_interface.rs` covers the
+  capability list. The R parity test and Python unit tests cover argument
+  vectors. Not covered: several receipts on one branch, retry after a partial
+  archive-structure send, and live GitHub.
+- **Ponytail (full) review.** The send functions gained one `frozen` input
+  instead of a second retry-only send path. Destination guards still resolve
+  against the project root, and only manifests, the changelog and label
+  sources come from the copy. Retry reuses the build's own destination
+  resolution, Release preparation and providers.
+
 ## Push-first publication, slice 1 (projr 0.16.0)
 
 - **Same.** A committing production build commits before sending archives.
@@ -27,7 +79,8 @@ below. Local R/Docker workloads have not been run.
     same visible order.
   - The receipt records destination groups (`ordinary_local`,
     `github_release`), not projr's per-title keys with history tokens.
-  - It does not yet hold frozen copies of the payload; retry will add them.
+  - It does not yet hold frozen copies of the payload; slice 2 (above) adds
+    them.
   - A new production build is refused while a receipt has unsent
     destinations. projr leaves that to the retry command. A receipt whose
     destinations are all done (a failed cleanup) does not block.
@@ -52,9 +105,8 @@ below. Local R/Docker workloads have not been run.
 - **New evidence contract.** The committed attempt snapshot lists the sends
   as `pending`. The `<id>.git.json` receipt gains an optional `operations`
   list with their outcomes; older receipts still decode.
-- **Not yet.** `projr_publish_retry()` (`proj publish retry`) and its frozen
-  payload, push-first for CAS/Xet, and the per-destination history recheck
-  (#945/#962).
+- **Not yet.** Push-first for CAS/Xet, and the per-destination history
+  recheck (#945/#962). Retry and the frozen payload are slice 2 (above).
 - **Tests.** `tests/test_real_git_publication.rs` uses a real bare upstream
   and isolated Git configuration. It covers:
   - push-first success: upstream at the build commit, the archive naming that

@@ -88,6 +88,11 @@ pub enum Commands {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Resend what a pushed build left unpublished (projr projr_publish_retry).
+    Publish {
+        #[command(subcommand)]
+        command: PublishCommands,
+    },
     /// Fetch raw inputs from the remotes that supply them (projr projr_source).
     Source {
         /// Labels to fetch (repeat or comma-separate); default: each source's selection.
@@ -239,6 +244,19 @@ pub enum Commands {
         /// Quarto profile/quiet/execute_params, rmd quiet/params, bookdown quiet.
         #[arg(long, value_name = "JSON", value_parser = parse_args_engine)]
         args_engine: Option<serde_json::Value>,
+    },
+}
+
+/// `proj publish` actions.
+#[derive(Subcommand)]
+pub enum PublishCommands {
+    /// Send the destinations a pushed build left pending, from the copy its
+    /// receipt froze. Runs no scripts or hooks and keeps the checkout version.
+    Retry {
+        /// Build version, with or without a leading v; needed when this
+        /// branch has several pending publications.
+        #[arg(long)]
+        version: Option<String>,
     },
 }
 
@@ -849,6 +867,12 @@ fn main() {
                 serde_json::to_string_pretty(&result).expect("Get result is serializable")
             ),
             Err(error) => fail(format_args!("Get failed: {error:#}")),
+        },
+        Commands::Publish {
+            command: PublishCommands::Retry { version },
+        } => match proj::publish_retry::retry(&root, version.as_deref()) {
+            Ok(version) => println!("{}", serde_json::json!({ "published": version })),
+            Err(error) => fail(format_args!("Publication retry failed: {error:#}")),
         },
         command @ Commands::Source { .. } => match source_inputs(&root, command) {
             Ok(result) => println!(

@@ -67,6 +67,7 @@ The existing R package remains outside this effort's edit scope.
     - `docs/cli/path.qmd` – Reference documentation for path resolution and temporary build cache locations.
     - `docs/cli/ignore.qmd` – Reference documentation for `proj ignore` logic, protected lists, and boundaries.
     - `docs/cli/reproduce.qmd` – Replay a local script build, prepare its checkout and compare its recorded outputs.
+    - `docs/cli/publish.qmd` – `proj publish retry`: resend a pushed build's pending destinations from its frozen receipt copy.
     - *Add new `docs/cli` qmds as needed, and update their functional descriptions here.*
 - Keep command reference pages aligned with implemented behavior and `--help`. Separately label approved target behavior, proposals and known gaps in the behavior contract. Do not rewrite approved behavior to match a defective implementation. Avoid blank pages or placeholders.
 
@@ -459,7 +460,11 @@ Publication-enabled production builds retain allowlisted JSON evidence in
 .projr/attempts. Push-first (projr 0.16, #995): committing builds with only
 ordinary local/GitHub destinations seal with sends pending, commit, save an
 untracked credential-free .projr/pending-publications receipt when pushing,
-push, then send; send outcomes go in the Git receipt. CAS/Xet keep send-first. Keep the pre-Git snapshot immutable once sealed; write the final Git
+push, then send; send outcomes go in the Git receipt. CAS/Xet keep send-first.
+The receipt freezes CSV-verified label files, manifests and CHANGELOG; first sends
+and `proj publish retry` read only that copy. Retry verifies it against the build
+commit, requires that commit upstream and unchanged send settings, runs no hooks
+and never pushes; keep its refused/successful real-Git and mocked GitHub tests. Keep the pre-Git snapshot immutable once sealed; write the final Git
 and finalization outcome to a new receipt for the next ordinary commit. Never
 create recursive bookkeeping commits or infer remote rollback from a failed
 request. Mark possible activity durably before provider/Git entry. Preserve

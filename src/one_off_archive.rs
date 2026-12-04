@@ -13,7 +13,8 @@ use serde_json::{Map, Value};
 pub const TITLE: &str = "archive";
 
 /// Which directories a one-off archive sends.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ArchiveContent {
     /// projr's `TRUE`: every output, raw and docs class label.
     All,
@@ -31,7 +32,8 @@ pub enum ArchiveContent {
 /// let request = proj::one_off_archive::OneOffArchives::default();
 /// assert!(request.always && !request.is_requested());
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OneOffArchives {
     /// Local archive request (projr `archive_local`).
     pub local: Option<ArchiveContent>,

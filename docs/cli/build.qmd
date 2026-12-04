@@ -260,12 +260,12 @@ automatically rerun analysis to retry a failed upload.
 
 In development source (projr 0.16.0), a committing build whose destinations are
 all ordinary local or GitHub commits first. When pushing, it then writes a
-receipt under `.projr/pending-publications/<build-uuid>/`, pushes, and sends
-the archives only after the push succeeds. If the push or a send fails, the
-receipt remains and the next production build is refused until it is
-resolved. `proj publish retry` is planned; until then, push the commit and
-send those destinations yourself, or accept that they stay unsent, then remove
-the receipt directory. Without pushing, no receipt is written, so a failed
+receipt under `.projr/pending-publications/<build-uuid>/` with a frozen copy of
+what it publishes, pushes, and sends the archives from that copy only after the
+push succeeds. If the push or a send fails, the receipt remains and the next
+production build is refused until it is resolved: make sure the upstream
+contains the build commit, then run [proj publish retry](publish.qmd), or
+remove the receipt directory to give up on those destinations. Without pushing, no receipt is written, so a failed
 send does not block the next build. Builds with CAS or Xet destinations, or
 with ordinary remotes that set a `manifest` field, still send before
 committing.
