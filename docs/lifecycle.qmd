@@ -880,7 +880,7 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/&lt;uuid&gt;"] --> P["Push to captured upstream"] --> S
+  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid"] --> P["Push to captured upstream"] --> S
   D -->|"No"| S["Send ordinary local, then GitHub"]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]

@@ -1868,11 +1868,6 @@ fn buildlog_only_restore_uses_the_recorded_github_repository() {
 fn committing_builds_commit_before_uploading_github_archives() {
     let server = Server::start();
     let (_temporary, root) = setup(&server);
-    fs::write(
-        root.join("home/gitconfig"),
-        "[user]\n  name = Fixture\n  email = fixture@example.invalid\n[commit]\n  gpgsign = false\n",
-    )
-    .unwrap();
     fs::write(root.join(".gitignore"), "home/\n").unwrap();
     let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
     fs::write(
@@ -1889,6 +1884,10 @@ fn committing_builds_commit_before_uploading_github_archives() {
         );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
+    // Repository-local identity: a global file at a verbatim Windows path breaks Git.
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
     git(&["add", "-A"]);
     git(&["commit", "-m", "fixture"]);
     success(invoke(&server, &root, &["build", "--non-interactive"]));

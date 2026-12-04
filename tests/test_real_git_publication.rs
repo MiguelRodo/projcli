@@ -336,7 +336,14 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
 
     /// Add an ordinary local archive outside the project and commit it.
     fn with_local_destination(&self) -> PathBuf {
-        let delivery = self.root.parent().unwrap().join("delivery");
+        // A canonical path: macOS temporary directories sit behind the /var link.
+        let delivery = self
+            .root
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join("delivery");
         fs::create_dir(&delivery).unwrap();
         let config = fs::read_to_string(self.root.join("_projr.yml")).unwrap();
         fs::write(
