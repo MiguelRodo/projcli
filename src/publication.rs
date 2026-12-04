@@ -21,6 +21,9 @@ pub(crate) struct LocalPublication {
     /// Physical root holding per-label latest directories and shared metadata.
     pub(crate) base: Utf8PathBuf,
     labels: Vec<(String, Utf8PathBuf)>,
+    // `code`/`package` artifacts this destination receives; their sources are
+    // the build's artifact workspace (`release_artifacts`).
+    generated: Vec<String>,
     history: Option<crate::publication_history::History>,
     append: bool,
     archive: bool,
@@ -40,6 +43,10 @@ impl LocalPublication {
     /// Labels and the directories their files are read from.
     pub(crate) fn labels(&self) -> &[(String, Utf8PathBuf)] {
         &self.labels
+    }
+    /// Generated `code`/`package` labels, read only from an artifact workspace.
+    pub(crate) fn generated(&self) -> &[String] {
+        &self.generated
     }
     /// Reads every label from `sources` (a frozen publication payload).
     pub(crate) fn read_from(&mut self, sources: &BTreeMap<String, Utf8PathBuf>) {
@@ -142,11 +149,15 @@ pub(crate) fn configured(
     templates: &crate::template::Templates,
 ) -> anyhow::Result<Vec<LocalPublication>> {
     let mut targets = Vec::new();
-    let declared: Map<String, Value> = config
+    let mut declared: Map<String, Value> = config
         .directories
         .keys()
         .map(|key| (key.clone(), Value::Null))
         .collect();
+    // projr 0.16.1: listed `code`/`package` content generates release artifacts.
+    for name in crate::release_artifacts::NAMES {
+        declared.entry(name).or_insert(Value::Null);
+    }
     let content_context = serde_json::json!({"directories":declared});
     for (title, value) in raw.into_iter().flatten() {
         anyhow::ensure!(
@@ -238,7 +249,16 @@ pub(crate) fn configured(
             "Configured local publication currently requires path-append-label: true"
         );
         let mut selected = Vec::new();
+        let mut generated = Vec::new();
         for label in labels {
+            if crate::release_artifacts::is_generated(&label, |name| {
+                config.directories.contains_key(name)
+            }) {
+                // Never read: sends redirect it to the artifact workspace.
+                selected.push((label.clone(), root.join(".projr/generated").join(&label)));
+                generated.push(label);
+                continue;
+            }
             let directory = config
                 .directories
                 .get(&label)
@@ -261,6 +281,7 @@ pub(crate) fn configured(
             base,
             history: None,
             labels: selected,
+            generated,
             append: definition.path_append_label.unwrap_or(true),
             archive,
             strategy,
@@ -725,6 +746,7 @@ pub(crate) fn staging_target(
         path: String::new(),
         base,
         labels,
+        generated: Vec::new(),
         append: true,
         archive,
         strategy,

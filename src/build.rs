@@ -835,6 +835,29 @@ pub fn build_project_with_policies(
             Some(&cas_others),
             &templates,
         )?;
+        // projr 0.16.1 `.build_release_check`: refuse `code`/`package` content
+        // the build cannot generate before any hook runs. Builds that commit
+        // send only after the commit unless a destination writes project
+        // references (the `commit_first` condition below).
+        let generated = crate::publish_retry::generated(&ordinary);
+        if publishing && !generated.is_empty() {
+            let commit_before_send = !ordinary
+                .iter()
+                .any(|target| target.writes_project_metadata())
+                && !github.iter().any(|target| target.writes_project_metadata())
+                && config.dest.is_empty()
+                && cas_trees.is_empty()
+                && xet.is_empty()
+                && github_xet.is_empty()
+                && github_cas.is_empty();
+            crate::release_artifacts::check(
+                project_root,
+                &environment,
+                &generated,
+                config.git.commit,
+                commit_before_send,
+            )?;
+        }
         if publishing {
             for target in &mut ordinary {
                 target.capture_history()?;
@@ -1989,6 +2012,8 @@ pub fn build_project_with_policies(
                 .unwrap_or_default();
             // A pushed build sends from the frozen payload of its receipt.
             let mut frozen: Option<camino::Utf8PathBuf> = None;
+            // Otherwise local sends of generated artifacts read this workspace.
+            let mut frozen_local: Option<camino::Utf8PathBuf> = None;
             // projr 0.16.1: `build.git.tag` pushes `v<version>` with the commit.
             let version_tag =
                 (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
@@ -2063,7 +2088,15 @@ pub fn build_project_with_policies(
                                     files: String::new(),
                                 }),
                             },
-                            |payload| targets.freeze(project_root, payload, &version),
+                            |payload| {
+                                targets.freeze(
+                                    project_root,
+                                    payload,
+                                    &version,
+                                    &environment,
+                                    git_outcome.head.as_deref(),
+                                )
+                            },
                         )
                     });
                     let pending = created.and_then(|pending| {
@@ -2099,6 +2132,33 @@ pub fn build_project_with_policies(
                         false,
                     )?;
                 }
+                // Without a receipt, generated artifacts go to a private
+                // workspace so the project's manifests never record them.
+                let _workspace = if output_run && frozen.is_none() && !generated.is_empty() {
+                    let workspace = tempfile::Builder::new()
+                        .prefix("proj-artifacts-")
+                        .tempdir()?;
+                    let path = camino::Utf8Path::from_path(workspace.path())
+                        .context("Artifact workspace path must be UTF-8")?
+                        .to_owned();
+                    crate::publish_retry::stage_artifacts(
+                        project_root,
+                        &path,
+                        &environment,
+                        if commit_first {
+                            git_outcome.head.as_deref()
+                        } else {
+                            None
+                        },
+                        &initial_version.to_string(true),
+                        &generated,
+                    )?;
+                    crate::publish_retry::read_generated_from(&mut ordinary, &path);
+                    frozen_local = Some(path);
+                    Some(workspace)
+                } else {
+                    None
+                };
                 if config.output_run.unwrap_or(true) {
                     let local_publication = crate::publication_history::Build {
                         build_version: initial_version.to_string(false),
@@ -2134,7 +2194,7 @@ pub fn build_project_with_policies(
                                 &ordinary,
                                 &initial_version.to_string(true),
                                 Some((&local_publication, &eligible)),
-                                frozen.as_deref(),
+                                frozen_local.as_deref().or(frozen.as_deref()),
                             )
                         },
                         |effects| Some(effects.len()),

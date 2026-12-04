@@ -336,6 +336,11 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
 
     /// Add an ordinary local archive outside the project and commit it.
     fn with_local_destination(&self) -> PathBuf {
+        self.with_local_content("[output]")
+    }
+
+    /// Like `with_local_destination`, with the given destination content.
+    fn with_local_content(&self, content: &str) -> PathBuf {
         // A canonical path: macOS temporary directories sit behind the /var link.
         let delivery = self
             .root
@@ -350,7 +355,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             self.root.join("_projr.yml"),
             config.replace("  restrictions:\n", "  dest: [delivery]\n  restrictions:\n")
                 + &format!(
-                    "remotes:\n  local:\n    delivery:\n      path: {}\n      content: [output]\n",
+                    "remotes:\n  local:\n    delivery:\n      path: {}\n      content: {content}\n",
                     serde_json::to_string(delivery.to_str().unwrap()).unwrap()
                 ),
         )
@@ -3144,4 +3149,230 @@ fn an_existing_upstream_version_tag_fails_before_the_build() {
     assert_eq!(fixture.text(&["rev-parse", "HEAD"]), initial);
     assert!(!fixture.root.join("released/results.csv").exists());
     assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+/// Runs `git archive --format=tar.gz` of `commit` in the fixture.
+fn code_archive(fixture: &Fixture, commit: &str) -> Vec<u8> {
+    fixture.git(&["archive", "--format=tar.gz", commit])
+}
+
+#[test]
+fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_project() {
+    let fixture = Fixture::new(false);
+    let delivery = fixture.with_local_content("[output, code]");
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    let archive = delivery.join("code/v1.2.4/source-v1.2.4.tar.gz");
+    assert_eq!(fs::read(&archive).unwrap(), code_archive(&fixture, &build));
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    // The destination's manifests record the artifact.
+    let store = camino::Utf8PathBuf::from_path_buf(delivery.join("manifests")).unwrap();
+    let rows = proj::manifest_store::read(&store, Some("code"), None).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].r#fn, "source-v1.2.4.tar.gz");
+    assert_eq!(rows[0].version, "v1.2.4");
+    assert_eq!(
+        rows[0].hash,
+        format!("{:x}", md5::compute(fs::read(&archive).unwrap()))
+    );
+    // The project's own manifests never do.
+    assert!(!fixture.root.join(".projr/manifests/code").exists());
+    assert!(
+        fixture
+            .git(&["ls-tree", "-r", "--name-only", "HEAD", ".projr/manifests"])
+            .split(|b| *b == b'\n')
+            .all(|path| !path.starts_with(b".projr/manifests/code"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retry_resends_the_frozen_code_archive() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_content("[output, code]");
+    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = fixture.build(false);
+    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!result.status.success());
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    let expected = code_archive(&fixture, &build);
+    let pending = fixture.pending_publication();
+    let payload = fixture
+        .root
+        .join(".projr/pending-publications")
+        .join(pending["id"].as_str().unwrap())
+        .join("files");
+    assert_eq!(
+        fs::read(payload.join("labels/code/source-v1.2.4.tar.gz")).unwrap(),
+        expected
+    );
+    assert!(payload.join(".projr/manifests/code/versions.csv").is_file());
+    assert!(!fixture.root.join(".projr/manifests/code").exists());
+
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("code/v1.2.4/source-v1.2.4.tar.gz")).unwrap(),
+        expected
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
+fn remotes_content_is_the_default_and_explicit_content_wins() {
+    let fixture = Fixture::new(false);
+    let parent = fixture.root.parent().unwrap().canonicalize().unwrap();
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("  restrictions:\n", "  dest: [a, b]\n  restrictions:\n")
+            + &format!(
+                "remotes:\n  content: [code]\n  local:\n    a:\n      path: {}\n    b:\n      path: {}\n      content: [output]\n",
+                serde_json::to_string(parent.join("a").to_str().unwrap()).unwrap(),
+                serde_json::to_string(parent.join("b").to_str().unwrap()).unwrap()
+            ),
+    )
+    .unwrap();
+    fixture.git(&["commit", "-qam", "two destinations"]);
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(parent.join("a/code/v1.2.4/source-v1.2.4.tar.gz").is_file());
+    assert!(!parent.join("a/output").exists());
+    assert!(parent.join("b/output/v1.2.4/results.csv").is_file());
+    assert!(!parent.join("b/code").exists());
+}
+
+/// A build with `config` added refuses before any hook or script runs.
+fn refused(fixture: &Fixture, config: &str, message: &str) {
+    let original = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(fixture.root.join("_projr.yml"), original + config).unwrap();
+    fixture.git(&[
+        "commit",
+        "--allow-empty",
+        "-qam",
+        "configure a refused destination",
+    ]);
+    let head = fixture.text(&["rev-parse", "HEAD"]);
+    let result = fixture.build(false);
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(diagnostic.contains(message), "{diagnostic}");
+    assert!(!fixture.root.join("released/results.csv").exists());
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        fs::read(fixture.root.join("VERSION")).unwrap(),
+        b"v1.2.3-4\n"
+    );
+}
+
+#[test]
+fn code_is_refused_before_hooks_without_build_commits() {
+    let fixture = Fixture::new(false);
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("commit: true", "commit: false"),
+    )
+    .unwrap();
+    let delivery = fixture.with_local_content("[output, code]");
+    refused(
+        &fixture,
+        "",
+        "Publishing code requires a Git checkout and build commits",
+    );
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+}
+
+#[test]
+fn code_is_refused_for_github_and_cas_destinations() {
+    for (config, message) in [
+        (
+            "remotes:\n  github:\n    release:\n      content: [code]\n",
+            "Publishing code to GitHub destination release is not supported yet",
+        ),
+        (
+            "remotes:\n  local:\n    store:\n      path: ../store\n      structure: cas\n      manifest-style: flat\n      content: [code]\n",
+            "Publishing code to CAS destination store is not supported yet",
+        ),
+    ] {
+        let fixture = Fixture::new(false);
+        let original = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+        let title = if config.contains("github") {
+            "release"
+        } else {
+            "store"
+        };
+        fs::write(
+            fixture.root.join("_projr.yml"),
+            original.replace(
+                "  restrictions:\n",
+                &format!("  dest: [{title}]\n  restrictions:\n"),
+            ),
+        )
+        .unwrap();
+        refused(&fixture, config, message);
+    }
+}
+
+#[test]
+fn package_publishes_the_r_source_tarball_built_from_the_commit() {
+    let available = Command::new("R")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !available {
+        eprintln!("skipping: R is not available");
+        return;
+    }
+    let fixture = Fixture::new(false);
+    fs::write(
+        fixture.root.join("DESCRIPTION"),
+        "Package: artpkg\nTitle: Release Artifact Fixture\nVersion: 1.2.3-4\n\
+         Authors@R: person('A', 'B', email = 'a@example.invalid', role = c('aut', 'cre'))\n\
+         Description: A fixture package.\nLicense: MIT\nEncoding: UTF-8\n",
+    )
+    .unwrap();
+    fs::write(fixture.root.join("NAMESPACE"), "").unwrap();
+    fs::write(
+        fixture.root.join(".Rbuildignore"),
+        "^analysis\\.py$\n^released$\n^_projr\\.yml$\n^VERSION$\n",
+    )
+    .unwrap();
+    let delivery = fixture.with_local_content("[package]");
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    // settings.sync-description-version gives the build commit's DESCRIPTION
+    // the build version, so the tarball carries it too.
+    assert!(
+        String::from_utf8(fixture.git(&["show", "HEAD:DESCRIPTION"]))
+            .unwrap()
+            .contains("Version: 1.2.4\n")
+    );
+    let published: Vec<_> = fs::read_dir(delivery.join("package/v1.2.4"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(published, ["artpkg_1.2.4.tar.gz"]);
+    assert!(!fixture.root.join(".projr/manifests/package").exists());
 }

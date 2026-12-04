@@ -27,6 +27,9 @@ pub struct Registry {
     pub cas: Map<String, Value>,
     /// Experimental local Xet definitions, independent of current uploads.
     pub xet: Map<String, Value>,
+    /// `remotes.content` (projr 0.16.2): the content of a selected remote that
+    /// declares none and gets none from `build.dest`.
+    pub content: Option<Vec<String>>,
 }
 
 /// Compatibility name for the initially ordinary-only registry type.
@@ -40,6 +43,7 @@ struct RegistryWire {
     project: Option<Map<String, Value>>,
     url: Option<Map<String, Value>>,
     zenodo: Option<Map<String, Value>>,
+    content: Option<Value>,
 }
 impl<'de> Deserialize<'de> for RemotesConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
@@ -66,6 +70,21 @@ impl<'de> Deserialize<'de> for RemotesConfig {
                 registry.local.insert(name, value);
             }
         }
+        registry.content = wire
+            .content
+            .map(|value| match value {
+                Value::Array(items) => items
+                    .into_iter()
+                    .map(|item| match item {
+                        Value::String(label) => Ok(label),
+                        _ => Err("remotes.content must list labels"),
+                    })
+                    .collect(),
+                Value::String(label) => Ok(vec![label]),
+                _ => Err("remotes.content must list labels"),
+            })
+            .transpose()
+            .map_err(serde::de::Error::custom)?;
         registry.github = wire.github.unwrap_or_default();
         for value in registry.github.values() {
             if value.get("structure").and_then(Value::as_str) == Some("xet") {
@@ -414,12 +433,33 @@ pub(crate) fn validate_definition(value: &Value) -> Result<()> {
 }
 fn selected_definition(
     config: &ProjConfig,
+    provider: &str,
+    title: &str,
     value: &Value,
     subset: Option<Vec<String>>,
     send: Map<String, Value>,
 ) -> Result<Value> {
     validate_definition(value)?;
+    let structure = value.get("structure").and_then(Value::as_str);
+    // Only ordinary local destinations send generated `code`/`package` so far.
+    let kind = match (provider, structure) {
+        (_, Some("cas")) => Some("CAS"),
+        (_, Some("xet")) => Some("Xet"),
+        ("github", _) => Some("GitHub"),
+        _ => None,
+    };
+    let generated = |label: &str| {
+        crate::release_artifacts::is_generated(label, |name| config.directories.contains_key(name))
+    };
     let declared_content = value.get("content");
+    if let (Some(kind), Some(Value::Array(labels))) = (kind, declared_content) {
+        for label in labels.iter().filter_map(Value::as_str) {
+            anyhow::ensure!(
+                !generated(label),
+                "Publishing {label} to {kind} destination {title} is not supported yet"
+            );
+        }
+    }
     let mut value = value.clone();
     let mapping = value
         .as_object_mut()
@@ -442,12 +482,28 @@ fn selected_definition(
     }
     if let Some(labels) = subset {
         crate::path_safety::validate_directory_labels(labels.iter().map(String::as_str))?;
-        let context = serde_json::json!({"directories":config.directories.keys().map(|label|(label.clone(),Value::Null)).collect::<Map<_,_>>()});
+        let mut directories: Map<_, _> = config
+            .directories
+            .keys()
+            .map(|label| (label.clone(), Value::Null))
+            .collect();
+        for name in crate::release_artifacts::NAMES {
+            directories.entry(name).or_insert(Value::Null);
+        }
+        let context = serde_json::json!({ "directories": directories });
         for label in &labels {
-            anyhow::ensure!(
-                config.directories.contains_key(label),
-                "Destination references an undeclared label: {label}"
-            );
+            if generated(label) {
+                if let Some(kind) = kind {
+                    anyhow::bail!(
+                        "Publishing {label} to {kind} destination {title} is not supported yet"
+                    );
+                }
+            } else {
+                anyhow::ensure!(
+                    config.directories.contains_key(label),
+                    "Destination references an undeclared label: {label}"
+                );
+            }
             if let Some(content) = declared_content {
                 anyhow::ensure!(
                     crate::restore::content_has(Some(content), label, &context)?,
@@ -457,7 +513,28 @@ fn selected_definition(
         }
         mapping.insert("content".into(), serde_json::to_value(labels)?);
     } else if declared_content.is_none() {
-        mapping.insert("content".into(), Value::Bool(true));
+        // projr 0.16.2 `remotes.content`, else every eligible label.
+        let content = match &config.remotes.registry.content {
+            Some(labels) => {
+                for label in labels {
+                    if generated(label) {
+                        if let Some(kind) = kind {
+                            anyhow::bail!(
+                                "Publishing {label} to {kind} destination {title} is not supported yet"
+                            );
+                        }
+                    } else {
+                        anyhow::ensure!(
+                            config.directories.contains_key(label),
+                            "remotes.content references an undeclared label: {label}"
+                        );
+                    }
+                }
+                serde_json::to_value(labels)?
+            }
+            None => Value::Bool(true),
+        };
+        mapping.insert("content".into(), content);
     }
     Ok(value)
 }
@@ -515,22 +592,23 @@ pub(crate) fn selected(config: &ProjConfig) -> Result<Selected> {
     {
         if provider == "github" {
             let value = &config.remotes.registry.github[&title];
-            let selected = selected_definition(config, value, subset, send)?;
+            let selected = selected_definition(config, provider, &title, value, subset, send)?;
             match value.get("structure").and_then(Value::as_str) {
                 Some("xet") => github_xet.insert(title, selected),
                 Some("cas") => github_cas.insert(title, selected),
                 _ => github.insert(title, selected),
             };
         } else if let Some(value) = config.remotes.registry.local.get(&title) {
-            local.insert(title, selected_definition(config, value, subset, send)?);
+            let selected = selected_definition(config, provider, &title, value, subset, send)?;
+            local.insert(title, selected);
         } else if let Some(value) = config.remotes.registry.xet.get(&title) {
-            let value = selected_definition(config, value, subset, send)?;
+            let value = selected_definition(config, provider, &title, value, subset, send)?;
             xet.push(crate::xet_remote::Selection {
                 title,
                 definition: crate::xet_remote::definition(&value)?,
             });
         } else if let Some(value) = config.remotes.registry.cas.get(&title) {
-            let value = selected_definition(config, value, subset, send)?;
+            let value = selected_definition(config, provider, &title, value, subset, send)?;
             cas.push(crate::cas_remote::Selection {
                 title,
                 definition: crate::cas_remote::Definition::parse(&value)?,
@@ -550,6 +628,12 @@ pub(crate) fn selected(config: &ProjConfig) -> Result<Selected> {
                 crate::path_safety::validate_directory_labels(labels.iter().map(String::as_str))?;
                 let mut content = Vec::new();
                 for label in labels {
+                    anyhow::ensure!(
+                        !crate::release_artifacts::is_generated(&label, |name| {
+                            config.directories.contains_key(name)
+                        }),
+                        "Publishing {label} to legacy CAS destination {title} is not supported yet"
+                    );
                     anyhow::ensure!(
                         config
                             .directories
@@ -632,6 +716,36 @@ mod tests {
         assert_eq!(local["B"]["content"], serde_json::json!(["output"]));
         assert!(targets.legacy_cas.is_empty());
         assert!(definition_of(&config, "local", "A").is_some());
+    }
+    #[test]
+    fn remotes_content_defaults_selected_remotes_without_content() {
+        let mut config = example();
+        config.remotes.registry.content = Some(vec!["output".into(), "code".into()]);
+        dest(&mut config, serde_json::json!(["A", "B"]));
+        let local = selected(&config).unwrap().local.unwrap();
+        assert_eq!(local["A"]["content"], serde_json::json!(["raw"]));
+        assert_eq!(local["B"]["content"], serde_json::json!(["output", "code"]));
+        // A destination's own selection wins over the default.
+        dest(&mut config, serde_json::json!({"B":{"content":["code"]}}));
+        let local = selected(&config).unwrap().local.unwrap();
+        assert_eq!(local["B"]["content"], serde_json::json!(["code"]));
+    }
+    #[test]
+    fn generated_content_is_local_only_unless_declared() {
+        let mut config = example();
+        config
+            .remotes
+            .registry
+            .github
+            .insert("R".into(), serde_json::json!({"content":["package"]}));
+        dest(&mut config, serde_json::json!(["R"]));
+        let error = selected(&config).err().unwrap().to_string();
+        assert!(error.contains("package to GitHub destination R is not supported yet"));
+        config.directories.insert(
+            "package".into(),
+            serde_json::from_value(serde_json::json!({"path":"pkg"})).unwrap(),
+        );
+        assert!(selected(&config).is_ok());
     }
     #[test]
     fn name_list_and_mapping_forms_follow_projr() {
