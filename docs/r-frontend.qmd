@@ -157,7 +157,7 @@ build:
 
 Document defaults off and uses installed devtools. An output-enabled production
 build renders an existing root README.Rmd with rmarkdown. Set
-`build.r.readme: false` to opt out. When the README refers directly to the
+`build.readme: false` to opt out. When the README refers directly to the
 project package, pkgbuild prepares the current package source for installation
 in a private library that is removed when the R process exits.
 Current source takes both snapshots by default in a production output build

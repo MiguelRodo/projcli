@@ -9,6 +9,29 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## `build.readme` spelling (projr 0.16.0)
+
+- **Same.** `build.readme: false` skips the production README.Rmd render, and an
+  absent setting renders an existing root README.Rmd.
+  [projr 0.16.0 build-post.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/build-post.R#L185-L189)
+- **Different.** `build.readme: true` without README.Rmd fails before hooks;
+  projr skips silently. Explicit `null` and non-boolean values are rejected in
+  every layer so profile null-inheritance cannot hide them. The earlier projcli
+  spelling `build.r.readme` moves to `build.readme` within its own file;
+  setting both in one file is an error. The effective-configuration fingerprint
+  hashes the value at its earlier `build.r` position, so attempt records
+  written before the rename still match on replay.
+- **Not ported.** projr 0.16.0 fails before a build with `build.readme: false`
+  when a usethis README pre-commit hook would reject changed README files. A
+  projcli Git build already requires a clean tree including untracked files, so
+  that preflight condition cannot arise; a script that edits README.Rmd during
+  the build is outside both checks.
+- **Tests.** `test_r_housekeeping` covers both spellings, cross-spelling
+  profile precedence, both-in-one-layer rejection and null/string rejection.
+  `config_evidence` unit tests cover fingerprint equality across spellings.
+- **Ponytail (full).** Reuses the existing per-layer normalisation used for
+  `build.r.renv-snapshot`; no new action plumbing.
+
 ## Named credentials for configured GitHub Release operations
 
 - **Same.** A configured GitHub token name selects its normalised
@@ -4469,7 +4492,7 @@ the earlier README opt-in default for production output builds.
   DESCRIPTION trigger a source build, private library installation and fresh
   render. A plain README skips the package build.
   [projr build-post.R](https://github.com/SATVILab/projr/blob/1ec4064701b0cc7c11c00048acc957369e055383/R/build-post.R#L148-L232).
-- **Different.** `build.r.readme: false` opts out, and `true` requires an
+- **Different.** `build.readme: false` opts out, and `true` requires an
   existing README.Rmd. The CLI checks for installed render dependencies before
   hooks and keeps README.md and README_files in managed recovery.
 - **Tests.** `test_r_housekeeping` covers option validation, independent
@@ -5125,9 +5148,10 @@ and `R/build.R:40-46,221-224,345-358`.
   script list is always explicit, so an empty combination runs no analysis.
   `--scripts` on `proj build-dev` replaces the inline scripts in their position.
   Pipeline hook files are excluded from automatic discovery.
-- **Different (user decision D4, reported as SATVILab/projr#1074):** a development
-  build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline
-  hooks run only when `dev.pipeline` or `--pipeline` selects them. projr runs them.
+- **Same since projr 0.16.0 (user decision D4, reported as SATVILab/projr#1074):**
+  a development build that inherits `build.pipeline` runs its scripts but not its
+  hooks; pipeline hooks run only when `dev.pipeline` or `--pipeline` selects them.
+  projr 0.15.0 and earlier ran them. [projr 0.16.0 pipeline.R](https://github.com/SATVILab/projr/blob/e619101f630d96316dce6056381ad1228d744f08/R/pipeline.R#L79-L119)
 - **Different:** projr passes the argument through the `PROJR_PIPELINE` environment
   variable and so also honours a user-set value; projcli reads only `--pipeline`.
   projr records the resolved plan (names, scripts, hooks) in BUILDLOG; projcli's

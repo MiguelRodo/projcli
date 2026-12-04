@@ -284,9 +284,6 @@ pub struct RBuildConfig {
     /// Generate R package documentation with devtools::document after analysis.
     #[serde(default)]
     pub document: bool,
-    /// Render README.Rmd after analysis. An absent setting selects an existing root README.Rmd.
-    #[serde(default, deserialize_with = "deserialize_explicit_bool")]
-    pub readme: Option<bool>,
     /// Snapshot an existing renv project before and after production analysis.
     #[serde(default, rename = "renv-snapshot")]
     pub renv_snapshot: bool,
@@ -302,6 +299,12 @@ pub struct BuildConfig {
     /// Additional production-only R housekeeping.
     #[serde(default)]
     pub r: RBuildConfig,
+    /// projr 0.16 `build.readme`: render the root README.Rmd after analysis in
+    /// production output builds. Absent selects an existing README.Rmd; `false`
+    /// skips it; `true` requires it. The earlier `build.r.readme` spelling is
+    /// normalised to this key within its configuration layer.
+    #[serde(default, deserialize_with = "deserialize_explicit_bool")]
+    pub readme: Option<bool>,
     /// Removed in projr 0.9: inline archives. Present values are rejected with
     /// guidance to define `remotes.local.<title>` and list it under `build.dest`.
     pub local: Option<Value>,
@@ -1142,6 +1145,28 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
         }
     {
         hashing.entry("approach").or_insert(engine);
+    }
+    // projr 0.16 spells the README action `build.readme`; move the earlier
+    // `build.r.readme` within this layer so normal profile precedence applies.
+    if let Some(build) = value.get_mut("build").and_then(Value::as_object_mut) {
+        if let Some(legacy) = build
+            .get_mut("r")
+            .and_then(Value::as_object_mut)
+            .and_then(|actions| actions.remove("readme"))
+        {
+            anyhow::ensure!(
+                !build.contains_key("readme"),
+                "Set only one of build.readme and build.r.readme in {path}"
+            );
+            build.insert("readme".into(), legacy);
+        }
+        // Explicit nulls must not disappear through profile null-inheritance.
+        if let Some(readme) = build.get("readme") {
+            anyhow::ensure!(
+                readme.is_boolean(),
+                "Invalid build.readme in {path}: expected true or false"
+            );
+        }
     }
     // Explicit action nulls must not disappear through profile null-inheritance.
     if let Some(actions) = value.pointer("/build/r") {

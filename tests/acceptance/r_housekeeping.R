@@ -98,7 +98,7 @@ writeLines(
     "  git: false",
     "  scripts: [analysis.R]",
     "  renv: post",
-    "  r: {readme: false}",
+    "  readme: false",
     "  hooks: {pre: [inspect-lock.R]}"
   ),
   file.path(root, "_projr.yml")

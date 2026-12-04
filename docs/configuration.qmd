@@ -375,8 +375,8 @@ You can define a `dev` block to completely override specific configurations duri
 - **`hooks`**: A mapping identical to `build.hooks`. Development builds run only `dev.hooks`; `build.hooks` never run in a development build, even when `dev.hooks` is omitted (as in projr, because production hooks may publish or notify).
 - **`pipeline`**: As `build.pipeline`, for development builds. When omitted, a
   development build inherits `build.pipeline`'s scripts but **not** its hooks
-  (a deliberate difference from projr, SATVILab/projr#1074); set `dev.pipeline`
-  or pass `--pipeline` to run pipeline hooks in a development build.
+  (as in projr 0.16.0, after SATVILab/projr#1074); set `dev.pipeline` or pass
+  `--pipeline` to run pipeline hooks in a development build.
 - **`source`**: `true` lets development builds fetch `build.source` inputs. They
   do not by default (decision D3; projr also fetches in development builds).
 - **`old_dev_remove`**: Retained configuration field. The current preview protections skip CLI cleanup of prior caches during development builds, even when this is `true`. Scripts and hooks still control their own writes.
@@ -1182,15 +1182,18 @@ config:
     session: isolated
     # rscript: "tools/R installation/bin/Rscript"
 build:
+  readme: true
   r:
     document: true
-    readme: true
   renv: auto
 ~~~
 
 `build.r.document` defaults to false. In current source, production builds with
-output enabled render a root `README.Rmd` automatically. `build.r.readme: false`
-skips it, and `true` requires the file. If the README uses the project's own
+output enabled render a root `README.Rmd` automatically. `build.readme: false`
+(projr 0.16.0's spelling) skips it, and `true` requires the file. The earlier
+`build.r.readme` spelling is still read and moves to `build.readme` within its
+own configuration file, so ordinary profile precedence applies across the two
+spellings; setting both in one file is an error. If the README uses the project's own
 package through `pkg::` or a literal library, require or requireNamespace call,
 proj builds the checked-out package with an installed pkgbuild, installs it into
 a temporary library, and renders with that library first in a fresh R process.

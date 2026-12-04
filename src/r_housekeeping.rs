@@ -44,7 +44,7 @@ pub(crate) fn production_actions(
     output_run: bool,
 ) -> anyhow::Result<Actions> {
     let readme = output_run
-        && match build.r.readme {
+        && match build.readme {
             Some(enabled) => enabled,
             None => crate::yml::configuration_entry_exists(&root.join("README.Rmd"))?,
         };
@@ -171,7 +171,7 @@ fn validate(root: &Utf8Path, actions: Actions) -> anyhow::Result<()> {
         }
         anyhow::ensure!(
             root.join("README.Rmd").is_file(),
-            "build.r.readme requires README.Rmd; create it explicitly with proj init readme --rmd"
+            "build.readme requires README.Rmd; create it explicitly with proj init readme --rmd"
         );
     }
     for path in checked_paths(root, actions) {
