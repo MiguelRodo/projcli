@@ -272,6 +272,18 @@ send does not block the next build. Builds with CAS or Xet destinations, or
 with ordinary remotes that set a `manifest` field, still send before
 committing.
 
+Ordinary local destinations may also list `code` or `package` as content when
+no directory has that name (projr 0.16.1). After the commit and before any
+send, the build writes `source-v<version>.tar.gz` from `git archive` of the
+build commit, or runs `R CMD build` on that commit (on the project directory
+when the build does not commit). The artifacts and their manifest rows go into
+the receipt when pushing, otherwise into a private temporary directory, so the
+project's `.projr/manifests` never records them. `code` needs
+`build.git.commit` and is refused, before hooks, by builds that send before
+committing; `package` needs a root `DESCRIPTION` and R. GitHub, CAS and Xet
+destinations refuse both for now. See
+[configuration](../configuration.qmd#remotes-configuration).
+
 No-op commit behavior is tested at the Git provider boundary: unchanged files
 produce no extra commit, while a real change does. A normal production CLI build
 advances VERSION and therefore need not be a no-op.
