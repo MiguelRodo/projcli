@@ -159,6 +159,36 @@ destination, a `--version current` source or a discovered source; name it in
 `build.source` or with `--remote`. Plain `http://` is accepted only for literal
 loopback addresses, which the test fixtures use.
 
+### Zenodo records, concepts and drafts
+
+```yaml
+remotes:
+  zenodo:
+    survey:
+      record: 1234567          # or concept: 1234500 (latest version), or draft: 1234599
+      files: [survey.csv]      # default: every file in the record
+      token: lab               # optional: read ZENODO_TOKEN_LAB instead of ZENODO_TOKEN
+      extract: true            # unzip .zip files in place
+build:
+  source: zenodo:survey
+```
+
+Set exactly one of `record` (a pinned published version), `concept` (follows
+the latest version) or `draft` (an unpublished deposition, which needs a token).
+proj reads the record's metadata, downloads each selected file and checks it
+against Zenodo's published MD5 checksum; a file without a checksum warns. The
+recorded version is the record ID (for a concept, the latest record's ID), or
+`draft:<id>`. A published record already in place downloads no files again,
+although its metadata is still read; a draft is always downloaded.
+
+`ZENODO_TOKEN` (or `ZENODO_TOKEN_<NAME>` for `token: <name>`) is sent as a
+bearer token only to the Zenodo API's own origin, never to another file host
+or a redirect. A fetch after `proj restore-repo` uses only `ZENODO_TOKEN`.
+`PROJR_ZENODO_API` (default `https://zenodo.org/api`) selects another HTTPS
+API and is read only from the process environment, never from the project's
+`_environment` files, so a checkout cannot redirect your token. Draft file URLs
+must be under that API. Restoring recorded Zenodo inputs is not implemented yet.
+
 ## proj restore-repo
 
 ```bash

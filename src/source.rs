@@ -16,6 +16,7 @@ use crate::get::{self, Files, Provider, ReadCredentials};
 use crate::run_environment::RunEnvironment;
 use crate::source_project::{self, Producer};
 use crate::source_url;
+use crate::source_zenodo;
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -169,6 +170,13 @@ impl Default for Settings {
     }
 }
 
+/// A read-only download remote without build versions (projr `url`/`zenodo`).
+#[derive(Clone, Debug)]
+enum DownloadSource {
+    Url(source_url::Definition),
+    Zenodo(source_zenodo::Definition),
+}
+
 /// One remote that supplies raw inputs, keyed `<type>:<title>`.
 #[derive(Clone, Debug)]
 pub(crate) struct Target {
@@ -178,7 +186,7 @@ pub(crate) struct Target {
     content: Vec<String>,
     from: BTreeMap<String, String>,
     project: Option<source_project::Definition>,
-    url: Option<source_url::Definition>,
+    download: Option<DownloadSource>,
     /// Whether the labels were named (a label missing at the remote is then an error).
     explicit: bool,
     settings: Settings,
@@ -244,15 +252,17 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
         } else {
             None
         };
-        let url = if provider == "url" {
-            Some(source_url::Definition::parse(
+        let download = match provider {
+            "url" => Some(DownloadSource::Url(source_url::Definition::parse(
                 &config.remotes.registry.url[&title],
-            )?)
-        } else {
-            None
+            )?)),
+            "zenodo" => Some(DownloadSource::Zenodo(source_zenodo::Definition::parse(
+                &config.remotes.registry.zenodo[&title],
+            )?)),
+            _ => None,
         };
         anyhow::ensure!(
-            project.is_some() || url.is_some() || ordinary(config, provider, &title),
+            project.is_some() || download.is_some() || ordinary(config, provider, &title),
             "build.source names {id}, which is a CAS or Xet store; raw inputs come from ordinary local or GitHub archives"
         );
         let get = crate::remote_registry::definition_of(config, provider, &title)
@@ -277,8 +287,8 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             "{key}.version must be latest for a producer dev source"
         );
         anyhow::ensure!(
-            url.is_none() || settings.version == "latest",
-            "{key}: this remote has no build versions, so version must be latest. Pin a url with sha256."
+            download.is_none() || settings.version == "latest",
+            "{key}: this remote has no build versions, so version must be latest. Pin a url with sha256 or a Zenodo record with record."
         );
         let value = merged.get("content").filter(|value| !value.is_null());
         let (content, from) = if let Some(value) = value {
@@ -301,8 +311,8 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             );
         }
         anyhow::ensure!(
-            url.is_none() || from.is_empty(),
-            "{key}.content: a url remote has no labels to map; list our labels only"
+            download.is_none() || from.is_empty(),
+            "{key}.content: a {provider} remote has no labels to map; list our labels only"
         );
         result.push(Target {
             provider,
@@ -311,7 +321,7 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             explicit: value.is_some(),
             from,
             project,
-            url,
+            download,
             settings,
         });
     }
@@ -633,13 +643,26 @@ fn plan_remote(
         }
         return producer.finish();
     }
-    if let Some(definition) = &target.url {
+    if let Some(source) = &target.download {
         anyhow::ensure!(
             settings.version == "latest",
-            "{id} has no build versions, so version must be latest. Pin a url with sha256."
+            "{id} has no build versions, so version must be latest. Pin a url with sha256 or a Zenodo record with record."
         );
-        let version = definition.version();
-        if definition.pinned() && settings.cue != "always" {
+        // Zenodo metadata names the record (and so the version) before any file download.
+        let resolved = match source {
+            DownloadSource::Zenodo(definition) => Some(source_zenodo::resolve(
+                &id,
+                definition,
+                context.credentials,
+            )?),
+            DownloadSource::Url(_) => None,
+        };
+        let (version, reusable) = match (source, &resolved) {
+            (DownloadSource::Url(definition), _) => (definition.version(), definition.pinned()),
+            (_, Some(resolved)) => (resolved.version.clone(), !resolved.mutable),
+            _ => unreachable!("Zenodo sources are resolved"),
+        };
+        if reusable && settings.cue != "always" {
             // A pinned download already in place needs no network access.
             let mut current = true;
             for label in &target.content {
@@ -659,7 +682,19 @@ fn plan_remote(
             }
         }
         // One download serves every selected label (projr `.source_plan_download`).
-        let download = source_url::fetch(&id, definition, context.workspace)?;
+        let download = match (source, &resolved) {
+            (DownloadSource::Url(definition), _) => {
+                source_url::fetch(&id, definition, context.workspace)?
+            }
+            (DownloadSource::Zenodo(definition), Some(resolved)) => source_url::fetch_files(
+                &id,
+                &resolved.files,
+                definition.extract(),
+                context.workspace,
+                "Zenodo published no checksum for it.",
+            )?,
+            _ => unreachable!("Zenodo sources are resolved"),
+        };
         for label in &target.content {
             let plan = plan_label(
                 context,
@@ -756,7 +791,7 @@ fn plan_remote(
 enum Payload<'a> {
     Archive(&'a get::Resolved),
     Producer(&'a Utf8Path),
-    /// A private tree downloaded from a url remote.
+    /// A private tree downloaded from a url or Zenodo remote.
     Download(&'a Utf8Path),
 }
 
@@ -1533,7 +1568,9 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
             ("project", _) => {
                 anyhow::bail!("Producer dev sources cannot restore a recorded release")
             }
-            ("url", _) => anyhow::bail!("A url source cannot restore a recorded release"),
+            ("url" | "zenodo", _) => {
+                anyhow::bail!("A download source cannot restore a recorded release")
+            }
             (_, title) => format!("local:{title}"),
         },
     };

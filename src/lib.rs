@@ -76,6 +76,7 @@ pub mod get;
 pub mod source;
 mod source_project;
 mod source_url;
+mod source_zenodo;
 
 /// Replay a recorded local production analysis.
 pub mod replay;

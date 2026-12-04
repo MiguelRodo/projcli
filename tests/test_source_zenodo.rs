@@ -1,0 +1,347 @@
+//! `zenodo` remotes under `build.source` and `proj source` (projr 0.15/0.16
+//! `R/remote-download.R`): loopback HTTP fixtures stand in for the Zenodo API
+//! and for a separate file host.
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::Path,
+    process::{Command, Output},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+type Routes = BTreeMap<String, (u16, Vec<u8>)>;
+type Requests = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A loopback server that records each request's path and Authorization header.
+struct Server {
+    base: String,
+    seen: Requests,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+impl Server {
+    fn start(routes: Arc<Mutex<Routes>>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (halt, log) = (stop.clone(), seen.clone());
+        let worker = thread::spawn(move || {
+            while !halt.load(Ordering::Relaxed) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(value) => value,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let text = String::from_utf8(head).unwrap();
+                let mut first = text.lines().next().unwrap().split_whitespace();
+                assert_eq!(first.next().unwrap(), "GET", "sources are read-only");
+                let path = first.next().unwrap().to_owned();
+                let authorization = text.lines().find_map(|line| {
+                    line.split_once(':')
+                        .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                        .map(|(_, value)| value.trim().to_owned())
+                });
+                log.lock().unwrap().push((path.clone(), authorization));
+                let (status, body) = routes
+                    .lock()
+                    .unwrap()
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or((404, b"{}".to_vec()));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        Self {
+            base,
+            seen,
+            stop,
+            thread: Some(worker),
+        }
+    }
+    fn requests(&self) -> Vec<(String, Option<String>)> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+}
+
+fn proj(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    for (key, _) in std::env::vars_os() {
+        let text = key.to_string_lossy().to_ascii_uppercase();
+        if ["GIT_", "GH_", "GITHUB_", "PROJR_", "PROJCLI_", "ZENODO_"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+        .current_dir(root)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        .envs(env.iter().copied())
+        .args(["--non-interactive", "--project"])
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+#[track_caller]
+fn success(output: Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{stderr}");
+    stderr
+}
+#[track_caller]
+fn failure(output: Output) -> String {
+    assert!(!output.status.success(), "unexpected success");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+fn md5(bytes: &[u8]) -> String {
+    format!("{:x}", md5::compute(bytes))
+}
+
+/// A consumer whose pre hook records whether it ran.
+fn consumer(root: &Path, remote: &str, source: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("hook.py"), "open('seen.txt', 'w').write('ran')\n").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:\n  raw-data: {{path: input}}\n  output: {{path: results}}\nbuild:\n  scripts: []\n  git: false\n  hooks: {{pre: [hook.py]}}\n  source: {source}\nremotes:\n  zenodo:\n    study: {remote}\n"
+        ),
+    )
+    .unwrap();
+}
+fn record(root: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(root.join(".projr/source/raw-data.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let cdn_routes = Arc::new(Mutex::new(Routes::new()));
+    let cdn = Server::start(cdn_routes.clone());
+    let data = b"a,b\n1,2\n".to_vec();
+    let other = b"other".to_vec();
+    let metadata = serde_json::json!({
+        "id": 11,
+        "files": [
+            {"key": "data.csv", "checksum": format!("md5:{}", md5(&data)),
+             "links": {"self": format!("{}/api/records/11/files/data.csv/content", api.base)}},
+            {"key": "other.csv", "checksum": format!("md5:{}", md5(&other)),
+             "links": {"self": format!("{}/files/other.csv", cdn.base)}}
+        ]
+    });
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert(
+            "/api/records/11".into(),
+            (200, metadata.to_string().into_bytes()),
+        );
+        routes.insert(
+            "/api/records/40/versions/latest".into(),
+            (200, metadata.to_string().into_bytes()),
+        );
+        routes.insert(
+            "/api/records/11/files/data.csv/content".into(),
+            (200, data.clone()),
+        );
+    }
+    cdn_routes
+        .lock()
+        .unwrap()
+        .insert("/files/other.csv".into(), (200, other.clone()));
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    let env = [
+        ("PROJR_ZENODO_API", api_url.as_str()),
+        ("ZENODO_TOKEN", "zen-secret"),
+    ];
+
+    // A selected file from a record.
+    consumer(
+        &root,
+        "{record: 11, files: [data.csv]}",
+        "{study: {cue: if-change}}",
+    );
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+    assert!(!root.join("input/other.csv").exists());
+    assert_eq!(record(&root)["remote"], "zenodo:study");
+    assert_eq!(record(&root)["version"], "11");
+    for (path, authorization) in api.requests() {
+        assert_eq!(
+            authorization.as_deref(),
+            Some("Bearer zen-secret"),
+            "{path}"
+        );
+    }
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    assert!(!log.contains(&api.base) && !log.contains("zen-secret"));
+
+    // The same record already in place downloads no files again.
+    let before = api.requests().len();
+    success(proj(&root, &["build"], &env));
+    let after = api.requests();
+    assert_eq!(after.len(), before + 1, "metadata only");
+    assert_eq!(after.last().unwrap().0, "/api/records/11");
+
+    // A concept follows the latest version; a file on another host gets no token.
+    fs::remove_dir_all(root.join("input")).unwrap();
+    consumer(&root, "{concept: 40}", "study");
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+    assert_eq!(record(&root)["version"], "11");
+    assert!(
+        cdn.requests()
+            .iter()
+            .all(|(_, authorization)| authorization.is_none())
+    );
+
+    // A checksum mismatch fails before hooks and changes nothing.
+    fs::remove_dir_all(root.join("input")).unwrap();
+    fs::remove_file(root.join("seen.txt")).unwrap();
+    cdn_routes
+        .lock()
+        .unwrap()
+        .insert("/files/other.csv".into(), (200, b"tampered".to_vec()));
+    let error = failure(proj(&root, &["build"], &env));
+    assert!(error.contains("checksum mismatch for other.csv"), "{error}");
+    assert!(!error.contains(&cdn.base), "{error}");
+    assert!(!root.join("seen.txt").exists() && !root.join("input/other.csv").exists());
+
+    // A missing requested file is named.
+    consumer(&root, "{record: 11, files: [absent.csv]}", "study");
+    let error = failure(proj(&root, &["build"], &env));
+    assert!(error.contains("has no absent.csv"), "{error}");
+}
+
+#[test]
+fn drafts_need_a_token_and_api_hosted_files() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let data = b"draft data".to_vec();
+    let draft = |link: String| {
+        serde_json::json!({
+            "id": 9, "submitted": false,
+            "files": [{"filename": "x.csv", "checksum": md5(&data), "links": {"download": link}}]
+        })
+        .to_string()
+        .into_bytes()
+    };
+    {
+        let mut routes = routes.lock().unwrap();
+        routes.insert(
+            "/api/deposit/depositions/9".into(),
+            (200, draft(format!("{}/api/files/bucket/x.csv", api.base))),
+        );
+        routes.insert("/api/files/bucket/x.csv".into(), (200, data.clone()));
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let api_url = format!("{}/api", api.base);
+    consumer(&root, "{draft: 9, token: lab}", "study");
+
+    let error = failure(proj(
+        &root,
+        &["build"],
+        &[("PROJR_ZENODO_API", api_url.as_str())],
+    ));
+    assert!(error.contains("ZENODO_TOKEN_LAB"), "{error}");
+    assert!(api.requests().is_empty());
+
+    let env = [
+        ("PROJR_ZENODO_API", api_url.as_str()),
+        ("ZENODO_TOKEN_LAB", "lab-secret"),
+    ];
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/x.csv")).unwrap(), data);
+    assert_eq!(record(&root)["version"], "draft:9");
+    assert!(
+        api.requests()
+            .iter()
+            .all(|(_, authorization)| authorization.as_deref() == Some("Bearer lab-secret"))
+    );
+
+    // A draft is never reused without downloading (it can change).
+    let before = api.requests().len();
+    success(proj(&root, &["source", "--cue", "if-change"], &env));
+    assert_eq!(api.requests().len(), before + 2);
+
+    // A draft download URL outside the API is refused before any token leaves.
+    let away = Server::start(Arc::new(Mutex::new(Routes::new())));
+    routes.lock().unwrap().insert(
+        "/api/deposit/depositions/9".into(),
+        (200, draft(format!("{}/api/files/bucket/x.csv", away.base))),
+    );
+    let error = failure(proj(&root, &["source", "--cue", "always"], &env));
+    assert!(error.contains("invalid file download URL"), "{error}");
+    assert!(away.requests().is_empty());
+}
+
+#[test]
+fn zenodo_configuration_is_validated() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    for (remote, source, message) in [
+        ("{}", "study", "exactly one of record, concept or draft"),
+        ("{record: 1, concept: 2}", "study", "exactly one"),
+        ("{record: abc}", "study", "digits"),
+        ("{record: 1, files: [../x]}", "study", "files"),
+        ("{record: 1, token: ghp_abc}", "study", "credential name"),
+        ("{record: 1, url: x}", "study", "unknown field"),
+        (
+            "{record: 1}",
+            "{study: {version: \"1.0.0\"}}",
+            "version must be latest",
+        ),
+        (
+            "{record: 1}",
+            "{study: {content: {raw-data: x}}}",
+            "no labels to map",
+        ),
+    ] {
+        consumer(&root, remote, source);
+        let error = failure(proj(&root, &["build"], &[]));
+        assert!(error.contains(message), "{remote} {source}: {error}");
+        assert!(!root.join("seen.txt").exists());
+    }
+    consumer(&root, "{record: 1}", "[]\n  dest: [zenodo:study]");
+    let error = failure(proj(&root, &["build"], &[]));
+    assert!(error.contains("read-only zenodo remote"), "{error}");
+}
