@@ -57,6 +57,9 @@ pub(crate) struct GitTarget {
     /// BLAKE3 of the remote's push URL without user information.
     pub(crate) remote_id: String,
     pub(crate) commit: String,
+    /// The `v<version>` tag pushed with the commit (`build.git.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) version_tag: Option<String>,
 }
 
 /// `publication.json`.

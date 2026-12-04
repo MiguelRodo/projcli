@@ -60,7 +60,7 @@ impl Default for IgnoreType {
 ///     config: GlobalConfig::default(),
 ///     settings: Default::default(),
 ///     directories: dirs,
-///     git: ResolvedGitConfig { commit: false, push: false },
+///     git: ResolvedGitConfig { commit: false, push: false, tag: false },
 ///     restrictions: RestrictionsConfig::default(),
 ///     clear_output: None,
 ///     output_run: None,

@@ -464,7 +464,9 @@ push, then send; send outcomes go in the Git receipt. CAS/Xet keep send-first.
 The receipt freezes CSV-verified label files, manifests and CHANGELOG; first sends
 and `proj publish retry` read only that copy. Retry verifies it against the build
 commit, requires that commit upstream and unchanged send settings, runs no hooks
-and never pushes; keep its refused/successful real-Git and mocked GitHub tests. Keep the pre-Git snapshot immutable once sealed; write the final Git
+and never pushes; keep its refused/successful real-Git and mocked GitHub tests.
+build.git.tag (needs push) pushes refs/tags/v<version> atomically with the commit;
+retry requires the tag upstream too. No local tag; Release-implied tags follow package content. Keep the pre-Git snapshot immutable once sealed; write the final Git
 and finalization outcome to a new receipt for the next ordinary commit. Never
 create recursive bookkeeping commits or infer remote rollback from a failed
 request. Mark possible activity durably before provider/Git entry. Preserve

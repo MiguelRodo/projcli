@@ -1988,3 +1988,66 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
     assert_eq!(git(&["rev-parse", "HEAD"]), build);
     server.finish();
 }
+
+#[test]
+fn a_version_tag_with_a_release_tagged_version_is_refused_before_hooks() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    let remote = tempfile::tempdir().unwrap();
+    fs::write(root.join(".gitignore"), "home/\n").unwrap();
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config
+            .replace(
+                "  git: false\n",
+                "  git: {commit: true, push: true, tag: true}\n",
+            )
+            .replace(
+                "      content: [output]\n",
+                "      content: [output]\n      tag: '@version'\n",
+            ),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let output = command(&root, "git").args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let upstream = remote.path().join("upstream.git");
+    let init = command(&root, "git")
+        .args(["init", "--bare", "-q"])
+        .arg(&upstream)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&[
+        "remote",
+        "add",
+        "fixture-upstream",
+        upstream.to_str().unwrap(),
+    ]);
+    git(&["add", "-A"]);
+    git(&["commit", "-m", "fixture"]);
+    git(&["push", "-q", "-u", "fixture-upstream", "HEAD"]);
+    let before = git(&["rev-parse", "HEAD"]);
+    let refused = invoke(&server, &root, &["build", "--non-interactive"]);
+    assert!(!refused.status.success());
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        diagnostic.contains("cannot be combined with a GitHub Release tagged v1.2.4"),
+        "{diagnostic}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), before);
+    let state = server.state.lock().unwrap();
+    assert!(!state.exists && state.uploads.is_empty() && state.notes.is_empty());
+    drop(state);
+    server.finish();
+}
