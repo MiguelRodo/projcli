@@ -162,7 +162,7 @@ fn package(
         Some(commit) => {
             extracted = tempfile::Builder::new()
                 .prefix("proj-package-source-")
-                .tempdir()?;
+                .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
             let base =
                 Utf8Path::from_path(extracted.path()).context("Temporary path must be UTF-8")?;
             let archive = base.join("source.zip");
