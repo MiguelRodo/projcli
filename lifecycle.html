@@ -1356,7 +1356,7 @@ flowchart TB
   A["[R] Local success; keep release;&lt;br/&gt;close managed recovery"] --&gt; B["Seal snapshot&lt;br/&gt;(sends pending)"]
   B --&gt; C["Commit build"]
   C --&gt; D{"Push enabled?"}
-  D --&gt;|"Yes"| R["Write .projr/pending-publications/build-uuid&lt;br/&gt;with a frozen copy of the payload"] --&gt; P["Push to captured upstream"] --&gt; S
+  D --&gt;|"Yes"| R["Write .projr/pending-publications/build-uuid&lt;br/&gt;with a frozen copy of the payload"] --&gt; P["Push to captured upstream&lt;br/&gt;(with the v-version tag, atomically,&lt;br/&gt;when build.git.tag)"] --&gt; S
   D --&gt;|"No"| S["Send ordinary local, then GitHub&lt;br/&gt;(from the frozen copy when pushing)"]
   S --&gt; X["Remove receipt"] --&gt; H["End hooks"] --&gt; N["Next-development bump"]
   P --&gt;|"Failure"| F["Keep commit and receipt;&lt;br/&gt;skip bump; nothing sent"]
@@ -1375,7 +1375,7 @@ Figure&nbsp;14: Development source: commit, receipt and push before ordinary sen
 </div>
 </div>
 </div>
-<p>The committed snapshot lists the sends as <code>pending</code>. The later Git receipt records the push and send outcomes. The pending receipt is untracked and ignored. It holds no credentials or URLs: the Git remote is stored only as a digest of its credential-free URL. <a href="./cli/publish.html">proj publish retry</a> sends the remaining destinations from the frozen copy; it runs no hooks and does not bump the version. Removing the directory instead abandons the remaining sends. Without pushing no receipt is written, as in projr, so a failed send does not block the next build. Every selected local destination inside the project is Git-ignored. <code>tests/test_real_git_publication.rs</code> uses a real bare upstream to cover a successful push-first build, a rejected push and its refused and successful retries, a send failing after the push and its retry from the frozen copy, and a commit-only build.</p>
+<p>The committed snapshot lists the sends as <code>pending</code>. The later Git receipt records the push and send outcomes. The pending receipt is untracked and ignored. It holds no credentials or URLs: the Git remote is stored only as a digest of its credential-free URL. <a href="./cli/publish.html">proj publish retry</a> sends the remaining destinations from the frozen copy; it runs no hooks and does not bump the version. Removing the directory instead abandons the remaining sends. With <code>build.git.tag</code>, the push carries the <code>v&lt;version&gt;</code> tag in the same atomic push, so a rejected tag also leaves the branch unchanged; an existing upstream tag is detected before hooks. Send-first builds (CAS, Xet or manifest-writing remotes) also push the tag, after their sends. Without pushing no receipt is written, as in projr, so a failed send does not block the next build. Every selected local destination inside the project is Git-ignored. <code>tests/test_real_git_publication.rs</code> uses a real bare upstream to cover a successful push-first build, a rejected push and its refused and successful retries, a send failing after the push and its retry from the frozen copy, and a commit-only build.</p>
 
 
 </section>

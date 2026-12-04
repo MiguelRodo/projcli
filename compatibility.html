@@ -557,6 +557,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
+  <li><a href="#version-tags-projr-0.16.1-build.git.tag" id="toc-version-tags-projr-0.16.1-build.git.tag" class="nav-link" data-scroll-target="#version-tags-projr-0.16.1-build.git.tag">Version tags (projr 0.16.1 <code>build.git.tag</code>)</a></li>
   <li><a href="#publication-retry-slice-2-projr-0.16.2" id="toc-publication-retry-slice-2-projr-0.16.2" class="nav-link" data-scroll-target="#publication-retry-slice-2-projr-0.16.2">Publication retry, slice 2 (projr 0.16.2)</a></li>
   <li><a href="#push-first-publication-slice-1-projr-0.16.0" id="toc-push-first-publication-slice-1-projr-0.16.0" class="nav-link" data-scroll-target="#push-first-publication-slice-1-projr-0.16.0">Push-first publication, slice 1 (projr 0.16.0)</a></li>
   <li><a href="#protected-environment-keys-projr-0.16.0" id="toc-protected-environment-keys-projr-0.16.0" class="nav-link" data-scroll-target="#protected-environment-keys-projr-0.16.0">Protected environment keys (projr 0.16.0)</a></li>
@@ -758,6 +759,29 @@ ul.task-list li input[type="checkbox"] {
 <h1>projr compatibility and change log</h1>
 <p>The <a href="./behavior.html">behavior contract</a> owns current product decisions. This log records comparison evidence, implementation differences and gaps. Update it in every focused PR; do not infer runtime parity from similar source or green Rust CI.</p>
 <p>Relationship labels are <strong>same</strong>, <strong>different</strong>, <strong>new</strong>, and <strong>unverified</strong>. Each entry states whether that label concerns documented intent, static source, or executed behavior. No comparative R runtime tests have been run for the entries below. Local R/Docker workloads have not been run.</p>
+<section id="version-tags-projr-0.16.1-build.git.tag" class="level2">
+<h2 class="anchored" data-anchor-id="version-tags-projr-0.16.1-build.git.tag">Version tags (projr 0.16.1 <code>build.git.tag</code>)</h2>
+<ul>
+<li><strong>Same.</strong> <code>build.git.tag</code> is a validated boolean. It acts only when pushing (<code>.yml_git_get_tag</code>). A pushing production build sends <code>&lt;commit&gt;:&lt;upstream ref&gt;</code> and <code>&lt;commit&gt;:refs/tags/v&lt;version&gt;</code> in one <code>git push --atomic --no-follow-tags</code>, so an existing remote tag at another commit rejects both refs. The pending receipt records <code>version_tag</code>, and <code>proj publish retry</code> requires the upstream tag (or its peeled object) to name the build commit, as <code>.git_publication_tag_accepted</code> does with <code>git ls-remote</code>. Both refspecs name the recorded build commit, not <code>HEAD</code>. <a href="https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/git-publication.R#L77-L127">projr 0.16.2 git-publication.R</a> · <a href="https://github.com/SATVILab/projr/blob/859d7ca16757131479d8424c286b6f74dd9bab83/R/build.R#L736-L760">build.R</a></li>
+<li><strong>Different.</strong>
+<ul>
+<li>projr creates Releases only after a pushed build’s push, and implies the tag when a GitHub destination with <code>code</code> or <code>package</code> release items uses the Release ID <code>@version</code>. projcli creates missing Releases before hooks, so it refuses <code>build.git.tag</code> together with a GitHub destination whose Release tag equals <code>v&lt;version&gt;</code> (the Release would create the tag first). Release items and the implied tag wait for the <code>code</code>/<code>package</code> slice.</li>
+<li>Before hooks, projcli checks with <code>git ls-remote</code> (using the push credentials) that the upstream has no <code>v&lt;version&gt;</code> tag, so a predictable rejection fails before any analysis or send. projr finds it at the push.</li>
+<li>projr re-checks acceptance after a push error (a lost response can hide a successful push) before reporting. projcli reports the push failure and leaves the receipt, so a retry performs that check.</li>
+<li>The send-first order (builds with CAS/Xet or manifest-writing remotes) also pushes the tag, after its sends; a tag created upstream during the build then rejects the push after distribution, without a receipt.</li>
+<li>The attempt receipt does not yet record the tag.</li>
+</ul></li>
+<li><strong>Tests.</strong> <code>tests/test_real_git_publication.rs</code>:
+<ul>
+<li>a tagged push-first build pushes <code>v1.2.4</code> at the build commit;</li>
+<li><code>tag: true</code> without pushing pushes no tag;</li>
+<li>an existing upstream tag fails before the build (no commit, no output);</li>
+<li>a tag created upstream during the build rejects the whole push (the branch stays, nothing is sent, the receipt records the tag), a retry is refused while only the branch is upstream, and succeeds once the tag names the build commit.</li>
+</ul>
+<code>tests/test_configured_github_publication.rs</code> refuses <code>build.git.tag</code> with a Release tagged <code>@version</code> before hooks, creating no Release. The yml unit test rejects a non-boolean <code>tag</code>. Not covered: the tag on the send-first path.</li>
+<li><strong>Ponytail (full) review.</strong> One <code>push_refs</code> provider method and an optional tag argument on the existing push path; no separate tagging step or local tag to clean up.</li>
+</ul>
+</section>
 <section id="publication-retry-slice-2-projr-0.16.2" class="level2">
 <h2 class="anchored" data-anchor-id="publication-retry-slice-2-projr-0.16.2">Publication retry, slice 2 (projr 0.16.2)</h2>
 <ul>
