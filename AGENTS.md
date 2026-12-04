@@ -456,7 +456,10 @@ end-hook lifecycle remain unchanged; hook-mutation enforcement is deferred.
 
 
 Publication-enabled production builds retain allowlisted JSON evidence in
-.projr/attempts. Keep the pre-Git snapshot immutable once sealed; write the final Git
+.projr/attempts. Push-first (projr 0.16, #995): committing builds with only
+ordinary local/GitHub destinations seal with sends pending, commit, save an
+untracked credential-free .projr/pending-publications receipt when pushing,
+push, then send; send outcomes go in the Git receipt. CAS/Xet keep send-first. Keep the pre-Git snapshot immutable once sealed; write the final Git
 and finalization outcome to a new receipt for the next ordinary commit. Never
 create recursive bookkeeping commits or infer remote rollback from a failed
 request. Mark possible activity durably before provider/Git entry. Preserve

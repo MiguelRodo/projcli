@@ -197,6 +197,8 @@ pub(crate) fn update_ignores_for_generated(
             "/.projr/logs/**",
             "/.projr/source/**",
             "/.projr/dev/",
+            // projr 0.16.0 keeps push-first receipts out of Git.
+            "/.projr/pending-publications/",
         ]
         .map(str::to_owned),
     );

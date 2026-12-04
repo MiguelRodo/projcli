@@ -334,6 +334,43 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         );
     }
 
+    /// Add an ordinary local archive outside the project and commit it.
+    fn with_local_destination(&self) -> PathBuf {
+        // A canonical path: macOS temporary directories sit behind the /var link.
+        let delivery = self
+            .root
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join("delivery");
+        fs::create_dir(&delivery).unwrap();
+        let config = fs::read_to_string(self.root.join("_projr.yml")).unwrap();
+        fs::write(
+            self.root.join("_projr.yml"),
+            config.replace("  restrictions:\n", "  dest: [delivery]\n  restrictions:\n")
+                + &format!(
+                    "remotes:\n  local:\n    delivery:\n      path: {}\n      content: [output]\n",
+                    serde_json::to_string(delivery.to_str().unwrap()).unwrap()
+                ),
+        )
+        .unwrap();
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-m", "add a local destination"]);
+        self.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+        delivery
+    }
+
+    /// The single pending-publication receipt.
+    fn pending_publication(&self) -> serde_json::Value {
+        let entries: Vec<_> = fs::read_dir(self.root.join(".projr/pending-publications"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        serde_json::from_slice(&fs::read(entries[0].join("publication.json")).unwrap()).unwrap()
+    }
+
     fn assert_local_release(&self) {
         self.assert_release_files();
         assert_eq!(
@@ -2619,4 +2656,238 @@ fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
             assert_eq!(f.text(&["show", "HEAD:./VERSION"]), "v1.2.4");
         }
     }
+}
+
+fn files_containing(directory: &Path, needle: &str) -> usize {
+    let mut found = 0;
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found += files_containing(&path, needle);
+        } else if String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(needle) {
+            found += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn push_first_sends_archives_after_the_pushed_build_commit() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    let initial = fixture.text(&["rev-parse", "HEAD"]);
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        fixture.text(&["rev-list", "--count", &format!("{initial}..HEAD")]),
+        "1"
+    );
+    fixture.assert_upstream_refs(&fixture.text(&["rev-parse", "HEAD~2"]), &build);
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    // The archive's history names the pushed build commit as its source.
+    assert!(files_containing(&delivery, &build) > 0);
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+    // The committed snapshot lists the send as pending; the receipt completes it.
+    let (_, receipt) = fixture.pending_receipt();
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot: serde_json::Value = serde_json::from_slice(
+        &fixture.git(&["show", &format!("HEAD:./.projr/attempts/{id}.json")]),
+    )
+    .unwrap();
+    assert_eq!(
+        snapshot["operations"],
+        serde_json::json!([{"provider": "ordinary_local", "configured_targets": 1,
+                            "status": "pending", "known_data_effects": null}])
+    );
+    assert_eq!(receipt["operations"][0]["provider"], "ordinary_local");
+    assert_eq!(receipt["operations"][0]["status"], "completed");
+    assert_eq!(receipt["git"]["push"], "completed");
+    assert_eq!(receipt["status"], "completed");
+    assert_eq!(
+        fs::read(fixture.root.join("VERSION")).unwrap(),
+        b"v1.2.4-1\n"
+    );
+}
+
+#[test]
+fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    let initial = fixture.text(&["rev-parse", "HEAD"]);
+    let tree = fixture.text(&["rev-parse", "HEAD^{tree}"]);
+    let divergent = fixture.text(&[
+        "commit-tree",
+        &tree,
+        "-p",
+        &initial,
+        "-m",
+        "remote divergence",
+    ]);
+    fixture.git(&["push", "fixture-upstream", &format!("{divergent}:{TARGET}")]);
+    let result = fixture.build(false);
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        diagnostic.contains("publication is pending"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("local release preserved"),
+        "{diagnostic}"
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    assert_ne!(build, initial);
+    fixture.assert_local_release();
+    // Nothing was sent: the archive follows the push.
+    assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+    let pending = fixture.pending_publication();
+    assert_eq!(pending["git"]["commit"], build.as_str());
+    assert_eq!(pending["git"]["reference"], TARGET);
+    assert_eq!(pending["version"], "v1.2.4");
+    assert_eq!(
+        pending["destinations"],
+        serde_json::json!([{"provider": "ordinary_local", "targets": 1, "state": "pending"}])
+    );
+    let text = serde_json::to_string(&pending).unwrap();
+    assert!(!text.contains(fixture.upstream.to_str().unwrap()), "{text}");
+    // The receipt is never staged and blocks the next production build.
+    assert!(
+        !String::from_utf8(fixture.git(&["status", "--porcelain", "--untracked-files=all"]))
+            .unwrap()
+            .contains("pending-publications")
+    );
+    let next = fixture.build(false);
+    assert!(!next.status.success());
+    let diagnostic = String::from_utf8_lossy(&next.stderr);
+    assert!(
+        diagnostic.contains("is pending for ordinary_local"),
+        "{diagnostic}"
+    );
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), build);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = fixture.build(false);
+    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        diagnostic.contains("publication is pending"),
+        "{diagnostic}"
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    fixture.assert_upstream_refs(&fixture.text(&["rev-parse", "HEAD~2"]), &build);
+    let pending = fixture.pending_publication();
+    assert_eq!(pending["destinations"][0]["state"], "started");
+    let (_, receipt) = fixture.pending_receipt();
+    assert_eq!(receipt["git"]["push"], "completed");
+    assert_eq!(receipt["operations"][0]["status"], "failed");
+    assert_eq!(receipt["status"], "failed");
+}
+
+#[test]
+fn commit_only_builds_commit_before_sending_without_a_pending_receipt() {
+    let fixture = Fixture::new(false);
+    let delivery = fixture.with_local_destination();
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let build = fixture.text(&["rev-parse", "HEAD"]);
+    assert!(files_containing(&delivery, &build) > 0);
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+    let (_, receipt) = fixture.pending_receipt();
+    assert_eq!(receipt["git"]["push"], "not_requested");
+    assert_eq!(receipt["operations"][0]["status"], "completed");
+}
+
+#[test]
+fn a_local_destination_inside_the_project_is_ignored_so_builds_stay_consecutive() {
+    let fixture = Fixture::new(true);
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace("  restrictions:\n", "  dest: [delivery]\n  restrictions:\n")
+            + "remotes:\n  local:\n    delivery:\n      path: delivery\n      content: [output]\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "add an in-project destination"]);
+    fixture.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    for _ in 0..2 {
+        let result = fixture.build(false);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert!(
+        fixture
+            .root
+            .join("delivery/output/v1.2.4/results.csv")
+            .is_file()
+    );
+    assert!(
+        fs::read_to_string(fixture.root.join(".gitignore"))
+            .unwrap()
+            .contains("delivery/**")
+    );
+    assert!(fixture.git(&["ls-files", "delivery"]).is_empty());
+}
+
+#[test]
+fn remotes_writing_project_manifests_keep_sending_before_the_commit() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_destination();
+    let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        config.replace(
+            "      content: [output]\n",
+            "      content: [output]\n      manifest: auto\n",
+        ),
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "opt into projcli manifests"]);
+    fixture.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    for _ in 0..2 {
+        let result = fixture.build(false);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        // Send-first: the project references written while sending are in
+        // the build commit, so nothing is left behind and no receipt exists.
+        assert!(!fixture.root.join(".projr/pending-publications").exists());
+        assert!(
+            fixture
+                .text(&["status", "--porcelain", "--", ".projr/remotes"])
+                .is_empty()
+        );
+        let build = fixture.text(&["rev-parse", "HEAD"]);
+        assert_eq!(files_containing(&delivery, &build), 0);
+    }
+    assert!(
+        !fixture
+            .text(&["ls-files", "--", ".projr/remotes"])
+            .is_empty()
+    );
 }

@@ -35,6 +35,11 @@ pub(crate) struct Target {
     created: Option<u64>,
 }
 impl Target {
+    /// Whether sending writes projcli references under the project's
+    /// `.projr/remotes/` (an opted-in `manifest` field).
+    pub(crate) fn writes_project_metadata(&self) -> bool {
+        self.spec.metadata.is_some()
+    }
     /// Configured entry name.
     pub(crate) fn title(&self) -> &str {
         &self.spec.title

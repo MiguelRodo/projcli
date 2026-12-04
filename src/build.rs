@@ -117,21 +117,34 @@ fn publish_git_recorded_in(
     }
     committed?;
     if let Some(target) = target {
-        crate::git::validate_push_target_in(root, environment, target)?;
-        if let Some(outcome) = outcome.as_deref_mut() {
-            outcome.push = Status::Started;
-        }
-        let pushed = provider.push(&target.remote, &format!("HEAD:{}", target.reference));
-        if let Some(outcome) = outcome {
-            outcome.push = if pushed.is_ok() {
-                Status::Completed
-            } else {
-                Status::Failed
-            };
-        }
-        pushed?;
+        push_recorded_in(root, environment, provider.as_ref(), target, outcome)?;
     }
     Ok(())
+}
+
+/// Push the current commit to the captured upstream, recording the outcome.
+fn push_recorded_in(
+    root: &camino::Utf8Path,
+    environment: &RunEnvironment,
+    provider: &dyn crate::git::GitProvider,
+    target: &crate::git::PushTarget,
+    outcome: Option<&mut crate::attempt_log::GitOutcome>,
+) -> anyhow::Result<()> {
+    use crate::attempt_log::Status;
+    crate::git::validate_push_target_in(root, environment, target)?;
+    let mut outcome = outcome;
+    if let Some(outcome) = outcome.as_deref_mut() {
+        outcome.push = Status::Started;
+    }
+    let pushed = provider.push(&target.remote, &format!("HEAD:{}", target.reference));
+    if let Some(outcome) = outcome {
+        outcome.push = if pushed.is_ok() {
+            Status::Completed
+        } else {
+            Status::Failed
+        };
+    }
+    pushed
 }
 
 pub fn build_project(
@@ -362,6 +375,9 @@ pub fn build_project_with_policies(
             check_git_profile_in(Some(project_root), &environment)
                 .context("Failed to check Git profile capability")?;
             crate::git::require_clean_git_in(project_root, &environment)?;
+        }
+        if !is_dev {
+            crate::pending_publication::require_none(project_root)?;
         }
 
         // 3. Resolve configs and hooks
@@ -730,9 +746,11 @@ pub fn build_project_with_policies(
             &config,
             &templates,
         )?;
-        // projr Git-ignores the one-off local archive (`.ignore_auto_dest_local`).
-        // Even when it sends nothing this build (empty content).
-        let archive_ignores = one_off
+        // projr Git-ignores every local destination the build sends to, including
+        // the one-off archive, even when it sends nothing this build
+        // (`.ignore_auto_dest_local`). A destination inside the project is then
+        // never left untracked after a commit-first build sends to it.
+        let mut archive_ignores = one_off
             .iter()
             .filter(|(provider, _)| *provider == "local")
             .map(|(_, value)| {
@@ -744,6 +762,13 @@ pub fn build_project_with_policies(
                 .map(|(_, base)| base)
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
+        for target in &ordinary {
+            let (_, base) =
+                crate::publication::local_base(project_root, Some(&target.path), &templates)?;
+            if !archive_ignores.contains(&base) {
+                archive_ignores.push(base);
+            }
+        }
         let github_specs = crate::github_publication::validate(
             project_root,
             destinations.github.as_ref(),
@@ -1882,7 +1907,119 @@ pub fn build_project_with_policies(
             diagnostic_allowed = false;
             let mut git_outcome =
                 crate::attempt_log::GitOutcome::requested(config.git.commit, push_target.is_some());
+            let message = {
+                let version = initial_version.to_string(false);
+                match description {
+                    Some(description) if !description.trim().is_empty() => {
+                        format!("Build v{version}: {}", description.trim())
+                    }
+                    _ => format!("Build v{version}"),
+                }
+            };
+            // projr 0.16.0 commits (and pushes) the build before sending archives
+            // (`.build_post`). projcli does so for ordinary local and GitHub
+            // destinations. CAS/Xet writers, and ordinary remotes that opt into
+            // projcli manifests, write project references during their send, so
+            // builds with them keep sending before the commit.
+            let output_run = config.output_run.unwrap_or(true);
+            let plan: Vec<(&str, usize)> = [
+                (
+                    "ordinary_local",
+                    if output_run { ordinary.len() } else { 0 },
+                ),
+                ("github_release", if output_run { github.len() } else { 0 }),
+            ]
+            .into_iter()
+            .filter(|(_, targets)| *targets > 0)
+            .collect();
+            let commit_first = config.git.commit
+                && !plan.is_empty()
+                && !ordinary
+                    .iter()
+                    .any(|target| target.writes_project_metadata())
+                && !github.iter().any(|target| target.writes_project_metadata())
+                && config.dest.is_empty()
+                && cas_trees.is_empty()
+                && xet.is_empty()
+                && github_xet.is_empty()
+                && github_cas.is_empty();
             let publication = (|| -> anyhow::Result<()> {
+                let mut committed_transition = None;
+                if commit_first {
+                    if let Some(target) = &push_target {
+                        crate::git::validate_push_target_in(project_root, &environment, target)?;
+                    }
+                    log.seal_git_with_plan(&plan)?;
+                    distribution_started = true;
+                    drop(publication_backup.take());
+                    publish_git_recorded_in(
+                        project_root,
+                        &environment,
+                        config.config.git.engine,
+                        &message,
+                        None,
+                        Some(&mut git_outcome),
+                    )?;
+                }
+                if let (true, Some(target)) = (commit_first, &push_target) {
+                    // The receipt exists before the push, so neither a failed
+                    // push nor a failed send leaves the publication invisible.
+                    let pending = crate::pending_publication::Pending::create(
+                        project_root,
+                        crate::pending_publication::Receipt {
+                            format: 1,
+                            id: templates
+                                .uuid()
+                                .context("Missing publication UUID")?
+                                .to_owned(),
+                            attempt_id: attempt.id().to_owned(),
+                            version: initial_version.to_string(true),
+                            git: crate::pending_publication::GitTarget {
+                                branch: target.branch().to_owned(),
+                                remote: target.remote.clone(),
+                                reference: target.reference.clone(),
+                                remote_id: target.remote_id(),
+                                commit: git_outcome
+                                    .head
+                                    .clone()
+                                    .context("The build commit has no recorded head")?,
+                            },
+                            destinations: plan
+                                .iter()
+                                .map(|(provider, targets)| {
+                                    crate::pending_publication::Destination {
+                                        provider: (*provider).to_owned(),
+                                        targets: *targets,
+                                        state: crate::pending_publication::State::Pending,
+                                    }
+                                })
+                                .collect(),
+                        },
+                    )?;
+                    log.attach_pending(pending);
+                    let provider = create_git_provider_in(
+                        config.config.git.engine,
+                        project_root.to_owned(),
+                        &environment,
+                    )?;
+                    push_recorded_in(
+                        project_root,
+                        &environment,
+                        provider.as_ref(),
+                        target,
+                        Some(&mut git_outcome),
+                    )?;
+                }
+                if commit_first {
+                    committed_transition = crate::git::capture_dev_transition(
+                        project_root,
+                        &environment,
+                        &initial_version,
+                        &next_version,
+                        sync_description,
+                        false,
+                    )?;
+                }
                 if config.output_run.unwrap_or(true) {
                     let timestamp = chrono::Utc::now().to_rfc3339();
                     let local_publication = crate::publication_history::Build {
@@ -1894,7 +2031,13 @@ pub fn build_project_with_policies(
                         started_at: attempt.started_at().into(),
                         finished_at: timestamp,
                         published_at: String::new(),
-                        source_commit: observed_head.clone().unwrap_or_default(),
+                        // A committed build is the source of what it sends.
+                        source_commit: if commit_first {
+                            git_outcome.head.clone()
+                        } else {
+                            observed_head.clone()
+                        }
+                        .unwrap_or_default(),
                         source_branch: templates
                             .raw_branch()
                             .ok()
@@ -2045,14 +2188,10 @@ pub fn build_project_with_policies(
                         |_| None,
                     )?;
                 }
-                let transition = if config.git.commit {
-                    let version = initial_version.to_string(false);
-                    let message = match description {
-                        Some(description) if !description.trim().is_empty() => {
-                            format!("Build v{version}: {}", description.trim())
-                        }
-                        _ => format!("Build v{version}"),
-                    };
+                let transition = if commit_first {
+                    log.finish_pending()?;
+                    committed_transition
+                } else if config.git.commit {
                     log.seal_git()?;
                     distribution_started = true;
                     drop(publication_backup.take());
@@ -2078,6 +2217,14 @@ pub fn build_project_with_policies(
                 log.finalization()?;
                 end_hooks(transition.as_ref())
             })();
+            // After the commit, a failed push or send leaves the receipt.
+            let publication = match (publication, log.pending_path()) {
+                (Err(error), Some(path)) => Err(error.context(format!(
+                    "Build {} is committed; publication is pending (receipt {path})",
+                    initial_version.to_string(true)
+                ))),
+                (result, _) => result,
+            };
             let (outputs, observation) = match observe_outputs() {
                 Ok(outputs) => (outputs, Ok(())),
                 Err(error) => (

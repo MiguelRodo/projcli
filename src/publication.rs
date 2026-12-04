@@ -32,6 +32,11 @@ pub(crate) struct LocalPublication {
     metadata: Option<crate::ordinary_manifest::Locations>,
 }
 impl LocalPublication {
+    /// Whether sending writes projcli references under the project's
+    /// `.projr/remotes/` (an opted-in `manifest` field).
+    pub(crate) fn writes_project_metadata(&self) -> bool {
+        self.metadata.is_some()
+    }
     /// Freeze both local publication histories before analysis or any provider write.
     pub(crate) fn capture_history(&mut self) -> anyhow::Result<()> {
         self.history = Some(crate::publication_history::History::capture(&self.base)?);

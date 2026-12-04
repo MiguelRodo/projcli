@@ -86,6 +86,8 @@ pub mod reproduce;
 pub mod reproduce_checkout;
 pub mod restore;
 
+/// Push-first publication receipts under `.projr/pending-publications/`.
+pub(crate) mod pending_publication;
 /// Configured ordinary publication, separate from CAS storage.
 pub mod publication;
 pub mod publication_history;

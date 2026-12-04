@@ -580,6 +580,21 @@ an uncertain push; it never means the remote remained unchanged. Once this
 boundary is reached, framework error handling retains the earlier evidence.
 A crash with only a pending snapshot remains unresolved, without automatic retry.
 
+Development source (projr 0.16.0, decision of 4 December 2026): a committing
+production build whose destinations are all ordinary local or GitHub commits
+before it sends anything. When pushing is enabled, it first writes an
+untracked receipt under `.projr/pending-publications/<build-uuid>/` and pushes;
+only then does it send. The snapshot in the commit lists those sends as
+`pending`, and the Git receipt records their outcomes. A failed push or send
+keeps the commit and skips the next-dev bump. When pushing, the receipt also
+remains and blocks the next production build until it is resolved (retry is a
+follow-up). Without pushing there is no receipt, as in projr: a failed send
+is reported, and the next build goes ahead without resending it. Every
+selected local destination inside the project is Git-ignored, so no send
+leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
+remotes that opt into projcli manifests (a `manifest` field), keep the order
+below.
+
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
 Git/end-hook/next-dev results go to a separate local outcome receipt, included in
 the next ordinary commit. There is no recursive log-only commit. Only an exact
@@ -1429,9 +1444,9 @@ projcli differences: a registered `archive` that is a CAS or Xet store is
 rejected for one-off use (projr has no such stores); the base file keeps its
 existing bytes where the layout allows rather than always being re-serialised.
 Known gaps: the R frontend (`frontends/r/projcli`) has no matching arguments;
-projr also Git-ignores every selected local `build.dest` folder inside the
-project, which projcli does only for the one-off archive; a remote's `ignore`
-field is not supported.
+a remote's `ignore` field is not supported. (Every selected local destination
+inside the project is now Git- and R-build-ignored, as projr does, so that
+commit-first builds never leave it untracked.)
 
 ## Compare an executed checkout with a release inventory
 

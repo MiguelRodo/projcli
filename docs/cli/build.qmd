@@ -255,8 +255,20 @@ If Git rejects a push after local analysis and commit succeed, the command fails
 and reports that the local release is preserved. Its files, local release commit
 and release VERSION remain available; the next-development bump is skipped.
 An analysis failure instead restores the previous managed state and creates no
-release commit. Neither outcome implies a remote transaction or a durable
-publication record. Do not automatically rerun analysis to retry a failed upload.
+release commit. Neither outcome implies a remote transaction. Do not
+automatically rerun analysis to retry a failed upload.
+
+In development source (projr 0.16.0), a committing build whose destinations are
+all ordinary local or GitHub commits first. When pushing, it then writes a
+receipt under `.projr/pending-publications/<build-uuid>/`, pushes, and sends
+the archives only after the push succeeds. If the push or a send fails, the
+receipt remains and the next production build is refused until it is
+resolved. `proj publish retry` is planned; until then, push the commit and
+send those destinations yourself, or accept that they stay unsent, then remove
+the receipt directory. Without pushing, no receipt is written, so a failed
+send does not block the next build. Builds with CAS or Xet destinations, or
+with ordinary remotes that set a `manifest` field, still send before
+committing.
 
 No-op commit behavior is tested at the Git provider boundary: unchanged files
 produce no extra commit, while a real change does. A normal production CLI build
