@@ -15,6 +15,7 @@
 use crate::get::{self, Files, Provider, ReadCredentials};
 use crate::run_environment::RunEnvironment;
 use crate::source_project::{self, Producer};
+use crate::source_url;
 use crate::yml::ProjConfig;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -177,6 +178,7 @@ pub(crate) struct Target {
     content: Vec<String>,
     from: BTreeMap<String, String>,
     project: Option<source_project::Definition>,
+    url: Option<source_url::Definition>,
     /// Whether the labels were named (a label missing at the remote is then an error).
     explicit: bool,
     settings: Settings,
@@ -242,8 +244,15 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
         } else {
             None
         };
+        let url = if provider == "url" {
+            Some(source_url::Definition::parse(
+                &config.remotes.registry.url[&title],
+            )?)
+        } else {
+            None
+        };
         anyhow::ensure!(
-            project.is_some() || ordinary(config, provider, &title),
+            project.is_some() || url.is_some() || ordinary(config, provider, &title),
             "build.source names {id}, which is a CAS or Xet store; raw inputs come from ordinary local or GitHub archives"
         );
         let get = crate::remote_registry::definition_of(config, provider, &title)
@@ -267,6 +276,10 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             project.is_none() || settings.version == "latest",
             "{key}.version must be latest for a producer dev source"
         );
+        anyhow::ensure!(
+            url.is_none() || settings.version == "latest",
+            "{key}: this remote has no build versions, so version must be latest. Pin a url with sha256."
+        );
         let value = merged.get("content").filter(|value| !value.is_null());
         let (content, from) = if let Some(value) = value {
             let pairs = content_labels(value, &key)?;
@@ -287,6 +300,10 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
                 "{key}.content must name declared raw directories; {label} is not one"
             );
         }
+        anyhow::ensure!(
+            url.is_none() || from.is_empty(),
+            "{key}.content: a url remote has no labels to map; list our labels only"
+        );
         result.push(Target {
             provider,
             title,
@@ -294,6 +311,7 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
             explicit: value.is_some(),
             from,
             project,
+            url,
             settings,
         });
     }
@@ -615,6 +633,44 @@ fn plan_remote(
         }
         return producer.finish();
     }
+    if let Some(definition) = &target.url {
+        let version = definition.version();
+        if definition.pinned() && settings.cue != "always" {
+            // A pinned download already in place needs no network access.
+            let mut current = true;
+            for label in &target.content {
+                let record = read_record(context.root, label)?;
+                current &= record.from.is_none()
+                    && record.remote.as_deref() == Some(id.as_str())
+                    && record.version.as_deref() == Some(version.as_str())
+                    && record.files.as_ref() == Some(&local_files(context, label)?.1);
+            }
+            if current {
+                for label in &target.content {
+                    let mut plan = bare(label, Status::Pinned)?;
+                    plan.version = Some(version.clone());
+                    plans.push(plan);
+                }
+                return Ok(());
+            }
+        }
+        // One download serves every selected label (projr `.source_plan_download`).
+        let download = source_url::fetch(&id, definition, context.workspace)?;
+        for label in &target.content {
+            let plan = plan_label(
+                context,
+                target,
+                label,
+                &version,
+                Payload::Download(download.directory()),
+            )?;
+            if let Some(conflict) = plan.1 {
+                conflicts.push(conflict);
+            }
+            plans.push(plan.0);
+        }
+        return Ok(());
+    }
     let requested = &settings.version;
     if requested.split('.').count() == 3 && settings.cue != "always" {
         // A pinned build already in place needs no network access.
@@ -696,6 +752,8 @@ fn plan_remote(
 enum Payload<'a> {
     Archive(&'a get::Resolved),
     Producer(&'a Utf8Path),
+    /// A private tree downloaded from a url remote.
+    Download(&'a Utf8Path),
 }
 
 fn plan_label(
@@ -739,7 +797,7 @@ fn plan_label(
                 .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
             (snapshot.id, snapshot.files)
         }
-        Payload::Producer(directory) => {
+        Payload::Producer(directory) | Payload::Download(directory) => {
             let files = crate::manifest::inventory_required(directory, false)?;
             (Some(get::snapshot_id(&files)), Some(files))
         }
@@ -766,6 +824,19 @@ fn plan_label(
                         },
                     )?;
                 }
+                Payload::Download(directory) => {
+                    anyhow::ensure!(
+                        get::copy_verified(
+                            directory,
+                            &staging,
+                            label,
+                            expected
+                                .as_ref()
+                                .context("Missing observed download inventory")?,
+                        )?,
+                        "Downloaded files changed while staging {label}"
+                    );
+                }
                 Payload::Producer(directory) => {
                     source_project::stage(
                         directory,
@@ -783,7 +854,8 @@ fn plan_label(
     };
     // A dev source observes physical files even when manifest inspection was requested.
     let remote = match (&expected, settings.inspect.as_str(), &payload) {
-        (Some(files), "manifest", _) | (Some(files), _, Payload::Producer(_)) => files.clone(),
+        (Some(files), "manifest", _)
+        | (Some(files), _, Payload::Producer(_) | Payload::Download(_)) => files.clone(),
         _ => {
             download(&mut downloaded)?;
             get::hash_dir(&staging, from)?
@@ -1457,6 +1529,7 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
             ("project", _) => {
                 anyhow::bail!("Producer dev sources cannot restore a recorded release")
             }
+            ("url", _) => anyhow::bail!("A url source cannot restore a recorded release"),
             (_, title) => format!("local:{title}"),
         },
     };

@@ -1360,6 +1360,13 @@ consumer conflict handling and staged installation. A development directory
 has no completion manifest. Release-stage producers and automatic post-clone
 reads from local producers are outside this slice.
 
+Read-only `remotes.url` registrations (projr 0.15/0.16) download one HTTPS
+file, verify an optional SHA-256 pin, optionally extract a ZIP with the shared
+guarded extractor, and supply every selected raw label through the same MD5
+inventory, verified staging, conflict handling and installation. Credentials
+are never sent and redirects cannot leave HTTPS. Downloads have no projcli size
+limit (decision of 28 November). Zenodo sources are a separate slice.
+
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `sync-purge` behaves as `sync-diff`, as in projr.

@@ -1,0 +1,323 @@
+//! `url` remotes under `build.source` and `proj source` (projr 0.15/0.16
+//! `R/remote-download.R`): a loopback HTTP fixture stands in for an HTTPS host.
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::Path,
+    process::{Command, Output},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+type Routes = BTreeMap<String, (u16, Vec<(String, String)>, Vec<u8>)>;
+
+struct Server {
+    base: String,
+    hits: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+impl Server {
+    fn start(routes: Routes) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (halt, count) = (stop.clone(), hits.clone());
+        let worker = thread::spawn(move || {
+            while !halt.load(Ordering::Relaxed) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(value) => value,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                count.fetch_add(1, Ordering::SeqCst);
+                stream.set_nonblocking(false).unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let text = String::from_utf8(head).unwrap();
+                assert!(
+                    !text.to_ascii_lowercase().contains("\nauthorization:"),
+                    "url sources never send credentials"
+                );
+                let mut first = text.lines().next().unwrap().split_whitespace();
+                assert_eq!(first.next().unwrap(), "GET");
+                let path = first.next().unwrap().to_owned();
+                let (status, headers, body) =
+                    routes
+                        .get(&path)
+                        .cloned()
+                        .unwrap_or((404, Vec::new(), Vec::new()));
+                write!(stream, "HTTP/1.1 {status} Fixture\r\n").unwrap();
+                for (name, value) in headers {
+                    write!(stream, "{name}: {value}\r\n").unwrap();
+                }
+                write!(
+                    stream,
+                    "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        Self {
+            base,
+            hits,
+            stop,
+            thread: Some(worker),
+        }
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+}
+
+fn proj(root: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    for (key, _) in std::env::vars_os() {
+        let text = key.to_string_lossy().to_ascii_uppercase();
+        if ["GIT_", "GH_", "GITHUB_", "PROJR_", "PROJCLI_"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+        .current_dir(root)
+        .env_remove(proj::PROJECT_ROOT_ENV)
+        .env_remove(proj::RUN_CONTEXT_ENV)
+        // A credential in the environment must never reach a url source.
+        .env("GITHUB_PAT", "fixture-secret")
+        .args(["--non-interactive", "--project"])
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+#[track_caller]
+fn success(output: Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{stderr}");
+    stderr
+}
+#[track_caller]
+fn failure(output: Output) -> String {
+    assert!(!output.status.success(), "unexpected success");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A consumer whose pre hook records whether the input was present.
+fn consumer(root: &Path, remote: &str, source: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "import os\nwith open('seen.txt', 'w') as f:\n    f.write(str(os.path.exists('input')))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:\n  raw-data: {{path: input}}\n  output: {{path: results}}\nbuild:\n  scripts: []\n  git: false\n  hooks: {{pre: [hook.py]}}\n  source: {source}\nremotes:\n  url:\n    data: {remote}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn pinned_downloads_install_verify_and_reuse_offline() {
+    let body = b"a,b\n1,2\n".to_vec();
+    let hash = sha256(&body);
+    let mut routes = Routes::new();
+    routes.insert(
+        "/files/data.csv?dl=1".into(),
+        (200, Vec::new(), body.clone()),
+    );
+    // A relative redirect on the same loopback origin is followed.
+    routes.insert(
+        "/moved".into(),
+        (
+            302,
+            vec![("Location".into(), "/files/data.csv?dl=1".into())],
+            Vec::new(),
+        ),
+    );
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/moved\", path: data.csv, sha256: {hash}}}",
+            server.base
+        ),
+        "{data: {cue: if-change}}",
+    );
+    success(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+    assert_eq!(fs::read_to_string(root.join("seen.txt")).unwrap(), "True");
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".projr/source/raw-data.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["remote"], "url:data");
+    assert_eq!(record["version"], hash.as_str());
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    assert!(!log.contains(&server.base), "the URL is not logged");
+    assert_eq!(server.hits.load(Ordering::SeqCst), 2);
+
+    // A pinned download already in place needs no network access.
+    drop(server);
+    success(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+}
+
+#[test]
+fn checksum_mismatch_fails_before_hooks_and_changes_nothing() {
+    let mut routes = Routes::new();
+    routes.insert("/data.csv".into(), (200, Vec::new(), b"tampered".to_vec()));
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/data.csv\", sha256: {}}}",
+            server.base,
+            sha256(b"expected")
+        ),
+        "data",
+    );
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("checksum mismatch for data.csv"), "{error}");
+    assert!(!error.contains(&server.base), "{error}");
+    assert!(!root.join("seen.txt").exists() && !root.join("input/data.csv").exists());
+}
+
+#[test]
+fn unpinned_downloads_warn_and_zip_archives_extract() {
+    let mut archive = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut archive);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("a/b.txt", options).unwrap();
+        zip.write_all(b"nested").unwrap();
+        zip.start_file("c.txt", options).unwrap();
+        zip.write_all(b"top").unwrap();
+        zip.finish().unwrap();
+    }
+    let mut routes = Routes::new();
+    routes.insert(
+        "/bundle.zip".into(),
+        (200, Vec::new(), archive.into_inner()),
+    );
+    routes.insert(
+        "/away".into(),
+        (
+            302,
+            vec![("Location".into(), "http://example.invalid/x".into())],
+            Vec::new(),
+        ),
+    );
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    consumer(
+        &root,
+        &format!("{{url: \"{}/bundle.zip\", extract: true}}", server.base),
+        "data",
+    );
+    let stderr = success(proj(&root, &["build"]));
+    assert!(stderr.contains("without a checksum"), "{stderr}");
+    assert_eq!(fs::read(root.join("input/a/b.txt")).unwrap(), b"nested");
+    assert_eq!(fs::read(root.join("input/c.txt")).unwrap(), b"top");
+    assert!(!root.join("input/bundle.zip").exists());
+
+    // proj source fetches again; a redirect off loopback HTTP is refused.
+    let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        config.replace("/bundle.zip\", extract: true", "/away\", path: x"),
+    )
+    .unwrap();
+    let error = failure(proj(&root, &["source", "--remote", "url:data"]));
+    assert!(error.contains("cannot leave HTTPS"), "{error}");
+}
+
+#[test]
+fn url_configuration_is_validated() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    for (remote, source, message) in [
+        ("{url: \"http://example.org/f.csv\"}", "data", "https://"),
+        (
+            "{url: \"https://u:p@example.org/f.csv\"}",
+            "data",
+            "credentials",
+        ),
+        (
+            "{url: \"https://example.org/f\", path: ../f}",
+            "data",
+            "path",
+        ),
+        (
+            "{url: \"https://example.org/f\", sha256: abc}",
+            "data",
+            "sha256",
+        ),
+        (
+            "{url: \"https://example.org/f\", token: x}",
+            "data",
+            "unknown field",
+        ),
+        (
+            "{url: \"https://example.org/f\"}",
+            "{data: {version: \"1.2.3\"}}",
+            "version must be latest",
+        ),
+        (
+            "{url: \"https://example.org/f\"}",
+            "{data: {content: {raw-data: other}}}",
+            "no labels to map",
+        ),
+    ] {
+        consumer(&root, remote, source);
+        let error = failure(proj(&root, &["build"]));
+        assert!(error.contains(message), "{remote} {source}: {error}");
+        assert!(!root.join("seen.txt").exists());
+    }
+    consumer(
+        &root,
+        "{url: \"https://example.org/f\"}",
+        "[]\n  dest: [url:data]",
+    );
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("read-only url remote"), "{error}");
+}

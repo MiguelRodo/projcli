@@ -78,7 +78,7 @@ fn named(
         )?;
         anyhow::ensure!(
             matches!(provider, "local" | "github"),
-            "Archive version checks cover ordinary local and GitHub destinations; {provider}:{title} is a producer project"
+            "Archive version checks cover ordinary local and GitHub destinations; {provider}:{title} is read-only"
         );
         if seen.contains(&(provider, title.clone())) {
             continue;
