@@ -876,7 +876,10 @@ locators during their send. This is not in any published preview.
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
 %%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build."
+%%{init: {"htmlLabels": false}}%%
 flowchart TB
+  classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
+  linkStyle default stroke:#26343f,color:#26343f
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
