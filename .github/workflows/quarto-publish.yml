@@ -8,16 +8,21 @@ permissions:
   contents: write
   pages: write
 
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Publish Quarto Site
-        uses: MiguelRodo/actions/publish-quarto-site@v3
+        uses: MiguelRodo/actions/publish-quarto-site@c84c08fd2f70b83f1785ff2be43bee4e4627da9f # v4.0.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           path: docs
+

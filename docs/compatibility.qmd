@@ -6617,3 +6617,7 @@ transport; the CLI validates values and owns the workflow.
 ## Engineering principles for coding agents
 
 **New** contributor guidance. Compared the [projr instructions](https://github.com/SATVILab/projr/blob/230c6185f0137cf28dae1d95462fb5957fca7deb/AGENTS.md) with [projcli](https://github.com/MiguelRodo/projcli/blob/09719569e1f6f476908ab1db9fd530484fa15fa2/AGENTS.md). Both projects use Ponytail. The new section makes reliability, recovery and transparent scientific decisions explicit when simplifying code. Checked the guidance against the agreed text. No product behaviour changed or runtime comparison was needed.
+
+## Quarto publication through Actions v4.0.0
+
+**Different** website publication. The [prior workflow](https://github.com/MiguelRodo/projcli/blob/e6bb7208fc5cb5d10fa90e5b93e25d5740b03368/.github/workflows/quarto-publish.yml) followed moving references. The new workflow pins checkout and [the publisher](https://github.com/MiguelRodo/actions/blob/c84c08fd2f70b83f1785ff2be43bee4e4627da9f/publish-quarto-site/action.yml), and serializes writes to gh-pages to prevent overlapping publications. YAML parsing, workflow lint and pin checks passed. A push to main exercises actual publication. No CLI or R runtime change.
