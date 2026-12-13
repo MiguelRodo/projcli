@@ -747,6 +747,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#ordinary-local-and-github-source-label-mappings-projr-0.15.0" id="toc-ordinary-local-and-github-source-label-mappings-projr-0.15.0" class="nav-link" data-scroll-target="#ordinary-local-and-github-source-label-mappings-projr-0.15.0">Ordinary local and GitHub source label mappings (projr 0.15.0)</a></li>
   <li><a href="#engineering-principles-for-coding-agents" id="toc-engineering-principles-for-coding-agents" class="nav-link" data-scroll-target="#engineering-principles-for-coding-agents">Engineering principles for coding agents</a></li>
   <li><a href="#quarto-publication-through-actions-v4.0.0" id="toc-quarto-publication-through-actions-v4.0.0" class="nav-link" data-scroll-target="#quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</a></li>
+  <li><a href="#package-contact-details" id="toc-package-contact-details" class="nav-link" data-scroll-target="#package-contact-details">Package contact details</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -2553,6 +2554,10 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="quarto-publication-through-actions-v4.0.0" class="level2">
 <h2 class="anchored" data-anchor-id="quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</h2>
 <p><strong>Different</strong> website publication. The <a href="https://github.com/MiguelRodo/projcli/blob/e6bb7208fc5cb5d10fa90e5b93e25d5740b03368/.github/workflows/quarto-publish.yml">prior workflow</a> followed moving references. The new workflow pins checkout and <a href="https://github.com/MiguelRodo/actions/blob/c84c08fd2f70b83f1785ff2be43bee4e4627da9f/publish-quarto-site/action.yml">the publisher</a>, and serializes writes to gh-pages to prevent overlapping publications. YAML parsing, workflow lint and pin checks passed. A push to main exercises actual publication. No CLI or R runtime change.</p>
+</section>
+<section id="package-contact-details" class="level2">
+<h2 class="anchored" data-anchor-id="package-contact-details">Package contact details</h2>
+<p><strong>Same</strong> command behaviour. The R and Python package metadata now list Miguel J. Rodo’s long-term contact address. The R entry also records his ORCID. The change affects neither the <a href="./behavior.html">command contract</a> nor the reference versions. Validation covered the R and Python metadata. Runtime compatibility was outside this check.</p>
 
 
 </section>
