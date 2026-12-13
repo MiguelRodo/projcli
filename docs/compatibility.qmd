@@ -6625,3 +6625,12 @@ transport; the CLI validates values and owns the workflow.
 ## Package contact details
 
 **Same** command behaviour. The R and Python package metadata now list Miguel J. Rodo’s long-term contact address. The R entry also records his ORCID. The change affects neither the [command contract](behavior.qmd) nor the reference versions. Validation covered the R and Python metadata. Runtime compatibility was outside this check.
+
+## Development image v1.1.0
+
+**Different** runtime for development and routine CI. The [image definition](https://github.com/MiguelRodo/devcontainers/tree/5f5da0df4a78220d904cdabd6a4a13b4e1af42df/.devcontainer)
+and [published-image verification](https://github.com/MiguelRodo/devcontainers/actions/runs/49086203666) correspond to
+`ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1`. The Dev Containers CLI 0.87.0 reference remains digest-only.
+The explicitly selected Weisberger comparison keeps its original image.
+Static checks covered matching references. The consumer jobs and local editor
+startup require separate verification. No comparative R result is inferred.

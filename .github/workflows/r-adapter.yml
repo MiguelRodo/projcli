@@ -30,8 +30,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # The named Weisberger comparison requires its original pinned environment.
     container:
-      image: ghcr.io/miguelrodo/devcontainers-projcli@sha256:a58a8a4dd6f0be83879d08b3a43ab92e256425bbfb81372b257d77a7ff9077f9
+      image: ${{ github.event_name == 'workflow_dispatch' && inputs.representative_reanalysis && 'ghcr.io/miguelrodo/devcontainers-projcli@sha256:a58a8a4dd6f0be83879d08b3a43ab92e256425bbfb81372b257d77a7ff9077f9' || 'ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1' }}
     steps:
       - uses: actions/checkout@v4
         with:

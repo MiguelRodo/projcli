@@ -39,7 +39,7 @@ jobs:
           evidence = Path(sys.argv[1])
           result = json.loads((evidence / "configuration.json").read_text())
           logs = (evidence / "cli.jsonl").read_text()
-          expected = "ghcr.io/miguelrodo/devcontainers-projcli@sha256:a58a8a4dd6f0be83879d08b3a43ab92e256425bbfb81372b257d77a7ff9077f9"
+          expected = "ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1"
           assert result["configuration"]["image"] == expected, "Immutable image reference changed"
           assert result["configuration"]["remoteUser"] == "rstudio", "Configured user changed"
           merged = result["mergedConfiguration"]
