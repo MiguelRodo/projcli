@@ -936,3 +936,17 @@ inside projr-owned `.projr/manifests`, `.projr/config`, `.projr/source` or
 existing citation files on production output builds. Preserve authored citation
 metadata and dynamic R code, verify originals before writing, and recover the
 exact prior files on a pre-distribution failure.
+
+## Engineering principles
+
+Optimise for operational simplicity, reliability, reproducibility and
+recoverability. Assume capable coding agents will maintain the
+implementation. Additional implementation complexity is acceptable when
+it demonstrably improves these properties or reduces human intervention.
+Prefer the simplest design that achieves those outcomes. Avoid unnecessary
+coupling, dependencies and failure modes. Preserve deliberate safeguards
+unless they are redundant, obsolete or better addressed by a simpler design.
+
+Keep scientific assumptions, statistical methods, data transformations
+and analytical decisions transparent, independently testable and
+understandable to human researchers.
