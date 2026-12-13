@@ -6621,3 +6621,7 @@ transport; the CLI validates values and owns the workflow.
 ## Quarto publication through Actions v4.0.0
 
 **Different** website publication. The [prior workflow](https://github.com/MiguelRodo/projcli/blob/e6bb7208fc5cb5d10fa90e5b93e25d5740b03368/.github/workflows/quarto-publish.yml) followed moving references. The new workflow pins checkout and [the publisher](https://github.com/MiguelRodo/actions/blob/c84c08fd2f70b83f1785ff2be43bee4e4627da9f/publish-quarto-site/action.yml), and serializes writes to gh-pages to prevent overlapping publications. YAML parsing, workflow lint and pin checks passed. A push to main exercises actual publication. No CLI or R runtime change.
+
+## Package contact details
+
+**Same** command behaviour. The R and Python package metadata now list Miguel J. Rodo’s long-term contact address. The R entry also records his ORCID. The change affects neither the [command contract](behavior.qmd) nor the reference versions. Validation covered the R and Python metadata. Runtime compatibility was outside this check.

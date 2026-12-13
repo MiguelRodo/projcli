@@ -1,7 +1,8 @@
 Package: projcli
 Title: Call the Standalone Project Build Command
 Version: 0.0.0.9000
-Authors@R: person("Miguel", "Rodo", email = "miguel.rodo@uct.ac.za", role = c("aut", "cre"))
+Authors@R: person("Miguel J.", "Rodo", email = "miguel.rodo@outlook.com", role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0002-2036-4878"))
 Description: An explicit subprocess interface to a separately installed project
     build command. Validates the machine protocol and passes a deliberate child
     environment without embedding a Rust engine in the R session.
