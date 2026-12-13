@@ -748,6 +748,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#engineering-principles-for-coding-agents" id="toc-engineering-principles-for-coding-agents" class="nav-link" data-scroll-target="#engineering-principles-for-coding-agents">Engineering principles for coding agents</a></li>
   <li><a href="#quarto-publication-through-actions-v4.0.0" id="toc-quarto-publication-through-actions-v4.0.0" class="nav-link" data-scroll-target="#quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</a></li>
   <li><a href="#package-contact-details" id="toc-package-contact-details" class="nav-link" data-scroll-target="#package-contact-details">Package contact details</a></li>
+  <li><a href="#development-image-v1.1.0" id="toc-development-image-v1.1.0" class="nav-link" data-scroll-target="#development-image-v1.1.0">Development image v1.1.0</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -2558,6 +2559,10 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="package-contact-details" class="level2">
 <h2 class="anchored" data-anchor-id="package-contact-details">Package contact details</h2>
 <p><strong>Same</strong> command behaviour. The R and Python package metadata now list Miguel J. Rodo’s long-term contact address. The R entry also records his ORCID. The change affects neither the <a href="./behavior.html">command contract</a> nor the reference versions. Validation covered the R and Python metadata. Runtime compatibility was outside this check.</p>
+</section>
+<section id="development-image-v1.1.0" class="level2">
+<h2 class="anchored" data-anchor-id="development-image-v1.1.0">Development image v1.1.0</h2>
+<p><strong>Different</strong> runtime for development and routine CI. The <a href="https://github.com/MiguelRodo/devcontainers/tree/5f5da0df4a78220d904cdabd6a4a13b4e1af42df/.devcontainer">image definition</a> and <a href="https://github.com/MiguelRodo/devcontainers/actions/runs/49086203666">published-image verification</a> correspond to <code>ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1</code>. The Dev Containers CLI 0.87.0 reference remains digest-only. The explicitly selected Weisberger comparison keeps its original image. Static checks covered matching references. The consumer jobs and local editor startup require separate verification. No comparative R result is inferred.</p>
 
 
 </section>
