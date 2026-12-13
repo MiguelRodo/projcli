@@ -746,6 +746,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#local-producer-dev-sources-projr-0.15.0" id="toc-local-producer-dev-sources-projr-0.15.0" class="nav-link" data-scroll-target="#local-producer-dev-sources-projr-0.15.0">Local producer dev sources (projr 0.15.0)</a></li>
   <li><a href="#ordinary-local-and-github-source-label-mappings-projr-0.15.0" id="toc-ordinary-local-and-github-source-label-mappings-projr-0.15.0" class="nav-link" data-scroll-target="#ordinary-local-and-github-source-label-mappings-projr-0.15.0">Ordinary local and GitHub source label mappings (projr 0.15.0)</a></li>
   <li><a href="#engineering-principles-for-coding-agents" id="toc-engineering-principles-for-coding-agents" class="nav-link" data-scroll-target="#engineering-principles-for-coding-agents">Engineering principles for coding agents</a></li>
+  <li><a href="#quarto-publication-through-actions-v4.0.0" id="toc-quarto-publication-through-actions-v4.0.0" class="nav-link" data-scroll-target="#quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -2548,6 +2549,10 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="engineering-principles-for-coding-agents" class="level2">
 <h2 class="anchored" data-anchor-id="engineering-principles-for-coding-agents">Engineering principles for coding agents</h2>
 <p><strong>New</strong> contributor guidance. Compared the <a href="https://github.com/SATVILab/projr/blob/230c6185f0137cf28dae1d95462fb5957fca7deb/AGENTS.md">projr instructions</a> with <a href="https://github.com/MiguelRodo/projcli/blob/09719569e1f6f476908ab1db9fd530484fa15fa2/AGENTS.md">projcli</a>. Both projects use Ponytail. The new section makes reliability, recovery and transparent scientific decisions explicit when simplifying code. Checked the guidance against the agreed text. No product behaviour changed or runtime comparison was needed.</p>
+</section>
+<section id="quarto-publication-through-actions-v4.0.0" class="level2">
+<h2 class="anchored" data-anchor-id="quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</h2>
+<p><strong>Different</strong> website publication. The <a href="https://github.com/MiguelRodo/projcli/blob/e6bb7208fc5cb5d10fa90e5b93e25d5740b03368/.github/workflows/quarto-publish.yml">prior workflow</a> followed moving references. The new workflow pins checkout and <a href="https://github.com/MiguelRodo/actions/blob/c84c08fd2f70b83f1785ff2be43bee4e4627da9f/publish-quarto-site/action.yml">the publisher</a>, and serializes writes to gh-pages to prevent overlapping publications. YAML parsing, workflow lint and pin checks passed. A push to main exercises actual publication. No CLI or R runtime change.</p>
 
 
 </section>
