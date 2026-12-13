@@ -1,14 +1,14 @@
 # Development and renderer diagnostics
 
-`.devcontainer/devcontainer.json` pins the published `v1.0.0` image by its
+`.devcontainer/devcontainer.json` pins the published `v1.1.0` image by its
 immutable registry digest. The configuration uses digest-only spelling for
 Dev Containers CLI 0.87.0 metadata parser compatibility:
 
 ```text
-ghcr.io/miguelrodo/devcontainers-projcli@sha256:a58a8a4dd6f0be83879d08b3a43ab92e256425bbfb81372b257d77a7ff9077f9
+ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1
 ```
 
-The [image definition](https://github.com/MiguelRodo/devcontainers/tree/78bb081f077a974f3179b0a8a60c7efbc0f1e79a/.devcontainer)
+The [image definition](https://github.com/MiguelRodo/devcontainers/tree/5f5da0df4a78220d904cdabd6a4a13b4e1af42df/.devcontainer)
 uses the repository's established Bioconductor 3.23 base and non-root `rstudio`
 user. It supplies stable Rust, C/C++ build tools, Python 3/venv, knitr/rmarkdown,
 Quarto with bundled Pandoc/TinyTeX, and qpdf/Poppler for actual image/PDF inspection.
@@ -16,9 +16,9 @@ The standard Rust feature's extra container permissions are avoided.
 
 ## Verified remote environment
 
-The [normal prebuild publication](https://github.com/MiguelRodo/devcontainers/actions/runs/39564970855)
-built source `78bb081f077a974f3179b0a8a60c7efbc0f1e79a`, injected version `v1.0.0`
-and pushed the digest above. The [registry-image verification](https://github.com/MiguelRodo/devcontainers/actions/runs/39565799754)
+The [normal prebuild publication](https://github.com/MiguelRodo/devcontainers/actions/runs/49085617719)
+built source `5f5da0df4a78220d904cdabd6a4a13b4e1af42df`, injected version `v1.1.0`
+and pushed the digest above. The [registry-image verification](https://github.com/MiguelRodo/devcontainers/actions/runs/49086203666)
 selected that immutable image without adding features, then passed the complete
 smoke and fresh nonempty `PASS.txt` witness. Artifacts retain commands, named
 versions, relocated HTML/PDF and extracted PDF image pixels.
@@ -30,18 +30,18 @@ hiding the entire source tree. TeX package auto-install is disabled during rende
 This validates installed tools on Linux x86-64; it does not establish projcli path
 behavior, R/IDE/projr parity or production readiness.
 
-Observed versions: Rust/Cargo 1.99.1 stable, Python 3.12.3, R 4.6.1, knitr 1.52,
-rmarkdown 2.32, Quarto 1.10.19, Pandoc 3.10 and TinyTeX v2026.10. `container-info`
-reported `v1.0.0`. A later rebuild can resolve newer stable Rust/TeX/features;
-use a new SemVer image and verified digest rather than reusing a published version.
+Read the recorded tool versions in the registry-image verification artifacts.
+Use the digest above for repeat runs. A rebuild can resolve a newer Rust or TeX
+toolchain. To roll back, restore the previous digest across the configuration
+and ordinary CI jobs, then run the metadata check again. The explicitly selected
+Weisberger comparison stays on the original v1.0.0 image.
 
 ## Usage and maintenance boundaries
 
 No project build or dependency installation runs on container creation. No
 Docker socket, host home, extra capabilities, privileged mode or authentication
 state is configured. Codex installation and login are the user's later step.
-The user's CLI 0.87.0 startup succeeded as `rstudio` at `/workspaces/projcli`;
-local VS Code/Positron attachment and Codex login are separate, unverified steps.
+The metadata check covers CLI 0.87.0. Verify local editor attachment separately.
 While local memory is constrained, keep Docker builds, Rust compilation,
 dependency-heavy checks and R/Quarto/PDF renders in remote Actions.
 
