@@ -77,9 +77,18 @@ For coding, refactoring, bug-fixing, review and implementation design, read
 `.agents/skills/ponytail/SKILL.md` and apply Ponytail in **full** mode by
 default. Use **ultra** only when explicitly requested. Repository-specific
 correctness, security, architecture and validation requirements take precedence
-over generic simplification guidance. After a completed work chunk, apply the
-actual skill's full-mode review guidance and record concrete findings/actions in
-the compatibility log or PR. This does not replace independent review or CI.
+over generic simplification guidance.
+
+Read the matching `.agents/skills/<name>/SKILL.md` for each workflow. Use
+`ponytail-review` for a change and `ponytail-audit` for the whole repository.
+Both report findings without editing files. After each completed work chunk,
+use `ponytail-review` and record concrete findings and actions in the
+compatibility log or PR. Independent review and CI still apply.
+
+Use `ponytail-debt` to list deferred shortcuts, `ponytail-gain` for upstream
+benchmark results and `ponytail-help` for the command reference. Run
+`ponytail-task-to-pr` only when the operator explicitly invokes it by name.
+Follow its approval step before pushing a branch or posting on GitHub.
 
 ## GitHub issues and Projects
 

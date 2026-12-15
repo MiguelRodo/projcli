@@ -667,13 +667,13 @@ commits the updated rules, then verifies a successful build preserving the file.
 
 ## Ponytail source verification and completed-chunk review
 
-The actual [.agents/skills/ponytail/SKILL.md](https://github.com/MiguelRodo/projcli/blob/be625b670b914c85b669257eefd60ae678662d33/.agents/skills/ponytail/SKILL.md)
-is vendored unchanged from DietrichGebert/ponytail **v4.10.0**, upstream commit
-`e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156`, as installed by PR121. Its pinned
-upstream bytes and the existing projcli, projr, setupmjr and projects copies all
-have SHA-256 `1316a2f3f95741d2300b116fe0c2d81ce4a9568656ed0a62643f54aaf09957f2`.
-The established setupmjr vendoring contract matches; no duplicate or replacement
-skill was installed.
+The original [.agents/skills/ponytail/SKILL.md](https://github.com/MiguelRodo/projcli/blob/be625b670b914c85b669257eefd60ae678662d33/.agents/skills/ponytail/SKILL.md)
+was vendored unchanged from DietrichGebert/ponytail **v4.10.0**, upstream commit
+`e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156`, as installed by PR121. At that time
+the upstream file and the projcli, projr, setupmjr and projects copies all
+had SHA-256 `1316a2f3f95741d2300b116fe0c2d81ce4a9568656ed0a62643f54aaf09957f2`.
+The setupmjr vendoring contract matched. No duplicate or replacement skill
+was installed during that review.
 
 The skill prescribes the full-mode simplicity ladder, tracing callers before
 changing shared behavior, reusing existing code/stdlib/dependencies, and leaving
@@ -6634,3 +6634,13 @@ and [published-image verification](https://github.com/MiguelRodo/devcontainers/a
 The explicitly selected Weisberger comparison keeps its original image.
 Static checks covered matching references. The consumer jobs and local editor
 startup require separate verification. No comparative R result is inferred.
+
+## Ponytail v5.4.0 companion skills
+
+**New** contributor tools. The [previous update](https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2)
+included only the core skill. All seven skill files now match
+[Ponytail v5.4.0](https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills)
+byte for byte. Review found that the repository still directed change reviews
+to the core skill. The guidance now points to `ponytail-review` and keeps
+`ponytail-task-to-pr` opt-in. Verification covered file contents and skill
+metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
