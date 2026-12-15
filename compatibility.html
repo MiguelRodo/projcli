@@ -749,6 +749,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#quarto-publication-through-actions-v4.0.0" id="toc-quarto-publication-through-actions-v4.0.0" class="nav-link" data-scroll-target="#quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</a></li>
   <li><a href="#package-contact-details" id="toc-package-contact-details" class="nav-link" data-scroll-target="#package-contact-details">Package contact details</a></li>
   <li><a href="#development-image-v1.1.0" id="toc-development-image-v1.1.0" class="nav-link" data-scroll-target="#development-image-v1.1.0">Development image v1.1.0</a></li>
+  <li><a href="#ponytail-v5.4.0-companion-skills" id="toc-ponytail-v5.4.0-companion-skills" class="nav-link" data-scroll-target="#ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -1017,7 +1018,7 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="ponytail-source-verification-and-completed-chunk-review" class="level2">
 <h2 class="anchored" data-anchor-id="ponytail-source-verification-and-completed-chunk-review">Ponytail source verification and completed-chunk review</h2>
-<p>The actual <a href="https://github.com/MiguelRodo/projcli/blob/be625b670b914c85b669257eefd60ae678662d33/.agents/skills/ponytail/SKILL.md">.agents/skills/ponytail/SKILL.md</a> is vendored unchanged from DietrichGebert/ponytail <strong>v4.10.0</strong>, upstream commit <code>e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156</code>, as installed by PR121. Its pinned upstream bytes and the existing projcli, projr, setupmjr and projects copies all have SHA-256 <code>1316a2f3f95741d2300b116fe0c2d81ce4a9568656ed0a62643f54aaf09957f2</code>. The established setupmjr vendoring contract matches; no duplicate or replacement skill was installed.</p>
+<p>The original <a href="https://github.com/MiguelRodo/projcli/blob/be625b670b914c85b669257eefd60ae678662d33/.agents/skills/ponytail/SKILL.md">.agents/skills/ponytail/SKILL.md</a> was vendored unchanged from DietrichGebert/ponytail <strong>v4.10.0</strong>, upstream commit <code>e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156</code>, as installed by PR121. At that time the upstream file and the projcli, projr, setupmjr and projects copies all had SHA-256 <code>1316a2f3f95741d2300b116fe0c2d81ce4a9568656ed0a62643f54aaf09957f2</code>. The setupmjr vendoring contract matched. No duplicate or replacement skill was installed during that review.</p>
 <p>The skill prescribes the full-mode simplicity ladder, tracing callers before changing shared behavior, reusing existing code/stdlib/dependencies, and leaving an appropriate runnable check. It supplies no separate executable review script. Applying that guidance is a self-review, separate from independent review and CI.</p>
 <p>Completed-chunk review of PR128 at <code>5dedee7da69cbe52837993e86bc4837c4c3342a1</code>:</p>
 <ul>
@@ -2563,6 +2564,10 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="development-image-v1.1.0" class="level2">
 <h2 class="anchored" data-anchor-id="development-image-v1.1.0">Development image v1.1.0</h2>
 <p><strong>Different</strong> runtime for development and routine CI. The <a href="https://github.com/MiguelRodo/devcontainers/tree/5f5da0df4a78220d904cdabd6a4a13b4e1af42df/.devcontainer">image definition</a> and <a href="https://github.com/MiguelRodo/devcontainers/actions/runs/49086203666">published-image verification</a> correspond to <code>ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1</code>. The Dev Containers CLI 0.87.0 reference remains digest-only. The explicitly selected Weisberger comparison keeps its original image. Static checks covered matching references. The consumer jobs and local editor startup require separate verification. No comparative R result is inferred.</p>
+</section>
+<section id="ponytail-v5.4.0-companion-skills" class="level2">
+<h2 class="anchored" data-anchor-id="ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</h2>
+<p><strong>New</strong> contributor tools. The <a href="https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2">previous update</a> included only the core skill. All seven skill files now match <a href="https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills">Ponytail v5.4.0</a> byte for byte. Review found that the repository still directed change reviews to the core skill. The guidance now points to <code>ponytail-review</code> and keeps <code>ponytail-task-to-pr</code> opt-in. Verification covered file contents and skill metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.</p>
 
 
 </section>
