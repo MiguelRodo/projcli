@@ -5860,6 +5860,19 @@ main on 28 November, checked with the commits API), static source:
   the rechecked inventory avoids one scan per known folder. Unfamiliar names
   still undergo native alias checks. The separate file-prefix search in
   `commit` is unchanged.
+- **Round 3 review and evidence.** In development source, cleanup failures
+  after installation leave the completed fetch in place and report all failed
+  staging paths. The Linux `test_source` fault fixture denied removal of the
+  previous record. The build formerly succeeded. It now stops before the pre
+  hook with unchanged Git index and HEAD. A subsequent build commits without
+  the retained original. This extra Git guard reserves `.projr-get-` plus six
+  ASCII letters or digits, matching tempfile 3.27.0. `test_real_git_publication`
+  checks tracked private files and similarly named ordinary folders.
+  Replacing `old/data` with `new/data` under 32 existing samples previously
+  caused 35 root scans. `test_restore_get` now verifies fewer than 32. Missing
+  parents and paths blocked by files skip enumeration. Existing unfamiliar
+  parents still require the native spelling check. The separate inventory
+  prefix search in `commit` remains unchanged.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers

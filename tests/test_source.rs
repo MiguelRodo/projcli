@@ -743,7 +743,7 @@ fn version_current_restores_the_recorded_inputs() {
 }
 
 /// Fixture Git with no inherited GIT_* overrides or global configuration.
-fn git(directory: &Path, args: &[&str]) {
+fn git(directory: &Path, args: &[&str]) -> Vec<u8> {
     let mut git = Command::new("git");
     git.current_dir(directory);
     for (key, _) in std::env::vars_os() {
@@ -755,13 +755,14 @@ fn git(directory: &Path, args: &[&str]) {
             git.env_remove(key);
         }
     }
-    let status = git
+    let output = git
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", directory.join(".no-global-gitconfig"))
         .args(args)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "git {args:?}");
+    assert!(output.status.success(), "git {args:?}");
+    output.stdout
 }
 
 #[test]
@@ -1543,4 +1544,75 @@ fn a_completed_fetch_survives_a_later_analysis_failure() {
     assert!(error.contains("fail.py"), "{error}");
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
     assert_eq!(record(&root)["version"], "v1.2.5");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_record_cleanup_stops_build_and_keeps_original_out_of_git() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {content: [raw-data], cue: always}}\n",
+    );
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let original = fs::read(root.join(".projr/source/raw-data.json")).unwrap();
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("git: false", "git: {commit: true, push: false}"),
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "input/\n.projr/source/\n").unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["config", "user.name", "Fixture"]);
+    git(&root, &["config", "user.email", "fixture@example.invalid"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "fixture"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let index = git(&root, &["ls-files", "--stage"]);
+    let result = command(&root)
+        .args(["--non-interactive", "build"])
+        .env("LD_PRELOAD", rename_fault::rename_fault(&base))
+        .env("PROJ_TEST_FAIL_CLEANUP", "1")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("failed old record removal"), "{error}");
+    assert!(
+        !result.status.success() && error.contains("Installation completed"),
+        "{error}"
+    );
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&root, &["ls-files", "--stage"]), index);
+    let stage = fs::read_dir(root.join(".projr"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.join("aside/raw-data.json").exists())
+        .unwrap();
+    assert!(error.contains(stage.to_str().unwrap()), "{error}");
+    assert_eq!(
+        fs::read(stage.join("aside/raw-data.json")).unwrap(),
+        original
+    );
+    success(proj(&root, &["build"]));
+    assert_ne!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        git(&root, &["ls-files", "--", ":(glob)**/.projr-get-*/**"]),
+        b""
+    );
+    assert_eq!(
+        git(
+            &root,
+            &["ls-tree", "-r", "HEAD", "--", stage.to_str().unwrap()]
+        ),
+        b""
+    );
 }

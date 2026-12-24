@@ -1632,12 +1632,13 @@ fn known_parents_do_not_each_rescan_all_siblings() {
     let input = root.join("input");
     for i in 0..32 {
         let folder = input.join(format!("sample-{i}"));
-        fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("data"), "wanted").unwrap();
+        fs::create_dir_all(folder.join("new")).unwrap();
+        fs::write(folder.join("new/data"), "wanted").unwrap();
     }
     build(&root);
     for i in 0..32 {
-        fs::write(input.join(format!("sample-{i}/data")), "edited").unwrap();
+        let folder = input.join(format!("sample-{i}"));
+        fs::rename(folder.join("new"), folder.join("old")).unwrap();
     }
     fs::write(input.join("obsolete"), "remove").unwrap();
     let result = command(&root)
@@ -1652,7 +1653,10 @@ fn known_parents_do_not_each_rescan_all_siblings() {
     success(result);
     assert!((1..32).contains(&scans), "{scans} root scans");
     assert!(!input.join("obsolete").exists());
-    assert_eq!(fs::read(input.join("sample-31/data")).unwrap(), b"wanted");
+    assert_eq!(
+        fs::read(input.join("sample-31/new/data")).unwrap(),
+        b"wanted"
+    );
 }
 
 #[test]

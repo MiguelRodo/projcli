@@ -560,9 +560,10 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes only reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
-existing whole-repository staging scope. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes reserved live
+`.projr/build.lock` paths and private installation folders (`.projr-get-` plus
+six ASCII letters or digits) at every repository depth from clean-state checks
+and staging. It rejects tracked claims and tracked files in these folders. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -1399,8 +1400,10 @@ Before deleting files it rejects native aliases of incoming parent directories
 to preserve existing directory permissions. If rollback cannot restore a parent,
 its files stay in the reported staging directory. A failure while installing
 records restores the previous data and records, with any
-unrecoverable original retained and reported. A later analysis failure keeps
-the completed fetch. Process interruption can still leave partial changes.
+unrecoverable original retained and reported. If cleanup fails after installation,
+the command reports the completed install and retained paths. The build stops
+before start hooks and Git staging. A later analysis failure keeps the completed
+fetch. Process interruption can still leave partial changes.
 `version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason

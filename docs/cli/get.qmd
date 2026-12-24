@@ -141,7 +141,10 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   volume. Other folders emptied by deletions move aside so rollback
   restores the originals. If a folder cannot be restored, its files stay
   in the reported staging folder. Restore the folder with its original
-  permissions before moving those files back.
+  permissions before moving those files back. If cleanup fails after installation,
+  the command exits with an error, leaves the new data installed and lists
+  the private staging folders. Check them for originals before staging any
+  files in Git manually.
   A file edited in the moment between the final check and its update is replaced
   without notice.
 - A destination that changed while restoring stops the restore before anything

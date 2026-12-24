@@ -76,9 +76,13 @@ extraction. If rollback cannot restore a folder, its files stay in the reported
 staging folder. Before deleting files, the CLI rejects
 an incoming parent name that resolves to an existing folder under a different
 spelling, so it cannot recreate that folder with wider permissions.
-A read-only record can block the fetch. After installation succeeds,
-a later build failure leaves the
-fetched data and records in place. Unchanged files are not touched (they keep their
+A read-only record can block the fetch. If cleanup fails after installation,
+the command exits with an error and lists the private folders to check. The
+new data and records stay installed. A build stops before start hooks and Git
+staging. Later builds exclude private folders named `.projr-get-` followed by
+six ASCII letters or digits and reject tracked files inside them. Check the
+reported folders for private originals before running Git manually.
+A later build failure also leaves the fetched data and records in place. Unchanged files are not touched (they keep their
 modification times and hard links). A file about to be overwritten or deleted is
 first moved aside, so a failure part-way undoes every change; an original that
 cannot be moved back is kept and its path reported. A directory that changes

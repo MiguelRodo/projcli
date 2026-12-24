@@ -8,7 +8,7 @@
 //! updated file by file: only new or changed files move in and only files the
 //! snapshot lacks are removed (when allowed), so unchanged files keep their
 //! inode, timestamps and hard links. Each overwritten or deleted file is first
-//! moved aside; if a later step fails every change is undone, and an original
+//! moved aside; if installation fails every change is undone, and an original
 //! that cannot be moved back is kept and its path reported. This is not crash
 //! atomic: an interrupted process can leave a label partly updated.
 //!
@@ -800,6 +800,9 @@ pub(crate) struct Stage {
     pub(crate) delete: Vec<String>,
 }
 
+/// Reserved prefix for installation stages beside their destinations.
+pub(crate) const STAGE_PREFIX: &str = ".projr-get-";
+
 impl Stage {
     /// A private staging directory beside `path`, on the same filesystem as the
     /// destination's parent so files move in and aside by rename.
@@ -809,7 +812,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), STAGE_PREFIX)?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -893,7 +896,20 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
             .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
             .collect();
         for parent in parents.difference(&known) {
-            crate::path_safety::validate_native_names(path, parent.as_str(), true)?;
+            // A missing parent cannot alias a native entry. Mirror writes
+            // may also replace a file blocking this path.
+            match fs::symlink_metadata(path.join(parent)) {
+                Ok(_) => crate::path_safety::validate_native_names(path, parent.as_str(), true)?,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Cannot inspect {}", path.join(parent)));
+                }
+            }
         }
     }
     for name in &stage.delete {
@@ -929,10 +945,10 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// changed since it was staged. Only the stages' new or changed files move in
 /// and only their deletions are removed; unchanged files are not touched. Each
 /// overwritten or deleted local file is first moved aside beside its
-/// destination. If a later step fails, every change is undone in reverse order;
+/// destination. If installation fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated.
+/// updated. A cleanup error reports the completed install and retained stages.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
@@ -961,13 +977,19 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         apply(position, stage, &paths[stage.index], &mut changes)
     });
     let Err(failure) = result else {
-        // Removing the stages discards the set-aside originals.
+        // Cleanup can already have discarded some originals. Never roll back here.
+        let mut failures = Vec::new();
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
-            if stage.directory.close().is_err() {
-                eprintln!("Could not remove the private staging folder {directory}.");
+            if let Err(error) = stage.directory.close() {
+                failures.push(format!("{directory} ({error})"));
             }
         }
+        anyhow::ensure!(
+            failures.is_empty(),
+            "Installation completed, but private staging cleanup failed. Check retained folders before staging files in Git: {}",
+            failures.join(", ")
+        );
         return Ok(());
     };
     let mut kept = std::collections::BTreeSet::new();

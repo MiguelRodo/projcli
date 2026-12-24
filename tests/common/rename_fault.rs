@@ -36,6 +36,15 @@ static int ends(const char *text, const char *suffix) {
     size_t n = strlen(text), m = strlen(suffix);
     return n >= m && strcmp(text + n - m, suffix) == 0;
 }
+int unlinkat(int dir, const char *name, int flags) {
+    if (getenv("PROJ_TEST_FAIL_CLEANUP") && !strcmp(name, "raw-data.json")) {
+        fprintf(stderr, "failed old record removal\n");
+        errno = EIO;
+        return -1;
+    }
+    int (*real_unlinkat)(int, const char *, int) = dlsym(RTLD_NEXT, "unlinkat");
+    return real_unlinkat(dir, name, flags);
+}
 int rename(const char *from, const char *to) {
     const char *root = getenv("PROJ_TEST_RENAME_ROOT");
     if (root && strncmp(from, root, strlen(root)) == 0 &&
