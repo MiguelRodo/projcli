@@ -4993,7 +4993,7 @@ the earlier README opt-in default for production output builds.
   with unchanged metadata. `tests/test_restore_get.rs` compares implicit
   and explicit restoration with a damaged VERSION. It also verifies that
   when VERSION is missing, neither `1.2` nor `1.2.3.4.5` can clear inputs.
-  The local Linux run passed 121 unit tests and 86 integration tests.
+  The local Linux run passed 121 unit tests and 87 integration tests.
   An unprivileged CLI probe preserved edited bytes with an unreadable
   VERSION and restored the recorded build after removing VERSION. Rustdoc
   passed 48 examples with 4 ignored. API docs built with warnings denied.
@@ -5007,6 +5007,12 @@ the earlier README opt-in default for production output builds.
   path and a location that still requires `@version`. Placeholder detection
   reuses the expansion grammar. Remote version ordering is unchanged.
   No native R execution is claimed for this comparison.
+- **Ponytail review, round 2.** The existing direct producer test built the
+  producer first, so the attempt supplied the version. A second fixture in
+  `tests/test_restore_get.rs` gives `get local --path` only a VERSION and
+  legacy manifest for selection. It checks the selected version and copied
+  bytes, then verifies that a malformed producer VERSION stops `--overwrite`
+  and leaves a consumer edit intact.
 
 ## Exclusive version changes and restore profiles (development source)
 

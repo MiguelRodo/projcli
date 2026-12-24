@@ -521,6 +521,40 @@ fn restore_rejects_a_checksum_valid_snapshot_with_an_invalid_file_row() {
 }
 
 #[test]
+fn get_local_uses_the_producer_version_without_build_history() {
+    let (temporary, root) = project("store");
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,result.txt,v1.2.3,8b04d5e3775d298e78455efc5ca404d5\n",
+    )
+    .unwrap();
+    let consumer = temporary.path().join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let out = consumer.join("downloads");
+    let get = |extra: &[&str]| {
+        command(&consumer)
+            .args(["--machine", "--project"])
+            .arg(&consumer)
+            .args(["get", "local", "--path"])
+            .arg(&root)
+            .arg("--out")
+            .arg(&out)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(success(get(&[]))["result"]["get"]["version"], "v1.2.3");
+    let result = out.join("output/result.txt");
+    assert_eq!(fs::read(&result).unwrap(), b"first");
+
+    fs::write(&result, "local edit").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-rc.2").unwrap();
+    let error = failure(get(&["--overwrite"]));
+    assert!(error.contains("VERSION"), "{error}");
+    assert_eq!(fs::read(&result).unwrap(), b"local edit");
+}
+
+#[test]
 fn get_local_copies_verified_directories_from_another_analysis() {
     let (temporary, root) = project("store");
     build(&root);
