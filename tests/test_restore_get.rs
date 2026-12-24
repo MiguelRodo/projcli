@@ -372,22 +372,39 @@ fn restore_protects_live_version_metadata_links_before_clearing_inputs() {
             fs::remove_file(&link).unwrap();
         }
         fs::write(root.join("input/current"), bytes).unwrap();
-        std::os::unix::fs::symlink("input/current", &link).unwrap();
+        fs::write(root.join("outside"), bytes).unwrap();
+        std::os::unix::fs::symlink("input/sub/../../outside", root.join("chain")).unwrap();
+        std::os::unix::fs::symlink("input/sub", root.join("redirect")).unwrap();
         let args = ["restore", "--version", "1.2.4", "--clear"];
         let before = files(&root.join("input"));
-        let message = failure(proj(&root, &args));
-        assert!(message.contains("protected restore directory"), "{message}");
-        assert_eq!(files(&root.join("input")), before);
-        assert_eq!(fs::read_link(&link).unwrap(), Path::new("input/current"));
-        assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
-        assert!(!root.join(".projr/build.lock").exists());
+        for target in [
+            "input/current",
+            "input/sub/../../outside",
+            "chain",
+            "redirect/../../outside",
+        ] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            let message = failure(proj(&root, &args));
+            assert!(
+                message.contains("protected restore directory"),
+                "{target}: {message}"
+            );
+            assert_eq!(files(&root.join("input")), before);
+            assert_eq!(fs::read_link(&link).unwrap(), Path::new(target));
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            assert!(!root.join(".projr/build.lock").exists());
+            fs::remove_file(&link).unwrap();
+        }
 
-        fs::remove_file(&link).unwrap();
-        fs::rename(root.join("input/current"), root.join("outside")).unwrap();
-        std::os::unix::fs::symlink("outside", &link).unwrap();
-        success(proj(&root, &args));
-        assert!(files(&root.join("input")).is_empty());
-        assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+        for target in ["outside", "results/../outside"] {
+            fs::write(root.join("input/current"), "edit").unwrap();
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            success(proj(&root, &args));
+            assert!(files(&root.join("input")).is_empty());
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            fs::remove_file(&link).unwrap();
+        }
     }
 }
 

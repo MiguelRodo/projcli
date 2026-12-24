@@ -4950,6 +4950,14 @@ the earlier README opt-in default for production output builds.
   with each link pointing outside. Rustdoc passed 48 examples with 4 ignored.
   API docs built with warnings denied. A separate probe still reproduced
   deletion of a linked `_projr.yml` target inside the input directory.
+- **Round 4 Ponytail review.** A link through `input/sub/../../outside`
+  broke when cleanup pruned `sub`. The shared destination check now follows
+  nested links and protects directories traversed before `..`. On Linux,
+  direct, chained and intermediate links for both metadata files preserved
+  edits and remained readable on rejection. Disjoint links with and without
+  `..` allowed cleanup. All 67 tests in the six round 3 suites passed again,
+  as did 48 Rustdoc examples (4 ignored) and API docs with warnings denied.
+  Configuration links remain a separate gap.
 - **Local verification before round 3.** All 132 tests passed in the writer, build recovery,
   CLI exit status, DESCRIPTION, init, machine protocol, preview version,
   configuration, source and restore/get suites. The regressions cover a paused

@@ -1314,7 +1314,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   `settings.sync-description-version` from the selected restore profiles.
   Restore, get and source check destinations against both the reserved
   metadata paths and the resolved targets of `VERSION` and `DESCRIPTION`.
-  Links to files outside the destinations remain readable.
+  They also protect directories traversed before `..` in a symbolic link,
+  including nested links. Links whose entire paths stay clear of the
+  destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,

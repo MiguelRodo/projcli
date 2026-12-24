@@ -723,6 +723,39 @@ fn fetch(
     }
 }
 
+/// Record directories needed to open a link even though a later `..`
+/// removes them from its canonical target. Expand nested links in path order.
+fn link_directories(
+    link: &Utf8Path,
+    directories: &mut Vec<Utf8PathBuf>,
+    depth: usize,
+) -> Result<()> {
+    anyhow::ensure!(depth < 64, "Too many links resolving {link}");
+    let target = Utf8PathBuf::try_from(fs::read_link(link)?)?;
+    let mut path = link
+        .parent()
+        .context("Metadata link has no parent")?
+        .to_owned();
+    for part in target.components() {
+        match part {
+            camino::Utf8Component::ParentDir => {
+                directories.push(crate::path_safety::portable_path_key(
+                    &path.canonicalize_utf8()?,
+                ));
+                path.push("..");
+            }
+            camino::Utf8Component::Normal(name) => {
+                path.push(name);
+                if fs::symlink_metadata(&path)?.is_symlink() {
+                    link_directories(&path, directories, depth + 1)?;
+                }
+            }
+            _ => path.push(part.as_str()),
+        }
+    }
+    Ok(())
+}
+
 /// Rejects destinations that are files or links, contain the project root,
 /// fall inside project metadata, overlap one another or overlap
 /// `protected` source paths (projr `.restore_build_check_paths` and the
@@ -748,8 +781,13 @@ pub(crate) fn check_destinations(
             Utf8PathBuf::try_from(crate::path_safety::resolve_path(root.as_std_path(), false)?)?;
         // Clearing a directory can break a live metadata link outside it.
         let mut metadata = Vec::new();
+        let mut traversed = Vec::new();
         for name in ["VERSION", "DESCRIPTION"] {
-            let target = crate::path_safety::resolve_path(root.join(name).as_std_path(), false)?;
+            let path = root.join(name);
+            let target = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+            if path.try_exists()? && fs::symlink_metadata(&path)?.is_symlink() {
+                link_directories(&path, &mut traversed, 0)?;
+            }
             metadata.push(crate::path_safety::portable_path_key(
                 &Utf8PathBuf::try_from(target)?,
             ));
@@ -759,6 +797,7 @@ pub(crate) fn check_destinations(
             [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
                 .iter()
                 .any(|name| identity.starts_with(root.join(name)))
+                || traversed.iter().any(|dir| dir.starts_with(identity))
                 || metadata
                     .iter()
                     .any(|target| target.starts_with(identity) || identity.starts_with(target))

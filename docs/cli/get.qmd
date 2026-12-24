@@ -95,7 +95,11 @@ during staging. Restore rejects that path before changing any label.
 In development source, if either file is a symbolic link, keep its target
 outside every destination. For example, a `VERSION` link to `input/current`
 blocks a restore into `input` so that `--clear` cannot delete the version.
-The same check applies to get and source downloads.
+The path to that file also matters. On Unix, a link to
+`input/sub/../../outside` needs `input/sub` to exist even though its final
+target is outside `input`. Restore rejects that path before cleanup can
+remove `sub`, including when another link leads there. A link directly
+to `outside` still works. The same check applies to get and source downloads.
 
 ## proj get local and proj get github
 
