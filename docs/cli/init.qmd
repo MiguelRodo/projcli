@@ -18,7 +18,9 @@ purpose appears near the top of README.md. Blank optional answers are skipped;
 end-of-input cancels before setup starts. Existing README and metadata files are
 preserved. VERSION is authoritative: its synchronization setting can update only
 an existing DESCRIPTION Version when the two version values differ. Equivalent
-version spellings retain their original DESCRIPTION bytes.
+version spellings retain their original DESCRIPTION bytes. For example,
+in development source `Version: V1.2.3.4` seeds `VERSION` with `v1.2.3-4`
+and leaves that field unchanged.
 
 With preview.6, wait until the build finishes before running setup.
 In development source, `proj init` and `proj init version` use the project's

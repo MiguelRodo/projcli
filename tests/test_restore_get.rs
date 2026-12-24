@@ -398,15 +398,46 @@ fn restore_protects_live_version_metadata_links_before_clearing_inputs() {
             fs::remove_file(&link).unwrap();
         }
 
-        for target in ["outside", "results/../outside"] {
+        for (target, selection) in [
+            ("outside", &["restore", "--clear"][..]),
+            ("results/../outside", &args),
+        ] {
             fs::write(root.join("input/current"), "edit").unwrap();
             std::os::unix::fs::symlink(target, &link).unwrap();
-            success(proj(&root, &args));
+            success(proj(&root, selection));
             assert!(files(&root.join("input")).is_empty());
             assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
             fs::remove_file(&link).unwrap();
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn version_links_do_not_hide_invalid_authority_or_allow_writes() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let target = root.join("outside");
+    let input = root.join("input/data.csv");
+    fs::write(&input, "edited").unwrap();
+    fs::remove_file(&version).unwrap();
+    std::os::unix::fs::symlink("outside", &version).unwrap();
+    for value in [None, Some("broken")] {
+        if let Some(value) = value {
+            fs::write(&target, value).unwrap();
+        }
+        failure(proj(
+            &root,
+            &["restore", "--destination", "local:arch", "--clear"],
+        ));
+        assert_eq!(fs::read(&input).unwrap(), b"edited");
+    }
+    fs::write(&target, "v1.2.4").unwrap();
+    failure(proj(&root, &["build"]));
+    failure(proj(&root, &["version", "set", "2.0.0"]));
+    assert_eq!(fs::read_link(&version).unwrap(), Path::new("outside"));
+    assert_eq!(fs::read(&target).unwrap(), b"v1.2.4");
 }
 
 #[test]

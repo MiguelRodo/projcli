@@ -143,26 +143,31 @@ impl ProjVersion {
 /// assert_eq!(version.patch, 0);
 /// ```
 pub fn version_get_from(root: &Utf8Path) -> Option<ProjVersion> {
-    let version_file_path = root.join("VERSION");
-    let content = fs::read_to_string(version_file_path).ok()?;
-    ProjVersion::parse(&content)
+    checked_version_file(root).ok().flatten()
 }
 
-/// Read VERSION for an operation that may replace files. Only a genuinely
-/// absent file permits falling back to a different authority.
+/// A read-only selection may follow a VERSION link. A dangling link is an
+/// invalid authority, not permission to select an older build.
 pub(crate) fn checked_version_file(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
-    read_version_metadata(&root.join("VERSION"))?
-        .map(|text| {
-            ProjVersion::parse(&text).context("VERSION exists but is invalid: expected a version")
-        })
-        .transpose()
+    let path = root.join("VERSION");
+    if !crate::yml::configuration_entry_exists(&path)? {
+        return Ok(None);
+    }
+    let target = fs::canonicalize(&path).with_context(|| format!("Cannot resolve {path}"))?;
+    let content = crate::fs_utils::read_managed_text(target)
+        .with_context(|| format!("Cannot read {path}"))?;
+    parse_version_file(&content).map(Some)
+}
+
+fn parse_version_file(text: &str) -> anyhow::Result<ProjVersion> {
+    ProjVersion::parse(text).context("VERSION exists but is invalid: expected a version")
 }
 
 /// Read the checkout version for staging before a build starts. VERSION takes
 /// precedence over the optional Version field in DESCRIPTION.
 pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
-    if let Some(version) = checked_version_file(root)? {
-        return Ok(Some(version));
+    if let Some(text) = read_version_metadata(&root.join("VERSION"))? {
+        return parse_version_file(&text).map(Some);
     }
     let Some(content) = read_version_metadata(&root.join("DESCRIPTION"))? else {
         return Ok(None);

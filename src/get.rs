@@ -1758,10 +1758,7 @@ fn local_producer(
     version: Option<&str>,
 ) -> Result<Producer> {
     let record = project_record(root, version)?;
-    let version = match version.or(record.version.as_deref()) {
-        Some(version) => Some(version.to_owned()),
-        None => completed_version_file(root)?,
-    };
+    let version = version.or(record.version.as_deref()).map(str::to_owned);
     Ok(Producer {
         root: Some(root.to_owned()),
         yml: crate::yml::get_combined_yml(profile, root)?,
@@ -1924,8 +1921,14 @@ fn remote_target(
             .and_then(|view| view.tag.clone().or(view.title.clone()))
             .unwrap_or_else(|| title.to_owned()),
     };
+    let version = match (version, producer.root.as_deref()) {
+        (None, Some(root)) if !optional && crate::template::needs_version(&template) => {
+            completed_version_file(root)?
+        }
+        _ => version.map(str::to_owned),
+    };
     let templates = crate::template::Templates::for_record(
-        version.map(str::to_owned),
+        version,
         producer.head.clone(),
         producer.record.uuid.clone(),
     );
@@ -2152,7 +2155,11 @@ pub(crate) fn resolve(
             crate::ignore::root_from(&path).as_deref() == Some(path.as_path()),
             "--path must be the root of the producing projr analysis."
         );
-        local_producer(&path, None, version.as_deref())?
+        let mut producer = local_producer(&path, None, version.as_deref())?;
+        if producer.version.is_none() {
+            producer.version = completed_version_file(&path)?;
+        }
+        producer
     } else {
         let direct = request.direct.as_deref().unwrap_or_default();
         let (repository, branch) = match direct.split_once('@') {
