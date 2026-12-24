@@ -6608,6 +6608,17 @@ transport; the CLI validates values and owns the workflow.
   Old dev-folder cleanup is a separate setting.
 
 
+## Skipped local fetches (projr 0.27.0)
+
+- **Same intent.** The [upstream if-empty policy](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L38-L44)
+  preserves populated directories. Review found that resolving every local
+  address first required an unavailable build UUID even on a complete skip.
+  Check presence before requiring any address. If one label can fetch, keep
+  protecting every selected archive against every destination.
+- **Evidence.** `tests/test_source.rs` uses a fresh checkout, existing input
+  and an unresolved `@uuid` for both source and build. The cross-label case
+  keeps protecting a skipped label's archive. Native R execution is unverified.
+
 ## Local producer dev sources (projr 0.15.0)
 
 - **Same.** Local `remotes.project` with `stage: dev` and a producer profile

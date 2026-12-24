@@ -1668,3 +1668,17 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
 }
+
+#[test]
+fn populated_inputs_skip_an_unresolved_archive_without_a_previous_build() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = consumer(&base, Path::new("../archive-@uuid"), "  source: arch\n");
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), b"local").unwrap();
+    success(proj(&root, &["source", "--cue", "if-empty"]));
+    success(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+    assert!(!root.join(".projr/source/raw-data.json").exists());
+    assert_eq!(fs::read_to_string(root.join("seen.txt")).unwrap(), "True");
+}

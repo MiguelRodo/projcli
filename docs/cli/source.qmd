@@ -72,7 +72,9 @@ or download fetch record. The digest lets proj compare addresses and selections
 without recording paths to external archives, URLs or credentials. A record
 without this digest still protects local edits. Reconnect once to verify a pin
 and refresh its record. `--cue always` bypasses reuse. `if-empty` still skips
-populated folders and `never` skips the fetch.
+populated folders and `never` skips the fetch. When every selected label is
+already populated under `if-empty`, no archive address is needed. As soon
+as one label can fetch, all selected local archives are protected.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that

@@ -557,6 +557,7 @@ struct Planning<'a> {
     profile: Option<&'a str>,
     workspace: &'a Utf8Path,
     destinations: &'a [Utf8PathBuf],
+    present: std::collections::HashSet<&'a str>,
 }
 
 fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
@@ -611,18 +612,16 @@ fn plan_remote(
             "A producer dev source only supports version latest"
         );
     }
-    if settings.cue == "if-empty" {
-        // Folders with files are left alone, so the remote is skipped (works offline).
-        let mut present = true;
+    if settings.cue == "if-empty"
+        && target
+            .content
+            .iter()
+            .all(|label| context.present.contains(label.as_str()))
+    {
         for label in &target.content {
-            present &= !local_files(context, label)?.1.is_empty();
+            plans.push(bare(label, Status::Present)?);
         }
-        if present {
-            for label in &target.content {
-                plans.push(bare(label, Status::Present)?);
-            }
-            return Ok(());
-        }
+        return Ok(());
     }
     if let Some(definition) = &target.project {
         let root = source_project::root(context.root, definition, context.destinations)?;
@@ -630,7 +629,7 @@ fn plan_remote(
         let version = producer.version();
         let mut directories = Vec::new();
         for label in &target.content {
-            if settings.cue == "if-empty" && !local_files(context, label)?.1.is_empty() {
+            if context.present.contains(label.as_str()) {
                 plans.push(bare(label, Status::Present)?);
                 continue;
             }
@@ -1084,12 +1083,36 @@ pub(crate) fn plan(
         .iter()
         .map(|label| config.get_path(root, label))
         .collect::<Result<Vec<_>>>()?;
+    get::check_destinations(Some(root), &paths, &[])
+        .context("build.source selects overlapping or protected directories")?;
+    let (guard, workspace) = get::workspace()?;
+    let mut context = Planning {
+        credentials,
+        root,
+        config,
+        profile,
+        workspace: &workspace,
+        destinations: &paths,
+        present: Default::default(),
+    };
+    // A completely skipped fetch needs no remote address, even if a template
+    // requires a build record that does not exist in this checkout.
+    for target in &targets {
+        if target.settings.cue == "if-empty" {
+            for label in &target.content {
+                if !local_files(&context, label)?.1.is_empty() {
+                    context.present.insert(label.as_str());
+                }
+            }
+        }
+    }
+    let fetch = context.present.len() != labels.len();
     // A different label can overwrite an archive even when its own fetch is skipped.
     // Check every destination before staging, then read the same resolved archives.
     let mut bases = Vec::new();
     let mut local_archives = Vec::new();
     for target in &targets {
-        let local = (target.provider == "local")
+        let local = (fetch && target.provider == "local")
             .then(|| {
                 get::source_archive(root, target.provider, &target.title, profile, credentials)
             })
@@ -1099,18 +1122,10 @@ pub(crate) fn plan(
         }
         local_archives.push(local);
     }
-    get::check_destinations(Some(root), &paths, &bases).context(
-        "build.source destinations must not overlap local archives, protected paths or each other",
-    )?;
-    let (guard, workspace) = get::workspace()?;
-    let context = Planning {
-        credentials,
-        root,
-        config,
-        profile,
-        workspace: &workspace,
-        destinations: &paths,
-    };
+    if !bases.is_empty() {
+        get::check_destinations(None, &paths, &bases)
+            .context("build.source destinations must not overlap local archives")?;
+    }
     let mut plans = Vec::new();
     let mut conflicts = Vec::new();
     for (target, archive) in targets.iter().zip(local_archives) {
