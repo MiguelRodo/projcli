@@ -41,7 +41,8 @@ a crash left a claim behind, remove it only once no build is running.
 The checkout's `.projr/manifests` store (or a projr-written root `manifest.csv`)
 records each label's files at that version. A directory that already matches is
 left alone and needs no network access. A recorded empty directory needs no
-remote either. Other labels come from the destination:
+download. To clear it without a configured remote, omit `--destination`.
+Other labels come from the destination:
 
 - A registered GitHub title uses the Release its build recorded, so `@version`,
   `@uuid` and `@branch` tags resolve to the build's own Release. Without a record,

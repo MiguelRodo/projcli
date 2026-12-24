@@ -1294,7 +1294,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   `--version` selects another build. Labels default to every declared raw label.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
-  A recorded empty directory needs no remote either.
+  A recorded empty directory needs no download. If restore must change it,
+  an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
   Release its build recorded (so `@version`, `@uuid` and `@branch` resolve); an
   unregistered name is a concrete tag in the checkout's repository. An archive of

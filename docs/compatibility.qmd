@@ -5598,6 +5598,10 @@ and `R/build.R:40-46,221-224,345-358`.
   a second edited label and an empty snapshot. A disjoint empty restore still
   succeeds with the store offline.
 - **Ponytail review.** Reuse the destination check already used by get.
+  Round 1 found a legacy CSV test that expected an unknown local title to
+  permit a clear. `tests/test_configured_restore.rs` now checks that the
+  error names the unknown title and preserves the original bytes. With no
+  destination, the same empty snapshot clears only with `--clear`.
   The exact overlap behavior of [projr's path checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L877-L941)
   has not been tested here. Unselected stores and concurrent external edits
   remain separate concerns.
