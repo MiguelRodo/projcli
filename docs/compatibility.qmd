@@ -5959,6 +5959,33 @@ and `--position` are replaced without migration.
   expander. No trait or new persistence format. `yml.rs`, `main.rs` and
   `build.rs` changes are localized (`build.rs` untouched).
 
+## Directory replacement checks in development source
+
+- **Unchanged policy.** Unlike the whole-directory swaps in
+  [projr 0.9](https://github.com/SATVILab/projr/blob/5f915ef/R/get-install.R#L1-L96),
+  projcli installs files individually. Restore, get and source still refuse to
+  replace a directory with a file if any descendant file would be kept.
+- **Ponytail review.** Both callers of `get::commit` filter the sorted local
+  inventory to form the deletion list. Source also filters out local edits
+  without reordering entries. Use that order to find the first possible
+  descendant and to check deletions by binary search. Keep the full inventory
+  recheck before installation.
+- **Measured scope.** With 10,000 writes to 10,000 existing flat names
+  (`entry00000` through `entry09999`) and no deletions, the instrumented Rust
+  loop went from 100,000,000 prefix checks to 9,999 prefix checks plus 150,000
+  comparisons to locate the ranges. This excludes disk I/O and hashing.
+  End-to-end performance and upstream timings remain unverified.
+- **Local checks.** `tests/test_source.rs` covers a similarly named sibling,
+  a removable first child and a later nested local edit. Keeping the edit
+  prevents all changes. Allowing every deletion lets the file replace the
+  directory. `tests/test_restore_get.rs` also checks replacement with
+  `--clear`. Both suites passed.
+- **PR 316 review, round 1.** Early refusal and a later rollback both report
+  a directory conflict and preserve local bytes. In a disposable copy that
+  checked only the first child, the original test passed after rollback.
+  The revised test also rejects “Every local change was undone” and failed
+  on that copy as expected.
+
 ## projr 0.9 raw-input sources and restore-repo (28 November 2026)
 
 Slice 6 of MiguelRodo/issues#910, against SATVILab/projr@5f915ef (0.9.0; still
