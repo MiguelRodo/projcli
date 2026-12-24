@@ -4898,6 +4898,85 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Exclusive version changes and restore profiles (development source)
+
+- **Same, static source.** The project claim uses exclusive creation of
+  `.projr/build.lock`. In projr 0.27.0,
+  [build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L1-L52)
+  implements the claim and
+  [restore-build.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L114-L122)
+  holds it for checkout changes.
+- **Different.** The standalone R
+  [version setter](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L34-L46)
+  does not acquire the build claim. A concurrent projcli build could silently
+  overwrite a successful `version set`. The CLI and public Rust setters now take
+  the claim through both metadata writes and ordinary error recovery. Reads
+  remain available. Build and restore use their existing claims.
+- **New in projcli.** General init protects both creation of an opted-in
+  DESCRIPTION and synchronization with an existing VERSION under one claim.
+  The standalone `init version` also claims the writer. The pinned
+  [R initialization helper](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/init-std.R#L283-L302)
+  creates DESCRIPTION before calling the version setter when VERSION exists.
+- **Different.** projr's
+  [restore](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L563-L569)
+  writes a missing VERSION directly. projcli keeps VERSION authoritative and
+  applies the selected restore profiles' `settings.sync-description-version`
+  when creating it.
+- **Ponytail review.** Re-entering the public setter would compete with restore's
+  own claim and reselect profiles. Reuse the internal writer and check the
+  version and synchronized DESCRIPTION before installation. Previously a
+  rejected `v1.2` could leave local edits deleted by `--clear`.
+  Init also had a separate DESCRIPTION write after skipping an existing
+  VERSION. Its claim must cover both files, starting before the first write.
+- **Round 1 Ponytail review.** Staging an empty snapshot below VERSION or
+  DESCRIPTION could create a directory in place of the metadata file while
+  clearing another label. The shared destination check now reserves both
+  names and descendants before staging, including portable case aliases.
+  Seeding and synchronization could also block on named pipes while holding
+  the claim. Both now use guarded regular-file reads for present metadata.
+- **Round 2 Ponytail review.** The resolved destination hid parents that
+  staging would create before following `..`. Check missing parents against
+  the same reserved paths before staging. A named pipe at `_projr-local.yml`
+  also blocked initialization under the claim. The shared configuration
+  reader now checks the target type before opening each layer and retains
+  support for links to regular files.
+- **Round 3 Ponytail review.** An existing `VERSION` link skipped the
+  missing-file check. An empty snapshot and `--clear` could then delete
+  its target. The same case affected `DESCRIPTION`. Protect both resolved
+  targets in the shared destination check, preserving disjoint links.
+  On Linux, 67 writer, configured restore, DESCRIPTION, reproduction,
+  restore/get and source tests passed. Unix fixtures preserved both links,
+  target bytes and local edits on rejection, then cleared inputs successfully
+  with each link pointing outside. Rustdoc passed 48 examples with 4 ignored.
+  API docs built with warnings denied. A separate probe still reproduced
+  deletion of a linked `_projr.yml` target inside the input directory.
+- **Round 4 Ponytail review.** A link through `input/sub/../../outside`
+  broke when cleanup pruned `sub`. The shared destination check now follows
+  nested links and protects directories traversed before `..`. On Linux,
+  direct, chained and intermediate links for both metadata files preserved
+  edits and remained readable on rejection. Disjoint links with and without
+  `..` allowed cleanup. All 67 tests in the six round 3 suites passed again,
+  as did 48 Rustdoc examples (4 ignored) and API docs with warnings denied.
+  Configuration links remain a separate gap.
+- **Local verification before round 3.** All 132 tests passed in the writer, build recovery,
+  CLI exit status, DESCRIPTION, init, machine protocol, preview version,
+  configuration, source and restore/get suites. The regressions cover a paused
+  build, unchanged files
+  and claim, read access, successful retry, occupied init, profile opt-out,
+  default synchronization and preflight failures before `--clear`.
+  The two-label empty snapshot preserved edited files in nine Unix destination
+  cases. A CLI probe confirmed that `VERSION/../new` and `DESCRIPTION/../new`
+  failed before clearing edits while `ordinary/../new` and `.projr/../new`
+  still succeeded. Time-limited Unix tests verified named pipe rejection and
+  claim release, including the local configuration with an existing VERSION.
+  A linked regular local configuration still selected the expected scripts.
+  Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
+  denied. Independent re-review and remote checks remain pending.
+- **Unverified and separate.** No R runtime comparison. The version parser
+  remains permissive about trailing components. Late metadata I/O errors can
+  still occur after input installation. The claim coordinates cooperating
+  writers only. Published and installed tools are unchanged.
+
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
 Approved user deviation from original projr: VERSION is the default authority, and

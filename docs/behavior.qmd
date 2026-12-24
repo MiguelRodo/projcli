@@ -551,11 +551,23 @@ Each build and preview takes an exclusive project-local claim at
 .projr/build.lock before capturing mutable build inputs. The claim contains only
 a fresh opaque attempt ID: no hostname, username, credentials or process arguments.
 A competing build fails before hooks, version changes or managed output writes.
-Read-only path/configuration queries do not acquire a claim.
+In development source, standalone `proj version set` and the public Rust setters
+take the same claim before reading synchronization settings or writing metadata.
+Build and restore use their existing claims for internal version writes.
+General `init` holds a claim while creating or synchronizing version files,
+including an explicitly requested DESCRIPTION. `init version` claims the same
+writer when seeding VERSION.
+Initialization and synchronization require readable regular files for
+the version metadata they read. The shared restore, get and source destination
+check reserves the project's VERSION and DESCRIPTION paths and their descendants
+even when the metadata files are missing. It also checks missing intermediate
+directories that staging would create before following `..`.
+Selected configuration layers must resolve to regular files before reading.
+Read-only version, path and configuration queries do not acquire a claim.
 
 The claim is released after ordinary success, failure and recovery. An existing
 claim is never stolen. A terminated process or machine failure can leave one:
-first confirm no build owns the project, then remove only the stale claim and
+first confirm no writer owns the project, then remove only the stale claim and
 retry. This is cooperative build exclusion, not a filesystem sandbox or a promise
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
@@ -1297,6 +1309,14 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   `VERSION`, else the newest completed production attempt in `.projr/attempts`
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
   `--version` selects another build. Labels default to every declared raw label.
+- In development source, when `VERSION` is missing, restore checks the version
+  and any DESCRIPTION it must synchronize before installing files. It uses
+  `settings.sync-description-version` from the selected restore profiles.
+  Restore, get and source check destinations against both the reserved
+  metadata paths and the resolved targets of `VERSION` and `DESCRIPTION`.
+  They also protect directories traversed before `..` in a symbolic link,
+  including nested links. Links whose entire paths stay clear of the
+  destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
