@@ -17,6 +17,7 @@
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{fs, io::Write};
 
 /// The checkout-relative directory holding pending receipts.
@@ -91,10 +92,27 @@ pub(crate) struct Retry {
     pub(crate) source_branch: String,
     /// The build's one-off archive request.
     pub(crate) archive: crate::one_off_archive::OneOffArchives,
-    /// BLAKE3 of the destinations' send settings.
+    /// BLAKE3 of the destinations' send settings and local latest histories.
     pub(crate) plan: String,
+    /// Local latest histories in plan order. Older receipts lack this evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) latest: Vec<crate::publication_history::Token>,
+    /// Expected directory history, build history and VERSION hashes by local base digest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) expected_latest: BTreeMap<String, [String; 3]>,
     /// BLAKE3 of the frozen payload.
     pub(crate) files: String,
+}
+
+fn local_key(base: &Utf8Path) -> String {
+    blake3::hash(base.as_str().as_bytes()).to_hex().to_string()
+}
+
+impl Retry {
+    /// The writer's intended metadata for this destination, absent before sending.
+    pub(crate) fn expected_history(&self, base: &Utf8Path) -> Option<&[String; 3]> {
+        self.expected_latest.get(&local_key(base))
+    }
 }
 
 /// A saved receipt and its directory.
@@ -118,10 +136,34 @@ fn root_directory(root: &Utf8Path) -> Result<Utf8PathBuf> {
     Ok(path)
 }
 
+fn receipt_bytes(receipt: &Receipt) -> Result<Vec<u8>> {
+    let bytes = serde_json::to_vec_pretty(receipt)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= LIMIT,
+        "Pending receipt is too large (limit {LIMIT} bytes)"
+    );
+    Ok(bytes)
+}
+
+fn check_send_capacity(receipt: &Receipt) -> Result<()> {
+    let mut full = receipt.clone();
+    if let Some(retry) = &mut full.retry
+        && !retry.latest.is_empty()
+    {
+        // Pending and started are equally long. Only the fixed-width BLAKE3 entries grow.
+        let hashes = std::array::from_fn(|_| "0".repeat(64));
+        retry.expected_latest = (0..retry.latest.len())
+            .map(|i| (format!("{i:064x}"), hashes.clone()))
+            .collect();
+        receipt_bytes(&full).context("Cannot fit all local latest history hashes before push")?;
+    }
+    Ok(())
+}
+
 fn write_private(path: &Utf8Path, receipt: &Receipt) -> Result<()> {
     let parent = path.parent().context("Receipt has no directory")?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(&serde_json::to_vec_pretty(receipt)?)?;
+    file.write_all(&receipt_bytes(receipt)?)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
@@ -165,6 +207,7 @@ impl Pending {
         if let Some(retry) = &mut receipt.retry {
             retry.files = digest(&payload)?;
         }
+        check_send_capacity(&receipt)?;
         write_private(&staged.join(FILE), &receipt)?;
         fs::rename(stage.path(), &path).context("Cannot install the pending publication")?;
         // The renamed directory is ours now; do not let the guard remove it.
@@ -201,6 +244,22 @@ impl Pending {
             .with_context(|| format!("{provider} is not in the pending publication plan"))?;
         entry.state = state;
         write_private(&self.path.join(FILE), &self.receipt)
+    }
+
+    /// Save the exact metadata the claimed writer is about to install. This
+    /// alone is not proof that any of the three writes actually completed.
+    pub(crate) fn expect_latest(&mut self, base: &Utf8Path, files: [&[u8]; 3]) -> Result<()> {
+        let retry = self
+            .receipt
+            .retry
+            .as_mut()
+            .context("Missing retry context")?;
+        retry.expected_latest.insert(
+            local_key(base),
+            files.map(|bytes| blake3::hash(bytes).to_hex().to_string()),
+        );
+        write_private(&self.path.join(FILE), &self.receipt)
+            .context("Cannot save expected local publication history")
     }
 
     /// Removes the receipt once every destination is done.
@@ -364,6 +423,40 @@ pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserve_all_latest_hashes_within_the_receipt_limit() {
+        let hash = blake3::hash(b"").to_hex().to_string();
+        let token =
+            serde_json::json!({"seen": [hash, hash, hash], "builds": hash, "inventory": hash});
+        let mut receipt: Receipt = serde_json::from_value(serde_json::json!({
+            "format": 1, "id": "", "attempt_id": "", "version": "v1.2.4",
+            "git": {"branch": "main", "remote": "origin", "reference": "", "remote_id": hash, "commit": ""},
+            "destinations": [{"provider": "ordinary_local", "targets": 2, "state": "pending"}],
+            "retry": {"started_at": "", "finished_at": "", "source_branch": "main",
+                      "archive": crate::one_off_archive::OneOffArchives::default(),
+                      "plan": hash, "latest": [token, token], "files": hash}
+        })).unwrap();
+        let mut full = receipt.clone();
+        full.destinations[0].state = State::Started;
+        for base in ["first", "second"] {
+            full.retry.as_mut().unwrap().expected_latest.insert(
+                local_key(Utf8Path::new(base)),
+                std::array::from_fn(|_| hash.clone()),
+            );
+        }
+        let padding = "x".repeat(LIMIT as usize - receipt_bytes(&full).unwrap().len());
+        receipt.git.branch.push_str(&padding);
+        full.git.branch.push_str(&padding);
+        assert_eq!(receipt_bytes(&full).unwrap().len() as u64, LIMIT);
+        check_send_capacity(&receipt).unwrap();
+
+        receipt.git.branch.push('x');
+        full.git.branch.push('x');
+        assert!(receipt_bytes(&receipt).is_ok());
+        assert!(check_send_capacity(&receipt).is_err());
+        assert!(receipt_bytes(&full).is_err());
+    }
 
     #[test]
     fn build_ids_must_be_uuids() {
