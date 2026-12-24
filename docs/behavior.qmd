@@ -1451,7 +1451,10 @@ records restores the previous data and records, with any
 unrecoverable original retained and reported. If cleanup fails after installation,
 the command reports the completed install and retained paths. The build stops
 before start hooks and Git staging. A later analysis failure keeps the completed
-fetch. When an output and a planned input share a missing parent, recovery
+fetch. Before installation, a build rejects planned writes and deletions
+that overlap managed recovery targets, including selected scripts and hooks.
+An unchanged script can share its input directory with files being updated.
+When an output and a planned input share a missing parent, recovery
 removes the new output and leaves the input and its parent in place.
 Process interruption can still leave partial changes.
 `version: current`

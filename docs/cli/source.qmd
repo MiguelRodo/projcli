@@ -86,6 +86,12 @@ The same exclusion covers the download workspace in Git and in the
 [managed package rules](ignore.qmd). Keep the system temporary directory
 outside the checkout because other temporary files can still be staged.
 
+In development source, a build stops before installation if a planned write
+or deletion overlaps a path it would restore on failure. For example, if
+`input/check.py` is a selected script or hook, a fetch may update
+`input/data.csv` while leaving `check.py` unchanged. To update the script
+itself, run `proj source` separately and review the change before building.
+
 A later build failure also leaves the fetched data and records in place.
 For example, if the first build creates both `work/input` and `work/results`,
 recovery removes the failed output and keeps `work/input`.

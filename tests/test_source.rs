@@ -1547,6 +1547,73 @@ fn a_completed_fetch_survives_a_later_analysis_failure() {
 }
 
 #[test]
+fn source_changes_cannot_replace_a_recovered_script_or_delete_a_hook() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (publisher, store) = producer(&base, &[]);
+    let original = "from pathlib import Path\nPath('ran').touch()\n";
+    for name in ["check.py", "hook.py", "stable.py"] {
+        fs::write(publisher.join("input").join(name), original).unwrap();
+    }
+    success(proj(&publisher, &["build"]));
+    fs::write(publisher.join("input/check.py"), "raise SystemExit(17)\n").unwrap();
+    fs::remove_file(publisher.join("input/hook.py")).unwrap();
+    success(proj(&publisher, &["build"]));
+
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {cue: if-change, strategy: sync-diff}}\n",
+    );
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let old = record(&root);
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap();
+    for (selection, name) in [
+        (
+            yaml.replace("scripts: []", "scripts: [input/check.py]"),
+            "check.py",
+        ),
+        (yaml.replace("[hook.py]", "[input/hook.py]"), "hook.py"),
+    ] {
+        fs::write(&config, selection).unwrap();
+        let error = failure(proj(&root, &["build"]));
+        assert_eq!(
+            fs::read_to_string(root.join("input/check.py")).unwrap(),
+            original
+        );
+        assert_eq!(record(&root), old);
+        assert_eq!(
+            fs::read_to_string(root.join("input/hook.py")).unwrap(),
+            original
+        );
+        assert!(!root.join("seen.txt").exists() && !root.join("ran").exists());
+        assert!(
+            error.contains("source change") && error.contains(name),
+            "{error}"
+        );
+    }
+    fs::write(
+        &config,
+        yaml.replace("if-change", "if-empty")
+            .replace("scripts: []", "scripts: [input/check.py]"),
+    )
+    .unwrap();
+    success(proj(&root, &["build"]));
+    assert_eq!(record(&root), old);
+    fs::remove_file(root.join("ran")).unwrap();
+    fs::write(
+        &config,
+        yaml.replace("scripts: []", "scripts: [input/stable.py]"),
+    )
+    .unwrap();
+    success(proj(&root, &["build"]));
+    assert!(root.join("ran").exists());
+    assert!(!root.join("input/hook.py").exists());
+    assert_eq!(record(&root)["version"], "v1.2.5");
+}
+
+#[test]
 fn first_fetch_survives_recovery_of_a_missing_sibling_output() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();

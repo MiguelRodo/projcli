@@ -471,10 +471,40 @@ pub(crate) struct Plan {
     _workspace: Option<tempfile::TempDir>,
 }
 
+/// Resolved input root and the files a build fetch will change under it.
+pub(crate) struct SourcePaths<'a> {
+    pub(crate) root: std::path::PathBuf,
+    plan: &'a LabelPlan,
+}
+
+impl SourcePaths<'_> {
+    /// Planned replacements and removals after applying the conflict policy.
+    pub(crate) fn changes(&self) -> impl Iterator<Item = std::path::PathBuf> {
+        self.plan
+            .write
+            .iter()
+            .chain(&self.plan.delete)
+            .map(|name| self.root.join(name))
+    }
+}
+
 impl Plan {
     /// Physical input directories selected for this fetch, including verified no-ops.
     pub(crate) fn destinations(&self) -> impl Iterator<Item = &Utf8PathBuf> {
         self.labels.iter().map(|label| &label.path)
+    }
+
+    /// Resolve each root once for managed and native artifact recovery.
+    pub(crate) fn recovery_inputs(&self) -> Result<Vec<SourcePaths<'_>>> {
+        self.labels
+            .iter()
+            .map(|plan| {
+                Ok(SourcePaths {
+                    root: crate::path_safety::resolve_path(plan.path.as_std_path(), true)?,
+                    plan,
+                })
+            })
+            .collect()
     }
 
     /// A plan that fetches nothing.

@@ -1298,10 +1298,7 @@ pub fn build_project_with_policies(
                     .map(|path| path.as_std_path().to_owned()),
             );
         }
-        let source_paths = source_plan
-            .destinations()
-            .map(|path| crate::path_safety::resolve_path(path.as_std_path(), true))
-            .collect::<anyhow::Result<Vec<_>>>()?;
+        let source_paths = source_plan.recovery_inputs()?;
         let backup = crate::build_state::BuildState::capture_with_claims(
             &recovery_caches,
             &managed,

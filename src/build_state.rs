@@ -22,7 +22,7 @@ impl BuildState {
     pub(crate) fn capture_with_claims(
         caches: &[PathBuf],
         paths: &[PathBuf],
-        source_paths: &[PathBuf],
+        source_paths: &[crate::source::SourcePaths<'_>],
         acquire_claims: impl FnOnce() -> anyhow::Result<Vec<DestinationClaim>>,
     ) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
@@ -166,7 +166,7 @@ fn recovery_roots(
     caches: &[PathBuf],
     paths: &[PathBuf],
     recovery: &Path,
-    source_paths: &[PathBuf],
+    source_paths: &[crate::source::SourcePaths<'_>],
 ) -> anyhow::Result<Vec<PathBuf>> {
     // Callers provide the concrete managed files/directories, not a whole-project copy.
     let mut selected: Vec<(PathBuf, PathBuf)> = paths
@@ -183,7 +183,7 @@ fn recovery_roots(
                 }
                 // A first fetch can create this same parent after capture.
                 for source in source_paths {
-                    if recovery_paths_overlap(parent, source)? {
+                    if recovery_paths_overlap(parent, &source.root)? {
                         break 'expand;
                     }
                 }
@@ -209,6 +209,18 @@ fn recovery_roots(
             }
             debug_assert!(identity.starts_with(parent_identity));
             continue;
+        }
+        for source in source_paths {
+            if recovery_paths_overlap(&source.root, &target)? {
+                for change in source.changes() {
+                    anyhow::ensure!(
+                        !recovery_paths_overlap(&change, &target)?,
+                        "Planned source change {} overlaps managed recovery target {}",
+                        change.display(),
+                        target.display()
+                    );
+                }
+            }
         }
         for cache in caches {
             if recovery_paths_overlap(cache, &target)? {

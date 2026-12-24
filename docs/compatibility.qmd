@@ -6052,6 +6052,16 @@ main on 28 November, checked with the commits API), static source:
   planned input. The regression checks the failed output is gone and both
   the input bytes and their record remain. The managed and native artifact
   captures use the same overlap check, including after acquiring claims.
+- **Round 5 review (different safeguard, development source).** The
+  `test_source` two-version regression reproduced a failed build restoring
+  the v1.2.4 selected script while leaving a v1.2.5 fetch record. Recovery
+  planning checks each affected directory's actual writes and deletions
+  against its recovery targets before installation. It uses the same
+  overlap check as missing-parent protection. The test checks rejection
+  of script replacement and hook deletion with unchanged files and record.
+  Controls cover a skipped `if-empty` fetch and a successful sibling
+  update with an unchanged selected script. Standalone `proj source` has
+  no build recovery targets and keeps its existing behavior.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers
