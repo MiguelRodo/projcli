@@ -840,16 +840,16 @@ pub fn build_project_with_policies(
         // send only after the commit unless a destination writes project
         // references (the `commit_first` condition below).
         let generated = crate::publish_retry::generated(&ordinary);
+        let commit_before_send = !ordinary
+            .iter()
+            .any(|target| target.writes_project_metadata())
+            && !github.iter().any(|target| target.writes_project_metadata())
+            && config.dest.is_empty()
+            && cas_trees.is_empty()
+            && xet.is_empty()
+            && github_xet.is_empty()
+            && github_cas.is_empty();
         if publishing && !generated.is_empty() {
-            let commit_before_send = !ordinary
-                .iter()
-                .any(|target| target.writes_project_metadata())
-                && !github.iter().any(|target| target.writes_project_metadata())
-                && config.dest.is_empty()
-                && cas_trees.is_empty()
-                && xet.is_empty()
-                && github_xet.is_empty()
-                && github_cas.is_empty();
             crate::release_artifacts::check(
                 project_root,
                 &environment,
@@ -860,7 +860,9 @@ pub fn build_project_with_policies(
         }
         if publishing {
             for target in &mut ordinary {
-                target.capture_history()?;
+                target.capture_history(
+                    commit_before_send && config.git.commit && push_target.is_some(),
+                )?;
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -1987,17 +1989,7 @@ pub fn build_project_with_policies(
             .into_iter()
             .filter(|(_, targets)| *targets > 0)
             .collect();
-            let commit_first = config.git.commit
-                && !plan.is_empty()
-                && !ordinary
-                    .iter()
-                    .any(|target| target.writes_project_metadata())
-                && !github.iter().any(|target| target.writes_project_metadata())
-                && config.dest.is_empty()
-                && cas_trees.is_empty()
-                && xet.is_empty()
-                && github_xet.is_empty()
-                && github_cas.is_empty();
+            let commit_first = config.git.commit && !plan.is_empty() && commit_before_send;
             // Shared by the publication history and a pending receipt.
             let finished_at = chrono::Utc::now().to_rfc3339();
             let source_branch = templates

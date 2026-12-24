@@ -130,11 +130,15 @@ below. Local R/Docker workloads have not been run.
   and [conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846).
 - **Different.** The receipt binds BLAKE3 fingerprints of both CSV histories,
   `VERSION` and the ordered completed builds to the send plan for each local
-  `latest` destination. The local writer now also checks `VERSION` before
-  installation. Under the claim it records the expected hashes of the three
-  metadata files before replacing any of them. Retry requires the original
-  history or an exact match with this build's saved result. Missing evidence
-  in older receipts and partial history writes stop the retry. projr also
+  `latest` destination. A further digest covers each selected label's sorted
+  file names and MD5 hashes and the presence of both full and empty variants.
+  Pending sends compare this inventory under the retry and installation claims.
+  This adds a pre-analysis scan and a scan before installation even with
+  `inspect: none`. Completed sends skip these scans on retry. Under the claim
+  the writer records expected hashes of the three metadata files before
+  replacing any of them. Once these hashes are saved only an exact match
+  with this build's intended result permits completion. Missing evidence in
+  older receipts and partial history writes stop the retry. projr also
   handles some partial writes. These checks establish a recorded send without
   rehashing the completed destination's data or checking its manifest store
   for later edits.
@@ -148,12 +152,23 @@ below. Local R/Docker workloads have not been run.
   A two-destination build checks the first send is skipped after the second
   fails. Controls cover a busy writer, missing receipt evidence, partial or
   contradictory records, reused versions, starred and unadvertised labels.
+  Two real-Git regressions simulate interrupted publication before the
+  first CSV write, changed files with intact history and a removed `raw-empty`
+  marker. Restoring the pending files and marker permits legitimate reuse.
+  Local runs passed all seven latest retry tests, 59 real-Git tests overall
+  (three ignored), 33 configured local and 35 mocked GitHub publication
+  tests, 48 doctests (four ignored), strict rustdoc and the command help check.
 - **Ponytail full review.** Checking the build ID and project version alone
   accepted conflicting directory versions. Independent review also reproduced
   acceptance of a missing `sync-diff` advertisement and an invented earlier
   version in both the directory row and `VERSION`. Comparing the exact expected
   files covers both without reconstructing transfer decisions from potentially
-  changed records. The installer rechecks the original history under its claim.
+  changed records. Round two reproduced a first history write failure that
+  let retry certify changed files as trusted v1.2.3. Saving the intended
+  hashes now rules out restarting, even if files and history are restored.
+  A separate failure before the writer saves its intent left changed files
+  vulnerable to overwrite. The shared manifest inventory detects this
+  without storing destination file names in the receipt.
 - **Unverified or pending.** No comparative R runtime or live provider test.
   GitHub and local `archive` retries retain their previous behavior. A completed
   archive in a mixed local group can stop retry on its duplicate build ID

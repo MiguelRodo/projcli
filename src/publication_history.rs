@@ -73,6 +73,7 @@ pub(crate) struct History {
 pub(crate) struct Token {
     seen: [Option<String>; 3],
     builds: String,
+    pub(crate) inventory: String,
 }
 
 // A successful send appends one completed build and can rewrite old directory rows.
@@ -198,10 +199,11 @@ impl History {
     }
 
     /// Save the exact history bytes or absence and the ordered completed builds.
-    pub(crate) fn token(&self) -> anyhow::Result<Token> {
+    pub(crate) fn token(&self, inventory: String) -> anyhow::Result<Token> {
         Ok(Token {
             seen: self.seen.map(|hash| hash.map(|h| h.to_hex().to_string())),
             builds: build_digest(&self.builds)?,
+            inventory,
         })
     }
 
@@ -213,8 +215,11 @@ impl History {
         build: &Build,
         planned: Option<&[String; 3]>,
     ) -> anyhow::Result<bool> {
-        let current = self.token()?;
-        if current == *expected {
+        let seen = self.seen.map(|hash| hash.map(|h| h.to_hex().to_string()));
+        if planned.is_none()
+            && seen == expected.seen
+            && build_digest(&self.builds)? == expected.builds
+        {
             anyhow::ensure!(
                 !self.builds.iter().any(|prior| prior.run_id == build.run_id),
                 "Destination already recorded this build at preflight"
@@ -231,7 +236,7 @@ impl History {
         anyhow::ensure!(
             last == &completed
                 && build_digest(prior)? == expected.builds
-                && planned.is_some_and(|hashes| current.seen == hashes.clone().map(Some)),
+                && planned.is_some_and(|hashes| seen == hashes.clone().map(Some)),
             conflict
         );
         Ok(true)

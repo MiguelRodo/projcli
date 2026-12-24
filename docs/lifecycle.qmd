@@ -876,7 +876,7 @@ project references during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success, commit and save a receipt with frozen files and local latest history before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local latest history under the writer claim, skips proven completions and keeps the receipt on conflict."
+%%| fig-alt: "After local success, commit and save a receipt with frozen files and local latest history and file fingerprints before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local latest history and pending files under the writer claim, skips proven completions and keeps the receipt on conflict."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -884,7 +884,7 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
+  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history and file fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
   D -->|"No"| S["Send ordinary local, then GitHub<br/>When pushing, send frozen files and save expected<br/>local latest fingerprints before writing history.<br/>Otherwise generate code/package artifacts first."]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
@@ -892,7 +892,7 @@ flowchart TB
   F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
   Q --> T["proj publish retry checks frozen files,<br/>upstream commit and send settings"]
-  T --> U{"Local latest history under claim<br/>unchanged or this build completed?"}
+  T --> U{"Local latest under claim<br/>Pending history and files unchanged<br/>or this build completed?"}
   U -->|"Conflict or missing evidence"| W["Stop and keep receipt"]
   U -->|"Yes or no local latest"| Y["Skip verified completions<br/>and send pending destinations"]
   Y -->|"Success"| Z["Remove receipt;<br/>no hooks or bump"]

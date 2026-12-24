@@ -2902,7 +2902,12 @@ fn pending_latest(earlier: Option<(&str, Option<&str>)>) -> (Fixture, PathBuf) {
         )).unwrap();
         fixture.git(&["commit", "-am", "add an earlier send"]);
     }
-    fs::write(delivery.join("VERSION"), "Project: v1.2.3\n").unwrap();
+    block_latest_send(&fixture, &delivery, "Project: v1.2.3\n");
+    (fixture, delivery)
+}
+
+fn block_latest_send(fixture: &Fixture, delivery: &Path, version: &str) {
+    fs::write(delivery.join("VERSION"), version).unwrap();
     fs::create_dir(delivery.join(".projr")).unwrap();
     let claim = delivery.join(".projr/build.lock");
     fs::write(&claim, "busy").unwrap();
@@ -2921,7 +2926,6 @@ fn pending_latest(earlier: Option<(&str, Option<&str>)>) -> (Fixture, PathBuf) {
         &fixture.text(&["rev-list", "--max-parents=0", "HEAD"]),
         pending["git"]["commit"].as_str().unwrap(),
     );
-    (fixture, delivery)
 }
 
 #[test]
@@ -3130,6 +3134,96 @@ fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
         b"result\n84\n"
     );
     assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
+fn retry_latest_does_not_certify_new_data_as_an_older_version_after_interruption() {
+    let (fixture, delivery) = pending_latest(Some(("sync-diff", Some("output: v1.2.3\n"))));
+    let pending = fixture.pending_publication();
+    let first = delivery.with_file_name("completed");
+    let version = first.join("VERSION");
+    let original = "Project: v1.2.3\noutput: v1.2.3\n";
+    // Simulate a failure before the first history write, after installing data.
+    fs::write(&version, original).unwrap();
+    let dirs = first.join("VERSION-history.csv");
+    let builds = first.join("BUILD-history.csv");
+    fs::remove_file(&dirs).unwrap();
+    fs::remove_file(&builds).unwrap();
+    assert_eq!(
+        fs::read(first.join("output/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+
+    let retry = fixture.retry();
+    assert!(
+        !retry.status.success(),
+        "retry certified new bytes as an old version: {:?}",
+        fs::read_to_string(&dirs)
+    );
+    // Even restoring the earlier files does not erase the writer's saved intent.
+    fs::write(first.join("output/results.csv"), "old").unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fixture.pending_publication(), pending);
+    assert_eq!(fs::read_to_string(&version).unwrap(), original);
+    assert!(!dirs.exists() && !builds.exists());
+    assert!(!delivery.join("output").exists());
+}
+
+#[test]
+fn retry_latest_checks_pending_files_and_keeps_unchanged_and_empty_versions() {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.root.join("VERSION"), "v1.2.3\n").unwrap();
+    let config = fixture.root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("directories:\n", "directories:\n  raw: {path: inputs}\n"),
+    )
+    .unwrap();
+    fs::create_dir(fixture.root.join("inputs")).unwrap();
+    let delivery = fixture.with_local_content(
+        "[output, raw]\n      structure: latest\n      send: {inspect: file, strategy: sync-diff}",
+    );
+    fs::create_dir(delivery.join("output")).unwrap();
+    let file = delivery.join("output/results.csv");
+    let marker = delivery.join("raw-empty");
+    fs::create_dir(&marker).unwrap();
+    fs::write(&file, b"result\n84\n").unwrap();
+    fs::write(delivery.join("output/previous.csv"), b"previous\n21\n").unwrap();
+    let version = "Project: v1.2.3\noutput: v1.2.3\nraw: v1.2.3\n";
+    block_latest_send(&fixture, &delivery, version);
+    let pending = fixture.pending_publication();
+
+    // A different writer can replace files without reaching the first CSV write.
+    fs::write(&file, "other send").unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fs::read(&file).unwrap(), b"other send");
+    assert_eq!(fixture.pending_publication(), pending);
+    fs::write(&file, b"result\n84\n").unwrap();
+    fs::remove_dir(&marker).unwrap();
+    assert!(!fixture.retry().status.success());
+    assert!(!marker.exists());
+    assert_eq!(fixture.pending_publication(), pending);
+    assert_eq!(
+        fs::read_to_string(delivery.join("VERSION")).unwrap(),
+        version
+    );
+    fs::create_dir(&marker).unwrap();
+
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let summary = fs::read_to_string(delivery.join("VERSION")).unwrap();
+    assert!(
+        summary.contains("Project: v1.2.4\noutput: v1.2.3\nraw: v1.2.3\n"),
+        "{summary}"
+    );
+    assert!(marker.is_dir());
+    assert!(!delivery.join("raw").exists());
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub(crate) struct LocalPublication {
     // the build's artifact workspace (`release_artifacts`).
     generated: Vec<String>,
     history: Option<crate::publication_history::History>,
+    latest_inventory: Option<String>,
     append: bool,
     archive: bool,
     strategy: StoreStrategy,
@@ -73,8 +74,39 @@ impl LocalPublication {
         })
     }
     /// Freeze both local publication histories before analysis or any provider write.
-    pub(crate) fn capture_history(&mut self) -> anyhow::Result<()> {
+    pub(crate) fn capture_history(&mut self, pushing: bool) -> anyhow::Result<()> {
         self.history = Some(crate::publication_history::History::capture(&self.base)?);
+        if pushing && !self.archive {
+            self.latest_inventory = Some(self.inventory_digest()?);
+        }
+        Ok(())
+    }
+
+    // An interrupted writer may install files without changing any history.
+    fn inventory_digest(&self) -> anyhow::Result<String> {
+        let mut hash = blake3::Hasher::new();
+        for (label, _) in &self.labels {
+            for empty in [false, true] {
+                let path = destination(self, label, empty, "");
+                crate::path_safety::resolve_path(path.as_std_path(), true)?;
+                let files = path
+                    .try_exists()?
+                    .then(|| crate::manifest::inventory_required(&path, false))
+                    .transpose()?;
+                serde_json::to_writer(&mut hash, &(label, empty, files))?;
+            }
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    fn verify_inventory(&self) -> anyhow::Result<()> {
+        if let Some(expected) = &self.latest_inventory {
+            anyhow::ensure!(
+                self.inventory_digest()? == *expected,
+                "Destination files changed since preflight for local latest destination {}",
+                self.title
+            );
+        }
         Ok(())
     }
 
@@ -86,7 +118,11 @@ impl LocalPublication {
             self.history
                 .as_ref()
                 .context("Missing preflight history")?
-                .token()
+                .token(
+                    self.latest_inventory
+                        .clone()
+                        .context("Missing preflight inventory")?,
+                )
         })
     }
 
@@ -99,7 +135,7 @@ impl LocalPublication {
         saved: &crate::pending_publication::Retry,
     ) -> anyhow::Result<bool> {
         if self.archive {
-            self.capture_history()?;
+            self.capture_history(false)?;
             return Ok(false);
         }
         let expected = tokens
@@ -110,6 +146,10 @@ impl LocalPublication {
         let done = history
             .retry_completed(expected, build, saved.expected_history(&self.base))
             .with_context(|| format!("Cannot retry local latest destination {}", self.title))?;
+        if !done {
+            self.latest_inventory = Some(expected.inventory.clone());
+            self.verify_inventory()?;
+        }
         anyhow::ensure!(claim.attempt().owns_claim(), "Lost local publication claim");
         self.history = Some(history);
         Ok(done)
@@ -324,6 +364,7 @@ pub(crate) fn configured(
             path,
             base,
             history: None,
+            latest_inventory: None,
             labels: selected,
             generated,
             append: definition.path_append_label.unwrap_or(true),
@@ -786,6 +827,7 @@ pub(crate) fn staging_target(
     LocalPublication {
         title: "GitHub private staging".into(),
         history: None,
+        latest_inventory: None,
         name: String::new(),
         path: String::new(),
         base,
@@ -977,6 +1019,7 @@ pub(crate) fn publish_local(
                 if let Some(history) = &target.history {
                     history.verify(&target.base)?;
                 }
+                target.verify_inventory()?;
                 let catalogue = target
                     .metadata
                     .as_ref()

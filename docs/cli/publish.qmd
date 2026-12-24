@@ -45,7 +45,7 @@ it:
    `@version`, `@branch` and `@uuid` values, and requires the same send
    settings;
 7. checks each local `latest` destination in an unfinished group under its
-   writer claim, using the original history saved before the push;
+   writer claim, using the history and file inventory observed before analysis;
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
 
@@ -73,18 +73,23 @@ deciding whether to abandon the older send.
 
 The receipt records fingerprints of `VERSION`, `VERSION-history.csv` and
 `BUILD-history.csv`, including missing files, as observed before analysis.
-Retry sends only if that history still matches. The writer checks the same
-files again under its claim before installation.
+For each pending local `latest` destination it also records a fingerprint
+covering selected file names and MD5 hashes, including destination-only
+files, and the presence of each label directory and its `-empty` marker.
+Retry checks both history and inventory, even with `inspect: none`. The writer
+checks them again under its claim before installation. This catches a writer
+that changed data and stopped before updating history.
 
 Before replacing the three metadata files the writer saves fingerprints of
-the exact bytes it intends to write. If a send finished before the group was
+the exact bytes it intends to write. From then on, retry refuses a fresh send
+even if the original history remains intact. If a send finished before the group was
 marked done, retry skips it only when the build is still latest, earlier builds
 match and all three files match the saved result. This preserves intentional
 reuse of older versions and catches changes even when two edited records agree.
 If the history conflicts or the receipt lacks the evidence needed to send or
 skip, retry stops and keeps the receipt.
 
-This checks the publication records. It does not rehash completed destinations
+The completion check uses publication records. It does not rehash completed destinations
 or detect later damage to their data or manifest files.
 
 ## Other limits

@@ -594,13 +594,16 @@ sends the remaining destinations from it once the upstream contains the build
 commit and the destination settings are unchanged.
 
 For each local `latest` destination the receipt binds the original preflight
-history to the send settings. Retry compares both history tables and `VERSION`
-under the destination claim. It sends against unchanged history. Before writing
+history and selected file inventory to the send settings. Retry checks both
+history tables and `VERSION` under the destination claim. A pending send also
+requires unchanged files and full/empty directory presence. The installer
+rechecks these conditions under its own claim. Before writing
 the three metadata files the sender saves their expected fingerprints in the
-receipt. Retry skips a completed send only when this build is still latest and
-all three files match those fingerprints. A conflict or missing evidence keeps
-the receipt. This verifies publication records only. Local `archive` and GitHub
-retries still lack this check.
+receipt. From that point retry can only skip a completed send, and only
+when this build is still latest and all three files match those fingerprints.
+A conflict or missing evidence keeps the receipt. Completed sends are checked
+by their publication records only. Local `archive` and GitHub retries still
+lack this check.
 
 With `build.git.tag`
 (projr 0.16.1), the push also carries `refs/tags/v<version>` at the build
