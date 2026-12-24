@@ -396,10 +396,8 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
     })
 }
 
-fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
-    let directory = root.join(".projr/source");
-    crate::path_safety::resolve_path(directory.as_std_path(), true)?;
-    fs::create_dir_all(&directory).with_context(|| format!("Cannot create {directory}"))?;
+/// Serializes a fetch record without touching the active baseline.
+fn record_bytes(plan: &LabelPlan) -> Result<Vec<u8>> {
     let files: Map<String, Value> = plan
         .files
         .iter()
@@ -420,7 +418,7 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
     }
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');
-    crate::fs_utils::write_managed_file(record_path(root, &plan.label), bytes)
+    Ok(bytes)
 }
 
 /// What a label's fetch does.
@@ -1138,18 +1136,65 @@ pub struct LabelOutcome {
     pub kept: usize,
 }
 
+/// Prepare the records as the last destination in the same install as the
+/// data. A failed rename here can still restore every earlier label.
+fn stage_records(root: &Utf8Path, plan: &Plan, index: usize) -> Result<Option<get::Stage>> {
+    let mut records = plan
+        .labels
+        .iter()
+        .filter(|label| matches!(label.status, Status::Current | Status::Update))
+        .peekable();
+    if records.peek().is_none() {
+        return Ok(None);
+    }
+    let directory = root.join(".projr/source");
+    let existing = get::hash_dir(&directory, "source")?;
+    let mut stage = get::Stage::beside(&directory, index, existing)?;
+    let new = stage.new_dir()?;
+    fs::create_dir(&new)?;
+    for label in records {
+        let name = format!("{}.json", label.label);
+        let path = directory.join(&name);
+        let staged = new.join(&name);
+        fs::write(&staged, record_bytes(label)?)?;
+        if crate::yml::configuration_entry_exists(&path)? {
+            // A rename alone can bypass write restrictions on the old file.
+            crate::path_safety::resolve_path(path.as_std_path(), true)?;
+            let metadata = fs::symlink_metadata(&path)?;
+            anyhow::ensure!(
+                metadata.is_file(),
+                "Expected a regular fetch record: {path}"
+            );
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .with_context(|| format!("Cannot write fetch record {path}"))?;
+            fs::set_permissions(&staged, metadata.permissions())?;
+        }
+        stage.write.push(name);
+    }
+    Ok(Some(stage))
+}
+
 /// Applies a checked plan (projr `.source_install`): every changed label's new
 /// or changed files are copied from the verified download to a stage beside its
 /// directory and checked again, then every label's writes and deletions are
 /// applied file by file; unchanged files are not touched. A directory that
 /// changed since planning stops the fetch before anything changes, and a failure
-/// part-way undoes the earlier changes. Fetch records are written for current
+/// part-way undoes the earlier changes, including the fetch records for current
 /// and updated labels.
 pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>> {
     let mut stages = Vec::new();
-    let labels: Vec<String> = plan.labels.iter().map(|p| p.label.clone()).collect();
-    let paths: Vec<Utf8PathBuf> = plan.labels.iter().map(|p| p.path.clone()).collect();
+    let mut labels: Vec<String> = plan.labels.iter().map(|p| p.label.clone()).collect();
+    let mut paths: Vec<Utf8PathBuf> = plan.labels.iter().map(|p| p.path.clone()).collect();
     for (index, label) in plan.labels.iter().enumerate() {
+        if label.status == Status::Current {
+            anyhow::ensure!(
+                get::hash_dir(&label.path, &label.label)? == label.local,
+                "{} changed while fetching; nothing was replaced",
+                label.path
+            );
+        }
         if label.status != Status::Update {
             continue;
         }
@@ -1184,12 +1229,14 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
         stage.delete = label.delete.clone();
         stages.push(stage);
     }
+    if let Some(stage) = stage_records(root, plan, labels.len())? {
+        labels.push("source".into());
+        paths.push(root.join(".projr/source"));
+        stages.push(stage);
+    }
     get::commit(stages, &labels, &paths)?;
     let mut outcomes = Vec::new();
     for label in &plan.labels {
-        if matches!(label.status, Status::Current | Status::Update) {
-            write_record(root, label)?;
-        }
         if label.status == Status::Update {
             eprintln!(
                 "Updated {} from {}: {} -> {} ({} written, {} removed{}).",

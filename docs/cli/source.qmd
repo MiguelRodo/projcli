@@ -67,8 +67,12 @@ Run proj source to choose, or set conflict: local to keep these files or conflic
 
 `--non-interactive` and `--machine` never ask. Each changed label's new or
 changed files are copied from the verified download into a hidden folder beside
-its directory and checked again; then every label's writes and deletions are
-applied file by file. Unchanged files are not touched (they keep their
+its directory and checked again. In development source, the CLI also
+stages the fetch records for current and updated labels before changing any
+data. It installs the data file by file and the records last, keeping all
+originals until the final record succeeds. A read-only record can block
+the fetch. After installation succeeds, a later build failure leaves the
+fetched data and records in place. Unchanged files are not touched (they keep their
 modification times and hard links). A file about to be overwritten or deleted is
 first moved aside, so a failure part-way undoes every change; an original that
 cannot be moved back is kept and its path reported. A directory that changes

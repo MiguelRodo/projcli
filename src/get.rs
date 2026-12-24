@@ -824,21 +824,6 @@ impl Stage {
     }
 }
 
-/// Removes the empty directories left above `relative` inside `root`, never
-/// `root` itself.
-fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
-    let mut current = Utf8Path::new(relative).parent();
-    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
-        let path = root.join(directory);
-        if fs::read_dir(&path)?.next().is_some() {
-            break;
-        }
-        fs::remove_dir(&path)?;
-        current = directory.parent();
-    }
-    Ok(())
-}
-
 /// One local change made by [`commit`], undone in reverse order on failure.
 enum Change {
     /// A directory that did not exist.
@@ -894,9 +879,26 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         });
         Ok(())
     };
+    // Keep parents needed by incoming files, even when deletion of the
+    // last old file temporarily leaves a private directory empty.
+    let parents: std::collections::HashSet<_> = stage
+        .write
+        .iter()
+        .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
+        .collect();
     for name in &stage.delete {
         set_aside(name, changes)?;
-        prune_empty(path, name)?;
+        // Move empty parents too. Recreating them on rollback can expose
+        // previously private files through the default directory mode.
+        for parent in Utf8Path::new(name).ancestors().skip(1) {
+            if parent.as_str().is_empty()
+                || parents.contains(parent)
+                || fs::read_dir(path.join(parent))?.next().is_some()
+            {
+                break;
+            }
+            set_aside(parent.as_str(), changes)?;
+        }
     }
     let new = base.join("new");
     for name in &stage.write {

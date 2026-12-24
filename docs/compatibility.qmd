@@ -5794,6 +5794,30 @@ main on 28 November, checked with the commits API), static source:
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
 
+## Source installation with fetch records (projr 0.27.0)
+
+- **Same rollback boundary in development source.** Like
+  [projr's installer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1742-L1775)
+  and its [record writes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1929-L1939),
+  `proj source` and `build.source` retain original inputs and records
+  until installation completes. A later analysis failure keeps both.
+- **Different mechanism.** The CLI stages records as the final destination
+  of its per-file installer. It checks existing records for write access
+  and preserves file permissions and the old bytes of hard-linked aliases.
+  Empty parents needed for incoming files stay in place. Other directories
+  emptied by deletions move aside with the files so rollback restores
+  private directory permissions too. This also affects restore and get.
+- **Evidence.** In `tests/test_source.rs`, an unprivileged two-label update
+  from v1.2.4 to v1.2.5 previously left the new bytes and a stale record.
+  Tests cover read-only records, failure during record installation, retry,
+  permissions, aliases and a later analysis failure. In
+  `tests/test_restore_get.rs`, rollback and a successful replacement each
+  changed a private directory from 0700 to 0755 before the fix.
+- **Ponytail review.** The existing installer already retains originals.
+  Using it for the records avoids a second rollback mechanism. This covers
+  ordinary errors. Crash recovery and changes by uncoordinated writers
+  remain outside the guarantee. The comparison uses pinned upstream source.
+
 ## Per-file installation and build.source fingerprint (29 November 2026)
 
 Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).

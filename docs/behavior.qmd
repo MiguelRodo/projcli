@@ -1382,10 +1382,13 @@ projcli differences: development builds fetch only with `dev.source: true`
 (decision D3; projr also fetches in dev builds); discovery propagates a remote
 that cannot be listed as an error rather than treating it as "not published"
 (decision D5; a missing Release or local archive is still "not published");
-installation stages only each changed label's planned writes beside its
-directory, verifies them, and applies every label's writes and deletions file by
-file with set-aside originals, so a failure part-way undoes every change (projr
-writes and deletes files in place without rollback); `version: current`
+installation stages each changed label's planned writes beside its directory
+and verifies them. Development source includes fetch records for current and
+updated labels in the same rollback operation, as in projr 0.27.0. A failure
+while installing records restores the previous data and records, with any
+unrecoverable original retained and reported. A later analysis failure keeps
+the completed fetch. Process interruption can still leave partial changes.
+`version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.

@@ -998,6 +998,18 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
     age(&data);
     let before = identity(&data);
     fs::write(root.join("results/result.txt"), "changed").unwrap();
+    let shared_parent = root.join("input/sub");
+    fs::set_permissions(&shared_parent, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(
+        shared_parent.join("notes.txt"),
+        shared_parent.join("extra.txt"),
+    )
+    .unwrap();
+    let private = root.join("input/private");
+    fs::create_dir_all(private.join("nested")).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(private.join("nested/local.csv"), "private").unwrap();
+    let original_dir = fs::metadata(&private).unwrap();
     // The output directory cannot be written, so its update fails after
     // raw-data has already been updated.
     let results = root.join("results");
@@ -1028,6 +1040,14 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
         fs::read(root.join("results/result.txt")).unwrap(),
         b"changed"
     );
+    assert_eq!(
+        fs::read(private.join("nested/local.csv")).unwrap(),
+        b"private"
+    );
+    assert_eq!(
+        fs::metadata(&private).unwrap().permissions().mode(),
+        original_dir.permissions().mode()
+    );
     assert!(no_staging_left(&root));
     success(proj(
         &root,
@@ -1040,6 +1060,14 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
             "--clear",
         ],
     ));
+    assert_eq!(
+        fs::read(shared_parent.join("notes.txt")).unwrap(),
+        b"nested"
+    );
+    assert_eq!(
+        fs::metadata(&shared_parent).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
     assert_eq!(fs::read(&data).unwrap(), b"abc");
     assert_eq!(fs::read(root.join("results/result.txt")).unwrap(), b"first");
 }

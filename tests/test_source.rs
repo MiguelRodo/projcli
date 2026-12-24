@@ -1187,6 +1187,14 @@ fn source_updates_change_only_the_changed_files() {
         "  source:\n    arch: {version: \"1.2.4\", cue: if-change}\n",
     );
     success(proj(&root, &["build"]));
+    let fetch_record = root.join(".projr/source/raw-data.json");
+    let baseline = fs::read(&fetch_record).unwrap();
+    fs::hard_link(&fetch_record, base.join("record-link")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fetch_record, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let notes = root.join("input/sub/notes.txt");
     let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     fs::File::options()
@@ -1202,6 +1210,16 @@ fn source_updates_change_only_the_changed_files() {
 
     success(proj(&root, &["source", "--version", "1"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"xyz");
+    assert_eq!(fs::read(base.join("record-link")).unwrap(), baseline);
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(fetch_record).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     // The replaced file's other link keeps the earlier bytes.
     assert_eq!(fs::read(base.join("data-link")).unwrap(), b"abc");
     // The unchanged file is the same file, untouched.
@@ -1384,4 +1402,93 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join("seen.txt").exists());
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_record_update_preserves_every_label_and_its_previous_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for directory_failure in [false, true] {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary.path().canonicalize().unwrap();
+        let (_, store) = producer(&base, &["first", "second"]);
+        let root = consumer(
+            &base,
+            &store,
+            "  source: {arch: {content: [raw-copy, raw-data], cue: if-change}}\n",
+        );
+        let config = root.join("_projr.yml");
+        let yaml = fs::read_to_string(&config)
+            .unwrap()
+            .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+            .replace(
+                "content: [raw-copy, raw-data]",
+                "content: [{raw-copy: raw-data}, raw-data]",
+            );
+        fs::write(&config, yaml).unwrap();
+        success(proj(&root, &["source", "--version", "1.2.4"]));
+        let records = root.join(".projr/source");
+        let original = files(&records);
+        assert_eq!(original.len(), 2);
+        let denied = if directory_failure {
+            records.clone()
+        } else {
+            records.join("raw-data.json")
+        };
+        let mode = fs::metadata(&denied).unwrap().permissions();
+        fs::set_permissions(
+            &denied,
+            fs::Permissions::from_mode(if directory_failure { 0o555 } else { 0o444 }),
+        )
+        .unwrap();
+        let privileged = if directory_failure {
+            tempfile::tempfile_in(&denied).is_ok()
+        } else {
+            fs::File::options().write(true).open(&denied).is_ok()
+        };
+        let result = proj(&root, &["source", "--version", "1.2.5"]);
+        fs::set_permissions(&denied, mode).unwrap();
+        if privileged {
+            continue;
+        }
+        let error = failure(result);
+        assert!(error.contains("Permission denied"), "{error}");
+        for label in ["input", "copy"] {
+            assert_eq!(
+                fs::read(root.join(label).join("data.csv")).unwrap(),
+                b"first",
+                "{error}"
+            );
+        }
+        assert_eq!(files(&records), original);
+        if directory_failure {
+            assert!(error.contains("Every local change was undone"), "{error}");
+        }
+        success(proj(&root, &["source", "--version", "1.2.5"]));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+        assert_eq!(record(&root)["version"], "v1.2.5");
+    }
+}
+
+#[test]
+fn a_completed_fetch_survives_a_later_analysis_failure() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(&base, &store, "  source: {arch: {cue: if-change}}\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("scripts: []", "scripts: [fail.py]"),
+    )
+    .unwrap();
+    fs::write(root.join("fail.py"), "from pathlib import Path\nassert Path('input/data.csv').read_bytes() == b'second'\nraise SystemExit(17)\n").unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("fail.py"), "{error}");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert_eq!(record(&root)["version"], "v1.2.5");
 }
