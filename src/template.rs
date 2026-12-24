@@ -114,14 +114,7 @@ impl Templates {
         while let Some(at) = rest.find('@') {
             out.push_str(&rest[..at]);
             let after = &rest[at + 1..];
-            let token = TOKENS.into_iter().find(|token| {
-                after.starts_with(token)
-                    && after[token.len()..]
-                        .chars()
-                        .next()
-                        .is_none_or(|next| matches!(next, '-' | '_' | '.' | '/' | ' ' | '\\'))
-            });
-            match token {
+            match placeholder(after) {
                 Some(token) => {
                     out.push_str(&self.value(token)?);
                     rest = &after[token.len()..];
@@ -135,6 +128,22 @@ impl Templates {
         out.push_str(rest);
         Ok(out)
     }
+}
+
+fn placeholder(after: &str) -> Option<&'static str> {
+    TOKENS.into_iter().find(|token| {
+        after.starts_with(token)
+            && after[token.len()..]
+                .chars()
+                .next()
+                .is_none_or(|next| matches!(next, '-' | '_' | '.' | '/' | ' ' | '\\'))
+    })
+}
+
+/// Whether expansion needs a project version, respecting placeholder boundaries.
+pub(crate) fn needs_version(text: &str) -> bool {
+    text.match_indices('@')
+        .any(|(at, _)| placeholder(&text[at + 1..]) == Some("version"))
 }
 
 fn is_object_id(text: &str) -> bool {
@@ -213,6 +222,8 @@ mod tests {
     #[test]
     fn placeholders_end_at_projr_separators() {
         let t = values("ref: refs/heads/feature/foo");
+        assert!(needs_version("a@b@version/@uuid"));
+        assert!(!needs_version("archive-@versioned"));
         assert_eq!(t.expand("archive-@version").unwrap(), "archive-v1.2.3");
         assert_eq!(
             t.expand("archive-@branch").unwrap(),

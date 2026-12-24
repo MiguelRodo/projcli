@@ -39,6 +39,16 @@ fn selected(root: &Path, args: &[&str], projr_profile: Option<&str>) -> serde_js
     value["build"]["scripts"].clone()
 }
 
+#[cfg(unix)]
+#[test]
+fn local_configuration_can_link_to_a_regular_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "settings.yml", "build:\n  scripts: [local.R]\n");
+    std::os::unix::fs::symlink("settings.yml", root.join("_projr-local.yml")).unwrap();
+    assert_eq!(selected(root, &[], None), serde_json::json!(["local.R"]));
+}
+
 #[test]
 fn profile_key_follows_projr_precedence() {
     let temp = tempfile::tempdir().unwrap();

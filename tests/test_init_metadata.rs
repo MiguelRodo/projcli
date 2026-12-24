@@ -336,13 +336,55 @@ fn optional_github_uses_only_the_fixture_shim_and_never_pushes() {
 }
 
 #[test]
-fn existing_description_seeds_version_without_normalizing_other_bytes() {
+fn init_does_not_create_description_before_claiming_the_version_writer() {
     let f = Fixture::new();
-    let desc = "Package: fixture\r\nVersion:   1.2.3-4\r\nTitle: Keep\r\n";
+    fs::create_dir(f.root.join(".projr")).unwrap();
+    let claim = f.root.join(".projr/build.lock");
+    fs::write(&claim, "other writer").unwrap();
+    good(f.cli(&["init", "plan"]));
+    for args in [&["init", "version"], &["init", "--description-file"]] {
+        let output = f.cli(args);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("project build writer"));
+        assert!(!f.root.join("DESCRIPTION").exists());
+        assert!(!f.root.join("VERSION").exists());
+        assert_eq!(fs::read(&claim).unwrap(), b"other writer");
+    }
+    fs::remove_file(&claim).unwrap();
+    good(f.cli(&["init", "--description-file"]));
+    assert!(f.root.join("DESCRIPTION").is_file());
+    assert_eq!(text(&f.root, "VERSION"), "v0.0.1\n");
+    assert!(!claim.exists());
+}
+
+#[test]
+fn init_does_not_resync_description_while_another_writer_owns_version() {
+    let f = Fixture::new();
+    let desc = "Package: fixture\r\nVersion: 1.0.0\r\n";
+    fs::write(f.root.join("VERSION"), "v2.3.4-9\n").unwrap();
     fs::write(f.root.join("DESCRIPTION"), desc).unwrap();
-    good(f.cli(&["init"]));
+    fs::create_dir(f.root.join(".projr")).unwrap();
+    fs::write(f.root.join(".projr/build.lock"), "other writer").unwrap();
+    let output = f.cli(&["init"]);
     assert_eq!(text(&f.root, "DESCRIPTION"), desc);
-    assert_eq!(text(&f.root, "VERSION"), "v1.2.3-4\n");
+    assert_eq!(text(&f.root, "VERSION"), "v2.3.4-9\n");
+    assert_eq!(text(&f.root, ".projr/build.lock"), "other writer");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("project build writer"));
+}
+
+#[test]
+fn existing_description_seeds_version_without_normalizing_other_bytes() {
+    for args in [&["init"][..], &["init", "version"]] {
+        for value in ["1.2.3-4", "V1.2.3.4"] {
+            let f = Fixture::new();
+            let desc = format!("Package: fixture\r\nVersion:   {value}\r\nTitle: Keep\r\n");
+            fs::write(f.root.join("DESCRIPTION"), &desc).unwrap();
+            good(f.cli(args));
+            assert_eq!(text(&f.root, "DESCRIPTION"), desc);
+            assert_eq!(text(&f.root, "VERSION"), "v1.2.3-4\n");
+        }
+    }
 }
 #[test]
 fn existing_description_mismatch_follows_version_unless_opted_out() {

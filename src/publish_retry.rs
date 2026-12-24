@@ -25,13 +25,20 @@ pub(crate) struct Targets {
 }
 
 impl Targets {
-    /// BLAKE3 of the version and every destination's send settings.
-    pub(crate) fn plan(&self, version: &str) -> Result<String> {
-        let value = serde_json::json!({
+    /// BLAKE3 of the version, ordered send settings and original latest histories.
+    pub(crate) fn plan(
+        &self,
+        version: &str,
+        latest: &[crate::publication_history::Token],
+    ) -> Result<String> {
+        let mut value = serde_json::json!({
             "version": version,
             "ordinary": self.ordinary.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
             "github": self.github.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
         });
+        if !latest.is_empty() {
+            value["latest"] = serde_json::to_value(latest)?;
+        }
         Ok(blake3::hash(&serde_json::to_vec(&value)?)
             .to_hex()
             .to_string())
@@ -328,6 +335,70 @@ fn files(base: &Utf8Path, directory: &Utf8Path, found: &mut Vec<String>) -> Resu
     Ok(())
 }
 
+/// Compare Git's check-in conversion only for a CRLF difference in known
+/// text controls. All other payload files, including CSVs, need exact bytes.
+fn matches_build(
+    root: &Utf8Path,
+    environment: &RunEnvironment,
+    payload: &Utf8Path,
+    commit: &str,
+    path: &str,
+) -> Result<bool> {
+    let object = format!("{commit}:./{path}");
+    let committed = git(root, environment, &["show", &object])?;
+    let frozen = payload.join(path);
+    let saved = fs::read(&frozen)?;
+    if saved == committed {
+        return Ok(true);
+    }
+    let normalized = saved.iter().enumerate().filter_map(|(i, &byte)| {
+        (byte != b'\r' || saved.get(i + 1) != Some(&b'\n')).then_some(byte)
+    });
+    if !matches!(
+        path,
+        "CHANGELOG.md" | ".projr/manifests/FORMAT" | ".projr/manifests/.gitattributes"
+    ) || !normalized.eq(committed)
+    {
+        return Ok(false);
+    }
+    // check-attr can fall back to indexed attributes missing on disk.
+    // hash-object can see only the working tree. Require both views to agree.
+    let check = ["check-attr", "-z", "--all", "--", path];
+    let attributes = git(root, environment, &check)?;
+    let scratch = tempfile::tempdir()?;
+    let mut unindexed = environment.clone();
+    unindexed.set(
+        "GIT_INDEX_FILE",
+        std::path::absolute(scratch.path())?.join("index"),
+    );
+    if attributes != git(root, &unindexed, &check)? {
+        return Ok(false);
+    }
+    // --all omits unspecified attributes, even distinguishing them from a
+    // filter literally named "unspecified". Never run a clean driver here.
+    if attributes
+        .split(|b| *b == 0)
+        .skip(1)
+        .step_by(3)
+        .any(|key| matches!(key, b"filter" | b"working-tree-encoding"))
+    {
+        return Ok(false);
+    }
+    // The path selects the repository's text rules. Hash the frozen copy,
+    // never the user's current file. Without -w Git creates no object.
+    let converted = git(
+        root,
+        &unindexed,
+        &[
+            "hash-object",
+            &format!("--path={path}"),
+            "--",
+            &crate::path_safety::tool_path_text(&frozen)?,
+        ],
+    )?;
+    Ok(converted == git(root, environment, &["rev-parse", "--verify", &object])?)
+}
+
 /// projr's `.pub_pending_verify_build`: the frozen manifests and changelog
 /// are those of the build commit. Generated artifacts were made after that
 /// commit, so their files must instead match the payload's manifest rows.
@@ -381,7 +452,11 @@ fn verify_build(
     if manifests.is_dir() {
         files(payload, &manifests, &mut saved)?;
     }
-    saved.retain(|path| !artifact(path));
+    // A native projr checkout can have an ignored coordination file in the
+    // store. The payload digest still covers every byte, including the lock.
+    saved.retain(|path| {
+        !artifact(path) && (path != ".projr/manifests/.versions.lock" || tracked.contains(path))
+    });
     if payload.join("CHANGELOG.md").is_file() {
         saved.push("CHANGELOG.md".into());
     }
@@ -391,9 +466,8 @@ fn verify_build(
         "The saved manifests or changelog differ from the Git build"
     );
     for path in &saved {
-        let committed = git(root, environment, &["show", &format!("{commit}:./{path}")])?;
         anyhow::ensure!(
-            committed == fs::read(payload.join(path))?,
+            matches_build(root, environment, payload, commit, path)?,
             "The saved manifests or changelog differ from the Git build"
         );
     }
@@ -486,7 +560,8 @@ fn accepted(
 ///
 /// No (or more than one) matching receipt, a tracked or changed payload, a
 /// build commit the upstream branch does not contain, changed destination
-/// settings, or a failed send (the receipt then stays for another retry).
+/// settings, missing or conflicting local latest history, or a failed send.
+/// An unresolved publication keeps its receipt.
 ///
 /// ```no_run
 /// proj::publish_retry::retry(camino::Utf8Path::new("."), Some("1.2.3")).unwrap();
@@ -549,7 +624,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     );
     let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
     anyhow::ensure!(
-        targets.plan(&receipt.version)? == saved.plan
+        targets.plan(&receipt.version, &saved.latest)? == saved.plan
             && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
             && !targets.github.iter().any(|t| t.writes_project_metadata()),
         "Restore the original destination settings for this build before retrying publication"
@@ -583,14 +658,6 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
             .unwrap_or_default()
     );
     targets.read_from(&payload)?;
-    for target in &mut targets.ordinary {
-        target.capture_history()?;
-    }
-    crate::github_publication::prepare_releases(
-        &mut targets.github,
-        &receipt.version,
-        &mut Vec::new(),
-    )?;
     let build = crate::publication_history::Build {
         build_version: receipt.version.trim_start_matches('v').to_owned(),
         run_id: receipt.id.clone(),
@@ -602,6 +669,25 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         source_upstream: String::new(),
         source_git_remotes: "{}".into(),
     };
+    if receipt.destinations.iter().any(|destination| {
+        destination.provider == "ordinary_local" && destination.state != State::Done
+    }) {
+        let mut latest = saved.latest.iter();
+        for mut target in std::mem::take(&mut targets.ordinary) {
+            if !target.retry_completed(&mut latest, &build, &saved)? {
+                targets.ordinary.push(target);
+            }
+        }
+        anyhow::ensure!(
+            latest.len() == 0,
+            "Unexpected local latest publication history"
+        );
+    }
+    crate::github_publication::prepare_releases(
+        &mut targets.github,
+        &receipt.version,
+        &mut Vec::new(),
+    )?;
     for destination in &receipt.destinations {
         if destination.state == State::Done {
             continue;
@@ -615,6 +701,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
                     &receipt.version,
                     Some((&build, &eligible)),
                     Some(&payload),
+                    Some(&mut pending),
                 )?;
             }
             "github_release" => crate::github_publication::publish(

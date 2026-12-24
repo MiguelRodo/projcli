@@ -192,8 +192,13 @@ Builds resolve one environment snapshot and pass it to their child commands and
 configuration-profile selection. Environment files do not mutate the parent process
 on this path. Inherited OS values win over local, earlier environment profiles and
 base assignments; explicit build profiles override inherited PROJR_PROFILE.
-The same values reach dependency probes, scripts/hooks/renderers and existing Git
-helpers. Direct public legacy EnvGuard APIs and CLI startup guards still mutate
+Dependency probes, scripts, hooks, renderers and Git helpers use this snapshot.
+Once the run context is captured, the build sets `PROJR_BUILD_VERSION` in
+its child environment to the active version shown by `proj version get`.
+This replaces any inherited value for scripts and hooks. Earlier dependency
+probes run before this override.
+
+Direct public legacy EnvGuard APIs and CLI startup guards still mutate
 process state and are not concurrent environment APIs. This change does not approve
 credential injection policy or establish a sanitized/sandboxed environment.
 
@@ -551,11 +556,23 @@ Each build and preview takes an exclusive project-local claim at
 .projr/build.lock before capturing mutable build inputs. The claim contains only
 a fresh opaque attempt ID: no hostname, username, credentials or process arguments.
 A competing build fails before hooks, version changes or managed output writes.
-Read-only path/configuration queries do not acquire a claim.
+In development source, standalone `proj version set` and the public Rust setters
+take the same claim before reading synchronization settings or writing metadata.
+Build and restore use their existing claims for internal version writes.
+General `init` holds a claim while creating or synchronizing version files,
+including an explicitly requested DESCRIPTION. `init version` claims the same
+writer when seeding VERSION.
+Initialization and synchronization require readable regular files for
+the version metadata they read. The shared restore, get and source destination
+check reserves the project's VERSION and DESCRIPTION paths and their descendants
+even when the metadata files are missing. It also checks missing intermediate
+directories that staging would create before following `..`.
+Selected configuration layers must resolve to regular files before reading.
+Read-only version, path and configuration queries do not acquire a claim.
 
 The claim is released after ordinary success, failure and recovery. An existing
 claim is never stolen. A terminated process or machine failure can leave one:
-first confirm no build owns the project, then remove only the stale claim and
+first confirm no writer owns the project, then remove only the stale claim and
 retry. This is cooperative build exclusion, not a filesystem sandbox or a promise
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
@@ -596,7 +613,30 @@ remains and blocks the next production build until it is resolved. The
 receipt holds a frozen copy of the label files, manifests and changelog that
 every send reads, and `proj publish retry` (projr 0.16 `projr_publish_retry()`)
 sends the remaining destinations from it once the upstream contains the build
-commit and the destination settings are unchanged. With `build.git.tag`
+commit and the destination settings are unchanged.
+
+Before pushing, the build checks that `publication.json` will fit within
+1 MiB including the expected hashes for every local `latest` destination.
+An oversized plan leaves the local commit without installing the receipt,
+pushing or sending. The same limit applies to every receipt update.
+
+For each local `latest` destination the receipt binds the original preflight
+history and selected file inventory to the send settings. Before hooks, a
+push-first build takes one writer claim per existing destination for both
+reads and releases it immediately afterwards. A busy claim stops the build.
+An absent destination counts as empty without being created. Retry checks both
+history tables and `VERSION` under the destination claim. A pending send also
+requires unchanged files and full/empty directory presence. The installer
+rechecks these conditions under its own claim. The sender checks that each
+history CSV and the complete generated `VERSION` fit within 16 MiB before
+saving their expected fingerprints in the receipt and writing the files.
+Once the fingerprints are saved, retry can only skip a completed send, and only
+when this build is still latest and all three files match those fingerprints.
+A conflict or missing evidence keeps the receipt. Completed sends are checked
+by their publication records only. Local `archive` and GitHub retries still
+lack this check.
+
+With `build.git.tag`
 (projr 0.16.1), the push also carries `refs/tags/v<version>` at the build
 commit in one atomic push, and a retry requires that tag upstream too. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
@@ -604,6 +644,14 @@ selected local destination inside the project is Git-ignored, so no send
 leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
 remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
+
+[Publication retry](cli/publish.qmd) verifies the entire frozen payload digest
+before checking the build commit. It permits Git's CRLF-to-LF check-in conversion
+only for the changelog and the manifest store's `FORMAT` and `.gitattributes`.
+The comparison preserves every byte except CR immediately before LF. Git's
+attributes with and without index fallback must agree before conversion.
+CSV bytes in the build commit must match exactly. Retry skips the manifest
+store lock (`.versions.lock`) when the build commit does not track it.
 
 Release artifacts (projr 0.16.1, development source). Destination content may
 list `code` or `package` when no directory has that name. A production build
@@ -1151,8 +1199,9 @@ each file in local recovery. For supported formats and fields, see
 
 Project VERSION writes use the projr single-line form, including the leading
 `v`, a hyphen before a development counter, and a terminating newline.
-Existing accepted inputs remain readable and pre-distribution failure restores
-their original bytes.
+In development source the entire trimmed value must be a three-component
+release with an optional numeric development counter, or a structured version
+object. Pre-distribution failure restores the original bytes.
 
 
 VERSION remains authoritative. settings.sync-description-version defaults true:
@@ -1296,7 +1345,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj restore` restores the checkout's exact build version: the completed
   `VERSION`, else the newest completed production attempt in `.projr/attempts`
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
-  `--version` selects another build. Labels default to every declared raw label.
+  A missing or development VERSION allows that fallback. In development
+  source, an invalid or unreadable VERSION stops implicit restore before
+  installation. `--version` selects another build. Labels default to every declared raw label.
+- In development source, when `VERSION` is missing, restore checks the version
+  and any DESCRIPTION it must synchronize before installing files. It uses
+  `settings.sync-description-version` from the selected restore profiles.
+  Restore, get and source check destinations against both the reserved
+  metadata paths and the resolved targets of `VERSION` and `DESCRIPTION`.
+  They also protect directories traversed before `..` in a symbolic link,
+  including nested links. Links whose entire paths stay clear of the
+  destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
@@ -1387,7 +1446,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   discovery and restoration after validation and the project claim check.
   With `--version current --cue if-empty`, only empty or missing labels are
   eligible for restore, even under `--conflict remote`. A populated label
-  reports `present` with a null version. Restoring `current` rejects explicit
+  reports `present` with a null version. When all labels are populated,
+  source skips both missing VERSION creation and DESCRIPTION synchronization.
+  Restoring `current` rejects explicit
   `download-all` and `download-missing` strategies before making changes.
   Without `build.source` or `--remote`,
   each label comes from the one registered remote that has published it. On a

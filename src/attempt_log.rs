@@ -640,11 +640,11 @@ impl AttemptLog {
         &mut self,
         provider: &str,
         targets: usize,
-        action: impl FnOnce() -> anyhow::Result<T>,
+        action: impl FnOnce(Option<&mut crate::pending_publication::Pending>) -> anyhow::Result<T>,
         effects: impl FnOnce(&T) -> Option<usize>,
     ) -> anyhow::Result<T> {
         if targets == 0 {
-            return action();
+            return action(None);
         }
         if self.sealed_hash.is_some() {
             // The pending receipt, not the immutable snapshot, records entry.
@@ -653,7 +653,7 @@ impl AttemptLog {
                     .mark(provider, crate::pending_publication::State::Started)
                     .context("Cannot retain the pending publication before sending")?;
             }
-            let result = action();
+            let result = action(self.pending.as_mut());
             self.later.push(Operation {
                 provider: provider.into(),
                 configured_targets: targets,
@@ -682,7 +682,7 @@ impl AttemptLog {
         });
         self.save()
             .context("Cannot retain evidence before distribution")?;
-        let result = action();
+        let result = action(None);
         let operation = self.record.operations.last_mut().unwrap();
         operation.status = if result.is_ok() {
             Status::Completed

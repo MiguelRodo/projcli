@@ -253,6 +253,194 @@ fn restore_takes_the_build_writer_claim() {
 }
 
 #[test]
+fn restore_seeds_version_under_its_claim_with_the_selected_description_policy() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let description = root.join("DESCRIPTION");
+    fs::write(&description, "Package: example\nVersion: 9.9.9\n").unwrap();
+    fs::write(
+        root.join("_projr-keep.yml"),
+        "settings: {sync-description-version: false}\n",
+    )
+    .unwrap();
+    fs::remove_file(&version).unwrap();
+    success(proj(
+        &root,
+        &["restore", "--version", "1.2.4", "--profile", "keep"],
+    ));
+    assert_eq!(fs::read(&version).unwrap(), b"v1.2.4\n");
+    assert_eq!(
+        fs::read(&description).unwrap(),
+        b"Package: example\nVersion: 9.9.9\n"
+    );
+
+    fs::remove_file(&version).unwrap();
+    success(proj(&root, &["restore", "--version", "1.2.4"]));
+    assert_eq!(fs::read(&version).unwrap(), b"v1.2.4\n");
+    assert_eq!(
+        fs::read(&description).unwrap(),
+        b"Package: example\nVersion: 1.2.4\n"
+    );
+    assert!(!root.join(".projr/build.lock").exists());
+}
+
+#[test]
+fn restore_rejects_metadata_destinations_before_clearing_another_label() {
+    let (_temporary, root) = project("store");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\nraw-a,,v1.2.4,\nraw-b,,v1.2.4,\n",
+    )
+    .unwrap();
+    for path in [
+        "VERSION",
+        "DESCRIPTION",
+        "VERSION/sub",
+        "DESCRIPTION/sub",
+        "version/sub",
+        "Description/sub",
+        #[cfg(unix)]
+        "VERSION/../new",
+        #[cfg(unix)]
+        "DESCRIPTION/../new",
+        #[cfg(unix)]
+        "version/sub/../../new",
+    ] {
+        fs::write(
+            root.join("_projr.yml"),
+            format!("directories:\n  raw-a: {{path: input}}\n  raw-b: {{path: {path}}}\n"),
+        )
+        .unwrap();
+        let before = files(&root);
+        let message = failure(proj(&root, &["restore", "--version", "1.2.4", "--clear"]));
+        assert!(message.contains("protected restore directory"), "{message}");
+        assert_eq!(files(&root), before);
+        assert!(!root.join(path.split('/').next().unwrap()).exists());
+        assert!(!root.join(".projr/build.lock").exists());
+    }
+}
+
+#[test]
+fn restore_checks_missing_version_before_clearing_inputs() {
+    let (_temporary, root) = project("store");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    for (version, description, error) in [
+        ("1.2", "Version: 9.9.9\n", "Could not parse version"),
+        ("1.2.3.4.5", "Version: 9.9.9\n", "Could not parse version"),
+        ("1.2.3", "invalid DCF\n", "Invalid DESCRIPTION field"),
+    ] {
+        fs::write(
+            root.join("manifest.csv"),
+            format!("label,fn,version,hash\nraw-data,,v{version},\n"),
+        )
+        .unwrap();
+        fs::write(root.join("DESCRIPTION"), description).unwrap();
+        let before = files(&root);
+        let message = failure(proj(&root, &["restore", "--version", version, "--clear"]));
+        assert!(message.contains(error), "{message}");
+        assert_eq!(files(&root), before);
+    }
+    #[cfg(unix)]
+    {
+        let path = root.join("VERSION");
+        std::os::unix::fs::symlink("absent", &path).unwrap();
+        let before = files(&root.join("input"));
+        let message = failure(proj(&root, &["restore", "--version", "1.2.3", "--clear"]));
+        assert!(message.contains("symlink"), "{message}");
+        assert_eq!(files(&root.join("input")), before);
+        assert_eq!(fs::read_link(path).unwrap(), Path::new("absent"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_protects_live_version_metadata_links_before_clearing_inputs() {
+    for (name, bytes) in [
+        ("VERSION", "v1.2.4\n"),
+        ("DESCRIPTION", "Package: example\nVersion: 1.2.4\n"),
+    ] {
+        let (_temporary, root) = project("store");
+        fs::write(
+            root.join("manifest.csv"),
+            "label,fn,version,hash\nraw-data,,v1.2.4,\n",
+        )
+        .unwrap();
+        fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
+        let link = root.join(name);
+        if link.exists() {
+            fs::remove_file(&link).unwrap();
+        }
+        fs::write(root.join("input/current"), bytes).unwrap();
+        fs::write(root.join("outside"), bytes).unwrap();
+        std::os::unix::fs::symlink("input/sub/../../outside", root.join("chain")).unwrap();
+        std::os::unix::fs::symlink("input/sub", root.join("redirect")).unwrap();
+        let args = ["restore", "--version", "1.2.4", "--clear"];
+        let before = files(&root.join("input"));
+        for target in [
+            "input/current",
+            "input/sub/../../outside",
+            "chain",
+            "redirect/../../outside",
+        ] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            let message = failure(proj(&root, &args));
+            assert!(
+                message.contains("protected restore directory"),
+                "{target}: {message}"
+            );
+            assert_eq!(files(&root.join("input")), before);
+            assert_eq!(fs::read_link(&link).unwrap(), Path::new(target));
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            assert!(!root.join(".projr/build.lock").exists());
+            fs::remove_file(&link).unwrap();
+        }
+
+        for (target, selection) in [
+            ("outside", &["restore", "--clear"][..]),
+            ("results/../outside", &args),
+        ] {
+            fs::write(root.join("input/current"), "edit").unwrap();
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            success(proj(&root, selection));
+            assert!(files(&root.join("input")).is_empty());
+            assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+            fs::remove_file(&link).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn version_links_do_not_hide_invalid_authority_or_allow_writes() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let target = root.join("outside");
+    let input = root.join("input/data.csv");
+    fs::write(&input, "edited").unwrap();
+    fs::remove_file(&version).unwrap();
+    std::os::unix::fs::symlink("outside", &version).unwrap();
+    for value in [None, Some("broken")] {
+        if let Some(value) = value {
+            fs::write(&target, value).unwrap();
+        }
+        failure(proj(
+            &root,
+            &["restore", "--destination", "local:arch", "--clear"],
+        ));
+        assert_eq!(fs::read(&input).unwrap(), b"edited");
+    }
+    fs::write(&target, "v1.2.4").unwrap();
+    failure(proj(&root, &["build"]));
+    failure(proj(&root, &["version", "set", "2.0.0"]));
+    assert_eq!(fs::read_link(&version).unwrap(), Path::new("outside"));
+    assert_eq!(fs::read(&target).unwrap(), b"v1.2.4");
+}
+
+#[test]
 fn restore_falls_back_to_an_identical_snapshot_and_restores_several_labels() {
     let (_temporary, root) = project("store");
     build(&root);
@@ -330,6 +518,40 @@ fn restore_rejects_a_checksum_valid_snapshot_with_an_invalid_file_row() {
     ));
     assert!(error.contains("Unsafe manifest filename"), "{error}");
     assert_eq!(fs::read(&input).unwrap(), b"local change");
+}
+
+#[test]
+fn get_local_uses_the_producer_version_without_build_history() {
+    let (temporary, root) = project("store");
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,result.txt,v1.2.3,8b04d5e3775d298e78455efc5ca404d5\n",
+    )
+    .unwrap();
+    let consumer = temporary.path().join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    let out = consumer.join("downloads");
+    let get = |extra: &[&str]| {
+        command(&consumer)
+            .args(["--machine", "--project"])
+            .arg(&consumer)
+            .args(["get", "local", "--path"])
+            .arg(&root)
+            .arg("--out")
+            .arg(&out)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(success(get(&[]))["result"]["get"]["version"], "v1.2.3");
+    let result = out.join("output/result.txt");
+    assert_eq!(fs::read(&result).unwrap(), b"first");
+
+    fs::write(&result, "local edit").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-rc.2").unwrap();
+    let error = failure(get(&["--overwrite"]));
+    assert!(error.contains("VERSION"), "{error}");
+    assert_eq!(fs::read(&result).unwrap(), b"local edit");
 }
 
 #[test]
@@ -1539,6 +1761,33 @@ fn get_and_restore_preserve_older_versions_linked_to_the_destination() {
         assert!(message.contains("symbolic links"), "{message}");
         assert_eq!(files(&root.join("store")), before);
     }
+}
+
+#[test]
+fn invalid_version_authority_stops_implicit_restore_before_replacing_files() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let input = root.join("input/data.csv");
+    fs::write(&input, b"edited").unwrap();
+    let args = ["restore", "--destination", "local:arch", "--clear"];
+    for invalid in ["broken", "1.2.4-rc.2", "1.2.4.5.6"] {
+        fs::write(&version, invalid).unwrap();
+        let result = proj(&root, &args);
+        assert_eq!(fs::read(&input).unwrap(), b"edited", "{invalid}");
+        assert!(failure(result).contains("VERSION"));
+    }
+    fs::remove_file(&version).unwrap();
+    fs::create_dir(&version).unwrap();
+    failure(proj(&root, &args));
+    assert_eq!(fs::read(&input).unwrap(), b"edited");
+    fs::remove_dir(&version).unwrap();
+    fs::write(&version, b"broken").unwrap();
+    let mut explicit = args.to_vec();
+    explicit.extend(["--version", "1.2.4"]);
+    success(proj(&root, &explicit));
+    assert_eq!(fs::read(&input).unwrap(), b"abc");
+    assert_eq!(fs::read(&version).unwrap(), b"broken");
 }
 
 #[test]

@@ -809,8 +809,41 @@ fn fetch(
     }
 }
 
+/// Record directories needed to open a link even though a later `..`
+/// removes them from its canonical target. Expand nested links in path order.
+fn link_directories(
+    link: &Utf8Path,
+    directories: &mut Vec<Utf8PathBuf>,
+    depth: usize,
+) -> Result<()> {
+    anyhow::ensure!(depth < 64, "Too many links resolving {link}");
+    let target = Utf8PathBuf::try_from(fs::read_link(link)?)?;
+    let mut path = link
+        .parent()
+        .context("Metadata link has no parent")?
+        .to_owned();
+    for part in target.components() {
+        match part {
+            camino::Utf8Component::ParentDir => {
+                directories.push(crate::path_safety::portable_path_key(
+                    &path.canonicalize_utf8()?,
+                ));
+                path.push("..");
+            }
+            camino::Utf8Component::Normal(name) => {
+                path.push(name);
+                if fs::symlink_metadata(&path)?.is_symlink() {
+                    link_directories(&path, directories, depth + 1)?;
+                }
+            }
+            _ => path.push(part.as_str()),
+        }
+    }
+    Ok(())
+}
+
 /// Rejects destinations that are files or links, contain the project root,
-/// fall inside its `.git`, `.projr` or `_projr`, overlap one another or overlap
+/// fall inside project metadata, overlap one another or overlap
 /// `protected` source paths (projr `.restore_build_check_paths` and the
 /// overlap checks of `.get_install`).
 pub(crate) fn check_destinations(
@@ -830,15 +863,53 @@ pub(crate) fn check_destinations(
         identities.push(crate::path_safety::resolve_path(path.as_std_path(), true)?);
     }
     if let Some(root) = root {
-        let root = crate::path_safety::resolve_path(root.as_std_path(), false)?;
+        let root =
+            Utf8PathBuf::try_from(crate::path_safety::resolve_path(root.as_std_path(), false)?)?;
+        // Clearing a directory can break a live metadata link outside it.
+        let mut metadata = Vec::new();
+        let mut traversed = Vec::new();
+        for name in ["VERSION", "DESCRIPTION"] {
+            let path = root.join(name);
+            let target = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+            if path.try_exists()? && fs::symlink_metadata(&path)?.is_symlink() {
+                link_directories(&path, &mut traversed, 0)?;
+            }
+            metadata.push(crate::path_safety::portable_path_key(
+                &Utf8PathBuf::try_from(target)?,
+            ));
+        }
+        let root = crate::path_safety::portable_path_key(&root);
+        let protected = |identity: &Utf8Path| {
+            [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
+                .iter()
+                .any(|name| identity.starts_with(root.join(name)))
+                || traversed.iter().any(|dir| dir.starts_with(identity))
+                || metadata
+                    .iter()
+                    .any(|target| target.starts_with(identity) || identity.starts_with(target))
+        };
         for (path, identity) in paths.iter().zip(&identities) {
+            let identity = crate::path_safety::portable_path_key(
+                Utf8Path::from_path(identity).context("Restore path must be UTF-8")?,
+            );
             anyhow::ensure!(
-                !root.starts_with(identity)
-                    && [".git", ".projr", "_projr"]
-                        .iter()
-                        .all(|name| !identity.starts_with(root.join(name))),
+                !root.starts_with(&identity) && !protected(&identity),
                 "Overlapping or protected restore directory: {path}"
             );
+            // Stage::beside creates missing parents even when a later .. backs out.
+            for step in path.ancestors().filter(|step| step.ends_with("..")) {
+                let parent = step.parent().context("Restore path has no parent")?;
+                if !parent.try_exists()? {
+                    let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
+                        parent.as_std_path(),
+                        true,
+                    )?)?;
+                    anyhow::ensure!(
+                        !protected(&crate::path_safety::portable_path_key(&resolved)),
+                        "Overlapping or protected restore directory: {path}"
+                    );
+                }
+            }
         }
     }
     for (index, identity) in identities.iter().enumerate() {
@@ -1579,10 +1650,10 @@ pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<R
 }
 
 /// The checkout's VERSION when it names a completed (non-development) build.
-pub(crate) fn completed_version_file(root: &Utf8Path) -> Option<String> {
-    crate::version::version_get_from(root)
+pub(crate) fn completed_version_file(root: &Utf8Path) -> Result<Option<String>> {
+    Ok(crate::version::checked_version_file(root)?
         .filter(|version| version.dev == 0)
-        .map(|version| version.to_string(true))
+        .map(|version| version.to_string(true)))
 }
 
 /// The provider `proj get` reads from.
@@ -1773,10 +1844,7 @@ fn local_producer(
     version: Option<&str>,
 ) -> Result<Producer> {
     let record = project_record(root, version)?;
-    let version = version
-        .map(str::to_owned)
-        .or(record.version.clone())
-        .or_else(|| completed_version_file(root));
+    let version = version.or(record.version.as_deref()).map(str::to_owned);
     Ok(Producer {
         root: Some(root.to_owned()),
         yml: crate::yml::get_combined_yml(profile, root)?,
@@ -1939,8 +2007,14 @@ fn remote_target(
             .and_then(|view| view.tag.clone().or(view.title.clone()))
             .unwrap_or_else(|| title.to_owned()),
     };
+    let version = match (version, producer.root.as_deref()) {
+        (None, Some(root)) if !optional && crate::template::needs_version(&template) => {
+            completed_version_file(root)?
+        }
+        _ => version.map(str::to_owned),
+    };
     let templates = crate::template::Templates::for_record(
-        version.map(str::to_owned),
+        version,
         producer.head.clone(),
         producer.record.uuid.clone(),
     );
@@ -2010,7 +2084,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
             _ => {}
         }
     }
-    // The current project's .git, .projr and _projr are never destinations.
+    // Keep downloads out of the current project's metadata.
     check_destinations(Some(root), &paths, &protected)?;
     fs::create_dir_all(&out).with_context(|| format!("Cannot create {out}"))?;
     let labels = install(
@@ -2329,7 +2403,11 @@ pub(crate) fn resolve(
             crate::ignore::root_from(&path).as_deref() == Some(path.as_path()),
             "--path must be the root of the producing projr analysis."
         );
-        local_producer(&path, None, version.as_deref())?
+        let mut producer = local_producer(&path, None, version.as_deref())?;
+        if producer.version.is_none() {
+            producer.version = completed_version_file(&path)?;
+        }
+        producer
     } else {
         let direct = request.direct.as_deref().unwrap_or_default();
         let (repository, branch) = match direct.split_once('@') {

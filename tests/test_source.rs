@@ -857,6 +857,27 @@ fn pinned_source_refreshes_legacy_records_once_and_keeps_edit_detection() {
 }
 
 #[test]
+fn pinned_archive_only_needs_checkout_version_for_a_version_placeholder() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_producer, store) = producer(&base, &["abc", "xyz"]);
+    let args = ["source", "--remote", "local:arch", "--version", "1.2.4"];
+    let root = consumer(&base, &store, "");
+    fs::write(root.join("VERSION"), "v1.2").unwrap();
+    success(proj(&root, &args));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2");
+    fs::rename(&store, base.join("v2.0.0")).unwrap();
+    let root = consumer(&base.join("templated"), &base.join("@version"), "");
+    fs::write(root.join("VERSION"), "v1.2").unwrap();
+    let error = failure(proj(&root, &args));
+    assert!(error.contains("VERSION"), "{error}");
+    fs::write(root.join("VERSION"), "v2.0.0").unwrap();
+    success(proj(&root, &args));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+}
+
+#[test]
 fn versions_pin_or_follow_and_proj_source_resolves_conflicts() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();

@@ -281,7 +281,7 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
     if let Some(version) = version {
         return crate::get::check_version(version);
     }
-    if let Some(version) = crate::get::completed_version_file(root) {
+    if let Some(version) = crate::get::completed_version_file(root)? {
         return Ok(version);
     }
     crate::get::project_record(root, None)?
@@ -303,6 +303,8 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// version's archive is missing. Every label is staged and verified before any
 /// destination is replaced. Without `clear`, local changes are an error.
 /// A remote snapshot missing from the checkout is recorded in its manifest store.
+/// If VERSION is missing, restore creates it under its existing writer claim,
+/// honoring the active profiles' DESCRIPTION synchronization policy.
 pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<RestoreOutcome> {
     restore_with_cue(root, request, false)
 }
@@ -356,6 +358,11 @@ pub(crate) fn restore_with_cue(
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
     let version = restore_version(root, request.version.as_deref())?;
+    let version_path = root.join("VERSION");
+    let version_absent = !version_path.try_exists()?;
+    if version_absent {
+        crate::path_safety::resolve_path(version_path.as_std_path(), true)?;
+    }
     let paths = labels
         .iter()
         .map(|label| config.get_path(root, label))
@@ -389,6 +396,12 @@ pub(crate) fn restore_with_cue(
         // Recorded empty directories need no remote access.
         release.push(needed && files.is_none_or(|files| !files.is_empty()));
     }
+    let sync = config.settings.sync_description_version.unwrap_or(true);
+    let missing_version = if present.contains(&false) && version_absent {
+        Some(crate::version::prepare_version_write(root, &version, sync)?)
+    } else {
+        None
+    };
     let (_guard, workspace) = crate::get::workspace()?;
     let transfer = crate::get::Transfer {
         workspace: &workspace,
@@ -499,11 +512,10 @@ pub(crate) fn restore_with_cue(
     if !recovered.is_empty() {
         crate::manifest_store::write_project(root, &recovered)?;
     }
-    if present.contains(&false)
-        && crate::version::version_get_from(root).is_none()
-        && !root.join("VERSION").exists()
+    if let Some(missing) = missing_version
+        && !version_path.try_exists()?
     {
-        crate::version::version_set_at(root, &version)?;
+        crate::version::version_set_at_with_sync(root, &missing, sync)?;
     }
     let mut outcomes = Vec::new();
     for (index, label) in labels.iter().enumerate() {

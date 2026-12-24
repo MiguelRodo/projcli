@@ -46,7 +46,7 @@ pub(crate) struct Directory {
 }
 
 /// A completed destination publication. New records omit repository URLs.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Build {
     pub(crate) build_version: String,
     pub(crate) run_id: String,
@@ -60,11 +60,27 @@ pub(crate) struct Build {
 }
 
 /// Decoded preflight records and content identities for detecting intervening writes.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct History {
     dirs: Vec<Directory>,
     builds: Vec<Build>,
-    seen: [Option<blake3::Hash>; 2],
+    seen: [Option<blake3::Hash>; 3],
+}
+
+/// Preflight history of one local latest destination, without raw remote data.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Token {
+    seen: [Option<String>; 3],
+    builds: String,
+    pub(crate) inventory: String,
+}
+
+// A successful send appends one completed build and can rewrite old directory rows.
+fn build_digest(builds: &[Build]) -> anyhow::Result<String> {
+    let mut hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut hash, builds)?;
+    Ok(hash.finalize().to_hex().to_string())
 }
 
 fn read(base: &Utf8Path, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
@@ -177,13 +193,58 @@ impl History {
             seen: [
                 d.as_deref().map(blake3::hash),
                 b.as_deref().map(blake3::hash),
+                read(base, "VERSION")?.as_deref().map(blake3::hash),
             ],
         })
     }
 
+    /// Save the exact history bytes or absence and the ordered completed builds.
+    pub(crate) fn token(&self, inventory: String) -> anyhow::Result<Token> {
+        Ok(Token {
+            seen: self.seen.map(|hash| hash.map(|h| h.to_hex().to_string())),
+            builds: build_digest(&self.builds)?,
+            inventory,
+        })
+    }
+
+    /// Under the writer claim, allow the original generation or this build's
+    /// still-latest completed publication. A partial history is a conflict.
+    pub(crate) fn retry_completed(
+        &self,
+        expected: &Token,
+        build: &Build,
+        planned: Option<&[String; 3]>,
+    ) -> anyhow::Result<bool> {
+        let seen = self.seen.map(|hash| hash.map(|h| h.to_hex().to_string()));
+        if planned.is_none()
+            && seen == expected.seen
+            && build_digest(&self.builds)? == expected.builds
+        {
+            anyhow::ensure!(
+                !self.builds.iter().any(|prior| prior.run_id == build.run_id),
+                "Destination already recorded this build at preflight"
+            );
+            return Ok(false);
+        }
+        // The sender decides which labels advance, keep an older advertisement
+        // or remain unadvertised. Reconstructing those choices from changed
+        // destination records could validate two mutually consistent edits.
+        let conflict = "Destination history changed since this build's preflight";
+        let (last, prior) = self.builds.split_last().context(conflict)?;
+        let mut completed = build.clone();
+        completed.published_at.clone_from(&last.published_at);
+        anyhow::ensure!(
+            last == &completed
+                && build_digest(prior)? == expected.builds
+                && planned.is_some_and(|hashes| seen == hashes.clone().map(Some)),
+            conflict
+        );
+        Ok(true)
+    }
+
     /// Check the observed bytes and absence under the destination's writer claim.
     pub(crate) fn verify(&self, base: &Utf8Path) -> anyhow::Result<()> {
-        for (name, expected) in [DIRS, BUILDS].into_iter().zip(self.seen) {
+        for (name, expected) in [DIRS, BUILDS, "VERSION"].into_iter().zip(self.seen) {
             anyhow::ensure!(
                 read(base, name)?.as_deref().map(blake3::hash) == expected,
                 "Destination {name} changed since preflight"
@@ -196,12 +257,13 @@ impl History {
     pub(crate) fn publish(
         mut self,
         base: &Utf8Path,
-        build: &Build,
+        publication: (&Build, &[String]),
         mut records: Vec<Directory>,
-        eligible: &[String],
         latest: bool,
         legacy: &str,
+        pending: Option<&mut crate::pending_publication::Pending>,
     ) -> anyhow::Result<()> {
+        let (build, eligible) = publication;
         let completed: BTreeSet<_> = self.builds.iter().map(|b| &b.run_id).collect();
         anyhow::ensure!(
             !completed.contains(&build.run_id),
@@ -259,6 +321,21 @@ impl History {
         self.builds.push(completed);
         let dirs = encode(&self.dirs, DIR_FIELDS)?;
         let builds = encode(&self.builds, BUILD_FIELDS)?;
+        let summary = self.summary(legacy)?;
+        self.verify(base)?;
+        if latest && let Some(pending) = pending {
+            pending.expect_latest(base, [&dirs, &builds, summary.as_bytes()])?;
+        }
+        crate::publication::write_bytes(&base.join(DIRS), &dirs)?;
+        anyhow::ensure!(
+            read(base, BUILDS)?.as_deref().map(blake3::hash) == self.seen[1],
+            "Destination build history changed before completion"
+        );
+        crate::publication::write_bytes(&base.join(BUILDS), &builds)?;
+        crate::publication::write_bytes(&base.join("VERSION"), summary.as_bytes())
+    }
+
+    fn summary(&self, legacy: &str) -> anyhow::Result<String> {
         let mut summary = String::from(
             "Generated by projcli after publication.\n\nDirectory history in VERSION-history.csv. Build history in BUILD-history.csv.\n\nRecent builds (UTC)\n===================\n",
         );
@@ -275,17 +352,27 @@ impl History {
                 ));
             }
         }
-        summary.push_str(&format!(
-            "\n{SUMMARY}\n{}\n{legacy}",
-            "=".repeat(SUMMARY.len())
-        ));
-        self.verify(base)?;
-        crate::publication::write_bytes(&base.join(DIRS), &dirs)?;
+        summary.push_str(&format!("\n{SUMMARY}\n{}\n", "=".repeat(SUMMARY.len())));
+        summary.push_str(legacy);
         anyhow::ensure!(
-            read(base, BUILDS)?.as_deref().map(blake3::hash) == self.seen[1],
-            "Destination build history changed before completion"
+            summary.len() as u64 <= LIMIT,
+            "Destination VERSION exceeds the metadata limit"
         );
-        crate::publication::write_bytes(&base.join(BUILDS), &builds)?;
-        crate::publication::write_bytes(&base.join("VERSION"), summary.as_bytes())
+        Ok(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_limit_includes_the_generated_header() {
+        let history = History::default();
+        let header = history.summary("").unwrap().len();
+        let mut legacy = "0".repeat(LIMIT as usize - header);
+        assert_eq!(history.summary(&legacy).unwrap().len() as u64, LIMIT);
+        legacy.push('0');
+        assert!(history.summary(&legacy).is_err());
     }
 }

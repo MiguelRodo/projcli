@@ -9,6 +9,50 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Publication retry with Git line endings (audit 8, development source)
+
+- **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
+  compares the saved changelog with the Git build by line and checks selected
+  manifest indexes and snapshots. A CRLF changelog can match a committed LF copy.
+- **Different.** projcli checks the entire frozen digest first. Only
+  `CHANGELOG.md` and the manifest store's `FORMAT` and `.gitattributes` can use
+  Git's CRLF-to-LF conversion. Current check-in rules for the original path
+  must produce the build blob. CSVs still require exact bytes. The store's
+  `.versions.lock` participates in the commit comparison only when tracked.
+- **Tests.** `tests/test_real_git_publication.rs` uses a bare local upstream
+  and a blocked send after push. It checks all three conversions together
+  with an ignored lock, refusal after changing frozen text or line endings,
+  changed attributes, converted CSV and tracked lock bytes, and another
+  ignored file. Editing the live changelog leaves the saved retry usable.
+- **Local integration with #309 at `41e1054`.** The CRLF changelog regression
+  failed before this fix. The merged real-Git suite passed 62 tests with
+  three ignored. Separate two-destination probes completed the second send
+  for each of the three CRLF controls and the ignored lock. A changed frozen
+  file, an extra ignored control or an altered completed history row each
+  kept the receipt and blocked the second send. Rustdoc passed 48 examples
+  with four ignored and generated the API docs with warnings denied.
+- **Ponytail review (full).** A later clean filter could run during
+  `git hash-object --path`. The fallback now checks all attributes first
+  and refuses filter and encoding attributes, including a filter literally
+  named `unspecified`. A marker verifies that the driver never ran.
+  Merge review corrected the command guide to place settings validation
+  before the build and upstream checks, as in `publish_retry::retry`.
+- **Ponytail review round 1 (#313).** Both findings reproduced on
+  `8e3d506` with local Git 2.53.0. Removing a tracked nested
+  `.gitattributes` let the index hide a parent filter from the first
+  check, and the marker showed the filter ran. Retry now requires matching
+  attributes with and without the index and uses the latter environment
+  for the Git conversion. A Latin-1 comment also blocked a valid retry.
+  The comparison now skips only CR immediately before LF without decoding
+  the text. Both regressions now pass, including no marker or delivery
+  when the override is missing. The real-Git suite passed 64 tests with
+  three ignored. All seven two-destination probes retained their expected
+  outcomes. Rustdoc passed 48 examples with four ignored and generated
+  the API docs with warnings denied.
+- **Unverified.** No native Windows or live provider run. Retry assumes
+  stable Git attributes and configuration during verification. It does
+  not reconstruct historical Git settings.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
@@ -120,6 +164,83 @@ below. Local R/Docker workloads have not been run.
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.
 
+## Local latest publication retry (projr 0.27.0)
+
+- **Same.** A pushing build saves the destination history observed before
+  analysis. A retry takes the writer claim, skips a completed send of the
+  same build while it remains latest and refuses an intervening publication.
+  Compare the pinned [receipt](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L248-L263),
+  [completed run](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L307-L359)
+  and [conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846).
+- **Different.** The receipt binds BLAKE3 fingerprints of both CSV histories,
+  `VERSION` and the ordered completed builds to the send plan for each local
+  `latest` destination. A further digest covers each selected label's sorted
+  file names and MD5 hashes and the presence of both full and empty variants.
+  Push-first preflight holds one writer claim for both reads at each existing
+  destination and releases it before hooks. A missing root establishes absence
+  for all children without creating directories or reading them separately.
+  Pending sends compare this inventory under the retry and installation claims.
+  This adds a pre-analysis scan and a scan before installation even with
+  `inspect: none`. Completed sends skip these scans on retry. Under the claim
+  the writer records expected hashes of the three metadata files before
+  replacing any of them. Once these hashes are saved only an exact match
+  with this build's intended result permits completion. Missing evidence in
+  older receipts and partial history writes stop the retry. projr also
+  handles some partial writes. These checks establish a recorded send without
+  rehashing the completed destination's data or checking its manifest store
+  for later edits.
+- **Tests.** In `tests/test_real_git_publication.rs`, checkout A pushed
+  `v1.2.4` but a claim taken during analysis prevented its send. Checkout B then published
+  `v1.2.5` to the shared directory with the default archive checks enabled.
+  Before this fix A replaced B's result with its own. The regression checks
+  refusal and preservation of B's bytes, advertisement, both histories and
+  A's pending receipt. A change to `VERSION` during analysis also blocks
+  the first send and retry until the original absence is restored.
+  A two-destination build checks the first send is skipped after the second
+  fails. Controls cover a busy writer, missing receipt evidence, partial or
+  contradictory records, reused versions, starred and unadvertised labels.
+  Two real-Git regressions simulate interrupted publication before the
+  first CSV write, changed files with intact history and a removed `raw-empty`
+  marker. Restoring the pending files and marker permits legitimate reuse.
+  Local runs passed all eight latest retry tests, 60 real-Git tests overall
+  (three ignored), 33 configured local and 35 mocked GitHub publication
+  tests, 48 doctests (four ignored) and strict rustdoc. A disposable two-case
+  probe confirmed a busy baseline prevented analysis and push, while a later
+  claim allowed the push and retry published the new files as v1.2.4.
+- **Ponytail full review.** Checking the build ID and project version alone
+  accepted conflicting directory versions. Independent review also reproduced
+  acceptance of a missing `sync-diff` advertisement and an invented earlier
+  version in both the directory row and `VERSION`. Comparing the exact expected
+  files covers both without reconstructing transfer decisions from potentially
+  changed records. Round two reproduced a first history write failure that
+  let retry certify changed files as trusted v1.2.3. Saving the intended
+  hashes now rules out restarting, even if files and history are restored.
+  A separate failure before the writer saves its intent left changed files
+  vulnerable to overwrite. The shared manifest inventory detects this
+  without storing destination file names in the receipt. Round three reproduced
+  a busy writer exposing new data with old history during preflight. Taking the
+  existing build claim around both reads closes that race for cooperative writers.
+  The regression checks refusal before analysis, commit, receipt and push, and
+  the analysis fixture creates its own claim exclusively after preflight.
+  Round four reproduced growth past the 1 MiB JSON reader limit with
+  1,500 synthetic local destinations. Before push, projcli now measures the
+  receipt with all expected hashes populated. Every update also enforces
+  the reader limit. The in-memory `pending_publication` test checks the
+  exact limit and one byte over, with the initial receipt fitting in both cases.
+  Round five reproduced a 16 MiB legacy `VERSION` growing by 268 bytes
+  when the writer added recent builds. The local writer now checks the full
+  summary against the reader limit before saving expected hashes or writing
+  either CSV. The `publication_history` unit test accepts exactly 16 MiB
+  and rejects one extra byte. In a disposable Git build the oversized result
+  left `VERSION` at 16 MiB and both CSVs absent. Data had already changed,
+  so retry refused the send and kept the receipt. All eight latest retry
+  tests, 33 configured local tests, 48 doctests (four ignored) and strict
+  rustdoc passed again.
+- **Unverified or pending.** No comparative R runtime or live provider test.
+  GitHub and local `archive` retries retain their previous behavior. A completed
+  archive in a mixed local group can stop retry on its duplicate build ID
+  before a pending latest destination is sent. Source change only.
+
 ## Publication retry, slice 2 (projr 0.16.2)
 
 - **Same.** `proj publish retry [--version V]` follows `projr_publish_retry()`.
@@ -143,10 +264,8 @@ below. Local R/Docker workloads have not been run.
     rather than projr's digest of its whole send plan, plus the build's
     profile, `HEAD` text, times and one-off archive request (no URLs or
     credentials).
-  - A destination entered before a failure is resent in full. projr compares
-    per-destination history tokens to skip completed work (`own_result`) and
-    refuses when another build published there in between. projcli records no
-    such tokens yet (#945/#962).
+  - This slice resent an entire unfinished provider group. The local latest
+    check above now skips proven completed sends in such groups.
   - The build's attempt receipt is not updated after a retry.
   - The blocking message now names the retry command. Receipts from slice 1
     (no frozen copy) cannot be retried.
@@ -159,7 +278,7 @@ below. Local R/Docker workloads have not been run.
     the copy is accepted; projr requires a tracked `CHANGELOG.md`.
   - Changed settings include each GitHub destination's API origin and Release
     branch. A destination that now writes projcli manifests is refused.
-  - Without history tokens, a retry to a `latest` destination can replace a
+  - Without history tokens, a retry to a GitHub `latest` destination can replace a
     newer build published by another checkout; projr refuses that case.
 - **Tests.** `tests/test_real_git_publication.rs`:
   - a rejected push, then retries refused for a missing upstream commit,
@@ -382,6 +501,17 @@ below. Local R/Docker workloads have not been run.
   five suites above and 48 doctests (four ignored). Strict rustdoc and CLI
   help passed. A separate six-case cue probe confirmed the null version and
   preserved edits under `if-empty` and `never`.
+- **Ponytail integration review (full).** With the writer changes from
+  [main](https://github.com/MiguelRodo/projcli/commit/b913a3f99d7bf9cb673d32e18194d45ab183dc41),
+  validating DESCRIPTION before checking the cue broke the all-populated
+  case in `current_cues_protect_populated_labels_even_with_remote_conflict`.
+  Restore now checks the VERSION path for dangling links before destination
+  checks. It prepares a missing VERSION under the held claim only when a label
+  participates, before staging or installation.
+  Linux passed 85 tests across the five suites above and `test_description_sync`,
+  plus 48 doctests (four ignored) and strict rustdoc. The six cue cases
+  passed again. Source, build and restore each refused a linked archive label
+  while preserving the payload and fetch record in a separate probe.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped
@@ -5009,6 +5139,125 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Complete project versions and restore selection (projr 0.27.0)
+
+- **Different.** The CLI retains three numeric release components and an
+  optional numeric development counter, plus its JSON input. Upstream
+  [version formats and history](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L132-L164)
+  also allow shorter release formats. Matching those formats and changing
+  the first version of a new project remain separate work.
+- **New guard.** A version-like substring cannot silently become a release.
+  A checkout with an invalid or unreadable VERSION stops implicit restore
+  before it can overwrite local files using an older recorded build.
+  Absent and development versions retain the history fallback. An explicit
+  selection still takes precedence. Compare
+  [upstream restore selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L622-L660).
+- **Evidence.** The previous CLI accepted `1.2.3-rc.2` as a release and
+  replaced edited data on implicit restore with a broken VERSION. Parser
+  tests exercise complete inputs, prefixes, both separators, invalid JSON
+  and overflow. `tests/test_description_sync.rs` covers get, set and build
+  with unchanged metadata. `tests/test_restore_get.rs` compares implicit
+  and explicit restoration with a damaged VERSION. It also verifies that
+  when VERSION is missing, neither `1.2` nor `1.2.3.4.5` can clear inputs.
+  The local Linux run passed 121 unit tests and 87 integration tests.
+  An unprivileged CLI probe preserved edited bytes with an unreadable
+  VERSION and restored the recorded build after removing VERSION. Rustdoc
+  passed 48 examples with 4 ignored. API docs built with warnings denied.
+- **Ponytail review, round 1.** Reproduced three regressions on Linux.
+  Implicit restore rejected disjoint VERSION links, init added a second
+  prefix to uppercase versions and a fixed archive fetch required a valid
+  consumer VERSION. The restore tests now cover disjoint, broken and malformed
+  links while builds and writers keep their stricter managed reads.
+  `tests/test_init_metadata.rs` checks both init commands preserve the original
+  DESCRIPTION bytes. `tests/test_source.rs` checks a producer pin at a fixed
+  path and a location that still requires `@version`. Placeholder detection
+  reuses the expansion grammar. Remote version ordering is unchanged.
+  No native R execution is claimed for this comparison.
+- **Ponytail review, round 2.** The existing direct producer test built the
+  producer first, so the attempt supplied the version. A second fixture in
+  `tests/test_restore_get.rs` gives `get local --path` only a VERSION and
+  legacy manifest for selection. It checks the selected version and copied
+  bytes, then verifies that a malformed producer VERSION stops `--overwrite`
+  and leaves a consumer edit intact.
+
+## Exclusive version changes and restore profiles (development source)
+
+- **Same, static source.** The project claim uses exclusive creation of
+  `.projr/build.lock`. In projr 0.27.0,
+  [build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L1-L52)
+  implements the claim and
+  [restore-build.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L114-L122)
+  holds it for checkout changes.
+- **Different.** The standalone R
+  [version setter](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L34-L46)
+  does not acquire the build claim. A concurrent projcli build could silently
+  overwrite a successful `version set`. The CLI and public Rust setters now take
+  the claim through both metadata writes and ordinary error recovery. Reads
+  remain available. Build and restore use their existing claims.
+- **New in projcli.** General init protects both creation of an opted-in
+  DESCRIPTION and synchronization with an existing VERSION under one claim.
+  The standalone `init version` also claims the writer. The pinned
+  [R initialization helper](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/init-std.R#L283-L302)
+  creates DESCRIPTION before calling the version setter when VERSION exists.
+- **Different.** projr's
+  [restore](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L563-L569)
+  writes a missing VERSION directly. projcli keeps VERSION authoritative and
+  applies the selected restore profiles' `settings.sync-description-version`
+  when creating it.
+- **Ponytail review.** Re-entering the public setter would compete with restore's
+  own claim and reselect profiles. Reuse the internal writer and check the
+  version and synchronized DESCRIPTION before installation. Previously a
+  rejected `v1.2` could leave local edits deleted by `--clear`.
+  Init also had a separate DESCRIPTION write after skipping an existing
+  VERSION. Its claim must cover both files, starting before the first write.
+- **Round 1 Ponytail review.** Staging an empty snapshot below VERSION or
+  DESCRIPTION could create a directory in place of the metadata file while
+  clearing another label. The shared destination check now reserves both
+  names and descendants before staging, including portable case aliases.
+  Seeding and synchronization could also block on named pipes while holding
+  the claim. Both now use guarded regular-file reads for present metadata.
+- **Round 2 Ponytail review.** The resolved destination hid parents that
+  staging would create before following `..`. Check missing parents against
+  the same reserved paths before staging. A named pipe at `_projr-local.yml`
+  also blocked initialization under the claim. The shared configuration
+  reader now checks the target type before opening each layer and retains
+  support for links to regular files.
+- **Round 3 Ponytail review.** An existing `VERSION` link skipped the
+  missing-file check. An empty snapshot and `--clear` could then delete
+  its target. The same case affected `DESCRIPTION`. Protect both resolved
+  targets in the shared destination check, preserving disjoint links.
+  On Linux, 67 writer, configured restore, DESCRIPTION, reproduction,
+  restore/get and source tests passed. Unix fixtures preserved both links,
+  target bytes and local edits on rejection, then cleared inputs successfully
+  with each link pointing outside. Rustdoc passed 48 examples with 4 ignored.
+  API docs built with warnings denied. A separate probe still reproduced
+  deletion of a linked `_projr.yml` target inside the input directory.
+- **Round 4 Ponytail review.** A link through `input/sub/../../outside`
+  broke when cleanup pruned `sub`. The shared destination check now follows
+  nested links and protects directories traversed before `..`. On Linux,
+  direct, chained and intermediate links for both metadata files preserved
+  edits and remained readable on rejection. Disjoint links with and without
+  `..` allowed cleanup. All 67 tests in the six round 3 suites passed again,
+  as did 48 Rustdoc examples (4 ignored) and API docs with warnings denied.
+  Configuration links remain a separate gap.
+- **Local verification before round 3.** All 132 tests passed in the writer, build recovery,
+  CLI exit status, DESCRIPTION, init, machine protocol, preview version,
+  configuration, source and restore/get suites. The regressions cover a paused
+  build, unchanged files
+  and claim, read access, successful retry, occupied init, profile opt-out,
+  default synchronization and preflight failures before `--clear`.
+  The two-label empty snapshot preserved edited files in nine Unix destination
+  cases. A CLI probe confirmed that `VERSION/../new` and `DESCRIPTION/../new`
+  failed before clearing edits while `ordinary/../new` and `.projr/../new`
+  still succeeded. Time-limited Unix tests verified named pipe rejection and
+  claim release, including the local configuration with an existing VERSION.
+  A linked regular local configuration still selected the expected scripts.
+  Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
+  denied. Independent re-review and remote checks remain pending.
+- **Unverified and separate.** No R runtime comparison. Late metadata I/O errors can
+  still occur after input installation. The claim coordinates cooperating
+  writers only. Published and installed tools are unchanged.
+
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
 Approved user deviation from original projr: VERSION is the default authority, and
@@ -6828,3 +7077,24 @@ byte for byte. Review found that the repository still directed change reviews
 to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
+
+## Active version in build scripts and hooks (projr 0.27.0)
+
+- **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
+  for [Python scripts](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77).
+  In a native run starting at `v0.0.1`, the patch build exposed `v0.0.2`
+  through `PROJR_BUILD_VERSION` and restored the caller's `v9.9.9`.
+  The projcli patch build exposed the same value.
+- **Different.** The same native preview exposed `v0.0.1`. Projcli exposes
+  `v0.0.1.1` to match its captured preview version and nested `proj version get`.
+  This preserves the existing development counter and formatting policy.
+- **Local verification.** All 15 tests in `test_run_environment`,
+  `test_environment_inputs` and `test_run_context` passed on Linux. The new
+  Python script and pre-hook regression checks both commands with an absent
+  or stale inherited value and a conflicting project assignment. A separate
+  automatic-discovery probe passed all four cases. Concurrent library builds
+  left the parent value unchanged. Native renderer behavior remains unverified.
+- **Ponytail review (full).** Replay already sets the variable. Both ordinary
+  build modes now set it alongside the private run context, using the CLI's
+  dotted version text. The cache key would give a different preview spelling.
+  Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.

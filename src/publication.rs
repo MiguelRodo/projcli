@@ -25,6 +25,7 @@ pub(crate) struct LocalPublication {
     // the build's artifact workspace (`release_artifacts`).
     generated: Vec<String>,
     history: Option<crate::publication_history::History>,
+    latest_inventory: Option<String>,
     append: bool,
     archive: bool,
     strategy: StoreStrategy,
@@ -73,9 +74,98 @@ impl LocalPublication {
         })
     }
     /// Freeze both local publication histories before analysis or any provider write.
-    pub(crate) fn capture_history(&mut self) -> anyhow::Result<()> {
-        self.history = Some(crate::publication_history::History::capture(&self.base)?);
+    pub(crate) fn capture_history(&mut self, pushing: bool) -> anyhow::Result<()> {
+        use crate::publication_history::History;
+        crate::path_safety::resolve_path(self.base.as_std_path(), true)?;
+        if !pushing || self.archive {
+            self.history = Some(History::capture(&self.base)?);
+        } else if self.base.try_exists()? {
+            let claim = crate::attempt::Attempt::acquire(&self.base)?;
+            self.history = Some(History::capture(&self.base)?);
+            self.latest_inventory = Some(self.inventory_digest(true)?);
+            anyhow::ensure!(claim.owns_claim(), "Lost local publication claim");
+        } else {
+            // One observation covers all missing children. Never create the store in preflight.
+            self.history = Some(History::default());
+            self.latest_inventory = Some(self.inventory_digest(false)?);
+        }
         Ok(())
+    }
+
+    // An interrupted writer may install files without changing any history.
+    fn inventory_digest(&self, present: bool) -> anyhow::Result<String> {
+        let mut hash = blake3::Hasher::new();
+        for (label, _) in &self.labels {
+            for empty in [false, true] {
+                let path = destination(self, label, empty, "");
+                let files = if present {
+                    crate::path_safety::resolve_path(path.as_std_path(), true)?;
+                    path.try_exists()?
+                        .then(|| crate::manifest::inventory_required(&path, false))
+                        .transpose()?
+                } else {
+                    None
+                };
+                serde_json::to_writer(&mut hash, &(label, empty, files))?;
+            }
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    fn verify_inventory(&self) -> anyhow::Result<()> {
+        if let Some(expected) = &self.latest_inventory {
+            anyhow::ensure!(
+                self.inventory_digest(true)? == *expected,
+                "Destination files changed since preflight for local latest destination {}",
+                self.title
+            );
+        }
+        Ok(())
+    }
+
+    /// Receipt evidence from the original pre-hook read, for latest destinations only.
+    pub(crate) fn latest_history(
+        &self,
+    ) -> Option<anyhow::Result<crate::publication_history::Token>> {
+        (!self.archive).then(|| {
+            self.history
+                .as_ref()
+                .context("Missing preflight history")?
+                .token(
+                    self.latest_inventory
+                        .clone()
+                        .context("Missing preflight inventory")?,
+                )
+        })
+    }
+
+    /// Compare a latest destination with its saved preflight while holding the
+    /// writer claim. A pending send rechecks these same bytes under its install claim.
+    pub(crate) fn retry_completed(
+        &mut self,
+        tokens: &mut std::slice::Iter<'_, crate::publication_history::Token>,
+        build: &crate::publication_history::Build,
+        saved: &crate::pending_publication::Retry,
+    ) -> anyhow::Result<bool> {
+        if self.archive {
+            self.capture_history(false)?;
+            return Ok(false);
+        }
+        let expected = tokens
+            .next()
+            .context("Missing original local latest publication history")?;
+        let claim = crate::attempt::DestinationClaim::acquire(&self.base)?;
+        let history = crate::publication_history::History::capture(&self.base)?;
+        let done = history
+            .retry_completed(expected, build, saved.expected_history(&self.base))
+            .with_context(|| format!("Cannot retry local latest destination {}", self.title))?;
+        if !done {
+            self.latest_inventory = Some(expected.inventory.clone());
+            self.verify_inventory()?;
+        }
+        anyhow::ensure!(claim.attempt().owns_claim(), "Lost local publication claim");
+        self.history = Some(history);
+        Ok(done)
     }
 }
 /// Shared typed send controls; each transport validates its executable subset.
@@ -287,6 +377,7 @@ pub(crate) fn configured(
             path,
             base,
             history: None,
+            latest_inventory: None,
             labels: selected,
             generated,
             append: definition.path_append_label.unwrap_or(true),
@@ -749,6 +840,7 @@ pub(crate) fn staging_target(
     LocalPublication {
         title: "GitHub private staging".into(),
         history: None,
+        latest_inventory: None,
         name: String::new(),
         path: String::new(),
         base,
@@ -792,6 +884,7 @@ pub(crate) fn publish_local(
     version: &str,
     publication: Option<(&crate::publication_history::Build, &[String])>,
     frozen: Option<&Utf8Path>,
+    mut pending: Option<&mut crate::pending_publication::Pending>,
 ) -> anyhow::Result<Vec<String>> {
     if targets.is_empty() {
         return Ok(Vec::new());
@@ -939,6 +1032,7 @@ pub(crate) fn publish_local(
                 if let Some(history) = &target.history {
                     history.verify(&target.base)?;
                 }
+                target.verify_inventory()?;
                 let catalogue = target
                     .metadata
                     .as_ref()
@@ -1275,15 +1369,13 @@ pub(crate) fn publish_local(
                     )?;
                 }
                 if let Some(history) = &target.history {
-                    let (publication, eligible) =
-                        publication.context("Missing local publication context")?;
                     history.clone().publish(
                         &target.base,
-                        publication,
+                        publication.context("Missing local publication context")?,
                         records,
-                        eligible,
                         !target.archive,
                         &text,
+                        pending.as_deref_mut(),
                     )?;
                 } else {
                     write_bytes(&target.base.join("VERSION"), text.as_bytes())?;

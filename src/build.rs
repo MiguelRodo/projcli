@@ -832,16 +832,16 @@ pub fn build_project_with_policies(
         // send only after the commit unless a destination writes project
         // references (the `commit_first` condition below).
         let generated = crate::publish_retry::generated(&ordinary);
+        let commit_before_send = !ordinary
+            .iter()
+            .any(|target| target.writes_project_metadata())
+            && !github.iter().any(|target| target.writes_project_metadata())
+            && config.dest.is_empty()
+            && cas_trees.is_empty()
+            && xet.is_empty()
+            && github_xet.is_empty()
+            && github_cas.is_empty();
         if publishing && !generated.is_empty() {
-            let commit_before_send = !ordinary
-                .iter()
-                .any(|target| target.writes_project_metadata())
-                && !github.iter().any(|target| target.writes_project_metadata())
-                && config.dest.is_empty()
-                && cas_trees.is_empty()
-                && xet.is_empty()
-                && github_xet.is_empty()
-                && github_cas.is_empty();
             crate::release_artifacts::check(
                 project_root,
                 &environment,
@@ -852,7 +852,9 @@ pub fn build_project_with_policies(
         }
         if publishing {
             for target in &mut ordinary {
-                target.capture_history()?;
+                target.capture_history(
+                    commit_before_send && config.git.commit && push_target.is_some(),
+                )?;
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -919,6 +921,7 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
             if publishing {
@@ -1979,17 +1982,7 @@ pub fn build_project_with_policies(
             .into_iter()
             .filter(|(_, targets)| *targets > 0)
             .collect();
-            let commit_first = config.git.commit
-                && !plan.is_empty()
-                && !ordinary
-                    .iter()
-                    .any(|target| target.writes_project_metadata())
-                && !github.iter().any(|target| target.writes_project_metadata())
-                && config.dest.is_empty()
-                && cas_trees.is_empty()
-                && xet.is_empty()
-                && github_xet.is_empty()
-                && github_cas.is_empty();
+            let commit_first = config.git.commit && !plan.is_empty() && commit_before_send;
             // Shared by the publication history and a pending receipt.
             let finished_at = chrono::Utc::now().to_rfc3339();
             let source_branch = templates
@@ -2036,8 +2029,13 @@ pub fn build_project_with_policies(
                         ordinary: std::mem::take(&mut ordinary),
                         github: std::mem::take(&mut github),
                     };
-                    let plan_digest = targets.plan(&version);
-                    let created = plan_digest.and_then(|plan_digest| {
+                    let latest = targets
+                        .ordinary
+                        .iter()
+                        .filter_map(|target| target.latest_history())
+                        .collect::<anyhow::Result<Vec<_>>>();
+                    let created = latest.and_then(|latest| {
+                        let plan_digest = targets.plan(&version, &latest)?;
                         crate::pending_publication::Pending::create(
                             project_root,
                             crate::pending_publication::Receipt {
@@ -2077,6 +2075,8 @@ pub fn build_project_with_policies(
                                     source_branch: source_branch.clone(),
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
+                                    latest,
+                                    expected_latest: Default::default(),
                                     files: String::new(),
                                 }),
                             },
@@ -2176,7 +2176,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "ordinary_local",
                         ordinary.len(),
-                        || {
+                        |pending| {
                             if !ordinary.is_empty() {
                                 distribution_started = true;
                                 drop(publication_backup.take());
@@ -2187,6 +2187,7 @@ pub fn build_project_with_policies(
                                 &initial_version.to_string(true),
                                 Some((&local_publication, &eligible)),
                                 frozen_local.as_deref().or(frozen.as_deref()),
+                                pending,
                             )
                         },
                         |effects| Some(effects.len()),
@@ -2194,7 +2195,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "github_release",
                         github.len(),
-                        || {
+                        |_| {
                             if !github.is_empty() {
                                 distribution_started = true;
                                 drop(publication_backup.take());
@@ -2222,7 +2223,7 @@ pub fn build_project_with_policies(
                             log.operation(
                                 "cas",
                                 1,
-                                || {
+                                |_| {
                                     distribution_started = true;
                                     drop(publication_backup.take());
                                     crate::cas::ingest_directory(
@@ -2247,7 +2248,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         crate::cas_remote::provider(target),
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::cas_remote::publish(
@@ -2265,7 +2266,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "xet_local",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::xet_remote::publish(
@@ -2282,7 +2283,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "xet_github",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::configured_xet_github::publish(
@@ -2299,7 +2300,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "cas_github",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::configured_cas_github::publish(

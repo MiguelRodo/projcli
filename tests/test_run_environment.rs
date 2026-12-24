@@ -18,6 +18,7 @@ fn overlapping_library_builds_keep_profiles_values_and_parent_environment_indepe
     let keys = [
         "PROJCLI_CONTEXT_TEST",
         "PROJR_PROFILE",
+        "PROJR_BUILD_VERSION",
         proj::PROJECT_ROOT_ENV,
         proj::RUN_CONTEXT_ENV,
     ];
@@ -76,7 +77,7 @@ fn overlapping_library_builds_keep_profiles_values_and_parent_environment_indepe
         before
     );
     let python = proj::find_python_command().unwrap();
-    let unrelated = Command::new(python).args(["-c", "import os,json; print(json.dumps([os.environ.get(k) for k in ['PROJCLI_CONTEXT_TEST','PROJR_PROFILE','PROJ_PROJECT_ROOT','PROJ_RUN_CONTEXT']]))"]).output().unwrap();
+    let unrelated = Command::new(python).args(["-c", "import os,json; print(json.dumps([os.environ.get(k) for k in ['PROJCLI_CONTEXT_TEST','PROJR_PROFILE','PROJR_BUILD_VERSION','PROJ_PROJECT_ROOT','PROJ_RUN_CONTEXT']]))"]).output().unwrap();
     assert!(unrelated.status.success());
     let inherited: Vec<Option<String>> = serde_json::from_slice(&unrelated.stdout).unwrap();
     let expected: Vec<_> = before
@@ -356,5 +357,56 @@ fn project_environment_files_cannot_set_user_only_destinations() {
             seen[key].is_null(),
             "{key} came from a project file: {seen}"
         );
+    }
+}
+
+#[test]
+fn scripts_and_hooks_receive_the_active_version_even_with_a_stale_caller() {
+    for (mode, expected) in [("build", "v0.0.2"), ("build-dev", "v0.0.1.1")] {
+        for stale in [false, true] {
+            let project = tempfile::tempdir().unwrap();
+            let root = project.path();
+            fs::write(root.join("VERSION"), "v0.0.1\n").unwrap();
+            fs::write(root.join("_environment"), "PROJR_BUILD_VERSION=v8.8.8\n").unwrap();
+            fs::write(
+                root.join("_projr.yml"),
+                "build: {git: false, scripts: [analysis.py], hooks: {pre: [hook.py]}}\ndev: {hooks: {pre: [hook.py]}}\n",
+            )
+            .unwrap();
+            for name in ["analysis.py", "hook.py"] {
+                fs::write(
+                    root.join(name),
+                    r#"import os, subprocess
+from pathlib import Path
+version = subprocess.check_output([os.environ['FIXTURE_BIN'], 'version', 'get'], text=True).strip()
+Path(Path(__file__).stem + '.txt').write_text(os.environ['PROJR_BUILD_VERSION'] + ' ' + version)
+"#,
+                )
+                .unwrap();
+            }
+            let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+            command
+                .args([mode, "--non-interactive"])
+                .current_dir(root)
+                .env_remove(proj::PROJECT_ROOT_ENV)
+                .env_remove(proj::RUN_CONTEXT_ENV)
+                .env_remove("PROJR_BUILD_VERSION")
+                .env("FIXTURE_BIN", env!("CARGO_BIN_EXE_proj"));
+            if stale {
+                command.env("PROJR_BUILD_VERSION", "v9.9.9");
+            }
+            let result = command.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            for name in ["analysis.txt", "hook.txt"] {
+                assert_eq!(
+                    fs::read_to_string(root.join(name)).unwrap(),
+                    format!("{expected} {expected}")
+                );
+            }
+        }
     }
 }

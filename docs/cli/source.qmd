@@ -52,6 +52,11 @@ and v1.2.4 last published `raw-data`. For a v1.2.5 pin, proj reads the v1.2.4
 snapshot of `raw-data` and records v1.2.5 as the selected build. Repeating
 the v1.2.5 pin can then work offline.
 
+In development source, a pin such as `--version 1.2.4` selects the producer
+build. A fixed archive path works even if the consumer's VERSION is malformed.
+If the archive location still needs `@version` after checking recorded
+destinations and build history, the checkout must supply a completed version.
+
 With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
 `output` directory. The machine result and fetch record include `from: output`.
 Older records without `from` refer to the local label.
@@ -120,7 +125,14 @@ Restoring `current` rejects explicit `--strategy download-missing` and
 With `--version current --cue if-empty`, proj checks each label separately.
 Even with `--conflict remote`, populated directories stay untouched and
 report `present` with a null `version`. Missing or empty directories still
-qualify for restore.
+qualify for restore. If all selected directories are populated, proj leaves
+a missing `VERSION` absent and skips `DESCRIPTION` synchronization, even if
+the file is malformed.
+
+In development source, `proj source` and `build.source` reject destinations at
+or below the project's `VERSION` and `DESCRIPTION` paths, including case
+variants, even when those files are absent. This includes paths where staging
+would create a protected directory before following `..`.
 
 `proj source` holds the project's build claim (`.projr/build.lock`), so it cannot
 run during a build or alongside a restore. The result lists each label:

@@ -180,3 +180,31 @@ fn overflowing_dev_counter_is_not_preserved_as_an_equal_release_version() {
         "Package: fixture\nVersion: 1.2.3\n"
     );
 }
+
+#[test]
+fn a_partial_version_never_updates_the_project_or_becomes_a_release() {
+    let t = project();
+    let root = t.path();
+    let description = b"Package: fixture\nVersion: 1.2.3.7\n";
+    fs::write(root.join("DESCRIPTION"), description).unwrap();
+    for value in [
+        "1.2.3-rc.2",
+        "1.2.3.4.5",
+        "old 1.2.3",
+        r#"{"broken":"1.2.3"}"#,
+        r#"{"major":1,"minor":2,"patch":3} 1.2.3"#,
+    ] {
+        fs::write(root.join("VERSION"), "v1.2.3-7\n").unwrap();
+        let result = cli(root, &["version", "set", value]);
+        assert!(!result.status.success(), "accepted {value}");
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-7\n");
+        fs::write(root.join("VERSION"), value).unwrap();
+        assert!(
+            !cli(root, &["version", "get"]).status.success(),
+            "read {value}"
+        );
+        assert!(!cli(root, &["build"]).status.success(), "built {value}");
+        assert_eq!(fs::read_to_string(root.join("VERSION")).unwrap(), value);
+        assert_eq!(fs::read(root.join("DESCRIPTION")).unwrap(), description);
+    }
+}
