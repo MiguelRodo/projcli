@@ -1299,7 +1299,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   `--version` selects another build. Labels default to every declared raw label.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
-  A recorded empty directory needs no remote either.
+  A recorded empty directory needs no download. If restore must change it,
+  an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
   Release its build recorded (so `@version`, `@uuid` and `@branch` resolve); an
   unregistered name is a concrete tag in the checkout's repository. An archive of
@@ -1322,9 +1323,12 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
 
-projcli differences (user decisions, 28 November 2026): `--destination
-local:<title>` restores from a registered local remote (projr restores only from
-GitHub; proposed upstream as SATVILab/projr#1076); restore and get set no size cap
+In development source, `--destination local:<title>` protects the resolved
+local archive against every selected restore directory before making changes.
+This includes empty snapshots. Both projr 0.27.0 and projcli support explicit
+local archives. The default destination rules still differ.
+
+By user decision on 28 November 2026, restore and get set no size cap
 on downloaded data, leaving GitHub's own asset limit and the disk (remote manifest
 metadata, which is read into memory, stays bounded). `proj restore` takes the
 project's `.projr/build.lock` claim for its whole run, so it fails rather than

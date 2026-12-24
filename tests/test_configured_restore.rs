@@ -80,9 +80,23 @@ fn recorded_empty_directories_need_no_remote_and_missing_history_fails() {
         "directories:\n  raw:\n    path: data\n",
     )
     .unwrap();
-    assert!(restore(&root, &request("local:unregistered", false)).is_err());
-    assert!(root.join("data/old.txt").exists());
-    let outcome = restore(&root, &request("local:unregistered", true)).unwrap();
+    let mut restore_request = request("local:unregistered", true);
+    let error = restore(&root, &restore_request).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Unknown local remote: unregistered"),
+        "{error}"
+    );
+    assert_eq!(fs::read(root.join("data/old.txt")).unwrap(), b"previous");
+
+    restore_request.destination = None;
+    restore_request.clear = false;
+    let error = restore(&root, &restore_request).unwrap_err();
+    assert!(format!("{error:#}").contains("--clear"), "{error:#}");
+    assert_eq!(fs::read(root.join("data/old.txt")).unwrap(), b"previous");
+    restore_request.clear = true;
+    let outcome = restore(&root, &restore_request).unwrap();
     assert_eq!(outcome.labels[0].status, "installed");
     assert!(outcome.source.is_none());
     assert_eq!(fs::read_dir(root.join("data")).unwrap().count(), 0);
