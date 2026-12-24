@@ -505,18 +505,13 @@ pub fn build_project_with_policies(
             }
         }
 
-        // An exclusion in one hook phase cannot remove another phase's protected input.
-        let mut resolved_hooks = Vec::new();
-        let mut raw_hooks = Vec::new();
-        for hooks in [&hooks_config.pre, &hooks_config.post, &hooks_config.both]
+        let resolved_hooks = resolve_hook_inputs(project_root, &hooks_config)?;
+        let raw_hooks: Vec<_> = [&hooks_config.pre, &hooks_config.post, &hooks_config.both]
             .into_iter()
             .flatten()
-        {
-            raw_hooks.extend(hooks.iter().cloned());
-            resolved_hooks.extend(resolve_explicit_scripts(project_root, hooks)?);
-        }
-        let mut seen_hooks = std::collections::HashSet::new();
-        resolved_hooks.retain(|hook| seen_hooks.insert(hook.clone()));
+            .flatten()
+            .cloned()
+            .collect();
 
         for expected_hook in raw_hooks.iter() {
             if expected_hook.starts_with('!') {
@@ -2592,6 +2587,24 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
         glob::Pattern::escape(&root[prefix_len..])
     );
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
+}
+
+/// Ordered startup evidence for builds and replay. An exclusion in one hook
+/// phase cannot remove another phase's protected input.
+pub(crate) fn resolve_hook_inputs(
+    root: &camino::Utf8Path,
+    hooks: &crate::yml::HooksConfig,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let mut inputs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for phase in [&hooks.pre, &hooks.post, &hooks.both].into_iter().flatten() {
+        for path in resolve_explicit_scripts(root, phase)? {
+            if seen.insert(path.clone()) {
+                inputs.push(path);
+            }
+        }
+    }
+    Ok(inputs)
 }
 
 /// Evaluates Path A: Explicit Configuration via `build.scripts`.

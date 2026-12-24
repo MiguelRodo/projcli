@@ -344,13 +344,6 @@ fn analysis(
     };
     let pre = stage_hooks(&plan.hooks.pre)?;
     let post = stage_hooks(&plan.hooks.post)?;
-    // Build startup evidence resolves the combined hook list in pre/post/both order.
-    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>();
     ensure!(
         pre.iter()
             .chain(&post)
@@ -358,7 +351,7 @@ fn analysis(
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::resolve_explicit_scripts(root, &validation_hooks)?);
+    sources.extend(build::resolve_hook_inputs(root, &plan.hooks)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(

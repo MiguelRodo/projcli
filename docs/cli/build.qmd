@@ -66,7 +66,7 @@ Document renderers and hooks keep their own execution rules.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
   checks for missing dependencies before the start hooks. To set up a new renv
   project, run `proj init renv` separately. [R build settings](../configuration.qmd#optional-r-project-setup-and-build-maintenance-local-candidate)
-- **Retrying analysis.** If a production build fails after writing a staged
+- **Retrying analysis in development source.** If a production build fails after writing a staged
   result, you can inspect it at the usual safe path. The next production
   analysis for that version moves the declared `output*` trees under
   `.previous-attempt-*` inside the version staging directory before start

@@ -1005,7 +1005,10 @@ Amended exact-head CI and independent re-review remain required.
   the invocation directory, scripts and each phase's hooks before moving
   anything. An exclusion in one phase cannot cancel another phase's path
   protection. The CLI regression also runs through a linked temporary root
-  using a physical path for the manifest read.
+  using a physical path for the manifest read. A real Git replay caught a
+  mismatch when a post exclusion hid a pre hook from the recorded source
+  list. Both commands now share the per-phase input check. Old records
+  missing a selected hook can fail strict verification on replay.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 
