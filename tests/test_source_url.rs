@@ -184,7 +184,7 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     success(proj(&root, &["build"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
     assert_eq!(fs::read_to_string(root.join("seen.txt")).unwrap(), "True");
-    let record: serde_json::Value =
+    let mut record: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join(".projr/source/raw-data.json")).unwrap())
             .unwrap();
     assert_eq!(record["remote"], "url:data");
@@ -196,7 +196,17 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     // A pinned download already in place needs no network access.
     drop(server);
     success(proj(&root, &["build"]));
+    let path = root.join(".projr/source/raw-data.json");
+    record["files"]["data.csv"] = format!("sha256:{hash}").into();
+    fs::write(&path, record.to_string()).unwrap();
+    success(proj(&root, &["build"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    failure(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+    record["files"]["data.csv"] = "sha256:abc".into();
+    fs::write(&path, record.to_string()).unwrap();
+    assert!(failure(proj(&root, &["build"])).contains("Invalid fetch record"));
 }
 
 #[test]

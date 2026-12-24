@@ -163,6 +163,9 @@ ZIP transfers; `path` must then be a plain file name. The download replaces
 the label's contents through the usual verified staging and conflict rules.
 Its recorded version is the SHA-256 pin, or `latest`. A pinned download already
 in place is reused without network access unless `cue: always`.
+For both URL and Zenodo pins, proj checks local files against the saved
+fetch record using each file's digest format (bare MD5, `md5:`, `blake3:`
+or `sha256:`). Zenodo still requires a metadata request.
 
 `version` must be `latest`, and `content` lists consumer labels only (there
 are no remote labels to map). No credentials are sent. Redirects, including

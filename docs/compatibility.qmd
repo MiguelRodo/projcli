@@ -6,8 +6,7 @@ every focused PR; do not infer runtime parity from similar source or green Rust 
 
 Relationship labels are **same**, **different**, **new**, and **unverified**.
 Each entry states whether that label concerns documented intent, static source,
-or executed behavior. No comparative R runtime tests have been run for the entries
-below. Local R/Docker workloads have not been run.
+or executed behavior. Assume static comparison unless an entry explicitly records runtime evidence.
 
 ## Ordinary manifest file digests (development source)
 
@@ -19,8 +18,14 @@ below. Local R/Docker workloads have not been run.
   the relevant record. Get, restore and source now apply these checks.
   The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
 - **Different.** New projcli captures still use bare MD5. Publication
-  comparisons, replay comparisons and CAS identities are unchanged.
-  Tagged writes, native round trips and live providers remain unverified here.
+  comparisons and CAS identities are unchanged. Tagged writes by projcli
+  and live providers remain unverified here.
+- **New CLI coverage.** Replay checks raw inputs before analysis and
+  compares outputs using the recorded format per file. A Git snapshot ID
+  alone can identify a bare MD5 list locally. Tagged lists need the manifest
+  from Git or an archive. URL and published Zenodo pins follow the same
+  file check as `R/source.R:1564–1577`, retaining remote, version and
+  selection checks. Zenodo still reads metadata.
 - **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
   and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
   a corrupt second payload with both destinations preserved, offline restore
@@ -29,6 +34,18 @@ below. Local R/Docker workloads have not been run.
   the next archive uses bare MD5. A separate two-version local probe using
   projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
   4 of 16 cases on `df10681` and all 16 after the change.
+- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
+  each read both producers' local archives (8/8). The separate explicit
+  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
+  snapshots unverified. Those runs predate the replay and pin changes.
+- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
+  as changed, an offline URL pin retried the download, and a published
+  Zenodo pin made an extra file request. Reused the existing per-file
+  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
+  entries. `test_real_git_publication` checks tagged replay, including
+  an input list recovered by its Git snapshot ID and a rejected hook edit.
+  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
+  records, local edits and metadata-only reuse with unchanged selection.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

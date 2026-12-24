@@ -1359,7 +1359,7 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) with its recorded digest. Development source
   accepts lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` per
-  file for restore, get and source. New captures keep writing bare MD5.
+  file for restore, get, source and reproduction. New captures keep writing bare MD5.
   A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
@@ -1541,7 +1541,8 @@ commit-first builds never leave it untracked.)
 
 `proj reproduce compare --baseline PATH --version V` compares configured final
 output and documentation directories to the release's recorded file paths and
-MD5s. A missing directory differs from an existing empty directory. A missing
+digests. Replay also checks each raw input with its recorded digest before
+analysis, including after start hooks. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling

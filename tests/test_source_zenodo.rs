@@ -224,7 +224,10 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
     assert!(!log.contains(&api.base) && !log.contains("zen-secret"));
 
-    // The same record already in place downloads no files again.
+    // A tagged record also needs only the metadata check.
+    let mut saved = record(&root);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
     let before = api.requests().len();
     success(proj(&root, &["build"], &env));
     let after = api.requests();

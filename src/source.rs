@@ -554,10 +554,16 @@ struct Planning<'a> {
     destinations: &'a [Utf8PathBuf],
 }
 
-fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
-    let path = context.config.get_path(context.root, label)?;
-    let files = get::hash_dir(&path, label)?;
-    Ok((path, files))
+fn local_files(
+    context: &Planning<'_>,
+    label: &str,
+    expected: &[(String, String)],
+) -> Result<Files> {
+    get::hash_dir_like(
+        &context.config.get_path(context.root, label)?,
+        label,
+        expected,
+    )
 }
 
 fn plan_remote(
@@ -601,7 +607,7 @@ fn plan_remote(
         // Folders with files are left alone, so the remote is skipped (works offline).
         let mut present = true;
         for label in &target.content {
-            present &= !local_files(context, label)?.1.is_empty();
+            present &= !local_files(context, label, &[])?.is_empty();
         }
         if present {
             for label in &target.content {
@@ -616,7 +622,7 @@ fn plan_remote(
         let version = producer.version();
         let mut directories = Vec::new();
         for label in &target.content {
-            if settings.cue == "if-empty" && !local_files(context, label)?.1.is_empty() {
+            if settings.cue == "if-empty" && !local_files(context, label, &[])?.is_empty() {
                 plans.push(bare(label, Status::Present)?);
                 continue;
             }
@@ -681,14 +687,15 @@ fn plan_remote(
             let mut current = true;
             for label in &target.content {
                 let record = read_record(context.root, label)?;
+                let Some(files) = &record.files else {
+                    current = false;
+                    continue;
+                };
                 current &= record.from.is_none()
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
-                    && record
-                        .files
-                        .as_ref()
-                        .is_some_and(|files| same_selection(files, &names, extract))
-                    && record.files.as_ref() == Some(&local_files(context, label)?.1);
+                    && same_selection(files, &names, extract)
+                    && local_files(context, label, files)? == *files;
             }
             if current {
                 for label in &target.content {
@@ -741,11 +748,7 @@ fn plan_remote(
             current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
                 && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
-                && get::hash_dir_like(
-                    &context.config.get_path(context.root, label)?,
-                    label,
-                    files,
-                )? == *files;
+                && local_files(context, label, files)? == *files;
         }
         if current {
             for label in &target.content {
