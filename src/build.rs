@@ -2509,23 +2509,28 @@ pub(crate) fn resolve_hooks(
         // Named pipelines historically recorded the two combined phases.
         inputs.extend(pre.iter().chain(&post).cloned());
     }
-    for paths in [&mut pre, &mut post, &mut inputs] {
+    let unique = |paths: Vec<HookMatch>| {
         let mut seen = std::collections::HashSet::new();
-        for path in std::mem::take(paths) {
-            let identity = crate::path_safety::resolve_path(path.as_std_path(), true)?;
-            if seen.insert(identity) {
-                paths.push(path);
-            }
-        }
-    }
-    Ok(ResolvedHooks { pre, post, inputs })
+        paths
+            .into_iter()
+            .filter_map(|(identity, path)| seen.insert(identity).then_some(path))
+            .collect()
+    };
+    Ok(ResolvedHooks {
+        pre: unique(pre),
+        post: unique(post),
+        inputs: unique(inputs),
+    })
 }
+
+// Native file identity and the original spelling to use for execution.
+type HookMatch = (std::path::PathBuf, camino::Utf8PathBuf);
 
 fn resolve_hook_patterns(
     project_root: &camino::Utf8Path,
     scripts: &[String],
     require_matches: bool,
-) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+) -> anyhow::Result<Vec<HookMatch>> {
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
@@ -2546,7 +2551,13 @@ fn resolve_hook_patterns(
         .iter()
         .map(|exclude| {
             let pattern = script_glob_pattern(project_root, exclude)?;
-            glob::Pattern::new(&pattern)
+            // Drop internal dots and repeated separators, preserving directory-only patterns.
+            let normalized: camino::Utf8PathBuf =
+                match pattern.rsplit(std::path::is_separator).next() {
+                    Some("" | ".") => pattern.into(),
+                    _ => camino::Utf8Path::new(&pattern).components().collect(),
+                };
+            glob::Pattern::new(normalized.as_str())
                 .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -2565,9 +2576,12 @@ fn resolve_hook_patterns(
             let path = entry.with_context(|| format!("Failed to read script glob '{pattern}'"))?;
             if path.is_file() {
                 matched = true;
-                matched_files.push(
+                // Discovery also checks inactive lists, where only identity is needed.
+                let identity = crate::path_safety::resolve_path(&path, require_matches)?;
+                matched_files.push((
+                    identity,
                     camino::Utf8PathBuf::try_from(path).context("Non-UTF-8 path encountered")?,
-                );
+                ));
             }
         }
         if require_matches && !matched {
@@ -2575,21 +2589,40 @@ fn resolve_hook_patterns(
         }
     }
 
-    // Preserve first-match order while excluding and deduplicating selected files.
-    let mut final_files = Vec::new();
-    for file in matched_files {
-        if !excludes
-            .iter()
-            .any(|pattern| pattern.matches_path(file.as_std_path()))
-            && !final_files.contains(&file)
-        {
-            final_files.push(file);
-        }
+    if excludes.is_empty() || matched_files.is_empty() {
+        return Ok(matched_files);
     }
 
-    // Keep the relative order of elements provided in build.scripts roughly based on include pattern order.
-    // As multiple patterns might overlap, we just filter unique ordered by first match.
-    Ok(final_files)
+    let mut excluded = std::collections::HashSet::new();
+    for pattern in &excludes {
+        // An alias on the exclusion side must actually exist. Do not collapse
+        // missing/../file to file, or walk the tree for ordinary exclusions.
+        if pattern
+            .as_str()
+            .split(std::path::is_separator)
+            .any(|part| part == "..")
+        {
+            for entry in glob::glob(pattern.as_str())? {
+                let path =
+                    entry.with_context(|| format!("Failed to read hook exclusion '{pattern}'"))?;
+                if path.is_file() {
+                    excluded.insert(crate::path_safety::resolve_path(&path, require_matches)?);
+                }
+            }
+        }
+    }
+    for (identity, file) in &matched_files {
+        let native = camino::Utf8Path::from_path(identity).context("Non-UTF-8 hook path")?;
+        let resolved = crate::path_safety::tool_path_text(native)?;
+        if excludes
+            .iter()
+            .any(|pattern| pattern.matches_path(file.as_std_path()) || pattern.matches(&resolved))
+        {
+            excluded.insert(identity.clone());
+        }
+    }
+    matched_files.retain(|(identity, _)| !excluded.contains(identity));
+    Ok(matched_files)
 }
 
 /// Dynamically rewrites the output directory for external engines (`_quarto.yml` or `_bookdown.yml`).
@@ -2817,11 +2850,8 @@ pub(crate) fn resolve_fallback_scripts(
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        for hook in resolve_hook_patterns(project_root, group, false)? {
-            hook_files.insert(
-                fs::canonicalize(&hook)
-                    .with_context(|| format!("Cannot identify hook file {hook}"))?,
-            );
+        for (identity, _) in resolve_hook_patterns(project_root, group, false)? {
+            hook_files.insert(identity);
         }
     }
     let mut files = Vec::new();

@@ -162,6 +162,36 @@ build:
 }
 
 #[test]
+fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
+    for (pre, expected) in [
+        (
+            "'[bd]-hook.py', hooks/../b-hook.py, '!b-hook.py'",
+            &["d-hook"][..],
+        ),
+        ("'[bd]-hook.py', '!hooks/../b-hook.py'", &["d-hook"]),
+        ("'[bd]-hook.py', '!hooks/../[b]-hook.py'", &["d-hook"]),
+        ("'[bd]-hook.py', '!./b-hook.py'", &["d-hook"]),
+        (
+            "'[bd]-hook.py', hooks/../b-hook.py, '!hooks/*'",
+            &["d-hook"],
+        ),
+        ("'hooks/../[bd]-hook.py', '![b]-hook.py'", &["d-hook"]),
+        (
+            "'[bd]-hook.py', '!missing/../b-hook.py', '!d-hook.py/'",
+            &["b-hook", "d-hook"],
+        ),
+    ] {
+        let (_temporary, root) = project(&format!(
+            "build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"
+        ));
+        fs::create_dir(root.join("hooks")).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), expected, "{pre}");
+    }
+}
+
+#[test]
 fn unmatched_pipeline_selection_fails_before_any_hook_or_script() {
     for (config, args) in [
         (
