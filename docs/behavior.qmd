@@ -605,9 +605,10 @@ reads and releases it immediately afterwards. A busy claim stops the build.
 An absent destination counts as empty without being created. Retry checks both
 history tables and `VERSION` under the destination claim. A pending send also
 requires unchanged files and full/empty directory presence. The installer
-rechecks these conditions under its own claim. Before writing
-the three metadata files the sender saves their expected fingerprints in the
-receipt. From that point retry can only skip a completed send, and only
+rechecks these conditions under its own claim. The sender checks that each
+history CSV and the complete generated `VERSION` fit within 16 MiB before
+saving their expected fingerprints in the receipt and writing the files.
+Once the fingerprints are saved, retry can only skip a completed send, and only
 when this build is still latest and all three files match those fingerprints.
 A conflict or missing evidence keeps the receipt. Completed sends are checked
 by their publication records only. Local `archive` and GitHub retries still

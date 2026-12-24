@@ -183,6 +183,15 @@ below. Local R/Docker workloads have not been run.
   receipt with all expected hashes populated. Every update also enforces
   the reader limit. The in-memory `pending_publication` test checks the
   exact limit and one byte over, with the initial receipt fitting in both cases.
+  Round five reproduced a 16 MiB legacy `VERSION` growing by 268 bytes
+  when the writer added recent builds. The local writer now checks the full
+  summary against the reader limit before saving expected hashes or writing
+  either CSV. The `publication_history` unit test accepts exactly 16 MiB
+  and rejects one extra byte. In a disposable Git build the oversized result
+  left `VERSION` at 16 MiB and both CSVs absent. Data had already changed,
+  so retry refused the send and kept the receipt. All eight latest retry
+  tests, 33 configured local tests, 48 doctests (four ignored) and strict
+  rustdoc passed again.
 - **Unverified or pending.** No comparative R runtime or live provider test.
   GitHub and local `archive` retries retain their previous behavior. A completed
   archive in a mixed local group can stop retry on its duplicate build ID

@@ -90,6 +90,11 @@ Retry checks both history and inventory, even with `inspect: none`. The writer
 checks them again under its claim before installation. This catches a writer
 that changed data and stopped before updating history.
 
+Each local history CSV and the generated `VERSION` must fit within 16 MiB,
+including the recent builds and label versions in `VERSION`. If a file exceeds
+the limit, the writer leaves all three files unchanged. Data files may already
+have changed, so inspect the destination before retrying.
+
 Before replacing the three metadata files the writer saves fingerprints of
 the exact bytes it intends to write. From then on, retry refuses a fresh send
 even if the original history remains intact. If a send finished before the group was
