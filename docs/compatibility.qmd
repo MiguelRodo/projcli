@@ -6962,6 +6962,19 @@ The explicitly selected Weisberger comparison keeps its original image.
 Static checks covered matching references. The consumer jobs and local editor
 startup require separate verification. No comparative R result is inferred.
 
+## Rust dependency cleanup
+
+**Same** CLI behavior expected. Ponytail review of the
+[previous manifest](https://github.com/MiguelRodo/projcli/blob/41e1054ad32aa2abf46d86f085d7858175db78db/Cargo.toml)
+found no code using `env_logger`. The warnings in `src/attempt.rs` use `log`,
+which stays. Production code and tests share one `tempfile` declaration.
+The offline lockfile update removed six packages without changing any retained
+package version.
+
+The locked offline Linux build passed, as did 873 tests and 48 doctests.
+Six tests and four doctests were marked ignored. Rustdoc passed with warnings
+treated as errors. Cross-platform CI and comparative R execution remain unverified.
+
 ## Ponytail v5.4.0 companion skills
 
 **New** contributor tools. The [previous update](https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2)
