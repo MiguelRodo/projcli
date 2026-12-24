@@ -367,6 +367,21 @@ below. Local R/Docker workloads have not been run.
   offline probe confirmed that an empty archive pin requires a source
   under `if-empty`. Linux passed 66 tests across the five suites above
   and 48 doctests (four ignored). Strict rustdoc passed.
+- **Same as projr after Ponytail review, round 7.** Restoring `current`
+  [rejects explicit download strategies](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L270-L280).
+  On `d198e85`, `download-missing` with `--conflict remote` replaced an edit
+  and deleted an extra file. Both download strategies now leave all input
+  bytes intact. The planner [records the selected build](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L832-L871)
+  and uses the label's snapshot version only to read and verify its payload.
+  `test_source` selects v1.2.5 with v1.2.4 inputs, repeats offline, checks
+  BUILDLOG and refuses to reuse edited files.
+- **Projcli machine result.** A mixed `current` restore now reports null for
+  the version of a skipped label and v1.2.4 for the restored label in the
+  regression fixture. With all labels skipped, an absent VERSION and malformed
+  DESCRIPTION leave the checkout unchanged. Linux passed 68 tests across the
+  five suites above and 48 doctests (four ignored). Strict rustdoc and CLI
+  help passed. A separate six-case cue probe confirmed the null version and
+  preserved edits under `if-empty` and `never`.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

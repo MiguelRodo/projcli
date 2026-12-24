@@ -90,7 +90,7 @@ flowchart TB
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: archive version check"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: plan build.source fetches<br/>Reject local archive overlaps<br/>Check pin, location and selection<br/>only for if-change reuse<br/>Verify needed files in private staging<br/>Apply local conflict policy"]
+  Q["Source: plan build.source fetches<br/>Reject local archive overlaps<br/>Check build pin, location and selection<br/>only for if-change reuse<br/>Verify needed files in private staging<br/>Apply local conflict policy"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
@@ -146,8 +146,9 @@ flowchart TB
   `R/build.R:563-566`). The planner rejects any raw destination overlapping
   a selected local archive. Only `if-change` reuses pins. With `if-empty`,
   an empty extraction requires another fetch. A pin requires the same source,
-  selection and local bytes. Zenodo still reads metadata to resolve the record
-  and file names. Required downloads are verified in private staging. Conflicts
+  selection and local bytes. An archive pin identifies the selected build even
+  when it reuses an earlier label snapshot. Zenodo still reads metadata to
+  resolve the record and file names. Required downloads are verified in private staging. Conflicts
   stop the build here by default. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw
   directories are not managed state, so a later failure keeps them, as in projr.

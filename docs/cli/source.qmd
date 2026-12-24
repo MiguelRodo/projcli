@@ -47,7 +47,10 @@ Arguments override the configured settings for this call. Every selected label i
 checked before anything changes. When the archive needs checking, proj reads
 its metadata and chooses the label's newest build at or before the selected
 version. It downloads required files into private staging and checks them
-against that build's MD5s.
+against that build's MD5s. For example, suppose v1.2.5 publishes only `output`
+and v1.2.4 last published `raw-data`. For a v1.2.5 pin, proj reads the v1.2.4
+snapshot of `raw-data` and records v1.2.5 as the selected build. Repeating
+the v1.2.5 pin can then work offline.
 
 With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
 `output` directory. The machine result and fetch record include `from: output`.
@@ -112,9 +115,12 @@ killed process can leave a label partly updated. `--version current` delegates t
 error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`). Without `--remote` it uses
 restore's default, including each label's recorded Zenodo record.
+Restoring `current` rejects explicit `--strategy download-missing` and
+`--strategy download-all` before changing files.
 With `--version current --cue if-empty`, proj checks each label separately.
 Even with `--conflict remote`, populated directories stay untouched and
-report `present`. Missing or empty directories still qualify for restore.
+report `present` with a null `version`. Missing or empty directories still
+qualify for restore.
 
 `proj source` holds the project's build claim (`.projr/build.lock`), so it cannot
 run during a build or alongside a restore. The result lists each label:

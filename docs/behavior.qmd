@@ -1369,8 +1369,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   `if-change` can an exact archive pin work offline when the saved remote,
   producer label, resolved archive, version and local file hashes all match.
   An older record without `source_id` still protects local edits and needs one
-  successful check against the source before it can support offline reuse. The
-  fetched inputs are installed just before start hooks and are not rolled back
+  successful check against the source before it can support offline reuse.
+  The archive pin and BUILDLOG identify the selected build even when a
+  label's most recent snapshot came from an earlier build. The fetched inputs
+  are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
@@ -1384,7 +1386,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   `--strategy`, `--inspect`, `--conflict`. An explicit `--cue never` skips
   discovery and restoration after validation and the project claim check.
   With `--version current --cue if-empty`, only empty or missing labels are
-  eligible for restore, even under `--conflict remote`.
+  eligible for restore, even under `--conflict remote`. A populated label
+  reports `present` with a null version. Restoring `current` rejects explicit
+  `download-all` and `download-missing` strategies before making changes.
   Without `build.source` or `--remote`,
   each label comes from the one registered remote that has published it. On a
   terminal, a conflict asks whether to keep or replace the files; otherwise

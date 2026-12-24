@@ -108,6 +108,7 @@ pub enum Commands {
         #[arg(long)]
         cue: Option<String>,
         /// sync-diff, sync-purge, download-all or download-missing.
+        /// Restoring --version current rejects both download strategies.
         #[arg(long)]
         strategy: Option<String>,
         /// manifest, file or none.

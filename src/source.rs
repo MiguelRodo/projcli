@@ -817,9 +817,9 @@ fn plan_remote(
             context,
             target,
             label,
-            &at,
+            &version,
             Some(&source_id),
-            Payload::Archive(&store),
+            Payload::Archive(&store, &at),
         )?;
         if let Some(conflict) = plan.1 {
             conflicts.push(conflict);
@@ -831,7 +831,8 @@ fn plan_remote(
 
 /// Verified source of a label's files.
 enum Payload<'a> {
-    Archive(&'a get::Source),
+    /// The label's snapshot can predate the selected build.
+    Archive(&'a get::Source, &'a str),
     Producer(&'a Utf8Path),
     /// A private tree downloaded from a url or Zenodo remote.
     Download(&'a Utf8Path),
@@ -874,9 +875,9 @@ fn plan_label(
     }
     let from = target.producer_label(label);
     let (snapshot_id, expected) = match payload {
-        Payload::Archive(store) => {
-            let snapshot = get::snapshot(&store.store, &store.csv, from, version)?
-                .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
+        Payload::Archive(store, at) => {
+            let snapshot = get::snapshot(&store.store, &store.csv, from, at)?
+                .with_context(|| format!("{id} has no {from} snapshot at {at}."))?;
             (snapshot.id, snapshot.files)
         }
         Payload::Producer(directory) | Payload::Download(directory) => {
@@ -891,13 +892,13 @@ fn plan_label(
         if !*downloaded {
             fs::create_dir_all(context.workspace.join("files"))?;
             match payload {
-                Payload::Archive(store) => {
+                Payload::Archive(store, at) => {
                     get::install(
                         get::Install {
                             sources: std::slice::from_ref(store),
                             labels: &[from.to_owned()],
                             paths: std::slice::from_ref(&staging),
-                            version,
+                            version: at,
                             overwrite: true,
                             option: "--conflict remote",
                         },
@@ -1643,6 +1644,12 @@ fn source_with_credentials(
 /// `.source_current`). projcli also accepts a registered local remote, as
 /// `proj restore --destination local:<title>` does.
 fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Result<SourceOutcome> {
+    if let Some(strategy) = &request.strategy {
+        anyhow::ensure!(
+            !strategy.starts_with("download-"),
+            "--version current cannot apply --strategy {strategy}."
+        );
+    }
     anyhow::ensure!(
         request.conflict.as_deref() != Some("local"),
         "--version current restores the recorded files; use --conflict error or remote."
@@ -1687,7 +1694,11 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
                     .clone()
                     .or_else(|| destination.clone())
                     .unwrap_or_else(|| "archive".to_owned()),
-                version: outcome.version.clone(),
+                version: if installed.status == "present" {
+                    None
+                } else {
+                    outcome.version.clone()
+                },
                 status: match installed.status {
                     "installed" => "update",
                     "present" => "present",

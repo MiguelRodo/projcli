@@ -785,6 +785,48 @@ fn pinned_source_checks_the_expanded_path_when_the_template_stays_the_same() {
 }
 
 #[test]
+fn pinned_source_records_the_selected_build_when_the_label_was_published_earlier() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &["original"]);
+    let yaml = producer.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("content: [raw-data]", "content: [output]");
+    fs::write(yaml, config).unwrap();
+    success(proj(&producer, &["build"]));
+
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.5', cue: if-change}}\n",
+    );
+    let args = [
+        "--machine",
+        "source",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.5",
+    ];
+    let first = success(proj(&root, &args));
+    assert_eq!(files(&root.join("input")), files(&producer.join("input")));
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(first["result"]["source"]["labels"][0]["version"], "v1.2.5");
+    fs::rename(store, base.join("offline")).unwrap();
+    let repeat = success(proj(&root, &args));
+    assert_eq!(repeat["result"]["source"]["labels"][0]["status"], "pinned");
+    success(proj(&root, &["build"]));
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    assert!(log.contains(r#""version": "v1.2.5""#));
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    failure(proj(&root, &args));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+}
+
+#[test]
 fn pinned_source_refreshes_legacy_records_once_and_keeps_edit_detection() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();
@@ -1049,6 +1091,34 @@ fn configuration_is_validated_and_profile_layers_replace_build_source() {
 }
 
 #[test]
+fn current_rejects_download_strategies_before_replacing_edits() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (root, _) = producer(&base, &["published"]);
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    fs::write(root.join("input/private.txt"), "private").unwrap();
+    let before = files(&root.join("input"));
+    for strategy in ["download-missing", "download-all"] {
+        let result = proj(
+            &root,
+            &[
+                "source",
+                "--version",
+                "current",
+                "--remote",
+                "arch",
+                "--strategy",
+                strategy,
+                "--conflict",
+                "remote",
+            ],
+        );
+        assert_eq!(files(&root.join("input")), before, "{strategy}");
+        assert!(failure(result).contains(strategy));
+    }
+}
+
+#[test]
 fn current_cues_protect_populated_labels_even_with_remote_conflict() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();
@@ -1088,14 +1158,18 @@ fn current_cues_protect_populated_labels_even_with_remote_conflict() {
     assert!(!root.join("copy").exists());
     let result = fetch("if-empty");
     let labels = result.as_array().unwrap();
-    assert!(
-        labels
-            .iter()
-            .any(|item| item["label"] == "raw-data" && item["status"] == "present")
+    let label = |name: &str| labels.iter().find(|item| item["label"] == name).unwrap();
+    assert_eq!(label("raw-data")["status"], "present");
+    assert_eq!(
+        label("raw-data").get("version"),
+        Some(&serde_json::Value::Null)
     );
+    assert_eq!(label("raw-copy")["version"], "v1.2.4");
     assert_eq!(fs::read(root.join("copy/data.csv")).unwrap(), b"published");
     fs::remove_file(root.join("VERSION")).unwrap();
     fs::rename(base.join("store"), base.join("offline")).unwrap();
+    fs::write(root.join("DESCRIPTION"), "invalid DCF\n").unwrap();
+    let prior = files(&root);
     assert!(
         fetch("if-empty")
             .as_array()
@@ -1103,7 +1177,7 @@ fn current_cues_protect_populated_labels_even_with_remote_conflict() {
             .iter()
             .all(|item| item["status"] == "present")
     );
-    assert!(!root.join("VERSION").exists());
+    assert_eq!(files(&root), prior);
 }
 
 #[test]
