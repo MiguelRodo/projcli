@@ -440,7 +440,7 @@ impl AttemptLog {
     pub(crate) fn prepare(
         root: &Utf8Path,
         attempt: &crate::attempt::Attempt,
-        profiles: &crate::run_context::BuildProfiles,
+        profiles: Vec<String>,
         before: String,
         release: String,
         mode: &str,
@@ -467,8 +467,8 @@ impl AttemptLog {
             attempt_id: attempt.id().to_owned(),
             started_at: attempt.started_at().to_owned(),
             recorded_at: timestamp(),
-            profiles: profiles.active.clone(),
-            always_profiles: profiles.always.clone(),
+            profiles,
+            always_profiles: Vec::new(),
             build_mode: mode.into(),
             version_after: None,
             version_before: before,
@@ -494,6 +494,12 @@ impl AttemptLog {
             pending: None,
             later: Vec::new(),
         })
+    }
+
+    /// Preserve the original always order for explicit profile overrides during replay.
+    pub(crate) fn with_always_profiles(mut self, always: Vec<String>) -> Self {
+        self.record.always_profiles = always;
+        self
     }
 
     /// Record the destinations resolved before hooks.

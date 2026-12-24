@@ -1869,7 +1869,7 @@ pub fn build_project_with_policies(
             crate::attempt_log::AttemptLog::prepare(
                 project_root,
                 &attempt,
-                &profiles,
+                profiles.active,
                 version_before.clone(),
                 initial_version.to_string(true),
                 match mode {
@@ -1888,7 +1888,8 @@ pub fn build_project_with_policies(
                 startup_provenance.clone(),
             )
             .map(|log| {
-                log.with_destinations(resolved_destinations.clone())
+                log.with_always_profiles(profiles.always)
+                    .with_destinations(resolved_destinations.clone())
                     .with_pipelines(&pipeline_plan)
             })
         };
