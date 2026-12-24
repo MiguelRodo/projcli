@@ -866,7 +866,7 @@ pub(crate) struct Stage {
     pub(crate) existing: Files,
     /// New or changed files to move in from `<directory>/new`.
     pub(crate) write: Vec<String>,
-    /// Local files to remove.
+    /// Local files to remove, in the same sorted order as `existing`.
     pub(crate) delete: Vec<String>,
 }
 
@@ -1003,10 +1003,11 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         // every file under that directory is itself being deleted.
         for name in &stage.write {
             let prefix = format!("{name}/");
-            let kept = stage
-                .existing
+            let start = stage.existing.partition_point(|(file, _)| file < &prefix);
+            let kept = stage.existing[start..]
                 .iter()
-                .any(|(file, _)| file.starts_with(&prefix) && !stage.delete.contains(file));
+                .take_while(|(file, _)| file.starts_with(&prefix))
+                .any(|(file, _)| stage.delete.binary_search(file).is_err());
             anyhow::ensure!(
                 !kept,
                 "{} is a local directory with files, but the remote has a file there; \

@@ -1245,6 +1245,41 @@ fn a_local_directory_is_never_discarded_to_place_a_remote_file() {
 }
 
 #[test]
+fn source_checks_every_descendant_before_replacing_a_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &[]);
+    let data = producer.join("input/data.csv");
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("a"), "old").unwrap();
+    success(proj(&producer, &["build"]));
+    fs::remove_dir_all(&data).unwrap();
+    fs::write(&data, "new").unwrap();
+    success(proj(&producer, &["build"]));
+
+    let root = consumer(&base, &store, "");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    // The sibling sorts before data.csv/. The first child can be deleted,
+    // but the later local addition must still block the replacement.
+    fs::write(root.join("input/data.csv.bak"), "backup").unwrap();
+    fs::create_dir(root.join("input/data.csv/z")).unwrap();
+    fs::write(root.join("input/data.csv/z/mine"), "mine").unwrap();
+    let before = files(&root);
+    let message = failure(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "local"],
+    ));
+    assert!(message.contains("local directory with files"), "{message}");
+    assert_eq!(files(&root), before);
+
+    success(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "remote"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"new");
+}
+
+#[test]
 fn fetched_inputs_under_changelog_are_rejected_before_install_or_hooks() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();
