@@ -145,9 +145,12 @@ and configured directory includes can still run.
 
 **In development source**, the CLI combines inline and selected pipeline
 entries before deciding what to run. An empty combined list disables
-discovery. A list containing only exclusions triggers discovery, even if
-the only entry comes from a pipeline. For example, a pipeline with
-`scripts: ['!skip.py']` can still run a root `analysis.py`.
+discovery. A list containing only exclusions filters automatic discovery,
+even when the only entry comes from a pipeline. In a Quarto project this
+filters both native project inputs and top-level scripts. A pipeline with
+`scripts: ['!*.qmd']` can still run a root `analysis.py` and trigger clearing.
+Bookdown projects require explicit selections and reject exclusion-only
+lists before clearing.
 
 For an upload-only build in development source, set `build.scripts: []` and run
 `proj build --pipeline false`. This disables pipeline scripts and pipeline

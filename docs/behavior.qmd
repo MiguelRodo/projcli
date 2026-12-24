@@ -33,9 +33,8 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Missing `dev.scripts` falls back to `build.scripts`. An explicit empty list in
   either contributes no inline entries. After combining the inline and
   pipeline entries, an empty list disables discovery and an exclusion-only
-  list starts discovery with those exclusions. In development source,
-  `--pipeline false` disables
-  that selection and its hooks. Inline hooks and production export remain available
+  list filters discovery outside Bookdown projects. In development source,
+  `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
 - With no configuration anywhere above, the invocation directory is the root

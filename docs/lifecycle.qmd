@@ -196,10 +196,11 @@ flowchart TB
 ```
 
 Preview skips both final-output clear operations, even if an output setting asks
-for them. In development source, the combined plan must have no script or
-render to skip both clearing and promotion. A selected pipeline can supply
+for them. In development source, a combined plan with no script or
+render skips both clearing and promotion. A selected pipeline can supply
 scripts even with `build.scripts: []`. A combined list containing only
-exclusions triggers discovery. For upload-only builds in development
+exclusions filters discovery in plain and Quarto projects. Bookdown
+requires explicit selections. For upload-only builds in development
 source, use that empty list and `proj build --pipeline false` together.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run. A project render alone follows

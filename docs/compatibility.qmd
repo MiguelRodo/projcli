@@ -6558,7 +6558,9 @@ transport; the CLI validates values and owns the workflow.
   can still supply scripts. The upload-only example pairs the empty list
   with `--pipeline false` to disable that pipeline and its hooks. The
   regression covers explicit scripts and a pipeline whose only entry is an
-  exclusion, which triggers discovery when the pipeline remains active.
+  exclusion. Independent review also exercised a mock Quarto project
+  where excluding QMD files left a root script active. Bookdown rejected
+  the same exclusion-only selection. The guides now distinguish them.
 - **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
   empty discovery, hooks alone, an empty list and exclusions. It verifies
   hook calls, final and archived bytes, and that a previously staged file
