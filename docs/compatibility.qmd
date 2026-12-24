@@ -6860,3 +6860,16 @@ byte for byte. Review found that the repository still directed change reviews
 to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
+
+## Rust dependency cleanup
+
+**Same** CLI behavior expected. Ponytail review of the
+[previous manifest](https://github.com/MiguelRodo/projcli/blob/41e1054ad32aa2abf46d86f085d7858175db78db/Cargo.toml)
+found no code using `env_logger`. The warnings in `src/attempt.rs` use `log`,
+which stays. Production code and tests share one `tempfile` declaration.
+The offline lockfile update removed six packages without changing any retained
+package version.
+
+The locked offline Linux build passed, as did 873 tests and 48 doctests.
+Six tests and four doctests were marked ignored. Rustdoc passed with warnings
+treated as errors. Cross-platform CI and comparative R execution remain unverified.
