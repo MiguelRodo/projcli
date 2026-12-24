@@ -484,7 +484,8 @@ build:
   `both: [hooks/../prepare.py]` run the same file once at the start and
   once at the end. On a case-sensitive filesystem, selection keeps
   `Prepare.py` and `prepare.py` distinct. The recovery guard rejects
-  this ambiguous pair before either hook runs.
+  this ambiguous pair before either hook runs. A literal exclusion such as
+  `!Prepare.py` removes both spellings only when they resolve to the same path.
 - A selected pipeline with no scripts and no inline scripts runs no
   analysis. The same exclusion rules apply to the combined list as to
   `build.scripts` alone.

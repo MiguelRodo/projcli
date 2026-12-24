@@ -191,6 +191,78 @@ fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn hook_exclusions_remove_links_without_hiding_their_targets() {
+    for (pre, allowed) in [
+        ("'hooks/*.py', '!hooks/old.py', '!hooks/outside.py'", true),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/run.py'",
+            true,
+        ),
+        ("hooks/run.py, hooks/alias/run.py", false),
+        ("hooks/run.py, hooks/old.py", false),
+        ("hooks/run.py, hooks/old.py, '!hooks/run.py'", false),
+    ] {
+        let (temporary, root) = project(&format!(
+            "build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"
+        ));
+        let hooks = root.join("hooks");
+        fs::create_dir(&hooks).unwrap();
+        fs::copy(root.join("own.py"), hooks.join("run.py")).unwrap();
+        let outside = temporary.path().join("outside.py");
+        fs::copy(root.join("other.py"), &outside).unwrap();
+        std::os::unix::fs::symlink(outside, hooks.join("outside.py")).unwrap();
+        std::os::unix::fs::symlink("run.py", hooks.join("old.py")).unwrap();
+        std::os::unix::fs::symlink(".", hooks.join("alias")).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert_eq!(output.status.success(), allowed, "{pre}: {output:?}");
+        if allowed {
+            assert_eq!(order(&root), ["own"]);
+        } else {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
+            assert!(order(&root).is_empty());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inactive_hook_link_target_stays_out_of_automatic_analysis() {
+    let (_temporary, root) =
+        project("build:\n  git: false\ndev:\n  hooks: {pre: [hooks/link.py]}\n");
+    fs::create_dir(root.join("hooks")).unwrap();
+    std::os::unix::fs::symlink("../own.py", root.join("hooks/link.py")).unwrap();
+    let output = build(&root, &["build", "--patch"]);
+    assert!(output.status.success(), "{output:?}");
+    let ran = order(&root);
+    assert!(ran.iter().any(|name| name == "inline"));
+    assert!(!ran.iter().any(|name| name == "own"));
+}
+
+#[test]
+fn hook_literal_exclusions_follow_native_case_resolution() {
+    let (_temporary, root) = project(
+        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, '!hooks/RUN.py']}\n",
+    );
+    let hooks = root.join("hooks");
+    fs::create_dir(&hooks).unwrap();
+    let lower = hooks.join("run.py");
+    let upper = hooks.join("RUN.py");
+    fs::copy(root.join("own.py"), &lower).unwrap();
+    if !upper.exists() {
+        fs::copy(root.join("other.py"), &upper).unwrap();
+    }
+    let same = lower.canonicalize().unwrap() == upper.canonicalize().unwrap();
+    let output = build(&root, &["build", "--patch"]);
+    assert!(output.status.success(), "{output:?}");
+    if same {
+        assert!(order(&root).is_empty());
+    } else {
+        assert_eq!(order(&root), ["own"]);
+    }
+}
+
 #[test]
 fn unmatched_pipeline_selection_fails_before_any_hook_or_script() {
     for (config, args) in [

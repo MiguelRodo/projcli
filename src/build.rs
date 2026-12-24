@@ -2486,8 +2486,13 @@ pub(crate) fn resolve_hooks(
     root: &camino::Utf8Path,
     plan: &crate::pipeline::Plan,
 ) -> anyhow::Result<ResolvedHooks> {
-    let resolve = |phase: &Option<Vec<String>>| {
-        resolve_hook_patterns(root, phase.as_deref().unwrap_or_default(), true)
+    let resolve = |phase: &Option<Vec<String>>| -> anyhow::Result<_> {
+        let matches = resolve_hook_patterns(root, phase.as_deref().unwrap_or_default(), true)?;
+        // Check every surviving spelling before combining or deduplicating lists.
+        for (_, path) in &matches {
+            crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        }
+        Ok(matches)
     };
     let mut pre = Vec::new();
     let mut post = Vec::new();
@@ -2526,6 +2531,20 @@ pub(crate) fn resolve_hooks(
 // Native file identity and the original spelling to use for execution.
 type HookMatch = (std::path::PathBuf, camino::Utf8PathBuf);
 
+// Keep a link separate from its target, including links in parent directories.
+// Only the prefix before the first link can safely participate in alias matching.
+fn hook_identity(path: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let mut prefix = path;
+    for part in path.ancestors() {
+        if part.symlink_metadata()?.is_symlink() {
+            prefix = part.parent().context("Missing hook link parent")?;
+        }
+    }
+    let mut identity = prefix.canonicalize()?;
+    identity.extend(path.strip_prefix(prefix)?.components());
+    Ok(identity)
+}
+
 fn resolve_hook_patterns(
     project_root: &camino::Utf8Path,
     scripts: &[String],
@@ -2547,18 +2566,29 @@ fn resolve_hook_patterns(
     }
 
     // Validate every exclusion before enumeration, including exclusion-only lists.
-    let excludes = excludes
+    let patterns = excludes
         .iter()
         .map(|exclude| {
             let pattern = script_glob_pattern(project_root, exclude)?;
-            // Drop internal dots and repeated separators, preserving directory-only patterns.
-            let normalized: camino::Utf8PathBuf =
-                match pattern.rsplit(std::path::is_separator).next() {
-                    Some("" | ".") => pattern.into(),
-                    _ => camino::Utf8Path::new(&pattern).components().collect(),
-                };
-            glob::Pattern::new(normalized.as_str())
-                .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))
+            // Preserve trailing directory syntax. Only look up literals (native
+            // case rules) and parent aliases (missing/../file must not match file).
+            let directory = matches!(
+                pattern.rsplit(std::path::is_separator).next(),
+                Some("" | ".")
+            );
+            let lookup = !directory
+                && (!exclude.contains(['*', '?', '['])
+                    || exclude
+                        .split(std::path::is_separator)
+                        .any(|part| part == ".."));
+            let normalized: camino::Utf8PathBuf = if directory {
+                pattern.into()
+            } else {
+                camino::Utf8Path::new(&pattern).components().collect()
+            };
+            let glob = glob::Pattern::new(normalized.as_str())
+                .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))?;
+            Ok((glob, lookup))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
@@ -2576,8 +2606,7 @@ fn resolve_hook_patterns(
             let path = entry.with_context(|| format!("Failed to read script glob '{pattern}'"))?;
             if path.is_file() {
                 matched = true;
-                // Discovery also checks inactive lists, where only identity is needed.
-                let identity = crate::path_safety::resolve_path(&path, require_matches)?;
+                let identity = hook_identity(&path)?;
                 matched_files.push((
                     identity,
                     camino::Utf8PathBuf::try_from(path).context("Non-UTF-8 path encountered")?,
@@ -2594,19 +2623,13 @@ fn resolve_hook_patterns(
     }
 
     let mut excluded = std::collections::HashSet::new();
-    for pattern in &excludes {
-        // An alias on the exclusion side must actually exist. Do not collapse
-        // missing/../file to file, or walk the tree for ordinary exclusions.
-        if pattern
-            .as_str()
-            .split(std::path::is_separator)
-            .any(|part| part == "..")
-        {
+    for (pattern, lookup) in &patterns {
+        if *lookup {
             for entry in glob::glob(pattern.as_str())? {
                 let path =
                     entry.with_context(|| format!("Failed to read hook exclusion '{pattern}'"))?;
                 if path.is_file() {
-                    excluded.insert(crate::path_safety::resolve_path(&path, require_matches)?);
+                    excluded.insert(hook_identity(&path)?);
                 }
             }
         }
@@ -2614,10 +2637,9 @@ fn resolve_hook_patterns(
     for (identity, file) in &matched_files {
         let native = camino::Utf8Path::from_path(identity).context("Non-UTF-8 hook path")?;
         let resolved = crate::path_safety::tool_path_text(native)?;
-        if excludes
-            .iter()
-            .any(|pattern| pattern.matches_path(file.as_std_path()) || pattern.matches(&resolved))
-        {
+        if patterns.iter().any(|(pattern, _)| {
+            pattern.matches_path(file.as_std_path()) || pattern.matches(&resolved)
+        }) {
             excluded.insert(identity.clone());
         }
     }
@@ -2850,8 +2872,12 @@ pub(crate) fn resolve_fallback_scripts(
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        for (identity, _) in resolve_hook_patterns(project_root, group, false)? {
-            hook_files.insert(identity);
+        for (_, path) in resolve_hook_patterns(project_root, group, false)? {
+            // Even an inactive hook reached through a link is not analysis.
+            hook_files.insert(
+                fs::canonicalize(&path)
+                    .with_context(|| format!("Cannot identify configured hook {path}"))?,
+            );
         }
     }
     let mut files = Vec::new();

@@ -7052,6 +7052,22 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   slash made a directory pattern match a regular file. The regression checks
   that both directory-only exclusions and paths through a missing directory
   leave both hooks selected. Native alias parity is unverified.
+- **Round 5 review (projcli extension).** On `7e0de12`, preflight rejected
+  `hooks/old.py` even when the list excluded that link. It also skipped
+  native lookup of literal exclusions without `..`. The resolver now keeps
+  a link separate from its target, looks up existing literals and checks
+  each surviving spelling for links before phase deduplication. Dispatch
+  repeats the check. The Unix `test_pipelines` fixture covers excluded
+  external and internal links, a linked parent and selected links alongside
+  their targets. Ponytail review found that automatic discovery still needs
+  the actual target of an inactive hook link to avoid running it as analysis.
+  A production build with a linked development hook checks that distinction.
+  The portable case test compares the two canonical paths before asserting
+  which hook runs. Linux exercised the distinct-file case.
+  Round 5 reran the six suites below with `test_script_groups` in place
+  of `test_path_safety` (102 passed, three ignored), 48 doctests (four ignored)
+  and warnings-as-errors rustdoc. Case-insensitive volumes and native projr
+  remain unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

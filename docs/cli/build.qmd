@@ -203,6 +203,13 @@ pipeline. Each pipeline has its own lists. Within a list, exclusions apply
 to every spelling of the same file. For example, with an existing `hooks/`
 directory, `pre: ['hook[12].py', 'hooks/../hook1.py', '!hook1.py']` runs only
 `hook2.py`. Using `!hooks/../hook1.py` instead has the same effect.
+A literal such as `!HOOK1.py` also excludes `hook1.py` when both names
+resolve to the same path on that filesystem.
+
+With `pre: ['hooks/*.py', '!hooks/old.py']`, an excluded `old.py` symlink
+does not prevent a regular `run.py` from running, even if the link points
+to `run.py`. Preflight checks every remaining path for symlinks before
+removing duplicates.
 
 If `pre` and `both` select the same file, it runs once at the start and once
 at the end. Files newly matched after an input fetch or an earlier hook do
