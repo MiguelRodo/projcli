@@ -178,6 +178,11 @@ below. Local R/Docker workloads have not been run.
   existing build claim around both reads closes that race for cooperative writers.
   The regression checks refusal before analysis, commit, receipt and push, and
   the analysis fixture creates its own claim exclusively after preflight.
+  Round four reproduced growth past the 1 MiB JSON reader limit with
+  1,500 synthetic local destinations. Before push, projcli now measures the
+  receipt with all expected hashes populated. Every update also enforces
+  the reader limit. The in-memory `pending_publication` test checks the
+  exact limit and one byte over, with the initial receipt fitting in both cases.
 - **Unverified or pending.** No comparative R runtime or live provider test.
   GitHub and local `archive` retries retain their previous behavior. A completed
   archive in a mixed local group can stop retry on its duplicate build ID

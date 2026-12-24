@@ -23,6 +23,11 @@ frozen copy of what the build publishes:
 - the project's `.projr/manifests`;
 - `CHANGELOG.md`.
 
+The 1 MiB limit on `publication.json` excludes the frozen files. Before pushing,
+the build checks that the receipt can hold the expected history hashes for
+every local `latest` destination. If it cannot, the local commit remains,
+the build installs no receipt and there is no push or send to retry.
+
 The build's own sends read from this copy. If the push or a send fails, the
 receipt stays, and the next production build is refused until it is resolved.
 

@@ -593,6 +593,11 @@ every send reads, and `proj publish retry` (projr 0.16 `projr_publish_retry()`)
 sends the remaining destinations from it once the upstream contains the build
 commit and the destination settings are unchanged.
 
+Before pushing, the build checks that `publication.json` will fit within
+1 MiB including the expected hashes for every local `latest` destination.
+An oversized plan leaves the local commit without installing the receipt,
+pushing or sending. The same limit applies to every receipt update.
+
 For each local `latest` destination the receipt binds the original preflight
 history and selected file inventory to the send settings. Before hooks, a
 push-first build takes one writer claim per existing destination for both

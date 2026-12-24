@@ -265,7 +265,10 @@ what it publishes and fingerprints of local `latest` history and selected
 destination files observed before analysis. Preflight briefly takes the
 writer claim on each existing local `latest` destination to read both.
 A busy destination stops the build before hooks or a push. Missing destinations
-stay absent until publication. After the push succeeds it sends
+stay absent until publication. Before pushing, the build checks that
+`publication.json` fits within 1 MiB with all expected local `latest` history
+hashes. If it would exceed that limit, the build keeps the local commit and
+stops before installing the receipt. After the push succeeds it sends
 from the frozen copy, checking those fingerprints under the writer claim
 before installation. If the push or a send fails, the receipt remains and the next
 production build is refused until it is resolved: make sure the upstream

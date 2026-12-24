@@ -136,10 +136,34 @@ fn root_directory(root: &Utf8Path) -> Result<Utf8PathBuf> {
     Ok(path)
 }
 
+fn receipt_bytes(receipt: &Receipt) -> Result<Vec<u8>> {
+    let bytes = serde_json::to_vec_pretty(receipt)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= LIMIT,
+        "Pending receipt is too large (limit {LIMIT} bytes)"
+    );
+    Ok(bytes)
+}
+
+fn check_send_capacity(receipt: &Receipt) -> Result<()> {
+    let mut full = receipt.clone();
+    if let Some(retry) = &mut full.retry
+        && !retry.latest.is_empty()
+    {
+        // Pending and started are equally long. Only the fixed-width BLAKE3 entries grow.
+        let hashes = std::array::from_fn(|_| "0".repeat(64));
+        retry.expected_latest = (0..retry.latest.len())
+            .map(|i| (format!("{i:064x}"), hashes.clone()))
+            .collect();
+        receipt_bytes(&full).context("Cannot fit all local latest history hashes before push")?;
+    }
+    Ok(())
+}
+
 fn write_private(path: &Utf8Path, receipt: &Receipt) -> Result<()> {
     let parent = path.parent().context("Receipt has no directory")?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(&serde_json::to_vec_pretty(receipt)?)?;
+    file.write_all(&receipt_bytes(receipt)?)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
@@ -183,6 +207,7 @@ impl Pending {
         if let Some(retry) = &mut receipt.retry {
             retry.files = digest(&payload)?;
         }
+        check_send_capacity(&receipt)?;
         write_private(&staged.join(FILE), &receipt)?;
         fs::rename(stage.path(), &path).context("Cannot install the pending publication")?;
         // The renamed directory is ours now; do not let the guard remove it.
@@ -398,6 +423,40 @@ pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserve_all_latest_hashes_within_the_receipt_limit() {
+        let hash = blake3::hash(b"").to_hex().to_string();
+        let token =
+            serde_json::json!({"seen": [hash, hash, hash], "builds": hash, "inventory": hash});
+        let mut receipt: Receipt = serde_json::from_value(serde_json::json!({
+            "format": 1, "id": "", "attempt_id": "", "version": "v1.2.4",
+            "git": {"branch": "main", "remote": "origin", "reference": "", "remote_id": hash, "commit": ""},
+            "destinations": [{"provider": "ordinary_local", "targets": 2, "state": "pending"}],
+            "retry": {"started_at": "", "finished_at": "", "source_branch": "main",
+                      "archive": crate::one_off_archive::OneOffArchives::default(),
+                      "plan": hash, "latest": [token, token], "files": hash}
+        })).unwrap();
+        let mut full = receipt.clone();
+        full.destinations[0].state = State::Started;
+        for base in ["first", "second"] {
+            full.retry.as_mut().unwrap().expected_latest.insert(
+                local_key(Utf8Path::new(base)),
+                std::array::from_fn(|_| hash.clone()),
+            );
+        }
+        let padding = "x".repeat(LIMIT as usize - receipt_bytes(&full).unwrap().len());
+        receipt.git.branch.push_str(&padding);
+        full.git.branch.push_str(&padding);
+        assert_eq!(receipt_bytes(&full).unwrap().len() as u64, LIMIT);
+        check_send_capacity(&receipt).unwrap();
+
+        receipt.git.branch.push('x');
+        full.git.branch.push('x');
+        assert!(receipt_bytes(&receipt).is_ok());
+        assert!(check_send_capacity(&receipt).is_err());
+        assert!(receipt_bytes(&full).is_err());
+    }
 
     #[test]
     fn build_ids_must_be_uuids() {
