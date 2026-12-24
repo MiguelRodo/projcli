@@ -174,7 +174,7 @@ flowchart TB
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
-  A{"Analysis selected?"}
+  A{"Plan includes a script<br/>or renderer?"}
   B{"Output build, promotion enabled<br/>and effective clear stage pre?"}
   C["Pre-clear final outputs<br/>development source preserves package data"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
@@ -184,7 +184,7 @@ flowchart TB
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
-  A -->|"Empty selection or all inputs excluded"| N --> G
+  A -->|"No steps after discovery or selection"| N --> G
   B -->|"Yes"| C --> D
   B -->|"No"| D
   D -->|"Success"| E
@@ -196,8 +196,10 @@ flowchart TB
 ```
 
 Preview skips both final-output clear operations, even if an output setting asks
-for them. With `scripts: []`, hooks can still run and an output build may export
-existing artifacts; that is not proof of complete analysis-free retry identity.
+for them. In development source, empty discovery, a hook-only project,
+`scripts: []` and exclusions that remove all analysis skip final clearing
+and promotion. Hooks, configured includes and export of existing results can
+still run. A project render alone follows the analysis branch.
 
 The target routes eligible safe output/data roles and rendered docs through an
 explicitly selected versioned cache, keeping configured final destinations
@@ -231,7 +233,7 @@ flowchart TB
   linkStyle default stroke:#26343f,color:#26343f
   A["Restore renderer config;<br/>stage and validate versioned artifacts;<br/>restore native artifacts"]
   B{"Output build?"}
-  C{"Analysis and promotion enabled?"}
+  C{"Script or render ran<br/>and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
   H["Source, production only:<br/>selected renv snapshot and documentation;<br/>update citations, render README,<br/>then capture output inventory"]
   J{"Publication enabled?"}

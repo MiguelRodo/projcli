@@ -392,7 +392,10 @@ Pre-clear is immediately before analysis; post-clear is immediately after succes
 analysis, before restoration/staging/promotion/hooks. These clear configured final
 output/data roots, never the versioned cache and never preview final destinations.
 Output actions disabled by output_run:false also skip final-output clearing.
-An empty analysis selection remains upload-only and skips analysis-related clearing.
+An empty execution plan skips analysis clearing and promotion, whether caused
+by empty discovery, hooks alone, an explicit empty list or exclusions. A project
+render counts as work even when there are no separate scripts. Hooks, configured
+includes and publication remain available without analysis.
 Docs finalization is a separate fresh-document operation, not ordinary output clearing.
 
 Fresh renderer artifacts are copied to the captured version staging directory beneath `docs/`

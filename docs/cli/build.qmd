@@ -144,6 +144,12 @@ builds can version and export existing artefacts as an upload-only workflow.
 Analysis cleanup, renderer setup and document promotion are skipped so those
 existing artefacts are preserved. The CLI does not discover scripts instead.
 
+The same protection applies when discovery finds only hooks or no files,
+or exclusions remove all analysis. Even with `clear-output: pre` or `post`,
+these builds keep the existing results and leave previously staged files
+out of the upload. A Quarto or Bookdown project render by itself counts as
+analysis. Configured directory includes still run.
+
 For previews, an absent `dev.scripts` inherits `build.scripts`; `dev.scripts: []`
 overrides it with no analysis. Hooks still run, but previews never publish.
 

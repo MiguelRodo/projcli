@@ -6536,6 +6536,30 @@ transport; the CLI validates values and owns the workflow.
   Skipped: `projr_ignore_*`, remote and further init wrappers, available through
   `proj_cli`; add them when a comparison with projr's semantics is done.
 
+## Empty analysis and existing results (projr 0.27.0)
+
+- **Different.** The CLI gates analysis clearing and promotion on the
+  resolved execution plan. An upload-only build keeps previous results even
+  with `clear-output: pre` or `post`. This protects a project whose last
+  script moved or disappeared. An automatic project render still counts.
+- **Comparison.** In a disposable project with `build.git: false`, an output
+  directory containing `previous.csv` and no analysis files, native
+  `projr_build_patch(project = project)` succeeded with omitted steps and
+  with `steps: []`. Both selections removed the file under `pre` and `post`
+  and kept it under `never`.
+  [Upstream setup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-pre.R#L230-L250)
+  runs before execution.
+- **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
+  empty discovery, hooks alone, an empty list and exclusions. It verifies
+  hook calls, final and archived bytes, and that a previously staged file
+  stays out of both. The native `tests/acceptance/engine_order.py` fixture
+  ran with Quarto 1.11.9 and confirmed a project-only render still runs
+  post-clear and produces HTML.
+- **Ponytail review.** Use the already resolved engine steps once. Testing
+  for a missing scripts key alone previously enabled cleanup with no work.
+  This does not protect arbitrary writes by hooks or change explicit
+  directory includes. Native Bookdown was not part of this comparison.
+
 ## Final-output clearing in projr 0.12.0
 
 - **Same.** A production build accepts `build.clear-output` with `pre`, `post`
