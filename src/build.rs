@@ -2044,8 +2044,13 @@ pub fn build_project_with_policies(
                         ordinary: std::mem::take(&mut ordinary),
                         github: std::mem::take(&mut github),
                     };
-                    let plan_digest = targets.plan(&version);
-                    let created = plan_digest.and_then(|plan_digest| {
+                    let latest = targets
+                        .ordinary
+                        .iter()
+                        .filter_map(|target| target.latest_history())
+                        .collect::<anyhow::Result<Vec<_>>>();
+                    let created = latest.and_then(|latest| {
+                        let plan_digest = targets.plan(&version, &latest)?;
                         crate::pending_publication::Pending::create(
                             project_root,
                             crate::pending_publication::Receipt {
@@ -2085,6 +2090,7 @@ pub fn build_project_with_policies(
                                     source_branch: source_branch.clone(),
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
+                                    latest,
                                     files: String::new(),
                                 }),
                             },

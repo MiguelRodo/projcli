@@ -2871,6 +2871,284 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
     );
 }
 
+/// Push a build to the bare upstream but block the local send under a foreign claim.
+fn pending_latest(earlier: Option<(&str, &str)>) -> (Fixture, PathBuf) {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.root.join("VERSION"), "v1.2.3\n").unwrap();
+    let delivery = fixture.with_local_content("[output]\n      structure: latest");
+    if let Some((strategy, advertisement)) = earlier {
+        let completed = delivery.with_file_name("completed");
+        fs::create_dir_all(completed.join("output")).unwrap();
+        fs::write(completed.join("output/previous.csv"), "old").unwrap();
+        fs::write(completed.join("output/results.csv"), "old").unwrap();
+        fs::write(
+            completed.join("VERSION"),
+            format!("Project: v1.2.3\n{advertisement}"),
+        )
+        .unwrap();
+        let path = fixture.root.join("_projr.yml");
+        let config = fs::read_to_string(&path)
+            .unwrap()
+            .replace("dest: [delivery]", "dest: [completed, delivery]");
+        fs::write(path, config + &format!(
+            "    completed:\n      path: {}\n      structure: latest\n      content: [output]\n      send: {{inspect: file, strategy: {strategy}}}\n",
+            serde_json::to_string(completed.to_str().unwrap()).unwrap()
+        )).unwrap();
+        fixture.git(&["commit", "-am", "add an earlier send"]);
+    }
+    fs::write(delivery.join("VERSION"), "Project: v1.2.3\n").unwrap();
+    fs::create_dir(delivery.join(".projr")).unwrap();
+    let claim = delivery.join(".projr/build.lock");
+    fs::write(&claim, "busy").unwrap();
+    let build = fixture.build(false);
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("publication is pending"),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert_eq!(fs::read(&claim).unwrap(), b"busy");
+    fs::remove_file(&claim).unwrap();
+    let pending = fixture.pending_publication();
+    assert_eq!(pending["version"], "v1.2.4");
+    assert_eq!(pending["destinations"][0]["state"], "started");
+    fixture.assert_upstream_refs(
+        &fixture.text(&["rev-list", "--max-parents=0", "HEAD"]),
+        pending["git"]["commit"].as_str().unwrap(),
+    );
+    (fixture, delivery)
+}
+
+#[test]
+fn retry_latest_keeps_the_pre_analysis_history_when_a_writer_intervenes_before_push() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_content("[output]\n      structure: latest");
+    let script = fixture.root.join("analysis.py");
+    let version = delivery.join("VERSION");
+    let path = serde_json::to_string(version.to_str().unwrap()).unwrap();
+    let analysis = fs::read_to_string(&script).unwrap();
+    fs::write(
+        &script,
+        format!("{analysis}\nPath({path}).write_bytes(b'Project: v1.2.5\\n')\n"),
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "simulate a second writer before the push"]);
+    let build = fixture.build(false);
+    assert!(!build.status.success());
+    let pending = fixture.pending_publication();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fixture.pending_publication(), pending);
+    assert_eq!(fs::read(&version).unwrap(), b"Project: v1.2.5\n");
+    assert!(!delivery.join("output").exists());
+
+    // Only the original state (all three metadata files absent) permits this send.
+    fs::remove_file(version).unwrap();
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("output/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+}
+
+#[test]
+fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
+    let (first, delivery) = pending_latest(None);
+    let pending = first.pending_publication();
+    let temporary = tempfile::tempdir().unwrap();
+    let second = Fixture {
+        root: temporary.path().join("second"),
+        _temporary: temporary,
+        upstream: first.upstream.clone(),
+        global: first.global.clone(),
+    };
+    first.git(&[
+        "clone",
+        "-c",
+        "core.autocrlf=false",
+        "-b",
+        "reviewed-fixture",
+        first.upstream.to_str().unwrap(),
+        second.root.to_str().unwrap(),
+    ]);
+    second.git(&["config", "user.name", "Fixture"]);
+    second.git(&["config", "user.email", "fixture@example.invalid"]);
+    let script = second.root.join("analysis.py");
+    fs::write(
+        &script,
+        fs::read_to_string(&script).unwrap().replace("84", "99"),
+    )
+    .unwrap();
+    second.git(&["commit", "-am", "change analysis"]);
+    let build = second.build(false);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let published = || {
+        [
+            "output/results.csv",
+            "VERSION",
+            "VERSION-history.csv",
+            "BUILD-history.csv",
+        ]
+        .map(|name| fs::read(delivery.join(name)).unwrap())
+    };
+    let newer = published();
+    assert_eq!(newer[0], b"result\n99\n");
+    assert!(String::from_utf8_lossy(&newer[1]).contains("Project: v1.2.5"));
+    let retry = first.retry();
+    assert_eq!(
+        published()[0],
+        newer[0],
+        "stale retry replaced the latest data"
+    );
+    assert_eq!(published(), newer);
+    assert!(!retry.status.success());
+    let diagnostic = String::from_utf8_lossy(&retry.stderr);
+    assert!(diagnostic.contains("history changed"), "{diagnostic}");
+    assert_eq!(first.pending_publication(), pending);
+}
+
+#[test]
+fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
+    let (fixture, delivery) = pending_latest(Some(("sync-diff", "")));
+    let pending = fixture.pending_publication();
+    let completed = delivery.with_file_name("completed");
+    let history = completed.join("BUILD-history.csv");
+    let version = completed.join("VERSION");
+    let record = fs::read_to_string(&history).unwrap();
+    assert!(record.contains(pending["id"].as_str().unwrap()));
+    assert!(!delivery.join("output").exists());
+
+    let claim = completed.join(".projr/build.lock");
+    fs::create_dir_all(claim.parent().unwrap()).unwrap();
+    fs::write(&claim, "busy").unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fs::read(&claim).unwrap(), b"busy");
+    fs::remove_file(claim).unwrap();
+    assert_eq!(fixture.pending_publication(), pending);
+
+    // A completed-build row alone is insufficient if the final VERSION never landed.
+    let summary = fs::read(&version).unwrap();
+    fs::remove_file(&version).unwrap();
+    assert!(!fixture.retry().status.success());
+    assert!(!delivery.join("output").exists());
+    assert_eq!(fixture.pending_publication(), pending);
+    fs::write(&version, &summary).unwrap();
+
+    // A matching UUID cannot excuse a contradictory label version or commit.
+    let dirs = completed.join("VERSION-history.csv");
+    let rows = fs::read_to_string(&dirs).unwrap();
+    for (path, changed) in [
+        (
+            &version,
+            String::from_utf8_lossy(&summary).replace("output: v1.2.4", "output: v1.2.7"),
+        ),
+        (
+            &dirs,
+            rows.replace("\"output\",\"1.2.4\"", "\"output\",\"1.2.2\""),
+        ),
+        (&dirs, rows.replace("\"available\"", "\"empty\"")),
+        (
+            &dirs,
+            format!(
+                "{rows}{}",
+                rows.lines()
+                    .nth(1)
+                    .unwrap()
+                    .replace(pending["id"].as_str().unwrap(), "other-run")
+            ),
+        ),
+        (
+            &history,
+            record.replace(pending["git"]["commit"].as_str().unwrap(), "different"),
+        ),
+    ] {
+        let original = fs::read(path).unwrap();
+        assert_ne!(original, changed.as_bytes());
+        fs::write(path, &changed).unwrap();
+        assert!(!fixture.retry().status.success());
+        assert_eq!(fs::read(path).unwrap(), changed.as_bytes());
+        assert_eq!(fixture.pending_publication(), pending);
+        assert!(!delivery.join("output").exists());
+        fs::write(path, original).unwrap();
+    }
+
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(fs::read(&version).unwrap(), summary);
+    assert_eq!(fs::read_to_string(&history).unwrap(), record);
+    assert_eq!(
+        fs::read(delivery.join("output/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
+fn retry_latest_accepts_reused_starred_and_unadvertised_directory_versions() {
+    for (strategy, before, after) in [
+        ("upload-missing", "output: v1.2.3\n", Some("output: v1.2.3")),
+        ("upload-all", "output: v1.2.3\n", Some("output: v1.2.4*")),
+        ("upload-missing", "", None),
+    ] {
+        let (fixture, delivery) = pending_latest(Some((strategy, before)));
+        let completed = delivery.with_file_name("completed");
+        let version = completed.join("VERSION");
+        let summary = fs::read_to_string(&version).unwrap();
+        assert_eq!(
+            summary.lines().find(|line| line.starts_with("output:")),
+            after
+        );
+        let retry = fixture.retry();
+        assert!(
+            retry.status.success(),
+            "{}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        assert_eq!(fs::read_to_string(&version).unwrap(), summary);
+        assert_eq!(
+            fs::read(delivery.join("output/results.csv")).unwrap(),
+            b"result\n84\n"
+        );
+    }
+}
+
+#[test]
+fn retry_latest_requires_original_history_even_if_the_tables_are_absent() {
+    let (fixture, delivery) = pending_latest(None);
+    let pending = fixture.pending_publication();
+    let version = delivery.join("VERSION");
+    fs::write(&version, "Project: v1.2.5\n").unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fixture.pending_publication(), pending);
+    assert_eq!(fs::read(&version).unwrap(), b"Project: v1.2.5\n");
+    fs::write(&version, "Project: v1.2.3\n").unwrap();
+
+    let file = fixture
+        .root
+        .join(".projr/pending-publications")
+        .join(pending["id"].as_str().unwrap())
+        .join("publication.json");
+    let mut legacy = pending.clone();
+    assert_eq!(legacy["retry"]["latest"].as_array().unwrap().len(), 1);
+    legacy["retry"].as_object_mut().unwrap().remove("latest");
+    fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fixture.pending_publication(), legacy);
+    assert!(!delivery.join("output").exists());
+    assert_eq!(fs::read(&version).unwrap(), b"Project: v1.2.3\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {

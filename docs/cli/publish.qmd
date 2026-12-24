@@ -44,8 +44,10 @@ it:
    configuration, with the build's profile, one-off archive request and
    `@version`, `@branch` and `@uuid` values, and requires the same send
    settings;
-7. sends every destination that is not done, marking the receipt as each
-   starts and finishes, then removes the receipt.
+7. checks each local `latest` destination in an unfinished group under its
+   writer claim, using the original history saved before the push;
+8. sends what remains, marking the receipt as each group starts and finishes,
+   then removes the receipt.
 
 Nothing is sent if any check fails. A retry runs no scripts or hooks, never
 pushes and leaves the checkout's version and tracked files unchanged (a local
@@ -60,14 +62,32 @@ The result is `{"published": "v1.2.4"}`, and with `--machine` the same value
 inside the protocol envelope. The R adapter's `projr_publish_retry(project,
 version)` and Python's `publish_retry(version=...)` call this command.
 
-Limits:
+## Shared local latest destinations
 
-- A destination already entered before a failure is sent again in full. projr
-  instead compares the destination's history with the receipt and skips work
-  already done, and also refuses when another build has published there since.
-  projcli does not yet record per-destination history tokens, so a retry to a
-  `latest` destination can replace a newer build that another checkout
-  published in the meantime.
+Suppose one checkout pushed `v1.2.4` but failed to send it. Another checkout
+then published `v1.2.5` to the same local `structure: latest` directory.
+Retrying the first checkout stops and keeps the receipt. The second checkout's
+data, advertised version and history stay intact. Inspect both releases before
+deciding whether to abandon the older send.
+
+The receipt records fingerprints of `VERSION`, `VERSION-history.csv` and
+`BUILD-history.csv`, including missing files, as observed before analysis.
+Retry sends only if that history still matches. The writer checks the same
+files again under its claim before installation. If a previous send finished
+before the group was marked done, retry skips it only when the last completed
+build matches this receipt, the preceding builds match and the selected
+directory records agree with the version summary. A conflict, incomplete
+completion record or older receipt without the original history stops retry.
+
+This checks the publication records. It does not rehash completed destinations
+or detect later damage to their data or manifest files.
+
+## Other limits
+
+- GitHub and local `archive` retries lack this check. A GitHub `latest` retry
+  can still replace a newer publication. In a mixed local group, retrying an
+  already completed `archive` can fail on its duplicate build ID before a
+  pending `latest` send.
 - The receipt's own attempt evidence (`.projr/attempts/<id>.git.json`) is not
   updated; `proj history` still shows the build's failed send.
 - A retry cannot push for you. Push the build commit first, for example after

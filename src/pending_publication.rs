@@ -91,8 +91,11 @@ pub(crate) struct Retry {
     pub(crate) source_branch: String,
     /// The build's one-off archive request.
     pub(crate) archive: crate::one_off_archive::OneOffArchives,
-    /// BLAKE3 of the destinations' send settings.
+    /// BLAKE3 of the destinations' send settings and local latest histories.
     pub(crate) plan: String,
+    /// Local latest histories in plan order. Older receipts lack this evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) latest: Vec<crate::publication_history::Token>,
     /// BLAKE3 of the frozen payload.
     pub(crate) files: String,
 }

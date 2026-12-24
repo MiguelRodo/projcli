@@ -591,7 +591,16 @@ remains and blocks the next production build until it is resolved. The
 receipt holds a frozen copy of the label files, manifests and changelog that
 every send reads, and `proj publish retry` (projr 0.16 `projr_publish_retry()`)
 sends the remaining destinations from it once the upstream contains the build
-commit and the destination settings are unchanged. With `build.git.tag`
+commit and the destination settings are unchanged.
+
+For each local `latest` destination the receipt binds the original preflight
+history to the send settings. Retry compares both history tables and `VERSION`
+under the destination claim. It sends against unchanged history, skips a
+verified completion of this same build while it remains the latest, and
+retains the receipt on a conflict or missing evidence. This verifies publication
+records only. Local `archive` and GitHub retries still lack this check.
+
+With `build.git.tag`
 (projr 0.16.1), the push also carries `refs/tags/v<version>` at the build
 commit in one atomic push, and a retry requires that tag upstream too. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every

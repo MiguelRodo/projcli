@@ -120,6 +120,42 @@ below. Local R/Docker workloads have not been run.
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.
 
+## Local latest publication retry (projr 0.27.0)
+
+- **Same.** A pushing build saves the destination history observed before
+  analysis. A retry takes the writer claim, skips a completed send of the
+  same build while it remains latest and refuses an intervening publication.
+  Compare the pinned [receipt](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L248-L263),
+  [completed run](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L307-L359)
+  and [conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846).
+- **Different.** The receipt binds BLAKE3 fingerprints of both CSV histories,
+  `VERSION` and the ordered completed builds to the send plan for each local
+  `latest` destination. The local writer now also checks `VERSION` before
+  installation. A retry requires the original history or this build's
+  complete record and matching summary. Missing evidence in older receipts
+  and partial history writes stop the retry. projr also handles some partial
+  writes. These checks establish a recorded send, without rehashing the
+  completed destination's data or checking its manifest store for later edits.
+- **Tests.** In `tests/test_real_git_publication.rs`, checkout A pushed
+  `v1.2.4` but a busy claim prevented its send. Checkout B then published
+  `v1.2.5` to the shared directory with the default archive checks enabled.
+  Before this fix A replaced B's result with its own. The regression checks
+  refusal and preservation of B's bytes, advertisement, both histories and
+  A's pending receipt. A change to `VERSION` during analysis also blocks
+  the first send and retry until the original absence is restored.
+  A two-destination build checks the first send is
+  skipped after the second fails. Controls cover a busy writer, missing or
+  contradictory records, reused versions, starred and unadvertised labels.
+- **Ponytail full review.** Checking the build ID and project version alone
+  accepted conflicting directory versions. The completion check now compares
+  the selected rows, availability, trust markers and final summary, reusing
+  the writer's summary formatter and claim. The installer rechecks the same
+  history under its own claim.
+- **Unverified or pending.** No comparative R runtime or live provider test.
+  GitHub and local `archive` retries retain their previous behavior. A completed
+  archive in a mixed local group can stop retry on its duplicate build ID
+  before a pending latest destination is sent. Source change only.
+
 ## Publication retry, slice 2 (projr 0.16.2)
 
 - **Same.** `proj publish retry [--version V]` follows `projr_publish_retry()`.
@@ -143,10 +179,8 @@ below. Local R/Docker workloads have not been run.
     rather than projr's digest of its whole send plan, plus the build's
     profile, `HEAD` text, times and one-off archive request (no URLs or
     credentials).
-  - A destination entered before a failure is resent in full. projr compares
-    per-destination history tokens to skip completed work (`own_result`) and
-    refuses when another build published there in between. projcli records no
-    such tokens yet (#945/#962).
+  - This slice resent an entire unfinished provider group. The local latest
+    check above now skips proven completed sends in such groups.
   - The build's attempt receipt is not updated after a retry.
   - The blocking message now names the retry command. Receipts from slice 1
     (no frozen copy) cannot be retried.
@@ -159,7 +193,7 @@ below. Local R/Docker workloads have not been run.
     the copy is accepted; projr requires a tracked `CHANGELOG.md`.
   - Changed settings include each GitHub destination's API origin and Release
     branch. A destination that now writes projcli manifests is refused.
-  - Without history tokens, a retry to a `latest` destination can replace a
+  - Without history tokens, a retry to a GitHub `latest` destination can replace a
     newer build published by another checkout; projr refuses that case.
 - **Tests.** `tests/test_real_git_publication.rs`:
   - a rejected push, then retries refused for a missing upstream commit,

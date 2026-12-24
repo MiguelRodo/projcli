@@ -77,6 +77,43 @@ impl LocalPublication {
         self.history = Some(crate::publication_history::History::capture(&self.base)?);
         Ok(())
     }
+
+    /// Receipt evidence from the original pre-hook read, for latest destinations only.
+    pub(crate) fn latest_history(
+        &self,
+    ) -> Option<anyhow::Result<crate::publication_history::Token>> {
+        (!self.archive).then(|| {
+            self.history
+                .as_ref()
+                .context("Missing preflight history")?
+                .token()
+        })
+    }
+
+    /// Compare a latest destination with its saved preflight while holding the
+    /// writer claim. A pending send rechecks these same bytes under its install claim.
+    pub(crate) fn retry_completed(
+        &mut self,
+        tokens: &mut std::slice::Iter<'_, crate::publication_history::Token>,
+        build: &crate::publication_history::Build,
+    ) -> anyhow::Result<bool> {
+        if self.archive {
+            self.capture_history()?;
+            return Ok(false);
+        }
+        let expected = tokens
+            .next()
+            .context("Missing original local latest publication history")?;
+        let claim = crate::attempt::DestinationClaim::acquire(&self.base)?;
+        let history = crate::publication_history::History::capture(&self.base)?;
+        let versions = read_version_entries(&self.base.join("VERSION"), true)?;
+        let done = history
+            .retry_completed(expected, build, &self.labels, &versions)
+            .with_context(|| format!("Cannot retry local latest destination {}", self.title))?;
+        anyhow::ensure!(claim.attempt().owns_claim(), "Lost local publication claim");
+        self.history = Some(history);
+        Ok(done)
+    }
 }
 /// Shared typed send controls; each transport validates its executable subset.
 #[derive(Deserialize)]
@@ -492,6 +529,14 @@ pub(crate) fn write_bytes(path: &Utf8Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// Read guarded ordinary remote VERSION entries without dropping history.
 pub(crate) fn version_entries(path: &Utf8Path) -> anyhow::Result<Vec<(String, String)>> {
     read_version_entries(path, false)
+}
+
+/// Render the legacy advertisement lines at the end of a destination VERSION.
+pub(crate) fn version_text(versions: &[(String, String)]) -> String {
+    versions
+        .iter()
+        .map(|(label, version)| format!("{label}: {version}\n"))
+        .collect()
 }
 
 fn read_version_entries(
@@ -1256,11 +1301,6 @@ pub(crate) fn publish_local(
                     Some(&target.base.join("manifest.csv")),
                     true,
                 )?;
-                let text = item
-                    .versions
-                    .iter()
-                    .map(|(label, version)| format!("{label}: {version}\n"))
-                    .collect::<String>();
                 if let Some(changelog) = &changelog {
                     write_bytes(&target.base.join("CHANGELOG.md"), changelog)?;
                 }
@@ -1283,10 +1323,13 @@ pub(crate) fn publish_local(
                         records,
                         eligible,
                         !target.archive,
-                        &text,
+                        &item.versions,
                     )?;
                 } else {
-                    write_bytes(&target.base.join("VERSION"), text.as_bytes())?;
+                    write_bytes(
+                        &target.base.join("VERSION"),
+                        version_text(&item.versions).as_bytes(),
+                    )?;
                 }
                 Ok(())
             })();

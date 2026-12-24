@@ -876,7 +876,7 @@ project references during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt with a frozen payload copy and any generated code or package artifacts when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build until proj publish retry verifies the copy against the upstream build commit and sends what is pending, which removes the receipt."
+%%| fig-alt: "After local success, commit and save a receipt with frozen files and local latest history before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local latest history under the writer claim, skips proven completions and keeps the receipt on conflict."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -884,15 +884,19 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with a frozen copy of the payload<br/>and any generated code/package artifacts"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
+  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
   D -->|"No"| S["Send ordinary local, then GitHub<br/>(from the frozen copy when pushing;<br/>otherwise generate code/package artifacts first)"]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
   S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]
   F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
-  Q --> T["proj publish retry: verify the copy against<br/>the build commit, require it upstream and<br/>unchanged settings; send what is pending"]
-  T --> Z["Remove receipt;<br/>no hooks or bump"]
+  Q --> T["proj publish retry checks frozen files,<br/>upstream commit and send settings"]
+  T --> U{"Local latest history under claim<br/>unchanged or this build completed?"}
+  U -->|"Conflict or missing evidence"| W["Stop and keep receipt"]
+  U -->|"Yes or no local latest"| Y["Skip verified completions<br/>and send pending destinations"]
+  Y -->|"Success"| Z["Remove receipt;<br/>no hooks or bump"]
+  Y -->|"Failure"| W
 ```
 
 The committed snapshot lists the sends as `pending`. The later Git receipt
@@ -912,4 +916,6 @@ built after the commit and before any send: into the receipt when pushing,
 otherwise into a private temporary workspace. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected
 push and its refused and successful retries, a send failing after the push and
-its retry from the frozen copy, and a commit-only build.
+its retry from the frozen copy, and a commit-only build. Two checkouts
+publishing to a shared local `latest` destination verify that retry leaves
+a newer publication intact.
