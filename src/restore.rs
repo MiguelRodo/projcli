@@ -293,7 +293,7 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// SATVILab/projr@5f915ef `R/restore-build.R:27-170`).
 ///
 /// The checkout's `.projr/manifests` (or a projr-written legacy `manifest.csv`)
-/// names each label's files and MD5s at the build version. Directories that
+/// names each label's files and digests at the build version. Directories that
 /// already match are left alone and need no network access; recorded empty
 /// directories need none either. Other labels come from the selected remote:
 /// GitHub `archive` by default, a registered GitHub title (its destination as
@@ -378,7 +378,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         let matches = match files {
             Some(files) => {
                 paths[index].is_dir()
-                    && crate::get::hash_dir(&paths[index], &labels[index])? == *files
+                    && crate::get::hash_dir_like(&paths[index], &labels[index], files)? == *files
             }
             None => false,
         };

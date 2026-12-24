@@ -150,7 +150,8 @@ flowchart TB
   that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
   directories those links need to traverse before `..`.
   Remote metadata is read and needed files are downloaded
-  and MD5-verified into private staging, and local edits since the last fetch
+  into private staging. Each file is verified using its recorded digest.
+  Under the default conflict policy, local edits that would be overwritten
   stop the build there. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw
   directories are not managed state, so a later failure keeps them, as in projr.

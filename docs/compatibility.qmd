@@ -9,6 +9,31 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Ordinary manifest file digests (development source)
+
+- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
+  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
+  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
+  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
+  files and `R/source.R:2002–2014,2079–2088` checks local files against
+  the relevant record. Get, restore and source now apply these checks.
+  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
+- **Different.** New projcli captures still use bare MD5. Publication
+  comparisons, replay comparisons and CAS identities are unchanged.
+  Tagged writes, native round trips and live providers remain unverified here.
+- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
+  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
+  a corrupt second payload with both destinations preserved, offline restore
+  and source, and refusal after local edits. `tests/test_source.rs` checks
+  the previous fetch's SHA-256 against both original and edited inputs when
+  the next archive uses bare MD5. A separate two-version local probe using
+  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
+  4 of 16 cases on `df10681` and all 16 after the change.
+- **Ponytail review (full).** Found that comparing digest strings directly
+  when a producer changes algorithms would report a false conflict. Recheck
+  touched files with the prior algorithm only when it differs. Reuse the
+  guarded inventory walker, its streaming buffer and the existing installer.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

@@ -1818,3 +1818,96 @@ fn matching_and_recorded_empty_inputs_need_no_local_archive_payload() {
         assert!(!root.join("store").exists());
     }
 }
+
+#[test]
+fn tagged_snapshots_verify_each_file_before_install_and_on_offline_reuse() {
+    let (_temp, root) = project("store");
+    let archive = root.join("store");
+    let raw = archive.join("raw-data/v1.2.3");
+    let output = archive.join("output/v1.2.3");
+    fs::create_dir_all(&raw).unwrap();
+    fs::create_dir_all(&output).unwrap();
+    fs::write(
+        archive.join("VERSION"),
+        "Project: v1.2.3\nraw-data: v1.2.3\noutput: v1.2.3\n",
+    )
+    .unwrap();
+    let row = |label: &str, name: &str, hash: String| proj::manifest::ManifestRow {
+        label: label.into(),
+        r#fn: name.into(),
+        version: "v1.2.3".into(),
+        hash,
+    };
+    // BLAKE3 value from projr c9c7fc6d's v1.2.4 n.csv snapshot.
+    let digest = "blake3:0b76b5f3b7fde3f31082c26f3c7a432dc392a717fc49400afd3738c4c27d5152";
+    let rows = [
+        row("raw-data", "n.csv", digest.into()),
+        row("raw-data", "note", format!("md5:{:x}", md5::compute("abc"))),
+        row(
+            "output",
+            "result.txt",
+            format!("sha256:{}", proj::manifest_store::sha256_hex(b"42\n")),
+        ),
+    ];
+    let store = archive.join("manifests");
+    proj::manifest_store::write(Utf8Path::from_path(&store).unwrap(), &rows, None, false).unwrap();
+    let manifests = files(&store);
+    fs::write(raw.join("n.csv"), "21\n").unwrap();
+    fs::write(raw.join("note"), "abc").unwrap();
+    fs::write(output.join("result.txt"), "99\n").unwrap();
+    let get = [
+        "get",
+        "local",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data,output",
+        "--out",
+        "download",
+        "--overwrite",
+    ];
+    let dest = root.join("download");
+    for label in ["raw-data", "output"] {
+        fs::create_dir_all(dest.join(label)).unwrap();
+        fs::write(dest.join(label).join("old"), "original").unwrap();
+    }
+    let old = files(&dest);
+    let error = failure(proj(&root, &get));
+    assert!(error.contains("payload contradicts"), "{error}");
+    assert_eq!(files(&dest), old);
+    fs::write(output.join("result.txt"), "42\n").unwrap();
+    success(proj(&root, &get));
+    assert_eq!(files(&dest.join("raw-data")), files(&raw));
+    assert_eq!(files(&dest.join("output")), files(&output));
+    let restore = [
+        "restore",
+        "--destination",
+        "local:arch",
+        "--label",
+        "raw-data,output",
+        "--clear",
+    ];
+    success(proj(&root, &restore));
+    fs::remove_dir_all(root.join("input")).unwrap();
+    let source = [
+        "source",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.3",
+        "--cue",
+        "if-change",
+    ];
+    success(proj(&root, &source));
+    assert_eq!(files(&root.join("input")), files(&raw));
+    assert_eq!(files(&store), manifests);
+    fs::rename(&archive, root.join("offline")).unwrap();
+    success(proj(&root, &restore));
+    success(proj(&root, &source));
+    fs::write(root.join("input/n.csv"), "edited").unwrap();
+    failure(proj(&root, &source));
+    failure(proj(&root, &restore));
+    assert_eq!(fs::read(root.join("input/n.csv")).unwrap(), b"edited");
+}

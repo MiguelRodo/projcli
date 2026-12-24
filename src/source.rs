@@ -367,10 +367,9 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(Value::Object(map)) => {
             let mut files = Vec::new();
             for (name, hash) in map {
-                files.push((
-                    name.clone(),
-                    hash.as_str().with_context(invalid)?.to_owned(),
-                ));
+                let hash = hash.as_str().with_context(invalid)?;
+                crate::manifest::digest_format(hash).with_context(invalid)?;
+                files.push((name.clone(), hash.to_owned()));
             }
             files.sort();
             Some(files)
@@ -458,7 +457,7 @@ struct LabelPlan {
     snapshot: Option<String>,
     /// The remote's files (for the record).
     files: Option<Files>,
-    /// Every local file when planned; installation fails if they change.
+    /// For updates, every local file when planned. Installation fails if they change.
     local: Files,
     write: Vec<String>,
     delete: Vec<String>,
@@ -570,7 +569,7 @@ fn plan_remote(
     let id = target.id();
     let settings = &target.settings;
     let bare = |label: &str, status: Status| -> Result<LabelPlan> {
-        let (path, local) = local_files(context, label)?;
+        let path = context.config.get_path(context.root, label)?;
         Ok(LabelPlan {
             label: label.to_owned(),
             from: target.from.get(label).cloned(),
@@ -581,7 +580,7 @@ fn plan_remote(
             status,
             snapshot: None,
             files: None,
-            local,
+            local: Vec::new(),
             write: Vec::new(),
             delete: Vec::new(),
             kept: Vec::new(),
@@ -735,10 +734,18 @@ fn plan_remote(
         let mut current = true;
         for label in &target.content {
             let record = read_record(context.root, label)?;
+            let Some(files) = &record.files else {
+                current = false;
+                break;
+            };
             current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
                 && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
-                && record.files.as_ref() == Some(&local_files(context, label)?.1);
+                && get::hash_dir_like(
+                    &context.config.get_path(context.root, label)?,
+                    label,
+                    files,
+                )? == *files;
         }
         if current {
             for label in &target.content {
@@ -841,7 +848,7 @@ fn plan_label(
 ) -> Result<(LabelPlan, Option<String>)> {
     let settings = &target.settings;
     let id = target.id();
-    let (path, local) = local_files(context, label)?;
+    let path = context.config.get_path(context.root, label)?;
     let record = read_record(context.root, label)?;
     let mut plan = LabelPlan {
         label: label.to_owned(),
@@ -853,13 +860,16 @@ fn plan_label(
         status: Status::Current,
         snapshot: None,
         files: None,
-        local: local.clone(),
+        local: Vec::new(),
         write: Vec::new(),
         delete: Vec::new(),
         kept: Vec::new(),
         staging: None,
     };
-    if settings.cue == "if-empty" && !local.is_empty() {
+    if settings.cue == "if-empty" {
+        plan.local = get::hash_dir(&plan.path, label)?;
+    }
+    if !plan.local.is_empty() {
         plan.status = Status::Present;
         plan.version = None;
         plan.previous = None;
@@ -878,6 +888,9 @@ fn plan_label(
             (Some(get::snapshot_id(&files)), Some(files))
         }
     };
+    let formats = expected.as_deref().unwrap_or_default();
+    plan.local = get::hash_dir_like(&plan.path, label, formats)?;
+    let local = &plan.local;
     plan.snapshot = snapshot_id;
     let staging = context.workspace.join("files").join(label);
     let mut downloaded = false;
@@ -934,11 +947,11 @@ fn plan_label(
         | (Some(files), _, Payload::Producer(_) | Payload::Download(_)) => files.clone(),
         _ => {
             download(&mut downloaded)?;
-            get::hash_dir(&staging, from)?
+            get::hash_dir_like(&staging, from, formats)?
         }
     };
     plan.files = Some(remote.clone());
-    if settings.cue == "if-change" && settings.inspect != "none" && local == remote {
+    if settings.cue == "if-change" && settings.inspect != "none" && *local == remote {
         return Ok((plan, None));
     }
     let remote_map: BTreeMap<&str, &str> = remote
@@ -985,11 +998,20 @@ fn plan_label(
                 .iter()
                 .map(|(name, hash)| (name.as_str(), hash.as_str()))
                 .collect();
-            touched
-                .into_iter()
-                .filter(|name| base.get(name.as_str()) != local_map.get(name.as_str()))
-                .cloned()
-                .collect()
+            let mut edited = Vec::new();
+            for name in touched {
+                if let Some(previous) = base.get(name.as_str())
+                    && crate::manifest::matches_record(
+                        &plan.path.join(name),
+                        local_map[name.as_str()],
+                        previous,
+                    )?
+                {
+                    continue;
+                }
+                edited.push(name.clone());
+            }
+            edited
         }
     };
     let mut conflict = None;
@@ -1176,7 +1198,7 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
         }
         expected.sort();
         anyhow::ensure!(
-            get::hash_dir(&new, &label.label)? == expected,
+            get::hash_dir_like(&new, &label.label, &expected)? == expected,
             "Staged {} does not match the planned files; nothing was replaced",
             label.label
         );

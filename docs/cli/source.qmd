@@ -46,7 +46,10 @@ Which remotes are used:
 Arguments override the configured settings for this call. Every selected label is
 checked before anything changes: the remote's metadata is read, the label's
 newest build at or before the selected version is chosen, and the files needed
-are downloaded into private staging and checked against that build's MD5s.
+are downloaded into private staging and checked against that build's
+[per-file digests](get.qmd). Development source keeps the recorded tags
+in the fetch record and checks them on offline reuse. When a producer changes
+algorithms, local edits are checked against the previous fetch's algorithm.
 
 In development source, a pin such as `--version 1.2.4` selects the producer
 build. A fixed archive path works even if the consumer's VERSION is malformed.

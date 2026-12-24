@@ -5,7 +5,7 @@
 //! has a `versions.csv` index (label, version, directory_version, snapshot) and
 //! immutable `files-<sha256>.csv` lists whose identifier is the SHA-256 of their
 //! exact bytes. The byte format follows SATVILab/projr@ab3ce8a
-//! (R/manifest-store.R and src/manifest.cpp). File rows keep the existing MD5
+//! (R/manifest-store.R and src/manifest.cpp). File rows follow the digest
 //! semantics of [`crate::manifest::ManifestRow`]. SHA-256 identifies CSV bytes.
 use crate::manifest::ManifestRow;
 use anyhow::Context;
@@ -80,11 +80,11 @@ pub fn encode_component(label: &str) -> String {
 /// );
 /// ```
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn push_record(out: &mut Vec<u8>, fields: &[&str]) {

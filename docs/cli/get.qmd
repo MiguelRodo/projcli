@@ -7,7 +7,14 @@ and `proj get github` copy directories from another analysis's build. Both follo
 projr 0.9 (`projr_restore()`, `projr_get_local()`, `projr_get_github()`,
 SATVILab/projr@5f915ef `R/restore-build.R`, `R/get.R`, `R/get-install.R`,
 `R/get-project.R`) and share one download path. Every file is checked against the
-build's manifest (MD5 per file) before any destination changes.
+build's manifest before any destination changes.
+
+Development source also reads projr 0.27.0 file digests. Each row can use bare
+MD5 or a lowercase `md5:`, `blake3:` or `sha256:` tag. The digest must contain
+32 lowercase hexadecimal characters for MD5 or 64 for BLAKE3 and SHA-256.
+A single snapshot can mix formats. The SHA-256 in the snapshot filename still
+identifies the exact CSV bytes. Matching local files are checked with their
+recorded algorithms. New projcli captures continue to write bare MD5.
 
 ## proj restore
 

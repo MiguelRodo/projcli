@@ -1357,7 +1357,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   including nested links. Links whose entire paths stay clear of the
   destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
-  projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
+  projr legacy `manifest.csv`) with its recorded digest. Development source
+  accepts lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` per
+  file for restore, get and source. New captures keep writing bare MD5.
+  A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
@@ -1422,14 +1425,14 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
-  private staging, MD5-verified against the remote's snapshot. Under `cue:
+  private staging, verified against the remote's snapshot. Under `cue:
   if-empty`, folders with files are left alone without network access; a pinned
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
-  MD5s): a file the fetch would overwrite or delete that differs from the last
+  digests). A file the fetch would overwrite or delete that differs from the last
   fetch is a conflict. `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
