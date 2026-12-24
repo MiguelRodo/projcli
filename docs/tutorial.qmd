@@ -128,7 +128,7 @@ directories are created.
 
 The generated file omits `build.scripts`, allowing the normal shallow script
 discovery. To choose an exact analysis, add a scripts list as above.
-An explicit `scripts: []` selects no analysis scripts; hooks can still run.
+With no pipeline selected, `scripts: []` skips analysis. Hooks can still run.
 Initialization does not turn an absent scripts key into an empty list.
 
 ## Where to go next
