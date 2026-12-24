@@ -6548,7 +6548,11 @@ transport; the CLI validates values and owns the workflow.
   with `steps: []`. Both selections removed the file under `pre` and `post`
   and kept it under `never`.
   [Upstream setup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-pre.R#L230-L250)
-  runs before execution.
+  runs before execution. The six native cases are recorded in
+  [projr issue 1533](https://github.com/SATVILab/projr/issues/1533).
+- **Independent review.** The [released preview.6 selection logic](https://github.com/MiguelRodo/projcli/blob/712cd9a2daffa9e0a04448252a24ac2de5754194/src/build.rs#L400-L405)
+  treats omitted scripts as active. Its users should set `build.scripts: []`
+  explicitly for upload-only builds.
 - **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
   empty discovery, hooks alone, an empty list and exclusions. It verifies
   hook calls, final and archived bytes, and that a previously staged file
