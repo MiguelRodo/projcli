@@ -1001,6 +1001,11 @@ Amended exact-head CI and independent re-review remain required.
   parent. Reset only the staged collision expectations after that move.
   `tests/test_directory_includes.rs` covers reuse at the same version and
   still rejects unowned collisions before hooks.
+- **Independent review.** Validate all staged directory types and protect
+  the invocation directory, scripts and each phase's hooks before moving
+  anything. An exclusion in one phase cannot cancel another phase's path
+  protection. The CLI regression also runs through a linked temporary root
+  using a physical path for the manifest read.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

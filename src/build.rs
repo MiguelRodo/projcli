@@ -355,7 +355,7 @@ pub fn build_project_with_policies(
             .or(config.settings.execution_directory)
             .unwrap_or(ExecutionDirectory::Native);
         environment.set_working_directory(match execution {
-            ExecutionDirectory::Native => caller_directory,
+            ExecutionDirectory::Native => caller_directory.clone(),
             ExecutionDirectory::Project => project_root.as_std_path().to_owned(),
         });
         let clear_stage = config.settings.clear_stage(
@@ -423,18 +423,6 @@ pub fn build_project_with_policies(
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
         let hooks_config = pipeline_plan.hooks.clone();
-
-        // Extract hooks paths
-        let mut raw_hooks = Vec::new();
-        if let Some(pre_hooks) = &hooks_config.pre {
-            raw_hooks.extend(pre_hooks.iter().cloned());
-        }
-        if let Some(post_hooks) = &hooks_config.post {
-            raw_hooks.extend(post_hooks.iter().cloned());
-        }
-        if let Some(both_hooks) = &hooks_config.both {
-            raw_hooks.extend(both_hooks.iter().cloned());
-        }
 
         // Pre-flight Environment Verification
         let exclusions_only = build_scripts.as_ref().is_some_and(|scripts| {
@@ -517,8 +505,18 @@ pub fn build_project_with_policies(
             }
         }
 
-        // Upfront check for hooks
-        let resolved_hooks = resolve_explicit_scripts(project_root, &raw_hooks)?;
+        // An exclusion in one hook phase cannot remove another phase's protected input.
+        let mut resolved_hooks = Vec::new();
+        let mut raw_hooks = Vec::new();
+        for hooks in [&hooks_config.pre, &hooks_config.post, &hooks_config.both]
+            .into_iter()
+            .flatten()
+        {
+            raw_hooks.extend(hooks.iter().cloned());
+            resolved_hooks.extend(resolve_explicit_scripts(project_root, hooks)?);
+        }
+        let mut seen_hooks = std::collections::HashSet::new();
+        resolved_hooks.retain(|hook| seen_hooks.insert(hook.clone()));
 
         for expected_hook in raw_hooks.iter() {
             if expected_hook.starts_with('!') {
@@ -937,18 +935,6 @@ pub fn build_project_with_policies(
             &initial_version.to_string(false),
             &environment,
         )?;
-        let mut staged_outputs = Vec::new();
-        if !is_dev && run_analysis {
-            for label in config
-                .directories
-                .keys()
-                .filter(|label| crate::paths::is_generated_output(label))
-            {
-                let staged = version_stage.join(label);
-                crate::path_safety::resolve_path(staged.as_std_path(), true)?;
-                staged_outputs.push((staged, config.get_path(project_root, label)?));
-            }
-        }
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
         let mut selected_sources = validation_files.clone();
@@ -1013,6 +999,36 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
+        let mut staged_outputs = Vec::new();
+        if !is_dev && run_analysis {
+            let caller = crate::path_safety::resolve_path(&caller_directory, false)?;
+            for label in config
+                .directories
+                .keys()
+                .filter(|label| crate::paths::is_generated_output(label))
+            {
+                let staged = version_stage.join(label);
+                let identity = crate::path_safety::resolve_path(staged.as_std_path(), true)?;
+                if staged.try_exists()? {
+                    anyhow::ensure!(
+                        staged.is_dir(),
+                        "Staged output is not a directory: {staged}"
+                    );
+                    anyhow::ensure!(
+                        !caller.starts_with(&identity),
+                        "Staged output contains the working directory. Run the build from outside {staged}"
+                    );
+                    for input in &protected_inputs {
+                        anyhow::ensure!(
+                            !crate::path_safety::resolve_path(input.as_std_path(), false)?
+                                .starts_with(&identity),
+                            "Staged output contains a protected input: {input}"
+                        );
+                    }
+                }
+                staged_outputs.push((staged, config.get_path(project_root, label)?));
+            }
+        }
         let mut includes = crate::directory_include::Includes::capture(
             project_root,
             &config,

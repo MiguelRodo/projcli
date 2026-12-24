@@ -72,6 +72,8 @@ Document renderers and hooks keep their own execution rules.
   `.previous-attempt-*` inside the version staging directory before start
   hooks run. Only newly staged results can be promoted. This is separate from
   clearing final results and applies even with `clear-output: never`.
+  Launch outside those staged trees and keep scripts and hooks outside
+  them. The build checks every tree before moving any of them.
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).

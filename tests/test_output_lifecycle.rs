@@ -417,7 +417,7 @@ fn production_retry_promotes_only_the_current_attempt() {
             "scratch/projr/v1.2.4",
         ),
     ] {
-        let project = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = project.path();
         fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
         fs::write(root.join("_projr.yml"), format!(
@@ -471,5 +471,57 @@ raise SystemExit({exit})
             fs::read(entry.path().join("output/failed-only.csv"))
                 .is_ok_and(|bytes| bytes == b"failed-only.csv")
         }));
+    }
+}
+
+#[test]
+fn retry_preflight_preserves_inputs_working_directory_and_all_prior_outputs() {
+    for case in ["script", "hook", "phase-exclusion", "cwd", "file"] {
+        let project = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = project.path();
+        let stage = ".projr/v1.2.4/output";
+        let prior = root.join(stage);
+        fs::create_dir_all(&prior).unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(prior.join("selected.py"), "pass").unwrap();
+        fs::write(root.join("run.py"), "pass").unwrap();
+        fs::write(
+            root.join("start.py"),
+            "from pathlib import Path\nPath('started').touch()",
+        )
+        .unwrap();
+        let selected = format!("{stage}/selected.py");
+        let script = if case == "script" {
+            &selected
+        } else {
+            "run.py"
+        };
+        let hooks = match case {
+            "hook" => format!("pre: [start.py], post: [{selected}]"),
+            "phase-exclusion" => format!("pre: [start.py, {selected}], post: ['!{selected}']"),
+            _ => "pre: [start.py]".into(),
+        };
+        if case == "file" {
+            fs::write(root.join(".projr/v1.2.4/output-alt"), b"not a directory").unwrap();
+        }
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  output: {{path: released}}\n  output-alt: {{path: other}}\nbuild:\n  scripts: [{script}]\n  git: false\n  hooks: {{{hooks}}}\n"
+        )).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_proj"))
+            .args(["build", "--non-interactive", "--project"])
+            .arg(root)
+            .current_dir(if case == "cwd" { &prior } else { root })
+            .env_remove(proj::PROJECT_ROOT_ENV)
+            .env_remove(proj::RUN_CONTEXT_ENV)
+            .env_remove("PROJR_PROFILE")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains("Staged output"),
+            "{case}: {error}"
+        );
+        assert!(!root.join("started").exists(), "{case}");
+        assert_eq!(fs::read(root.join(selected)).unwrap(), b"pass");
     }
 }
