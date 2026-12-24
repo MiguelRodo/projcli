@@ -60,7 +60,10 @@ If an upload, push or later cleanup fails, the analysis may already have succeed
 and some files may already have been uploaded. The command reports failure while
 retaining the successful local release and version. It does not claim to undo
 completed external changes. Check the error and [build records](cli/history.qmd)
-before retrying. A dedicated analysis-free publication retry command remains future work.
+before retrying. In development source, ordinary push-first builds can retry
+from a saved receipt with [proj publish retry](cli/publish.qmd). Receipt creation
+checks that the JSON will fit within 1 MiB even after all sends. Local `latest`
+retries compare the pre-build history under the destination writer claim.
 
 Successful builds and failures with distribution activity retain useful Git-eligible
 records when Git integration is enabled. Earlier failures retain local diagnostics
