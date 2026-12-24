@@ -29,6 +29,10 @@ example `.projr/config/_projr.yml` and `.projr/config/default.yml`) is an error:
 project root, as in projr. Local files take precedence over profiles, earlier
 profiles over later ones, and profiles over the base file.
 
+Each selected configuration file must resolve to a regular file. The reader
+accepts a symbolic link to a regular file and rejects a named pipe without
+waiting for a writer.
+
 ### Choosing profiles
 
 Profiles are chosen in this order:

@@ -836,8 +836,14 @@ pub(crate) fn publish(
                     target.spec.always,
                     &target.spec.inspection,
                 );
-                let effects =
-                    crate::publication::publish_local(root, &[mirror], version, None, frozen)?;
+                let effects = crate::publication::publish_local(
+                    root,
+                    &[mirror],
+                    version,
+                    None,
+                    frozen,
+                    None,
+                )?;
                 for label in &effects {
                     let full = mirror_path(stage, &target.spec, &label, version, false);
                     let empty_path = mirror_path(stage, &target.spec, &label, version, true);

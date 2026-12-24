@@ -77,7 +77,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets, dependencies and archive versions, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -87,10 +87,10 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: archive version check"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
+  Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
@@ -130,7 +130,10 @@ flowchart TB
   once with the run version and are frozen; production builds then check selected
   archive versions (`build.restrictions.not_behind_remote`, read-only) and stop
   before recovery capture and start hooks when a proposed version is not newer.
-  After every read-only preflight check and the recovery capture, just before hooks,
+  For push-first builds, preflight reads history and selected files under
+  one writer claim per existing local `latest` destination. It releases the
+  claim before hooks. A busy claim stops preflight, and absent destinations
+  stay absent. After preflight and recovery capture, just before hooks,
   missing GitHub Releases are created with a
   pending note (projr 0.9 order); a later failure keeps them, possibly empty, and
   successful publication replaces the note. This is not in any published preview.
@@ -143,7 +146,10 @@ flowchart TB
   distribution restores the file's exact bytes. The frozen plan is not reread.
 - Development source (projr 0.9 `build.source` slice): after the archive version
   check, production builds plan their `build.source` fetches (projr
-  `R/build.R:563-566`): remote metadata is read and needed files are downloaded
+  `R/build.R:563-566`). Before staging, projcli rejects input destinations
+  that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
+  directories those links need to traverse before `..`.
+  Remote metadata is read and needed files are downloaded
   and MD5-verified into private staging, and local edits since the last fetch
   stop the build there. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw
@@ -893,7 +899,7 @@ project references during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success and the release boundary, seal the snapshot with sends pending, commit, write the pending receipt with a frozen payload copy and any generated code or package artifacts when pushing, push, then send ordinary local and GitHub destinations, remove the receipt, run end hooks and bump. A push or send failure keeps the commit and skips the bump; when pushing, the receipt remains and blocks the next production build until proj publish retry verifies the copy against the upstream build commit and sends what is pending, which removes the receipt."
+%%| fig-alt: "After local success, commit and save a receipt with frozen files and local latest history and file fingerprints before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local latest history and pending files under the writer claim, skips proven completions and keeps the receipt on conflict."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -901,15 +907,21 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with a frozen copy of the payload<br/>and any generated code/package artifacts"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
-  D -->|"No"| S["Send ordinary local, then GitHub<br/>(from the frozen copy when pushing;<br/>otherwise generate code/package artifacts first)"]
+  D -->|"Yes"| L{"Receipt JSON including all expected<br/>local latest hashes fits within 1 MiB?"}
+  L -->|"No"| O["Keep commit, no receipt,<br/>push, sends or bump"]
+  L -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history and file fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
+  D -->|"No"| S["Send ordinary local, then GitHub<br/>Check each local history CSV and VERSION<br/>against 16 MiB before recording hashes.<br/>When pushing, send frozen files and save expected<br/>local latest fingerprints before writing history.<br/>Otherwise generate code/package artifacts first."]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
   S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]
   F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
-  Q --> T["proj publish retry: verify the copy against<br/>the build commit, require it upstream and<br/>unchanged settings; send what is pending"]
-  T --> Z["Remove receipt;<br/>no hooks or bump"]
+  Q --> T["proj publish retry checks frozen files,<br/>upstream commit and send settings"]
+  T --> U{"Local latest under claim<br/>Pending history and files unchanged<br/>or this build completed?"}
+  U -->|"Conflict or missing evidence"| W["Stop and keep receipt"]
+  U -->|"Yes or no local latest"| Y["Skip verified completions<br/>and send pending destinations"]
+  Y -->|"Success"| Z["Remove receipt;<br/>no hooks or bump"]
+  Y -->|"Failure"| W
 ```
 
 The committed snapshot lists the sends as `pending`. The later Git receipt
@@ -929,4 +941,6 @@ built after the commit and before any send: into the receipt when pushing,
 otherwise into a private temporary workspace. `tests/test_real_git_publication.rs`
 uses a real bare upstream to cover a successful push-first build, a rejected
 push and its refused and successful retries, a send failing after the push and
-its retry from the frozen copy, and a commit-only build.
+its retry from the frozen copy, and a commit-only build. Two checkouts
+publishing to a shared local `latest` destination verify that retry leaves
+a newer publication intact.
