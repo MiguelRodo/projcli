@@ -630,7 +630,7 @@ fn recursive_hook_globs_ignore_read_errors_only_in_retained_attempts() {
         let blocked = root.join(directory).join("blocked");
         fs::create_dir_all(&blocked).unwrap();
         let original = fs::metadata(&blocked).unwrap().permissions();
-        fs::set_permissions(&blocked, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read_dir(&blocked).is_ok();
         let result = command(&root, "build").output();
         fs::set_permissions(&blocked, original).unwrap();
