@@ -532,6 +532,79 @@ fn retry_preflight_preserves_inputs_working_directory_and_all_prior_outputs() {
 }
 
 #[test]
+fn switching_cache_never_turns_a_retained_output_into_analysis() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::create_dir(root.join("analysis")).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+    let configure = |cache: &str, scripts: &str| {
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  output: {{path: released}}\n  cache: {{path: {cache}, projr: true}}\nbuild:\n  scripts: [{scripts}]\n  git: false\n"
+        )).unwrap();
+    };
+    let scripts = "analysis, '!analysis/cache/projr/*/output/*.py'";
+    configure("analysis/cache", scripts);
+    let run = root.join("analysis/run.py");
+    let stage = "analysis/cache/projr/v1.2.4";
+    fs::write(&run, format!(
+        "from pathlib import Path\np = Path('{stage}/output')\np.mkdir(parents=True, exist_ok=True)\n(p / 'old.py').write_text(\"open('stale', 'w').close()\")\nraise SystemExit(3)\n"
+    )).unwrap();
+    assert!(!invoke(&root, "build", None, None).status.success());
+    assert!(root.join(stage).join("output/old.py").is_file());
+    fs::write(&run, "open('ran', 'w').close()").unwrap();
+    let retry = invoke(&root, "build", None, None);
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    fs::remove_file(root.join("ran")).unwrap();
+    let previous = fs::read_dir(root.join(stage))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.join("output/old.py").is_file())
+        .unwrap();
+    let lookalike = root.join(stage).join(".previous-attempt-notes");
+    fs::create_dir(&lookalike).unwrap();
+    fs::write(lookalike.join("notes.py"), "open('notes', 'w').close()").unwrap();
+    configure("scratch", scripts);
+    let preview = invoke(&root, "build-dev", None, None);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(root.join("ran").is_file());
+    assert!(root.join("notes").is_file());
+    assert!(!root.join("stale").exists());
+
+    let output = previous.join("output");
+    let relative = output
+        .strip_prefix(&root)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
+    #[cfg(windows)]
+    let relative = relative.to_ascii_uppercase();
+    for selection in [
+        format!("{relative}/old.py"),
+        format!("{relative}/*.py"),
+        relative,
+        output.join("old.py").to_str().unwrap().to_owned(),
+    ] {
+        configure("scratch", &format!("'{selection}'"));
+        let result = invoke(&root, "build-dev", None, None);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains("retained output"),
+            "{selection}: {error}"
+        );
+        assert!(!root.join("stale").exists());
+    }
+}
+
+#[test]
 fn retry_hook_globs_never_run_old_outputs_or_new_analysis_files() {
     for (cache, stage) in [
         ("", ".projr/v1.2.4"),
@@ -638,7 +711,7 @@ fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_befor
 fn discovery_excludes_the_target_of_an_inactive_linked_hook() {
     for target in [
         "publish.py",
-        ".projr/v1.2.4/.previous-attempt-1/output/notify.py",
+        ".projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output/notify.py",
     ] {
         let project = tempfile::tempdir().unwrap();
         let root = project.path().canonicalize().unwrap();

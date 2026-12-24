@@ -20,6 +20,22 @@ fn metadata_component(value: &str) -> bool {
     })
 }
 
+/// Recognize the generated staging layout even after the selected cache changes.
+pub(crate) fn retained_output(path: &std::path::Path) -> bool {
+    static RETAINED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::RegexBuilder::new(
+            r"(^|/)\.?projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
+        )
+        .case_insensitive(cfg!(windows))
+        .build()
+        .unwrap()
+    });
+    let path = path.to_string_lossy();
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    RETAINED.is_match(&path)
+}
+
 enum Exclusion {
     File(Utf8PathBuf),
     Pattern(glob::Pattern),
@@ -70,6 +86,9 @@ fn walk(
     blocked: &[Utf8PathBuf],
     files: &mut Vec<Utf8PathBuf>,
 ) -> anyhow::Result<()> {
+    if retained_output(directory.as_std_path()) {
+        return Ok(());
+    }
     let mut entries = std::fs::read_dir(directory)
         .with_context(|| format!("Cannot enumerate script directory {directory}"))?
         .collect::<Result<Vec<_>, _>>()
@@ -201,13 +220,22 @@ pub(crate) fn resolve(
         discovered.retain(|file| !excluded(file));
         return Ok(discovered);
     }
+    let resolve_source = |path: &Utf8Path| -> anyhow::Result<Utf8PathBuf> {
+        let resolved = crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        anyhow::ensure!(
+            !retained_output(&resolved),
+            "Cannot run a retained output as a script: {path}"
+        );
+        Utf8PathBuf::from_path_buf(resolved)
+            .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
+    };
     let mut selected = Vec::new();
     for value in selection.iter().filter(|value| !value.starts_with('!')) {
         let value = text(value)?;
         let target = root.join(&value);
         let mut files = Vec::new();
         if target.exists() {
-            crate::path_safety::resolve_path(target.as_std_path(), true)?;
+            resolve_source(&target)?;
             if target.is_dir() {
                 anyhow::ensure!(
                     !metadata_directory(&target),
@@ -237,7 +265,7 @@ pub(crate) fn resolve(
             for part in &parts[..first] {
                 directory.push(part);
             }
-            crate::path_safety::resolve_path(directory.as_std_path(), true)?;
+            resolve_source(&directory)?;
             anyhow::ensure!(
                 !metadata_directory(&directory),
                 "Script glob selection enters project metadata: {value}"
@@ -263,13 +291,7 @@ pub(crate) fn resolve(
         // Each include expands lexically; explicit include order remains authoritative.
         files = files
             .into_iter()
-            .map(|file| {
-                Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
-                    file.as_std_path(),
-                    true,
-                )?)
-                .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
-            })
+            .map(|file| resolve_source(&file))
             .collect::<anyhow::Result<Vec<_>>>()?;
         files.sort();
         for file in files {

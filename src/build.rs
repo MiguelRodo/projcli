@@ -1,3 +1,4 @@
+use crate::script_selection::retained_output;
 use crate::version::{version_get_from, version_set_at_with_sync};
 use crate::yml::ProjConfig;
 use std::fs;
@@ -2569,22 +2570,6 @@ pub(crate) fn resolve_hooks(
     pre.extend(both.iter().cloned());
     post.extend(both);
     Ok(ResolvedHooks { pre, post, inputs })
-}
-
-/// Files left for inspection by earlier attempts are never hook candidates.
-fn retained_output(path: &Path) -> bool {
-    path.ancestors().any(|part| {
-        part.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".previous-attempt-"))
-            && matches!(
-                part.parent()
-                    .and_then(Path::parent)
-                    .and_then(Path::file_name)
-                    .and_then(|name| name.to_str()),
-                Some(".projr" | "projr")
-            )
-    })
 }
 
 fn resolve_hook_patterns(

@@ -80,6 +80,9 @@ Document renderers and hooks keep their own execution rules.
   mappings must stay accessible throughout the move. For example, use
   `input` directly instead of `.projr/v1.2.4/output/../../../input`.
   The build checks every tree before moving any of them.
+  If you move your cache, recursive script selection still skips retained
+  attempts in the old cache. Selecting a script, directory or glob base
+  inside a retained attempt stops the build before analysis.
   Hook patterns such as `hook[12].py` select files at preflight. Retained
   outputs and new matches created during analysis cannot join that run.
   Keep selected hooks in place as regular files. A directory containing

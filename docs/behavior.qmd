@@ -354,7 +354,10 @@ even in a custom cache. In R packages the managed `.Rbuildignore` also
 excludes retained attempts under versioned `projr/` paths, including
 previously selected caches. Start hooks and analysis then see clean output
 paths on retries at the same version. Resolve hook paths by phase at preflight.
-Keep retained outputs out of hook selection on this and later attempts.
+Build and replay skip retained attempt trees when selecting scripts and
+hooks, even after changing caches. Recursive analysis skips these trees
+before reading their contents. Explicit files, directories or glob bases
+inside a retained attempt fail preflight.
 Automatic discovery excludes the resolved targets of inactive hooks,
 including links to retained outputs in unselected pipelines or the other
 build mode.

@@ -87,7 +87,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze hook paths, check<br/>staging moves and archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: skip retained attempts,<br/>freeze hook paths, check staging<br/>moves and archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   V["Source: for production analysis,<br/>set aside prior staged outputs<br/>in a Git-ignored directory"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]

@@ -1062,6 +1062,15 @@ Amended exact-head CI and independent re-review remain required.
   and `ignore: git`. Both retained trees stayed local, the sibling cache file
   shipped and HEAD stayed unchanged. Three Linux suites passed 77 tests
   with three ignored. Rustdoc passed 48 examples with four ignored.
+- **Ponytail review, round 7.** At [88eec18](https://github.com/MiguelRodo/projcli/blob/88eec18d3540e043c7706333b8d9bdd98509ab68/src/script_selection.rs#L67-L98),
+  recursive analysis ran a retained Python output after a cache change.
+  The lifecycle test reproduced the marker write after a failed build,
+  a retry and a preview with another cache. Build and replay now share
+  the generated-path check for scripts and hooks. A directory called
+  `.previous-attempt-notes` still runs its ordinary script. The test also
+  checks direct relative and absolute files, directory and glob selections.
+  Six Linux suites passed 95 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Native Windows case handling awaits CI.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 
