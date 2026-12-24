@@ -585,8 +585,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </nav>
 <div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
-        
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#shared-local-latest-destinations" id="toc-shared-local-latest-destinations" class="nav-link active" data-scroll-target="#shared-local-latest-destinations">Shared local latest destinations</a></li>
+  <li><a href="#other-limits" id="toc-other-limits" class="nav-link" data-scroll-target="#other-limits">Other limits</a></li>
+  </ul>
+</nav>
     </div>
 <!-- main -->
 <main class="content" id="quarto-document-content" tabindex="-1">
@@ -621,6 +628,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>the project’s <code>.projr/manifests</code>;</li>
 <li><code>CHANGELOG.md</code>.</li>
 </ul>
+<p>The 1 MiB limit on <code>publication.json</code> excludes the frozen files. Before pushing, the build checks that the receipt can hold the expected history hashes for every local <code>latest</code> destination. If it cannot, the local commit remains, the build installs no receipt and there is no push or send to retry.</p>
 <p>The build’s own sends read from this copy. If the push or a send fails, the receipt stays, and the next production build is refused until it is resolved.</p>
 <p><code>proj publish retry</code> resolves it. It selects the receipt for the current branch. Pass <code>--version</code> (with or without a leading <code>v</code>) when there are several. In order, it:</p>
 <ol type="1">
@@ -630,19 +638,30 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>checks that the copy’s manifests and changelog are exactly those of the build commit, and that the commit’s subject names the build version;</li>
 <li>checks that the current branch has the build’s upstream and remote, then fetches that branch and requires it to contain the build commit (and, when the build pushed a <code>build.git.tag</code> version tag, requires the upstream tag to name that commit);</li>
 <li>rebuilds the ordinary local and GitHub destinations from the current configuration, with the build’s profile, one-off archive request and <code>@version</code>, <code>@branch</code> and <code>@uuid</code> values, and requires the same send settings;</li>
-<li>sends every destination that is not done, marking the receipt as each starts and finishes, then removes the receipt.</li>
+<li>checks each local <code>latest</code> destination in an unfinished group under its writer claim, using the history and file inventory observed before analysis;</li>
+<li>sends what remains, marking the receipt as each group starts and finishes, then removes the receipt.</li>
 </ol>
-<p>Nothing is sent if any check fails. A retry runs no scripts or hooks, never pushes and leaves the checkout’s version and tracked files unchanged (a local destination inside the project is Git-ignored). The settings compared include each GitHub destination’s API origin and Release branch, and a destination that would write projcli manifests (a <code>manifest</code> field) is refused, since that writes project files after the build commit. If a send fails again, the receipt stays for another retry. GitHub tokens come from the environment, as for builds.</p>
+<p>A failed retry preflight sends nothing. A later failure can leave earlier sends complete. A retry runs no scripts or hooks, never pushes and leaves the checkout’s version and tracked files unchanged (a local destination inside the project is Git-ignored). The settings compared include each GitHub destination’s API origin and Release branch, and a destination that would write projcli manifests (a <code>manifest</code> field) is refused, since that writes project files after the build commit. If a send fails again, the receipt stays for another retry. GitHub tokens come from the environment, as for builds.</p>
 <p>The result is <code>{"published": "v1.2.4"}</code>, and with <code>--machine</code> the same value inside the protocol envelope. The R adapter’s <code>projr_publish_retry(project, version)</code> and Python’s <code>publish_retry(version=...)</code> call this command.</p>
-<p>Limits:</p>
+<section id="shared-local-latest-destinations" class="level2">
+<h2 class="anchored" data-anchor-id="shared-local-latest-destinations">Shared local latest destinations</h2>
+<p>Suppose one checkout pushed <code>v1.2.4</code> but failed to send it. Another checkout then published <code>v1.2.5</code> to the same local <code>structure: latest</code> directory. Retrying the first checkout stops and keeps the receipt. The second checkout’s data, advertised version and history stay intact. Inspect both releases before deciding whether to abandon the older send.</p>
+<p>The receipt records fingerprints of <code>VERSION</code>, <code>VERSION-history.csv</code> and <code>BUILD-history.csv</code>, including missing files, as observed before analysis. The build reads history and files together under one writer claim on each existing local <code>latest</code> destination and releases it before hooks. A busy claim at that point stops the build before it creates a receipt. If a writer takes the claim during analysis and still holds it after the push, the send fails and the receipt remains available for retry. For each pending local <code>latest</code> destination it also records a fingerprint covering selected file names and MD5 hashes, including destination-only files, and the presence of each label directory and its <code>-empty</code> marker. Retry checks both history and inventory, even with <code>inspect: none</code>. The writer checks them again under its claim before installation. This catches a writer that changed data and stopped before updating history.</p>
+<p>Each local history CSV and the generated <code>VERSION</code> must fit within 16 MiB, including the recent builds and label versions in <code>VERSION</code>. If a file exceeds the limit, the writer leaves all three files unchanged. Data files may already have changed, so inspect the destination before retrying.</p>
+<p>Before replacing the three metadata files the writer saves fingerprints of the exact bytes it intends to write. From then on, retry refuses a fresh send even if the original history remains intact. If a send finished before the group was marked done, retry skips it only when the build is still latest, earlier builds match and all three files match the saved result. This preserves intentional reuse of older versions and catches changes even when two edited records agree. If the history conflicts or the receipt lacks the evidence needed to send or skip, retry stops and keeps the receipt.</p>
+<p>The completion check uses publication records. It does not rehash completed destinations or detect later damage to their data or manifest files.</p>
+</section>
+<section id="other-limits" class="level2">
+<h2 class="anchored" data-anchor-id="other-limits">Other limits</h2>
 <ul>
-<li>A destination already entered before a failure is sent again in full. projr instead compares the destination’s history with the receipt and skips work already done, and also refuses when another build has published there since. projcli does not yet record per-destination history tokens, so a retry to a <code>latest</code> destination can replace a newer build that another checkout published in the meantime.</li>
+<li>GitHub and local <code>archive</code> retries lack this check. A GitHub <code>latest</code> retry can still replace a newer publication. In a mixed local group, retrying an already completed <code>archive</code> can fail on its duplicate build ID before a pending <code>latest</code> send.</li>
 <li>The receipt’s own attempt evidence (<code>.projr/attempts/&lt;id&gt;.git.json</code>) is not updated; <code>proj history</code> still shows the build’s failed send.</li>
 <li>A retry cannot push for you. Push the build commit first, for example after integrating a diverged upstream.</li>
 <li>Receipts written before this command existed cannot be retried: send them yourself and remove their directory.</li>
 </ul>
 
 
+</section>
 
 </main> <!-- /main -->
 <script>
