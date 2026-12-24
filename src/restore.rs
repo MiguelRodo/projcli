@@ -303,6 +303,8 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// version's archive is missing. Every label is staged and verified before any
 /// destination is replaced. Without `clear`, local changes are an error.
 /// A remote snapshot missing from the checkout is recorded in its manifest store.
+/// If VERSION is missing, restore creates it under its existing writer claim,
+/// honoring the active profiles' DESCRIPTION synchronization policy.
 pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<RestoreOutcome> {
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
@@ -346,6 +348,14 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
     let version = restore_version(root, request.version.as_deref())?;
+    let sync = config.settings.sync_description_version.unwrap_or(true);
+    let version_path = root.join("VERSION");
+    let missing_version = if version_path.try_exists()? {
+        None
+    } else {
+        crate::path_safety::resolve_path(version_path.as_std_path(), true)?;
+        Some(crate::version::prepare_version_write(root, &version, sync)?)
+    };
     let paths = labels
         .iter()
         .map(|label| config.get_path(root, label))
@@ -383,7 +393,14 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let mut sources = vec![project];
     let mut consulted = None;
     let mut archive = None;
-    if release.iter().any(|needed| *needed) {
+    let needs_payload = release.iter().any(|needed| *needed);
+    // Even a recorded empty snapshot can delete its own archive with --clear.
+    // Resolve the selected local address without fetching any payload.
+    let local = request
+        .destination
+        .as_deref()
+        .is_some_and(|s| s.starts_with("local:"));
+    if needs_payload || (local && todo.contains(&true)) {
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
             .map(|i| labels[i].as_str())
@@ -401,14 +418,20 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             None if !cas_archive => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
             _ => Vec::new(),
         };
-        let covered = wanted
-            .iter()
-            .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
+        let covered = !wanted.is_empty()
+            && wanted
+                .iter()
+                .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
-                consulted = Some(source.name.clone());
-                archive = Some(sources.len());
-                sources.push(source);
+                if let crate::get::Kind::Local { base, .. } = &source.kind {
+                    crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
+                }
+                if needs_payload {
+                    consulted = Some(source.name.clone());
+                    archive = Some(sources.len());
+                    sources.push(source);
+                }
             }
             Ok(None) => {}
             // Every label has a recorded Zenodo origin, so the archive is optional.
@@ -472,8 +495,10 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     if !recovered.is_empty() {
         crate::manifest_store::write_project(root, &recovered)?;
     }
-    if crate::version::version_get_from(root).is_none() && !root.join("VERSION").exists() {
-        crate::version::version_set_at(root, &version)?;
+    if let Some(missing) = missing_version
+        && !version_path.try_exists()?
+    {
+        crate::version::version_set_at_with_sync(root, &missing, sync)?;
     }
     let mut outcomes = Vec::new();
     for (index, label) in labels.iter().enumerate() {
