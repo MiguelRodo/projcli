@@ -469,6 +469,31 @@ p.mkdir()
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symlink_cannot_redirect_a_frozen_hook_at_dispatch() {
+    for replace in [
+        "finish.unlink(); finish.symlink_to('../first.py')",
+        "Path('hooks').rename('saved'); Path('hooks').symlink_to('saved')",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        fs::create_dir(root.join("hooks")).unwrap();
+        fs::write(root.join("_projr.yml"), "directories: {output: {path: released}}\nbuild: {scripts: [analysis.py], hooks: {pre: [first.py, hooks/finish.py]}, git: false}\n").unwrap();
+        fs::write(root.join("analysis.py"), "pass").unwrap();
+        fs::write(
+            root.join("hooks/finish.py"),
+            "open('events','a').write('2')",
+        )
+        .unwrap();
+        fs::write(root.join("first.py"), format!("from pathlib import Path\nopen('events','a').write('1')\nfinish = Path('hooks/finish.py')\n{replace}")).unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert_eq!(fs::read(root.join("events")).unwrap(), b"1");
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("symlink"));
+    }
+}
+
 #[test]
 fn post_hooks_use_only_preflight_matches() {
     let project = tempfile::tempdir().unwrap();

@@ -3247,6 +3247,7 @@ pub(crate) fn execute_script(
     execution: ExecutionDirectory,
     options: Option<&crate::engines::EngineOptions>,
 ) -> anyhow::Result<()> {
+    crate::path_safety::resolve_path(script_path.as_std_path(), true)?;
     // Python can run a directory containing __main__.py if a selected file is replaced.
     anyhow::ensure!(
         script_path.is_file(),

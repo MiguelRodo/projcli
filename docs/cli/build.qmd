@@ -201,7 +201,10 @@ files in order. Current source resolves `pre`, `post` and `both` separately.
 An exclusion in `post` or `both` leaves `pre` unchanged, even with a named
 pipeline. Each pipeline has its own lists. If `pre` and `both` select the
 same file, it runs once at the start and once at the end. Files newly matched after an
-input fetch or an earlier hook do not join the run. See [explicit empty script lists](#explicit-empty-script-lists)
+input fetch or an earlier hook do not join the run. Before starting each hook,
+build and replay check that it is still a regular file and that neither the file
+nor a parent directory is a symlink. This check does not freeze file contents
+or prevent concurrent changes. See [explicit empty script lists](#explicit-empty-script-lists)
 to disable inline and pipeline analysis.
 
 Current source reports directory-enumeration and entry-inspection errors instead

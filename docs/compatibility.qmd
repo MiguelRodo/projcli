@@ -7036,13 +7036,20 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   Replay still requires an exact match, so older records containing
   duplicate aliases can fail verification. Native projr alias behavior is
   unverified.
+- **Round 3 review (new Rust guard).** On `45485f1`, the first hook
+  replaced the second with a symlink to itself and wrote its marker twice.
+  The shared subprocess launcher now repeats the preflight symlink check
+  before testing for a regular file. Replay keeps its checkout boundary check.
+  The Unix regression in `test_output_lifecycle` checks both a linked file
+  and a linked parent directory. Each must stop the build after one marker.
+  Native projr behavior for replacement links remains unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from
   running a replacement directory's `__main__.py`. The plan fixes paths only.
   It provides no content immutability or concurrent writer guarantee.
-- **Local verification.** Linux passed 87 tests across `test_pipelines`,
-  `test_output_lifecycle`,
+- **Local verification.** Linux passed 102 tests across `test_pipelines`,
+  `test_output_lifecycle`, `test_path_safety`,
   `test_real_git_publication`, `test_script_exclusions` and `test_empty_scripts`
   (three ignored), plus 48 doctests (four ignored), warnings-as-errors rustdoc
   and the original CLI help checks for build, build-dev and reproduce.
