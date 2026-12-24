@@ -1489,3 +1489,30 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
     );
     assert!(paths.is_empty());
 }
+
+#[test]
+fn invalid_version_authority_stops_implicit_restore_before_replacing_files() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let input = root.join("input/data.csv");
+    fs::write(&input, b"edited").unwrap();
+    let args = ["restore", "--destination", "local:arch", "--clear"];
+    for invalid in ["broken", "1.2.4-rc.2", "1.2.4.5.6"] {
+        fs::write(&version, invalid).unwrap();
+        let result = proj(&root, &args);
+        assert_eq!(fs::read(&input).unwrap(), b"edited", "{invalid}");
+        assert!(failure(result).contains("VERSION"));
+    }
+    fs::remove_file(&version).unwrap();
+    fs::create_dir(&version).unwrap();
+    failure(proj(&root, &args));
+    assert_eq!(fs::read(&input).unwrap(), b"edited");
+    fs::remove_dir(&version).unwrap();
+    fs::write(&version, b"broken").unwrap();
+    let mut explicit = args.to_vec();
+    explicit.extend(["--version", "1.2.4"]);
+    success(proj(&root, &explicit));
+    assert_eq!(fs::read(&input).unwrap(), b"abc");
+    assert_eq!(fs::read(&version).unwrap(), b"broken");
+}

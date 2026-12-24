@@ -6,7 +6,15 @@ Get the project version based on the `VERSION` file.
 
 Select a project with `--project PATH`, or let the command find the nearest
 folder with a projr configuration (else the current directory). It reads VERSION and prints a version such as `v1.0.0`.
-VERSION can contain plain version text or the supported JSON object.
+In development source, the entire trimmed value must be a project version.
+Use three numeric components, optionally followed by a numeric development
+counter. Examples include `1.2.3`, `v1.2.3-4` and `Version: v1.2.3.4`.
+A JSON object such as `{"major":1,"minor":2,"patch":3,"dev":4}`
+also works. Each number must fit in an unsigned 32-bit integer.
+
+`proj version set` rejects `1.2.3-rc.2`, extra components and malformed
+JSON before modifying VERSION or DESCRIPTION. A build also stops if its
+checkout has an invalid VERSION.
 
 An ordinary `proj version get` requires a readable VERSION file. Version reads
 inside a managed build can use its captured version. `proj version set` and

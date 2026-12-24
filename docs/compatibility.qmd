@@ -4898,6 +4898,29 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Complete project versions and restore selection (projr 0.27.0)
+
+- **Different.** The CLI retains three numeric release components and an
+  optional numeric development counter, plus its JSON input. Upstream
+  [version formats and history](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L132-L164)
+  also allow shorter release formats. Matching those formats and changing
+  the first version of a new project remain separate work.
+- **New guard.** A version-like substring cannot silently become a release.
+  A checkout with an invalid or unreadable VERSION stops implicit restore
+  before it can overwrite local files using an older recorded build.
+  Absent and development versions retain the history fallback. An explicit
+  selection still takes precedence. Compare
+  [upstream restore selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L622-L660).
+- **Evidence.** The previous CLI accepted `1.2.3-rc.2` as a release and
+  replaced edited data on implicit restore with a broken VERSION. Parser
+  tests exercise complete inputs, prefixes, both separators, invalid JSON
+  and overflow. `tests/test_description_sync.rs` covers get, set and build
+  with unchanged metadata. `tests/test_restore_get.rs` compares implicit
+  and explicit restoration with a damaged VERSION.
+- **Ponytail review.** Reuse the checked build reader for implicit restore.
+  The public optional query and numeric remote version ordering stay
+  separate. No native R execution is claimed for this comparison.
+
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
 Approved user deviation from original projr: VERSION is the default authority, and

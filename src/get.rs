@@ -1493,10 +1493,10 @@ pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<R
 }
 
 /// The checkout's VERSION when it names a completed (non-development) build.
-pub(crate) fn completed_version_file(root: &Utf8Path) -> Option<String> {
-    crate::version::version_get_from(root)
+pub(crate) fn completed_version_file(root: &Utf8Path) -> Result<Option<String>> {
+    Ok(crate::version::checked_version_file(root)?
         .filter(|version| version.dev == 0)
-        .map(|version| version.to_string(true))
+        .map(|version| version.to_string(true)))
 }
 
 /// The provider `proj get` reads from.
@@ -1687,10 +1687,10 @@ fn local_producer(
     version: Option<&str>,
 ) -> Result<Producer> {
     let record = project_record(root, version)?;
-    let version = version
-        .map(str::to_owned)
-        .or(record.version.clone())
-        .or_else(|| completed_version_file(root));
+    let version = match version.or(record.version.as_deref()) {
+        Some(version) => Some(version.to_owned()),
+        None => completed_version_file(root)?,
+    };
     Ok(Producer {
         root: Some(root.to_owned()),
         yml: crate::yml::get_combined_yml(profile, root)?,

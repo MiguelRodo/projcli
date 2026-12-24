@@ -1291,7 +1291,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj restore` restores the checkout's exact build version: the completed
   `VERSION`, else the newest completed production attempt in `.projr/attempts`
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
-  `--version` selects another build. Labels default to every declared raw label.
+  A missing or development VERSION allows that fallback. In development
+  source, an invalid or unreadable VERSION stops implicit restore before
+  installation. Project version parsing requires a complete three-component
+  release, an optional numeric development counter or a structured version
+  object. `--version` selects another build. Labels default to every declared raw label.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
   A recorded empty directory needs no remote either.

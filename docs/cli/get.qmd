@@ -32,7 +32,10 @@ proj restore --clear                       # replace local changes
 The version is the checkout's `VERSION` when it names a completed build. On a
 development version, it is the newest completed production build recorded in
 `.projr/attempts` (projr reads `.projr/BUILDLOG.md`; projcli also reads a projr
-BUILDLOG when no attempt record exists).
+BUILDLOG when no attempt record exists). A missing VERSION permits the
+same fallback. In development source, if VERSION exists but is unreadable
+or malformed, implicit restoration stops before changing inputs. Use
+`--version` to choose a known build explicitly.
 
 Restore holds the project's build claim (`.projr/build.lock`) while it runs, so it
 cannot run during a build, from a build script, or alongside another restore. If
