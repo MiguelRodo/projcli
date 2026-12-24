@@ -698,6 +698,74 @@ fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
 }
 
 #[test]
+fn build_protects_the_pinned_archive_from_output_clearing_and_promotion() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original", "later"]);
+    fs::remove_file(store.join("VERSION")).unwrap();
+    for (index, (policy, archive)) in [
+        ("pre", "results/store"),
+        ("post", "results/store"),
+        ("never", "results/store"),
+        #[cfg(unix)]
+        ("pre", "results/required/../../store"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = consumer(
+            &base.join(index.to_string()),
+            Path::new(archive),
+            &format!("  source: {{arch: {{version: '1.2.4'}}}}\n  clear-output: {policy}\n"),
+        );
+        fs::create_dir_all(root.join("results/required")).unwrap();
+        copy(&store, &root.join(archive));
+        fs::write(root.join("analysis.py"), "pass\n").unwrap();
+        let yaml = root.join("_projr.yml");
+        let config = fs::read_to_string(&yaml).unwrap();
+        fs::write(
+            yaml,
+            config.replace("scripts: []", "scripts: [analysis.py]"),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["build"]));
+        assert!(error.contains("overlap local archives"), "{error}");
+        assert_eq!(files(&root.join(archive)), files(&store));
+        assert!(!root.join("input").exists());
+        assert!(!root.join(".projr/source").exists());
+        assert!(!root.join("seen.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn source_staging_cannot_create_a_missing_archive_version_directory_before_dotdot() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    fs::remove_file(store.join("VERSION")).unwrap();
+    let root = consumer(&base, &store, "  source: {arch: {version: '1.2.4'}}\n");
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace(
+            "path: input}",
+            "path: ../store/VERSION/../../consumer/input}",
+        ),
+    )
+    .unwrap();
+    for command in ["source", "build"] {
+        let error = failure(proj(&root, &[command]));
+        assert!(error.contains("overlap local archives"), "{error}");
+        assert!(!store.join("VERSION").exists());
+        assert!(!root.join("input").exists());
+        assert!(!root.join(".projr/source").exists());
+        assert!(!root.join("seen.txt").exists());
+    }
+}
+
+#[test]
 fn source_archive_rejects_equal_and_nested_install_paths_even_with_overwrite() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();

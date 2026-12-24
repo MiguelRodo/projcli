@@ -858,6 +858,13 @@ fn link_directories(
     Ok(())
 }
 
+/// Directories a path must traverse even though a later `..` leaves them.
+fn traversed_parents(path: &Utf8Path) -> impl Iterator<Item = &Utf8Path> {
+    path.ancestors()
+        .filter(|step| step.ends_with(".."))
+        .filter_map(Utf8Path::parent)
+}
+
 /// Rejects destinations that are files or links, contain the project root,
 /// fall inside project metadata, overlap one another or overlap
 /// `protected` source paths (projr `.restore_build_check_paths` and the
@@ -869,6 +876,7 @@ pub(crate) fn check_destinations(
 ) -> Result<()> {
     let overlaps = |a: &std::path::Path, b: &std::path::Path| a.starts_with(b) || b.starts_with(a);
     let mut identities = Vec::new();
+    let mut parents = Vec::new();
     for path in paths {
         if let Ok(metadata) = fs::symlink_metadata(path) {
             anyhow::ensure!(
@@ -877,6 +885,13 @@ pub(crate) fn check_destinations(
             );
         }
         identities.push(crate::path_safety::resolve_path(path.as_std_path(), true)?);
+        // Stage::beside creates missing parents even when a later .. backs out.
+        for parent in traversed_parents(path) {
+            if !parent.try_exists()? {
+                let resolved = crate::path_safety::resolve_path(parent.as_std_path(), true)?;
+                parents.push((path, Utf8PathBuf::try_from(resolved)?));
+            }
+        }
     }
     if let Some(root) = root {
         let root =
@@ -912,20 +927,12 @@ pub(crate) fn check_destinations(
                 !root.starts_with(&identity) && !protected(&identity),
                 "Overlapping or protected restore directory: {path}"
             );
-            // Stage::beside creates missing parents even when a later .. backs out.
-            for step in path.ancestors().filter(|step| step.ends_with("..")) {
-                let parent = step.parent().context("Restore path has no parent")?;
-                if !parent.try_exists()? {
-                    let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
-                        parent.as_std_path(),
-                        true,
-                    )?)?;
-                    anyhow::ensure!(
-                        !protected(&crate::path_safety::portable_path_key(&resolved)),
-                        "Overlapping or protected restore directory: {path}"
-                    );
-                }
-            }
+        }
+        for (path, resolved) in &parents {
+            anyhow::ensure!(
+                !protected(&crate::path_safety::portable_path_key(resolved)),
+                "Overlapping or protected restore directory: {path}"
+            );
         }
     }
     for (index, identity) in identities.iter().enumerate() {
@@ -936,13 +943,26 @@ pub(crate) fn check_destinations(
                 paths[index]
             );
         }
-        for path in protected {
-            let protected = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+    }
+    for path in protected {
+        // A clear can break the archive path without touching its final target.
+        for parent in traversed_parents(path) {
+            let required = crate::path_safety::resolve_path(parent.as_std_path(), false)?;
             anyhow::ensure!(
-                !overlaps(identity, &protected),
+                !identities.iter().any(|dest| required.starts_with(dest)),
                 "The download destination overlaps the source: {path}"
             );
         }
+        let source = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+        anyhow::ensure!(
+            !identities
+                .iter()
+                .any(|identity| overlaps(identity, &source))
+                && !parents
+                    .iter()
+                    .any(|(_, parent)| parent.as_std_path().starts_with(&source)),
+            "The download destination overlaps the source: {path}"
+        );
     }
     Ok(())
 }

@@ -1052,11 +1052,13 @@ fn plan_label(
 /// by two remotes, or overlapping directories, are errors; so are local edits
 /// under `conflict: error` (a [`Conflict`]). The caller supplies the credential
 /// policy for its own project or the automatic fetch of a newly cloned producer.
+/// Builds include managed output and staging paths in archive protection.
 pub(crate) fn plan(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     profile: Option<&str>,
     targets: &[Target],
+    managed_outputs: impl IntoIterator<Item = Utf8PathBuf>,
     credentials: ReadCredentials<'_>,
 ) -> Result<Plan> {
     let targets: Vec<&Target> = targets
@@ -1116,6 +1118,8 @@ pub(crate) fn plan(
     let fetch = context.present.len() != labels.len();
     // A different label can overwrite an archive even when its own fetch is skipped.
     // Check every destination before staging, then read the same resolved archives.
+    let mut writes = paths.clone();
+    writes.extend(managed_outputs);
     let mut bases = Vec::new();
     let mut local_archives = Vec::new();
     for target in &targets {
@@ -1137,7 +1141,7 @@ pub(crate) fn plan(
                     *archive,
                     *append,
                     None,
-                    &paths,
+                    &writes,
                 )?;
                 if !append {
                     break;
@@ -1148,7 +1152,7 @@ pub(crate) fn plan(
         local_archives.push(local);
     }
     if !bases.is_empty() {
-        get::check_destinations(None, &paths, &bases)
+        get::check_destinations(None, &writes, &bases)
             .context("build.source destinations must not overlap local archives")?;
     }
     let mut plans = Vec::new();
@@ -1661,7 +1665,8 @@ fn source_with_credentials(
             }
         }
     }
-    let prepare = |targets: &[Target]| plan(root, &validated, Some(&profile), targets, credentials);
+    let prepare =
+        |targets: &[Target]| plan(root, &validated, Some(&profile), targets, [], credentials);
     let plan = match prepare(&targets) {
         Err(error) if error.is::<Conflict>() && request.conflict.is_none() && interactive => {
             let Some(choice) = ask(&error.to_string())? else {

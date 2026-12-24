@@ -1432,6 +1432,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   producer label, resolved archive, version and local file hashes all match.
   An older record without `source_id` still protects local edits and needs one
   successful check against the source before it can support offline reuse.
+  When a fetch needs a local archive, projcli checks its resolved path against
+  raw destinations and, for builds, managed outputs and the active staging
+  directory. This includes directories staging would create before `..`.
+  An overlap stops the operation before installing inputs or running hooks.
   Exact pins are checked against manifest history without requiring the
   archive's latest VERSION. The archive pin and BUILDLOG identify the selected build even when a
   label's most recent snapshot came from an earlier build. The fetched inputs

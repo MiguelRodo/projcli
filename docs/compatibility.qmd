@@ -530,6 +530,22 @@ below. Local R/Docker workloads have not been run.
   Discovery fixtures check the earlier publisher, exclude a later mapping,
   refuse stale addresses, mappings and edits offline, and distinguish an
   exact pin from latest when VERSION is missing.
+- **New safeguards after Ponytail review, round 9.** The [projr 0.27.0
+  source planner](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R)
+  remains the reference for fetch selection. Both new `test_source` fixtures
+  unexpectedly succeeded on `2cf88f7`. A build could clear its archive under
+  `results` and a fetch could create a directory at the archive's missing
+  VERSION path. Builds now check the same managed outputs used for recovery
+  and the active stage against resolved local archives before installation
+  or hooks. The shared destination check includes missing parents before
+  `..` even without a project root. Local review reproduced the reverse case
+  too. Clearing `results` could remove a directory on the way to an archive
+  outside it. The check now protects those intermediate paths.
+- **Round 9 verification.** Linux passed 106 tests in the five round 8 suites
+  plus `test_path_safety` and `test_output_lifecycle`. The new cases verify
+  archive bytes under pre, post and disabled clearing, absence of a new
+  VERSION directory, unchanged inputs and no hook or fetch record. Rustdoc
+  passed 48 examples with four ignored and generated docs with warnings denied.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

@@ -886,16 +886,6 @@ pub fn build_project_with_policies(
                 },
             )?;
         }
-        // Plan raw-input fetches before any project or remote change, as projr does:
-        // verified downloads go to private staging only, and local edits since the
-        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
-        let source_plan = crate::source::plan(
-            project_root,
-            &config,
-            Some(&profile_text),
-            &source_targets,
-            crate::get::ReadCredentials::Registered(&environment),
-        )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
         let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())
@@ -911,6 +901,24 @@ pub fn build_project_with_policies(
             !version_stage.try_exists()? || version_stage.is_dir(),
             "Build staging path is not a directory: {version_stage}"
         );
+        // Recovery can replace managed outputs even in a preview.
+        let managed_outputs = config
+            .directories
+            .keys()
+            .filter(|label| crate::paths::is_managed_output(label))
+            .map(|label| config.get_path(project_root, label))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        // Plan raw-input fetches before any project or remote change, as projr does:
+        // verified downloads go to private staging only, and local edits since the
+        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
+        let source_plan = crate::source::plan(
+            project_root,
+            &config,
+            Some(&profile_text),
+            &source_targets,
+            managed_outputs.iter().chain([&version_stage]).cloned(),
+            crate::get::ReadCredentials::Registered(&environment),
+        )?;
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
@@ -1167,11 +1175,11 @@ pub fn build_project_with_policies(
                 managed.push(entry.path());
             }
         }
-        for (label, _) in &config.directories {
-            if crate::paths::is_managed_output(label) {
-                managed.push(config.get_path(project_root, label)?.into_std_path_buf());
-            }
-        }
+        managed.extend(
+            managed_outputs
+                .into_iter()
+                .map(camino::Utf8PathBuf::into_std_path_buf),
+        );
         let root_identity = crate::path_safety::resolve_path(project_root.as_std_path(), false)?;
         for input in &selected_sources {
             // Reject links along the original path before canonicalizing its namespace.

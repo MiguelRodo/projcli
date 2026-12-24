@@ -79,6 +79,15 @@ example, a fetch into `input` could delete an archive at `input/arch`.
 Both `proj source` and builds reject that layout before changing inputs or
 fetch records. The same rule covers an input inside the archive, an identical
 path and overlaps across labels. `--conflict remote` cannot override it.
+A build also checks the archive against managed output directories and the
+active staging directory. Keep the archive outside these directories even
+with `clear-output: never`, since promotion or recovery can still replace files.
+Avoid paths such as `store/VERSION/../../input` when `store` is the archive.
+Staging would create the missing `VERSION` directory before following `..`,
+so the fetch stops before installation or hooks. Archive paths also cannot
+depend on a directory the build may clear. For example, clearing `results`
+would break `results/required/../../store` by deleting `required`.
+
 In a versioned archive such as `store/raw-data/v1.2.4`, `raw-data` cannot be
 a symbolic link. Version directories, including `v1.2.4-empty`, cannot link
 into any selected input or its parents. They also cannot pass through an
