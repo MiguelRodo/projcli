@@ -10,7 +10,10 @@ SATVILab/projr@5f915ef `R/restore-build.R`, `R/get.R`, `R/get-install.R`,
 build's manifest (MD5 per file) before any destination changes.
 For local archives laid out as `<base>/<label>/<version>`, keep the label
 directory directly under the base. Restore and get reject a symbolic link at
-`<label>` because it can redirect the lookup into a download destination.
+`<label>` or the requested version directory because it can redirect the
+lookup into a download destination. This includes the `-empty` variant.
+When the archive omits the label, the version check runs under the base.
+Latest layouts with appended labels check both `<label>` and `<label>-empty`.
 
 ## proj restore
 

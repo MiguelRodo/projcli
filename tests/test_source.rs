@@ -597,6 +597,9 @@ fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
     let base = temporary.path().canonicalize().unwrap();
     let (_, inner) = producer(&base.join("inner"), &["original"]);
     let (outer, store) = producer(&base.join("outer"), &[]);
+    // The new manifest matches the top-level files. Only the old nested copy
+    // needs deletion, so the planner never downloads the new payload.
+    fs::write(outer.join("input/data.csv"), "original").unwrap();
     copy(&inner.join("raw-data"), &outer.join("input/payload"));
     success(proj(&outer, &["build"]));
     let root = consumer(
@@ -609,40 +612,13 @@ fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
     let records = files(&root.join(".projr/source"));
     let yaml = root.join("_projr.yml");
     let config = fs::read_to_string(&yaml).unwrap();
-    fs::write(
-        &yaml,
-        config.replace(&yaml_path(&store), &yaml_path(&inner)),
-    )
-    .unwrap();
-    let payload = root.join("input/payload");
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/keep"), "present").unwrap();
     let label = inner.join("raw-data");
-    assert_eq!(files(&payload), files(&label));
-    fs::rename(&label, base.join("original")).unwrap();
-    std::os::unix::fs::symlink(&payload, &label).unwrap();
+    let archive = files(&label);
+    let nested = root.join("input/payload");
+    let switched = config.replace(&yaml_path(&store), &yaml_path(&inner));
     fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
-    for args in [
-        &["source"][..],
-        &["build"],
-        &["restore", "--destination", "local:arch", "--clear"],
-        &[
-            "get",
-            "local",
-            "--remote",
-            "arch",
-            "--label",
-            "raw-data",
-            "--out",
-            "downloads",
-        ],
-    ] {
-        let error = failure(proj(&root, args));
-        assert!(error.contains("symbolic links"), "{error}");
-        assert_eq!(files(&root.join("input")), input);
-        assert_eq!(files(&root.join(".projr/source")), records);
-        assert!(!root.join("seen.txt").exists());
-        assert!(!root.join("downloads").exists());
-    }
-
     // A skipped producer label can still point into another label's install.
     let mapped = config
         .replace("  output:", "  raw-copy: {path: copy}\n  output:")
@@ -650,17 +626,75 @@ fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
             "  source: {arch: {",
             "  source: {other: {content: {raw-copy: raw-data}, cue: if-empty}, arch: {content: [raw-data],",
         );
-    fs::create_dir(root.join("copy")).unwrap();
-    fs::write(root.join("copy/keep"), "present").unwrap();
-    fs::write(
-        &yaml,
-        format!("{mapped}    other: {{path: {}}}\n", yaml_path(&inner)),
-    )
-    .unwrap();
-    let error = failure(proj(&root, &["source"]));
-    assert!(error.contains("symbolic links"), "{error}");
-    assert_eq!(files(&root.join("input")), input);
-    assert_eq!(files(&root.join(".projr/source")), records);
+    for (link, payload) in [
+        (label.join("v1.2.4"), nested.join("v1.2.4")),
+        (label.clone(), nested.clone()),
+    ] {
+        let backup = base.join("original");
+        fs::rename(&link, &backup).unwrap();
+        std::os::unix::fs::symlink(&payload, &link).unwrap();
+        assert_eq!(files(&label), archive);
+        fs::write(&yaml, &switched).unwrap();
+        for args in [
+            &["source"][..],
+            &["build"],
+            &["restore", "--destination", "local:arch", "--clear"],
+            &[
+                "get",
+                "local",
+                "--remote",
+                "arch",
+                "--label",
+                "raw-data",
+                "--out",
+                "downloads",
+            ],
+        ] {
+            let error = failure(proj(&root, args));
+            assert!(error.contains("symbolic links"), "{error}");
+            assert_eq!(files(&root.join("input")), input);
+            assert_eq!(files(&root.join(".projr/source")), records);
+            assert!(!root.join("seen.txt").exists());
+            assert!(!root.join("downloads").exists());
+        }
+
+        fs::write(
+            &yaml,
+            format!("{mapped}    other: {{path: {}}}\n", yaml_path(&inner)),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["source"]));
+        assert!(error.contains("symbolic links"), "{error}");
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        assert_eq!(files(&label), archive);
+        fs::remove_file(&link).unwrap();
+        fs::rename(&backup, &link).unwrap();
+    }
+    for (settings, relative) in [
+        ("structure: latest", "raw-data-empty"),
+        ("structure: archive", "raw-data/v1.2.4-empty"),
+        ("path-append-label: false", "v1.2.4"),
+    ] {
+        let link = inner.join(relative);
+        std::os::unix::fs::symlink(&nested, &link).unwrap();
+        fs::write(
+            &yaml,
+            switched.replace("arch: {path:", &format!("arch: {{{settings}, path:")),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["source"]));
+        assert!(error.contains("symbolic links"), "{error}");
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        fs::remove_file(link).unwrap();
+    }
+    // An unrelated version outside the install can coexist with the selected pin.
+    std::os::unix::fs::symlink(store.join("raw-data/v1.2.4"), label.join("v1.2.3")).unwrap();
+    fs::write(&yaml, switched).unwrap();
+    success(proj(&root, &["source"]));
+    assert!(!nested.exists());
+    assert_eq!(files(&root.join("input")), files(&label.join("v1.2.4")));
 }
 
 #[test]

@@ -1414,8 +1414,15 @@ raw destination against every selected local archive. Equal paths and nesting
 in either direction fail, including when another label would write over an
 archive whose own fetch would skip a populated directory.
 For versioned local archives with appended labels, source, get and restore
-reject symbolic links at the intermediate producer label directory. An absent
-directory still permits offline pin reuse.
+reject symbolic links at the intermediate producer label directory. Get and
+restore also check both the full and empty paths for the requested version.
+Before any source sync, including deletion alone, the planner checks version
+links immediately under each selected producer label against all raw
+destinations. This includes older versions that could supply unchanged
+snapshots and labels skipped while another fetch runs. With no appended label
+it checks the version entries directly under the archive base. In a latest
+layout with appended labels, both the label and its empty variant must be
+free of symbolic links. An absent directory still permits offline pin reuse.
 
 Read-only `remotes.url` registrations (projr 0.15/0.16) download one HTTPS
 file, verify an optional SHA-256 pin, optionally extract a ZIP with the shared

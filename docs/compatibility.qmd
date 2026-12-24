@@ -330,6 +330,20 @@ below. Local R/Docker workloads have not been run.
   across `test_source`, `test_restore_get` and `test_configured_restore`. A
   separate switched-pin probe confirmed that source, build and restore all
   refused the link and preserved the payload and fetch record.
+- **New safeguard from Ponytail review, round 4.** After a pin switch,
+  matching files can leave only deletions. The first Unix regression run
+  incorrectly succeeded with `raw-data/v1.2.4` linked into the input.
+  Source now checks links among the selected producer’s immediate version
+  entries against all destinations, even for skipped labels. This shallow
+  check covers earlier snapshots without scanning their payloads. An
+  unresolved version link fails closed. A link to a separate older version
+  outside the input still permits sync. Get and restore check the requested
+  full and empty roots directly. The extended `test_source` fixture checks
+  all four commands, mapped skips, latest and archive empty variants,
+  omitted label directories, and unchanged archive, input and record bytes.
+  Linux passed 50 tests across `test_source`, `test_restore_get` and
+  `test_configured_restore`, plus 48 doctests (four ignored) and strict
+  rustdoc. The separate label-link probe still preserved bytes and records.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

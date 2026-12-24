@@ -350,11 +350,9 @@ pub(crate) struct Source {
     pub(crate) name: String,
 }
 
-/// Reject a linked intermediate directory before the version lookup can follow it.
-/// Missing labels are valid for offline pins and unpublished archives.
-pub(crate) fn check_archive_label(base: &Utf8Path, label: &str) -> Result<()> {
-    let path = base.join(label);
-    match fs::symlink_metadata(&path) {
+/// Missing directories are valid for offline pins and unpublished archives.
+fn reject_link(path: &Utf8Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             anyhow::bail!("Cannot verify symbolic links in {path}.")
         }
@@ -364,17 +362,70 @@ pub(crate) fn check_archive_label(base: &Utf8Path, label: &str) -> Result<()> {
     }
 }
 
+/// Protect local payloads even when a sync only deletes files. Source planning
+/// can skip a label or reuse an older version without opening its manifest.
+pub(crate) fn check_archive_label(
+    base: &Utf8Path,
+    label: &str,
+    archive: bool,
+    append: bool,
+    version: Option<&str>,
+    destinations: &[Utf8PathBuf],
+) -> Result<()> {
+    let directory = if append {
+        base.join(label)
+    } else {
+        base.to_owned()
+    };
+    if append {
+        reject_link(&directory)?;
+    }
+    if !archive {
+        if append {
+            reject_link(&base.join(format!("{label}-empty")))?;
+        }
+        return Ok(());
+    }
+    if let Some(version) = version {
+        reject_link(&directory.join(version))?;
+        return reject_link(&directory.join(format!("{version}-empty")));
+    }
+    // Only inspect links immediately under the selected producer label.
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("Cannot list {directory}")),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // Version links can differ in case on case-insensitive filesystems.
+        let lower = name.to_ascii_lowercase();
+        let version = lower.strip_suffix("-empty").unwrap_or(&lower);
+        if check_version(version).is_ok() {
+            let path = directory.join(name);
+            check_destinations(None, destinations, std::slice::from_ref(&path))
+                .with_context(|| format!("Cannot verify symbolic links in {path}."))?;
+        }
+    }
+    Ok(())
+}
+
 impl Source {
-    /// Check each selected label when it sits between the archive base and version.
-    pub(crate) fn check_archive_labels(&self, labels: &[String]) -> Result<()> {
+    /// Check the selected payload roots before any destination changes.
+    pub(crate) fn check_archive_labels(&self, labels: &[String], version: &str) -> Result<()> {
         if let Kind::Local {
             base,
-            archive: true,
-            append: true,
+            archive,
+            append,
         } = &self.kind
         {
             for label in labels {
-                check_archive_label(base, label)?;
+                check_archive_label(base, label, *archive, *append, Some(version), &[])?;
             }
         }
         Ok(())
@@ -1943,7 +1994,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
     let mut protected = Vec::new();
     for source in &sources {
-        source.check_archive_labels(&labels)?;
+        source.check_archive_labels(&labels, &version)?;
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
             Kind::Project { root, dirs } => {

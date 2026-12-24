@@ -67,7 +67,14 @@ Both `proj source` and builds reject that layout before changing inputs or
 fetch records. The same rule covers an input inside the archive, an identical
 path and overlaps across labels. `--conflict remote` cannot override it.
 In a versioned archive such as `store/raw-data/v1.2.4`, `raw-data` cannot be
-a symbolic link. For mapped labels, this check uses the producer's name.
+a symbolic link. Version directories, including `v1.2.4-empty`, cannot link
+into any selected input or its parents. The check covers older versions and
+runs even when sync only deletes files. It lists the version entries directly
+under each selected producer label, or under the base with
+`path-append-label: false`, without walking their contents. A version link
+that cannot be resolved stops the sync. Latest layouts with an appended
+label reject links at both `raw-data` and `raw-data-empty`. For mapped labels,
+these checks use the producer's name.
 
 Development source saves a SHA-256 digest called `source_id` in each archive
 or download fetch record. The digest lets proj compare addresses and selections

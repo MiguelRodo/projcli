@@ -1123,9 +1123,17 @@ pub(crate) fn plan(
             append,
         }) = &local
         {
-            if *archive && *append {
-                for label in &target.content {
-                    get::check_archive_label(base, target.producer_label(label))?;
+            for label in &target.content {
+                get::check_archive_label(
+                    base,
+                    target.producer_label(label),
+                    *archive,
+                    *append,
+                    None,
+                    &paths,
+                )?;
+                if !append {
+                    break;
                 }
             }
             bases.push(base.clone());
