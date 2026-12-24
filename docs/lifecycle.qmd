@@ -89,7 +89,7 @@ flowchart TB
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze hook paths, check<br/>staging moves and archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
-  V["Source: for production analysis,<br/>set aside prior staged outputs"]
+  V["Source: for production analysis,<br/>set aside prior staged outputs<br/>in a Git-ignored directory"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
@@ -141,7 +141,8 @@ flowchart TB
   pending note (projr 0.9 order); a later failure keeps them, possibly empty, and
   successful publication replaces the note. This is not in any published preview.
 - Before start hooks, production analysis sets aside earlier staged
-  `output*` directories for this version. Previews keep their staged
+  `output*` directories for this version. The new directory gets its own
+  `.gitignore` before the first move. Previews keep their staged
   data. This step leaves final results and other cache files alone.
 - Development source (projr 0.9 one-off archives): `--archive-local` and
   `--archive-github` add the title `archive` to the selected destinations during

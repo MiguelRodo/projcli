@@ -348,11 +348,14 @@ output promotion is disabled. Run context freezes
 the base and version before hooks and scripts, including an unversioned preview.
 Before production analysis, move any prior staged trees for the declared
 `output*` labels into a fresh `.previous-attempt-*` directory at the same
-version. Start hooks and analysis then see clean output paths, even on a
-retry with the same version. Resolve hook paths by phase at preflight.
+version. Before moving the first tree, write a local `.gitignore` containing
+`*` in that directory so ordinary Git staging skips the retained files
+even in a custom cache. Start hooks and analysis then see clean output
+paths on retries at the same version. Resolve hook paths by phase at preflight.
 Keep retained outputs out of hook selection on this and later attempts.
 Automatic discovery excludes the resolved targets of inactive hooks,
-including symlinks in unselected pipelines or the other build mode.
+including links to retained outputs in unselected pipelines or the other
+build mode.
 Build and replay check that each selected hook remains a regular file
 without symlinks at dispatch. Its contents can change. Preflight rejects
 moves that would break access to the working directory, temporary storage,

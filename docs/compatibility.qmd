@@ -1043,6 +1043,16 @@ Amended exact-head CI and independent re-review remain required.
   raw, output and temporary directory cases remain enabled on Windows.
   Eleven Linux suites passed 118 tests with three ignored. Native Windows
   verification of the fix remains pending.
+- **Ponytail review, round 5.** Moving failed results in a custom cache
+  could take them outside the original Git ignore rules. Use the internal
+  staging ignore writer inside each new retention directory before moving
+  files. In `tests/test_real_git_publication.rs` the retry keeps the failed
+  CSV locally while the commit contains the new result and a sibling cache
+  file. The Unix lifecycle test now also links an inactive production hook
+  to a retained result. Discovery excludes that target without blocking
+  preview, and production still rejects the symlink.
+  Four Linux suites passed 82 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Exact-head platform CI remains pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

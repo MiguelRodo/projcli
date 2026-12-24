@@ -2421,6 +2421,7 @@ fn set_aside_outputs(
         );
         if !created {
             fs::create_dir(previous).with_context(|| format!("Cannot create {previous}"))?;
+            crate::ignore::ignore_stage_contents(previous)?;
             created = true;
         }
         let label = staged.file_name().context("Missing staged output label")?;
@@ -2653,7 +2654,7 @@ fn resolve_hook_patterns(
                 selected,
             )?)?;
             anyhow::ensure!(
-                !retained_output(file.as_std_path()),
+                !selected || !retained_output(file.as_std_path()),
                 "Cannot run a retained output as a hook: {file}"
             );
             if !final_files.contains(&file) {

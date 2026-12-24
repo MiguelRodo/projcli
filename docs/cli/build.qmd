@@ -70,8 +70,9 @@ Document renderers and hooks keep their own execution rules.
   result, you can inspect it at the usual safe path. The next production
   analysis for that version moves the declared `output*` trees under
   `.previous-attempt-*` inside the version staging directory before start
-  hooks run. Only newly staged results can be promoted. This is separate from
-  clearing final results and applies even with `clear-output: never`.
+  hooks run. Git ignores the contents of this new directory even if you track
+  other files in the cache. Only newly staged results can be promoted,
+  even with `clear-output: never`. Final clearing is a separate step.
   Launch outside those staged trees. Keep temporary storage, scripts, hooks,
   configured Rscript and Python interpreter paths outside them too. Directory
   mappings must stay accessible throughout the move. For example, use
@@ -82,7 +83,8 @@ Document renderers and hooks keep their own execution rules.
   Keep selected hooks in place as regular files. A directory containing
   `__main__.py` or a symlink in place of a selected hook stops the run.
   If a production hook links to `publish.py`, automatic discovery in
-  `build-dev` skips `publish.py` even when that hook is inactive.
+  `build-dev` skips `publish.py` even when that hook is inactive. A link to
+  a retained output also leaves preview analysis free to run.
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).

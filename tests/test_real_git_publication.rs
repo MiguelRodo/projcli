@@ -667,6 +667,66 @@ fn rejected_real_push_preserves_successful_local_release_and_skips_next_dev_bump
 }
 
 #[test]
+fn retry_keeps_failed_outputs_private_in_a_git_tracked_cache() {
+    let fixture = Fixture::new(false);
+    let root = &fixture.root;
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap().replace(
+        "cache: {path: cache}",
+        "cache: {path: cache, projr: true, ignore: rbuild}",
+    );
+    fs::write(config, yaml).unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        "/cache/projr/*/output/\n/cache/projr/*/manifest.csv\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("analysis.py"),
+        r#"import os
+from pathlib import Path
+out = Path('cache/projr/v1.2.4/output')
+out.mkdir(parents=True, exist_ok=True)
+if os.environ['PROJCLI_TEST_FAIL_ANALYSIS'] == '1':
+    (out / 'failed-only.csv').write_bytes(b'failed')
+    raise SystemExit(17)
+(out / 'good.csv').write_bytes(b'good')
+(out.parent / 'track.txt').write_bytes(b'track')
+"#,
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "track cache except staged outputs"]);
+    assert!(!fixture.build(true).status.success());
+    let stage = root.join("cache/projr/v1.2.4");
+    assert_eq!(
+        fs::read(stage.join("output/failed-only.csv")).unwrap(),
+        b"failed"
+    );
+
+    let retry = fixture.build(false);
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert!(
+        fs::read_dir(stage)
+            .unwrap()
+            .map(Result::unwrap)
+            .any(|entry| {
+                fs::read(entry.path().join("output/failed-only.csv"))
+                    .is_ok_and(|bytes| bytes == b"failed")
+            })
+    );
+    assert_eq!(fixture.git(&["show", "HEAD:released/good.csv"]), b"good");
+    assert_eq!(
+        fixture.text(&["ls-tree", "-r", "--name-only", "HEAD", "cache"]),
+        "cache/projr/v1.2.4/track.txt"
+    );
+}
+
+#[test]
 fn analysis_failure_is_not_publication_failure_and_changes_neither_git_reference() {
     let fixture = Fixture::new(true);
     let initial = fixture.text(&["rev-parse", "HEAD"]);
