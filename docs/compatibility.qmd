@@ -6560,7 +6560,10 @@ transport; the CLI validates values and owns the workflow.
   regression covers explicit scripts and a pipeline whose only entry is an
   exclusion. Independent review also exercised a mock Quarto project
   where excluding QMD files left a root script active. Bookdown rejected
-  the same exclusion-only selection. The guides now distinguish them.
+  the same exclusion-only selection. Further review found that the guides
+  implied Bookdown always needs explicit chapters. They now distinguish
+  that rejection from automatic rendering with no script list or selected
+  pipeline (`src/pipeline.rs`, `src/build.rs`, `src/engines.rs`).
 - **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
   empty discovery, hooks alone, an empty list and exclusions. It verifies
   hook calls, final and archived bytes, and that a previously staged file

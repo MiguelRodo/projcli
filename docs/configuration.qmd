@@ -369,12 +369,14 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   `build.github` are rejected (projr 0.9).
 - **`scripts`**: An optional list of explicit script paths or glob patterns to execute during the build pipeline.
   - Globbing patterns are supported. An empty list supplies no inline entries.
-    A selected pipeline can still supply scripts or trigger discovery through exclusions. See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
+    A selected pipeline can still supply entries. See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
   - Prefix a pattern with `!` to exclude matching files from execution, or write the entry as `- exclude: scratch.R` (as in projr). An empty entry fails with a hint to quote `"!scratch.R"`, use `- exclude:`, or use `scripts: []`.
-  - In development source, a combined list containing only exclusions filters
-    automatic discovery. For Quarto this filters both native project inputs
-    and top-level scripts. Bookdown requires explicit selections and rejects
-    exclusion-only lists before clearing.
+  - With no script list and no selected pipeline, discovery renders a Quarto
+    or Bookdown project even without top-level scripts. That render alone
+    can trigger output clearing.
+  - In development source, an exclusion-only combined list filters discovery
+    in plain projects and filters native inputs and top-level scripts in Quarto.
+    Bookdown rejects exclusion-only lists before clearing.
   - The root `README.Rmd` is never run as analysis, even when listed.
   - Current source rejects malformed inclusion or exclusion syntax before execution, including hook patterns. The exclusion correction is included in preview.3; see the [build reference](cli/build.qmd).
   - Explicit includes replace discovery. Selected project documents render
@@ -471,8 +473,8 @@ build:
   the `dev` block before the `build` block. `both` hooks join `pre` and `post`,
   and a hook named more than once runs once, at its first position.
 - A selected pipeline with no scripts and no inline scripts runs no
-  analysis. A combined list of only exclusions filters discovery, except
-  in Bookdown projects, which require explicit selections.
+  analysis. The same exclusion rules apply to the combined list as to
+  `build.scripts` alone.
 - Hook files of every pipeline are excluded from automatic discovery.
 - Production attempt records list the selected pipeline names and placements.
 
