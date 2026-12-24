@@ -555,6 +555,8 @@ fn always_profiles_follow_the_selection_and_local_fields_override_independently(
     }
     for (local, env, expected) in [
         ("{}", None, "fast"),
+        ("{}", Some(""), "fast"),
+        ("{}", Some(" "), "remote"),
         ("{}", Some("default"), "remote"),
         ("{}", Some("shared,batch"), "shared"),
         ("{default: []}", None, "remote"),
@@ -614,6 +616,38 @@ for args in [[], ['--profile', 'default']]:
         &["build-dev", "--profile", "shared,batch"],
         Some("other"),
     );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn required_is_a_yaml_profile_but_never_an_environment_overlay() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {always: required}\nbuild: {git: false, scripts: [wrong.py]}\n",
+    );
+    put(
+        root,
+        "_projr-required.yml",
+        "build: {scripts: [check.py]}\n",
+    );
+    put(
+        root,
+        "_environment-required",
+        "PROJCLI_UNEXPECTED_LAYER=yes\n",
+    );
+    put(
+        root,
+        "check.py",
+        "import os\nassert 'PROJCLI_UNEXPECTED_LAYER' not in os.environ\n",
+    );
+    let output = proj(root, &["build-dev"], None);
     assert!(
         output.status.success(),
         "{}",

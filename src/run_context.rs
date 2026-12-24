@@ -54,7 +54,7 @@ impl ContextFile {
     pub(crate) fn capture(
         root: &Utf8Path,
         config: &ValidatedConfig,
-        profiles: BuildProfiles,
+        profiles: &BuildProfiles,
         quarto_profiles: Vec<String>,
         staging_version: Option<ProjVersion>,
         active_version: ProjVersion,
@@ -75,8 +75,8 @@ impl ContextFile {
         let context = RunContext {
             schema_version: 6,
             root: root.to_owned(),
-            profiles: profiles.active,
-            always_profiles: profiles.always,
+            profiles: profiles.active.clone(),
+            always_profiles: profiles.always.clone(),
             quarto_profiles,
             directories,
             staging_version,
@@ -374,7 +374,7 @@ pub(crate) fn build_profiles(
     let selected = match explicit {
         Some(value) => value.to_owned(),
         None => match std::env::var("PROJR_PROFILE") {
-            Ok(value) if !value.trim().is_empty() => value,
+            Ok(value) if !value.is_empty() => value,
             Err(std::env::VarError::NotUnicode(_)) => {
                 anyhow::bail!("Profile selection must be UTF-8")
             }
@@ -426,7 +426,7 @@ fn with_always(value: &str, always: &[String]) -> anyhow::Result<Vec<String>> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid active profile name"
         );
-        if ["default", "local", "required"].contains(&profile) {
+        if ["default", "local"].contains(&profile) {
             continue;
         }
         if !profiles.iter().any(|value| value == profile) {

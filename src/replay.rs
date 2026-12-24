@@ -243,7 +243,7 @@ fn analysis(
 ) -> Result<crate::reproduce::Comparison> {
     let root = &checkout.path;
     let _claim = crate::attempt::Attempt::acquire(root)?;
-    let profile = checkout.profiles.join(",");
+    let profile = checkout.profiles.active.join(",");
     let (raw, layers) = crate::yml::get_combined_layers(Some(&profile), root)?;
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
     let mut cfg = project.validate_and_resolve(root, false)?;
@@ -387,10 +387,7 @@ fn analysis(
     let ctx = crate::run_context::ContextFile::capture(
         root,
         &cfg,
-        crate::run_context::BuildProfiles {
-            active: checkout.profiles.clone(),
-            always: Vec::new(),
-        },
+        &checkout.profiles,
         quarto,
         Some(version.clone()),
         version.clone(),
@@ -418,7 +415,7 @@ fn analysis(
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
-    let recorded = crate::reproduce::Profiles::Recorded(&checkout.profiles);
+    let recorded = crate::reproduce::Profiles::Recorded(&checkout.profiles.active);
     let mut outputs = crate::reproduce::Baseline::read(baseline, &checkout.version, recorded)?;
     let inputs = prepare_inputs(
         baseline,

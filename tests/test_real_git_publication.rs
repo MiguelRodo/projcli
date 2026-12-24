@@ -2087,11 +2087,17 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
     );
     base.push_str(
-        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+        "profile: {always: [shared, plain]}\npipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
     );
     fs::write(&config, base).unwrap();
     fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
-    fs::write(f.root.join("start.Py"), "print('replay start hook')\n").unwrap();
+    fs::write(f.root.join("_projr-shared.yml"), "parameters: {seed: 42}\n").unwrap();
+    fs::write(f.root.join("start.Py"), r#"import json, os, subprocess
+# The build selects plain first, but an explicit reset keeps shared first.
+config = json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], 'yml', 'get', '--profile', 'default']))
+assert config['parameters']['seed'] == 42, config
+print('replay start hook')
+"#).unwrap();
     fs::write(
         f.root.join("other.py"),
         "raise Exception('wrong pipeline')\n",
@@ -2102,7 +2108,7 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
     let profile = f.root.join(".projr/config/plain.yml");
     fs::write(
         &profile,
-        "build:\n  r: {readme: false}\n  cite: {cff: true}\n",
+        "parameters: {seed: 7}\nbuild:\n  r: {readme: false}\n  cite: {cff: true}\n",
     )
     .unwrap();
     f.git(&["add", "-A"]);

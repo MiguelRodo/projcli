@@ -51,13 +51,17 @@ all named profiles, which override the base.
 
 | Selection | Active projr profiles in priority order |
 |---|---|
-| No override | `fast,remote,shared` |
+| No override or empty `PROJR_PROFILE` | `fast,remote,shared` |
 | `PROJR_PROFILE=batch` | `batch,remote,shared` |
 | `--profile shared,batch` | `shared,batch,remote` |
-| `--profile default` or `PROJR_PROFILE=default` | `remote,shared` |
+| `--profile default`, `PROJR_PROFILE=default` or `PROJR_PROFILE=' '` | `remote,shared` |
 
 The command line takes priority over a nonempty `PROJR_PROFILE`. Both replace
-only the defaults. In YAML, `profile: fast`, `profile: [fast]` and
+only the defaults. Whitespace counts as an override, then trimming removes
+the blank name. A profile named `required` loads `_projr-required.yml` but
+skips `_environment-required`.
+
+In YAML, `profile: fast`, `profile: [fast]` and
 `profile: {projr: fast}` all set the default list. You can also put `default`
 and `always` directly under `profile` if you omit `projr` in that file.
 Each accepts a name or a list of names.

@@ -110,6 +110,8 @@ flowchart TB
   agree before analysis starts. Current source appends
   [always profiles](configuration.qmd#choosing-profiles) after the command,
   environment or default selection, keeping the first occurrence of each name.
+  The attempt records the original `always` order separately so a replayed
+  child command can override the selection and retain the shared layers.
   A build without a base `_projr.yml` first writes projr's starter file (before the recovery
   snapshot, so it is kept on failure). The target assigns **HOW** choices to
   `settings` and **WHAT** is selected/run to `build`; this is not permission

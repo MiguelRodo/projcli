@@ -5577,9 +5577,21 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   environment overrides including `default`, repeats, local directory overrides
   and local default, always and empty always lists. The CLI left fixture files
   unchanged. This compares directory choices only.
+- **Review regressions.** The extended comparison added empty and single-space
+  `PROJR_PROFILE` values and a YAML profile named `required`. At `89e75c5`
+  only 12 of 14 matched. After the fixes all 14 matched. Check the raw
+  environment value before trimming names
+  and keep `required` in [YAML selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L304-L313).
+  Only [environment overlays](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L88-L101)
+  exclude that name. `test_config_layout` verifies both selection rules and
+  runs a script with `_environment-required` present but inactive.
 - **New in projcli.** Child YAML queries use the captured names even after YAML
-  changes. Historical replay uses only the recorded active names. The low-level
-  Rust layer loader still accepts a complete explicit list for these callers.
+  changes. An explicit child override lost shared parameters on same-commit
+  replay. Keep the original `always` order in the optional `always_profiles`
+  attempt field. A real Git replay now tests a hook resetting the selection to
+  `default` when the active and always lists give opposite precedence to two
+  values. Older attempts and projr logs supply only active names. Replay adds
+  no layers from the checkout.
 - **Different.** Named profile files still cannot select Quarto or renv in
   projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.

@@ -1,4 +1,5 @@
 //! Select a tracked projr or projcli build in a fresh local Git clone.
+use crate::run_context::BuildProfiles;
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -17,9 +18,9 @@ pub struct Checkout {
     pub build_commit: String,
     /// Commit checked out for execution.
     pub code_commit: String,
-    /// Active profiles recorded in the original build.
+    /// Active and always profiles recorded in the original build.
     #[serde(skip)]
-    pub(crate) profiles: Vec<String>,
+    pub(crate) profiles: BuildProfiles,
     /// Pipeline selection recorded by projr or projcli.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
@@ -492,7 +493,10 @@ pub fn checkout(
                 build,
                 code,
                 record.release_version,
-                record.profiles,
+                BuildProfiles {
+                    active: record.profiles,
+                    always: record.always_profiles,
+                },
                 PipelineRecord::Projcli(record.pipelines),
                 record.startup_provenance,
             )
@@ -512,7 +516,10 @@ pub fn checkout(
                 build,
                 code,
                 entry.version.to_owned(),
-                profiles,
+                BuildProfiles {
+                    active: profiles,
+                    always: Vec::new(),
+                },
                 PipelineRecord::Projr(projr_pipeline(&entry)?),
                 None,
             )
