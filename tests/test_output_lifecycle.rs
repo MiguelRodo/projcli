@@ -604,6 +604,54 @@ fn switching_cache_never_turns_a_retained_output_into_analysis() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn recursive_hook_globs_ignore_read_errors_only_in_retained_attempts() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let retained = ".projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output";
+    for (directory, hook, expected_error) in [
+        (retained, true, None),
+        (
+            "old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output",
+            true,
+            None,
+        ),
+        ("unrelated", true, Some("Failed to read script glob")),
+        (retained, false, Some("matched no files")),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("_projr.yml"), "directories:\n  output: {path: out}\nbuild:\n  git: false\n  scripts: []\n  hooks: {pre: ['**/hook*.py']}\n").unwrap();
+        if hook {
+            fs::write(root.join("hook.py"), "open('ran', 'w').close()").unwrap();
+        }
+        let blocked = root.join(directory).join("blocked");
+        fs::create_dir_all(&blocked).unwrap();
+        let original = fs::metadata(&blocked).unwrap().permissions();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0)).unwrap();
+        let readable = fs::read_dir(&blocked).is_ok();
+        let result = command(&root, "build").output();
+        fs::set_permissions(&blocked, original).unwrap();
+        if readable {
+            eprintln!("skipping: permission checks require an unprivileged user");
+            return;
+        }
+        let result = result.unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(
+            result.status.success(),
+            expected_error.is_none(),
+            "{directory}: {error}"
+        );
+        assert_eq!(root.join("ran").is_file(), expected_error.is_none());
+        if let Some(message) = expected_error {
+            assert!(error.contains(message), "{directory}: {error}");
+        }
+    }
+}
+
 #[test]
 fn retry_hook_globs_never_run_old_outputs_or_new_analysis_files() {
     for (cache, stage) in [

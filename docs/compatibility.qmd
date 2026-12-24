@@ -1157,8 +1157,25 @@ Amended exact-head CI and independent re-review remain required.
   116 tests with three ignored, including passes for both package sources.
   Separate tarball probes kept the failed CSV local with both `ignore: git`
   and `ignore: all`. Rustdoc passed 48 examples with four ignored, and
-  strict documentation generation passed. Native Windows verification
-  remains pending.
+  strict documentation generation passed.
+  [Windows tests](https://github.com/MiguelRodo/projcli/actions/runs/51674443944/job/159734515019)
+  passed on `5a0dac0`. Native engine and mixed render retry probes on that
+  revision also passed. Individual documents and a Quarto project both
+  preserved previous results on failure and excluded failed artifacts
+  from the smaller retry commit.
+- **Ponytail review, round 8.** At
+  [5a0dac0](https://github.com/MiguelRodo/projcli/blob/5a0dac030e9da3ac1de1d09751bdd66bb55e157f/src/build.rs#L2613-L2627)
+  an unreadable retained directory stopped `**/hook*.py` before a valid
+  root hook could run. The hook resolver now ignores glob read errors only
+  for retained paths. The Unix lifecycle test covers both internal and
+  former custom caches, an unrelated unreadable directory and a missing
+  match. The glob walker can still visit retained directories.
+  Six Linux suites passed 104 tests with three ignored. The unprivileged
+  probe confirmed all five cases, including a readable control. A local
+  Git and archive probe kept the first result through an analysis failure,
+  then restored v1.2.4 and v1.2.5 in separate fresh clones with only each
+  version's expected output. Rustdoc passed 48 examples with four ignored.
+  Native renderer and Windows checks on this revision remain pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

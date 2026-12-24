@@ -2613,8 +2613,11 @@ fn resolve_hook_patterns(
 
         let mut matched = false;
         for entry in paths {
+            if matches!(entry, Err(ref error) if retained_output(error.path())) {
+                continue;
+            }
             let path = entry.with_context(|| format!("Failed to read script glob '{pattern}'"))?;
-            if path.is_file() && !retained_output(&path) {
+            if !retained_output(&path) && path.is_file() {
                 matched = true;
                 matched_files.push(
                     camino::Utf8PathBuf::try_from(path).context("Non-UTF-8 path encountered")?,

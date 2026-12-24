@@ -85,6 +85,9 @@ Document renderers and hooks keep their own execution rules.
   inside a retained attempt stops the build before analysis.
   Hook patterns such as `hook[12].py` select files at preflight. Retained
   outputs and new matches created during analysis cannot join that run.
+  Recursive hook globs ignore read errors inside retained attempts, even
+  in a former cache. A read error elsewhere or a selected pattern with no
+  matching files still stops the build.
   Keep selected hooks in place as regular files. A directory containing
   `__main__.py` or a symlink in place of a selected hook stops the run.
   If a production hook links to `publish.py`, automatic discovery in
