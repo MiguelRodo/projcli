@@ -633,6 +633,34 @@ fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_befor
     assert_eq!(fs::read(root.join("events")).unwrap(), b"12");
 }
 
+#[cfg(unix)]
+#[test]
+fn discovery_excludes_the_target_of_an_inactive_linked_hook() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {output: {path: released}}\nbuild: {git: false, hooks: {post: [notify.py]}}\n",
+    )
+    .unwrap();
+    fs::write(root.join("analysis.py"), "open('ran', 'a').write('A')").unwrap();
+    fs::write(root.join("publish.py"), "open('ran', 'a').write('P')").unwrap();
+    std::os::unix::fs::symlink("publish.py", root.join("notify.py")).unwrap();
+
+    let preview = invoke(&root, "build-dev", None, None);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert_eq!(fs::read(root.join("ran")).unwrap(), b"A");
+
+    let production = invoke(&root, "build", None, None);
+    assert!(!production.status.success());
+    assert!(String::from_utf8_lossy(&production.stderr).contains("symlink"));
+    assert_eq!(fs::read(root.join("ran")).unwrap(), b"A");
+}
+
 #[test]
 fn moving_staged_outputs_must_not_break_configured_paths_or_recovery() {
     for case in ["raw", "output", "tmp"] {

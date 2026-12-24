@@ -81,6 +81,8 @@ Document renderers and hooks keep their own execution rules.
   outputs and new matches created during analysis cannot join that run.
   Keep selected hooks in place as regular files. A directory containing
   `__main__.py` or a symlink in place of a selected hook stops the run.
+  If a production hook links to `publish.py`, automatic discovery in
+  `build-dev` skips `publish.py` even when that hook is inactive.
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).

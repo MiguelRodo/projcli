@@ -1032,6 +1032,17 @@ Amended exact-head CI and independent re-review remain required.
   Eleven focused suites passed 117 tests, including real Git replay.
   Three entries were ignored by the harness, two subprocess helpers
   and one replay fixture requiring an older binary.
+- **Ponytail review, round 4.** Applying the selected-hook link check
+  during discovery blocked previews with an inactive linked production hook.
+  Discovery now resolves its target for exclusion. A Unix lifecycle test
+  checks that preview runs only `analysis.py` and production refuses the
+  same link before analysis. Windows CI also exposed a raw mapping through
+  the staged directory that reached analysis. Joining a relative mapping
+  onto an ordinary drive or UNC root preserves `..` for the existing prefix
+  check. This conversion applies only to preflight validation. The original
+  raw, output and temporary directory cases remain enabled on Windows.
+  Eleven Linux suites passed 118 tests with three ignored. Native Windows
+  verification of the fix remains pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

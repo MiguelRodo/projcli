@@ -977,8 +977,10 @@ pub fn build_project_with_policies(
             for input in &protected_inputs {
                 check(input.as_std_path())?;
             }
+            // Joining onto a verbatim Windows root would erase ".." before the prefix check.
+            let mapping_root = crate::path_safety::tool_path_text(project_root)?;
             for directory in config.directories.values() {
-                check(project_root.join(&directory.path).as_std_path())?;
+                check(&Path::new(&mapping_root).join(&directory.path))?;
             }
         }
         let mut includes = crate::directory_include::Includes::capture(
@@ -2595,7 +2597,7 @@ fn retained_output(path: &Path) -> bool {
 fn resolve_hook_patterns(
     project_root: &camino::Utf8Path,
     scripts: &[String],
-    require_matches: bool,
+    selected: bool,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
@@ -2641,7 +2643,7 @@ fn resolve_hook_patterns(
                 );
             }
         }
-        if require_matches && !matched {
+        if selected && !matched {
             anyhow::bail!("Explicit script/hook pattern matched no files: {pattern}");
         }
     }
@@ -2653,10 +2655,10 @@ fn resolve_hook_patterns(
             .iter()
             .any(|pattern| pattern.matches_path(file.as_std_path()))
         {
-            // Resolve any intermediate ".." before its parent can be moved.
+            // Discovery needs the target identity even for inactive linked hooks.
             let file = camino::Utf8PathBuf::try_from(crate::path_safety::resolve_path(
                 file.as_std_path(),
-                true,
+                selected,
             )?)?;
             anyhow::ensure!(
                 !retained_output(file.as_std_path()),
