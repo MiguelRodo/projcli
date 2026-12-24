@@ -1270,6 +1270,10 @@ fn source_checks_every_descendant_before_replacing_a_directory() {
         &["source", "--version", "1.2.5", "--conflict", "local"],
     ));
     assert!(message.contains("local directory with files"), "{message}");
+    assert!(
+        !message.contains("Every local change was undone"),
+        "{message}"
+    );
     assert_eq!(files(&root), before);
 
     success(proj(

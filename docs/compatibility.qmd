@@ -5896,6 +5896,11 @@ and `--position` are replaced without migration.
   prevents all changes. Allowing every deletion lets the file replace the
   directory. `tests/test_restore_get.rs` also checks replacement with
   `--clear`. Both suites passed.
+- **PR 316 review, round 1.** Early refusal and a later rollback both report
+  a directory conflict and preserve local bytes. In a disposable copy that
+  checked only the first child, the original test passed after rollback.
+  The revised test also rejects “Every local change was undone” and failed
+  on that copy as expected.
 
 ## projr 0.9 raw-input sources and restore-repo (28 November 2026)
 
