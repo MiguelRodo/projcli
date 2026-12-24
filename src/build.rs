@@ -563,17 +563,8 @@ pub fn build_project_with_policies(
 
         check_explicit_missing(&raw_hooks)?;
 
-        // An explicit empty list selects no analysis; it never enables discovery or
-        // renderer setup. Hooks are still validated and executed independently.
-        let run_analysis = build_scripts.as_ref().is_none_or(|_| {
-            !resolved_files.is_empty()
-                || native_chapters
-                    .as_ref()
-                    .is_some_and(|chapters| !chapters.is_empty())
-        });
         if quarto_exists
             && bookdown_exists
-            && run_analysis
             && (build_scripts.is_none()
                 || resolved_files
                     .iter()
@@ -592,12 +583,11 @@ pub fn build_project_with_policies(
             _ => None,
         };
         let project_engine = present_project.filter(|project| {
-            run_analysis
-                && (build_scripts.is_none()
-                    || native_chapters
-                        .as_ref()
-                        .is_some_and(|chapters| !chapters.is_empty())
-                    || resolved_files.iter().any(|file| project.owns(file)))
+            build_scripts.is_none()
+                || native_chapters
+                    .as_ref()
+                    .is_some_and(|chapters| !chapters.is_empty())
+                || resolved_files.iter().any(|file| project.owns(file))
         });
         let chapters: Vec<camino::Utf8PathBuf> = native_chapters.unwrap_or_else(|| {
             resolved_files
@@ -618,6 +608,8 @@ pub fn build_project_with_policies(
             build_scripts.is_some() && !quarto_exclusions,
             project_engine,
         );
+        // Discovery can select nothing, or just a project render with no root scripts.
+        let run_analysis = !steps.is_empty();
         let engine_args = match &selection.args_engine {
             Some(value) => crate::engines::EngineArgs::resolve(value, &steps, project_engine)?,
             None => crate::engines::EngineArgs::default(),

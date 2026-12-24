@@ -1654,3 +1654,83 @@ fn known_parents_do_not_each_rescan_all_siblings() {
     assert!(!input.join("obsolete").exists());
     assert_eq!(fs::read(input.join("sample-31/data")).unwrap(), b"wanted");
 }
+
+#[test]
+fn restore_protects_the_local_archive_before_installing_any_label() {
+    for (destination, empty) in [
+        ("store/archive", false),
+        ("store", false),
+        ("store/archive/raw-data", false),
+        ("store/archive", true),
+    ] {
+        let (_temporary, root) = project("store/archive");
+        if empty {
+            fs::remove_dir_all(root.join("input")).unwrap();
+            fs::create_dir(root.join("input")).unwrap();
+        }
+        build(&root);
+        let config = root.join("_projr.yml");
+        // Even after reconfiguration the recorded location is the source.
+        let settings = fs::read_to_string(&config)
+            .unwrap()
+            .replace("path: store/archive", "path: moved")
+            .replace("path: input", &format!("path: {destination}"));
+        fs::write(&config, settings).unwrap();
+        fs::write(root.join("results/result.txt"), "changed").unwrap();
+        let before = files(&root);
+        let labels = if empty { "raw-data" } else { "output,raw-data" };
+        let result = proj(
+            &root,
+            &[
+                "restore",
+                "--destination",
+                "local:arch",
+                "--label",
+                labels,
+                "--clear",
+            ],
+        );
+        assert_eq!(
+            files(&root),
+            before,
+            "files changed for {destination}, empty={empty}"
+        );
+        let message = failure(result);
+        assert!(message.contains("overlaps the source"), "{message}");
+    }
+}
+
+#[test]
+fn matching_and_recorded_empty_inputs_need_no_local_archive_payload() {
+    let (_temporary, root) = project("store");
+    fs::remove_dir_all(root.join("input")).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    build(&root);
+    fs::rename(root.join("store"), root.join("offline")).unwrap();
+    for changed in [false, true] {
+        if changed {
+            fs::write(root.join("input/local.csv"), "old").unwrap();
+        }
+        if changed {
+            let error = failure(proj(
+                &root,
+                &["restore", "--destination", "local:unknown", "--clear"],
+            ));
+            assert!(error.contains("Unknown local remote"), "{error}");
+            assert_eq!(fs::read(root.join("input/local.csv")).unwrap(), b"old");
+        }
+        let value = success(proj(
+            &root,
+            &[
+                "--machine",
+                "restore",
+                "--destination",
+                "local:arch",
+                "--clear",
+            ],
+        ));
+        assert!(value["result"]["restore"]["source"].is_null());
+        assert!(files(&root.join("input")).is_empty());
+        assert!(!root.join("store").exists());
+    }
+}
