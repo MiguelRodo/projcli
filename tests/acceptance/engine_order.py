@@ -79,6 +79,23 @@ with tempfile.TemporaryDirectory(prefix="proj-engine-auto-") as temporary:
     assert retained.read_text() == "project: {type: website}\n"
     evidence["automatic_project_then_scripts"] = {"order": order(root), "retained_stage_excluded": True}
 
+# The automatic project render alone counts as analysis even with no root scripts.
+with tempfile.TemporaryDirectory(prefix="proj-engine-render-only-") as temporary:
+    root = Path(temporary)
+    setup(root, "  clear-output: post\n")
+    config = root / "_projr.yml"
+    config.write_text(config.read_text().replace("directories:\n", "directories:\n  output: {path: results}\n"))
+    (root / "_quarto.yml").write_text("project:\n  type: default\n")
+    document(root, "index.qmd", "Home")
+    (root / "results").mkdir()
+    old = root / "results" / "previous.csv"
+    old.write_text("earlier release")
+    run(root)
+    assert order(root) == ["index"], order(root)
+    assert (root / "docs" / "index.html").is_file()
+    assert not old.exists()
+    evidence["automatic_project_only"] = {"order": order(root), "post_clear": True}
+
 with tempfile.TemporaryDirectory(prefix="proj-engine-profile-") as temporary:
     root = Path(temporary)
     setup(root, "  scripts: [index.qmd]\n")

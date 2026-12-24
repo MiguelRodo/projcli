@@ -2,8 +2,8 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-Choose scripts with `build.scripts` in `_projr.yml`, or omit the list to use the
-default discovery rules below. `proj build` is a production build: it can change
+Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
+for automatic discovery. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -97,17 +97,17 @@ Document renderers and hooks keep their own execution rules.
   selected files and updates project version fields before recording history
   and publication. Selected citation files are restored after a recoverable
   failure. [Configuration](../configuration.qmd)
-- **Mutual Exclusion Checking:** Before executing, `proj build` checks for project-level configurations (`_quarto.yml` and `_bookdown.yml`). If both exist and the build targets include Quarto or RMarkdown documents, it stops before any hook runs, to prevent conflicting rendering.
+- **Mutual Exclusion Checking:** Before executing, `proj build` checks for project-level configurations (`_quarto.yml` and `_bookdown.yml`). With both files present, automatic project rendering and document selections fail before hooks.
 - **Explicit Execution (Path A):**
-  - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. A list of only exclusions means automatic discovery minus the matches. For example, `scripts: ["!drafts/**", "!scratch.R"]` renders the remaining native Quarto inputs, then runs the remaining top-level scripts. Bookdown requires explicit selections.
+  - Define exact scripts, exclusions (starting with `!` or written as `- exclude: path`), or sub-directory globs in `_projr.yml` under `build.scripts`. For lists with no includes, see [empty lists and exclusions](#explicit-empty-script-lists).
   - The root `README.Rmd` is never run as analysis, even when listed.
   - Entries run in the listed order. A Quarto project's `.qmd` documents (or a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one listed, as in projr; the CLI temporarily restricts `_quarto.yml` `project.render` (or `_bookdown.yml` `rmd_files`) to them and restores the exact original bytes afterwards.
   - A restricted Quarto book keeps its native chapter order, parts, selected appendices and references. Include the root index whenever you select any book documents. If a part uses a document as its heading, retain that document when you retain any chapters in the part. The CLI temporarily adjusts the project and its active, in-project profile or included YAML as needed. It checks the effective document set before any analysis script and again at renderer launch. If an external metadata rule still selects an unwanted document, the build fails and restores the project files.
   - Other documents render standalone where they are listed, even inside the project: an `.Rmd` in a Quarto project uses R Markdown, and a `.qmd` beside a Bookdown book uses Quarto. Their outputs go into `docs` beside the project output; a standalone output with the same name as a project output fails the build rather than overwriting it (detected after rendering, with full recovery).
-  - If no project document is selected, the project does not render.
+  - When the list has includes, only a selected project document triggers the project render.
 - **Fallback Execution (Path B):**
-  - If no `build.scripts` is provided, the engine auto-discovers build targets.
-  - Will execute a Quarto project if `_quarto.yml` exists, or a Bookdown project if `_bookdown.yml` exists, and then run the top-level `.R`/`.r` scripts and Python scripts in alphabetical order, with the same exclusions as below. Top-level documents beside a project are not rendered separately.
+  - Automatic discovery applies when you omit the script list and select no pipeline.
+  - The CLI renders a Quarto project if `_quarto.yml` exists, or a Bookdown project if `_bookdown.yml` exists, and then runs the top-level `.R`/`.r` scripts and Python scripts in alphabetical order, with the same exclusions as below. Top-level documents beside a project are not rendered separately.
   - Otherwise, it falls back to a shallow workspace sweep and runs `.qmd`, `.Rmd`/`.rmd`, `.R`/`.r` and `.py` files together in alphabetical order, as in projr 0.12. Like projr, it skips `README.Rmd`, `renv_repos.R`, R and Python scripts whose names start with `_`, and files configured as build or dev hooks.
 - **Python interpreter.** Set `PROJR_PYTHON` to an executable name on PATH or
   the path of your interpreter. The build probes it with `--version` before
@@ -156,14 +156,39 @@ redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
 
-`build.scripts: []` selects no analysis scripts. Hooks still run, and production
-builds can version and export existing artefacts as an upload-only workflow.
-Analysis cleanup, renderer setup and document promotion are skipped so those
-existing artefacts are preserved. The CLI does not discover scripts instead.
+`build.scripts: []` supplies no inline entries.
+Production builds can still version and export existing files. Hooks
+and configured directory includes can still run.
 
-For previews, an absent `dev.scripts` inherits `build.scripts`; `dev.scripts: []`
-overrides it with no analysis. Hooks still run, but previews never publish.
+**In development source**, the CLI combines inline and selected pipeline
+entries before deciding what to run. An empty combined list disables
+discovery. In plain and Quarto projects an exclusion-only list filters
+discovery, even if its only entry comes from a pipeline. In Quarto this
+filters both native project inputs and top-level scripts. A pipeline with
+`scripts: ['!*.qmd']` can still run a root `analysis.py` and trigger clearing.
+Bookdown rejects an exclusion-only list before clearing. Omitting the
+script list with no pipeline selected instead schedules the entire book,
+even without top-level scripts. That render counts as analysis and can
+trigger clearing.
 
+For an upload-only build in development source, set `build.scripts: []` and run
+`proj build --pipeline false`. This disables pipeline scripts and pipeline
+hooks. Hooks defined directly in `build.hooks` still run.
+
+When the combined plan contains no script or render, development source
+skips analysis cleanup and promotion. This includes empty discovery, hook-only
+projects and exclusions that remove every analysis step. Even with
+`clear-output: pre` or `post`, old staged files stay out of the upload.
+
+**On preview.6**, set `build.scripts: []` explicitly for an upload-only
+build. If you omit the key and discovery finds nothing, that release can
+still clear previous results. Even with clearing disabled, it can copy old
+staged files into your results.
+
+For previews, an absent `dev.scripts` inherits `build.scripts`.
+`dev.scripts: []` supplies no inline entries. In development source,
+`proj build-dev --pipeline false` also disables pipeline scripts and hooks.
+Previews never publish.
 
 ## Active configuration and validation
 
@@ -180,9 +205,9 @@ recorded managed files; arbitrary script changes and completed uploads are outsi
 that recovery. See the [lifecycle reference](../lifecycle.qmd) for ordering and limits.
 
 
-Explicit script/hook include patterns must match at least one file. Use an empty
-list (`scripts: []`) when intentionally selecting no analysis; unmatched configured
-includes return an error instead of a successful no-op.
+Explicit script/hook include patterns must match at least one file. Unmatched
+includes return an error. See [explicit empty script lists](#explicit-empty-script-lists)
+to disable inline and pipeline analysis.
 
 Current source reports directory-enumeration and entry-inspection errors instead
 of treating a failed fallback scan as an empty selection. Errors name whether
