@@ -31,8 +31,10 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Configuration precedence follows projr: local overrides profiles, profiles
   override base, and earlier-listed profiles win conflicts with later ones.
 - Missing `dev.scripts` falls back to `build.scripts`. An explicit empty list in
-  either selects no analysis scripts and never triggers fallback/discovery.
-  Hooks still run; production version/publication/export behavior remains available
+  either contributes no inline entries. With no script list and no selected
+  pipeline, discovery includes an automatic Quarto or Bookdown project render
+  when present. An empty combined list disables discovery. In development source,
+  `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
 - With no configuration anywhere above, the invocation directory is the root
@@ -47,9 +49,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   Initialization may write familiar projr defaults into configuration; runtime
   must not synthesize missing directory mappings or unknown subpaths.
 - Unsupported behavior-affecting configuration fails before mutations.
-- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. As in projr 0.8.0, a valid exclusion-only list means automatic discovery minus the matches. In a Quarto project, discovery uses the active profile’s native input inventory and top-level scripts. Bookdown requires explicit selections. An empty list disables analysis. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
+- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. An exclusion-only script list filters discovery in plain projects and filters the active profile’s native inputs and top-level scripts in Quarto projects. Bookdown rejects exclusion-only lists before clearing. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
-- Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; a project with no selected document does not render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
+- Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
 - Named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
@@ -392,7 +394,10 @@ Pre-clear is immediately before analysis; post-clear is immediately after succes
 analysis, before restoration/staging/promotion/hooks. These clear configured final
 output/data roots, never the versioned cache and never preview final destinations.
 Output actions disabled by output_run:false also skip final-output clearing.
-An empty analysis selection remains upload-only and skips analysis-related clearing.
+An empty execution plan skips analysis clearing and promotion, whether caused
+by empty discovery, hooks alone, an explicit empty list or exclusions. A project
+render counts as work even when there are no separate scripts. Hooks, configured
+includes and publication remain available without analysis.
 Docs finalization is a separate fresh-document operation, not ordinary output clearing.
 
 Fresh renderer artifacts are copied to the captured version staging directory beneath `docs/`
@@ -546,11 +551,23 @@ Each build and preview takes an exclusive project-local claim at
 .projr/build.lock before capturing mutable build inputs. The claim contains only
 a fresh opaque attempt ID: no hostname, username, credentials or process arguments.
 A competing build fails before hooks, version changes or managed output writes.
-Read-only path/configuration queries do not acquire a claim.
+In development source, standalone `proj version set` and the public Rust setters
+take the same claim before reading synchronization settings or writing metadata.
+Build and restore use their existing claims for internal version writes.
+General `init` holds a claim while creating or synchronizing version files,
+including an explicitly requested DESCRIPTION. `init version` claims the same
+writer when seeding VERSION.
+Initialization and synchronization require readable regular files for
+the version metadata they read. The shared restore, get and source destination
+check reserves the project's VERSION and DESCRIPTION paths and their descendants
+even when the metadata files are missing. It also checks missing intermediate
+directories that staging would create before following `..`.
+Selected configuration layers must resolve to regular files before reading.
+Read-only version, path and configuration queries do not acquire a claim.
 
 The claim is released after ordinary success, failure and recovery. An existing
 claim is never stolen. A terminated process or machine failure can leave one:
-first confirm no build owns the project, then remove only the stale claim and
+first confirm no writer owns the project, then remove only the stale claim and
 retry. This is cooperative build exclusion, not a filesystem sandbox or a promise
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
@@ -1146,8 +1163,9 @@ each file in local recovery. For supported formats and fields, see
 
 Project VERSION writes use the projr single-line form, including the leading
 `v`, a hyphen before a development counter, and a terminating newline.
-Existing accepted inputs remain readable and pre-distribution failure restores
-their original bytes.
+In development source the entire trimmed value must be a three-component
+release with an optional numeric development counter, or a structured version
+object. Pre-distribution failure restores the original bytes.
 
 
 VERSION remains authoritative. settings.sync-description-version defaults true:
@@ -1293,12 +1311,19 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
-  installation. Project version parsing requires a complete three-component
-  release, an optional numeric development counter or a structured version
-  object. `--version` selects another build. Labels default to every declared raw label.
+  installation. `--version` selects another build. Labels default to every declared raw label.
+- In development source, when `VERSION` is missing, restore checks the version
+  and any DESCRIPTION it must synchronize before installing files. It uses
+  `settings.sync-description-version` from the selected restore profiles.
+  Restore, get and source check destinations against both the reserved
+  metadata paths and the resolved targets of `VERSION` and `DESCRIPTION`.
+  They also protect directories traversed before `..` in a symbolic link,
+  including nested links. Links whose entire paths stay clear of the
+  destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
   projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
-  A recorded empty directory needs no remote either.
+  A recorded empty directory needs no download. If restore must change it,
+  an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
   Release its build recorded (so `@version`, `@uuid` and `@branch` resolve); an
   unregistered name is a concrete tag in the checkout's repository. An archive of
@@ -1321,9 +1346,12 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
 
-projcli differences (user decisions, 28 November 2026): `--destination
-local:<title>` restores from a registered local remote (projr restores only from
-GitHub; proposed upstream as SATVILab/projr#1076); restore and get set no size cap
+In development source, `--destination local:<title>` protects the resolved
+local archive against every selected restore directory before making changes.
+This includes empty snapshots. Both projr 0.27.0 and projcli support explicit
+local archives. The default destination rules still differ.
+
+By user decision on 28 November 2026, restore and get set no size cap
 on downloaded data, leaving GitHub's own asset limit and the disk (remote manifest
 metadata, which is read into memory, stays bounded). `proj restore` takes the
 project's `.projr/build.lock` claim for its whole run, so it fails rather than

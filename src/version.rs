@@ -151,14 +151,11 @@ pub fn version_get_from(root: &Utf8Path) -> Option<ProjVersion> {
 /// Read VERSION for an operation that may replace files. Only a genuinely
 /// absent file permits falling back to a different authority.
 pub(crate) fn checked_version_file(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
-    let path = root.join("VERSION");
-    if !crate::yml::configuration_entry_exists(&path)? {
-        return Ok(None);
-    }
-    let content = crate::fs_utils::read_managed_text(path)?;
-    ProjVersion::parse(&content)
-        .map(Some)
-        .context("VERSION exists but is invalid: expected a version")
+    read_version_metadata(&root.join("VERSION"))?
+        .map(|text| {
+            ProjVersion::parse(&text).context("VERSION exists but is invalid: expected a version")
+        })
+        .transpose()
 }
 
 /// Read the checkout version for staging before a build starts. VERSION takes
@@ -167,11 +164,9 @@ pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVer
     if let Some(version) = checked_version_file(root)? {
         return Ok(Some(version));
     }
-    let path = root.join("DESCRIPTION");
-    if !crate::yml::configuration_entry_exists(&path)? {
+    let Some(content) = read_version_metadata(&root.join("DESCRIPTION"))? else {
         return Ok(None);
-    }
-    let content = crate::fs_utils::read_managed_text(path)?;
+    };
     content
         .lines()
         .find_map(|line| line.strip_prefix("Version:"))
@@ -197,15 +192,15 @@ pub fn version_get() -> Option<ProjVersion> {
     version_get_from(&root)
 }
 
-/// Updates the current project version globally using a specified root.
+/// Set the project's `VERSION` while holding its exclusive `.projr/build.lock`.
 ///
-/// Writes the new version into the `VERSION` file situated at the resolved project root.
-/// The input format can be structured JSON or a standard literal version string.
+/// Accepts a literal version string or structured JSON. The selected settings
+/// determine whether to synchronize an existing `DESCRIPTION` (on by default).
 ///
 /// # Errors
 ///
-/// Returns an `anyhow::Result` if the input format is invalid,
-/// or the `VERSION` file cannot be written to.
+/// Fails if the writer claim is unavailable, settings or version metadata
+/// are invalid, or a file cannot be written.
 ///
 /// ```rust
 /// use std::fs;
@@ -224,6 +219,17 @@ pub fn version_get() -> Option<ProjVersion> {
 /// assert_eq!(new_version, "v1.2.0\n");
 /// ```
 pub fn version_set_at(root: &Utf8Path, version_str: &str) -> anyhow::Result<()> {
+    let (_claim, sync) = claim_version_writer(root)?;
+    let version = prepare_version_write(root, version_str, sync)?;
+    version_set_at_with_sync(root, &version, sync)
+}
+
+/// Claim the project before reading its DESCRIPTION synchronization policy.
+/// Standalone setters and initialization keep this claim through both writes.
+pub(crate) fn claim_version_writer(
+    root: &Utf8Path,
+) -> anyhow::Result<(crate::attempt::Attempt, bool)> {
+    let claim = crate::attempt::Attempt::acquire(root)?;
     let combined = crate::yml::merged_configuration_from(root, None, false)?;
     let settings: crate::yml::SettingsConfig = combined
         .get("settings")
@@ -231,14 +237,28 @@ pub fn version_set_at(root: &Utf8Path, version_str: &str) -> anyhow::Result<()> 
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
+    Ok((claim, settings.sync_description_version.unwrap_or(true)))
+}
+
+/// Check the requested version and any synchronized metadata under the caller's
+/// writer claim so restore can reject invalid inputs before installing files.
+pub(crate) fn prepare_version_write(
+    root: &Utf8Path,
+    version_str: &str,
+    sync: bool,
+) -> anyhow::Result<ProjVersion> {
     let version = ProjVersion::parse(version_str)
         .with_context(|| format!("Could not parse version: {version_str}"))?;
-    diagnose_description(root, settings.sync_description_version.unwrap_or(true))?;
-    version_set_at_with_sync(
-        root,
-        &version,
-        settings.sync_description_version.unwrap_or(true),
-    )
+    diagnose_description(root, sync)?;
+    Ok(version)
+}
+
+/// Only a missing entry permits seeding or skipping version metadata.
+pub(crate) fn read_version_metadata(path: &Utf8Path) -> anyhow::Result<Option<String>> {
+    if !crate::yml::configuration_entry_exists(path)? {
+        return Ok(None);
+    }
+    crate::fs_utils::read_managed_text(path).map(Some)
 }
 
 /// Validate the existing DESCRIPTION and prepare only its Version field.
@@ -247,13 +267,9 @@ pub(crate) fn description_bytes(
     root: &Utf8Path,
     version: &ProjVersion,
 ) -> anyhow::Result<Option<Vec<u8>>> {
-    let path = root.join("DESCRIPTION");
-    match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-        Ok(_) => {}
-    }
-    let text = crate::fs_utils::read_managed_text(&path)?;
+    let Some(text) = read_version_metadata(&root.join("DESCRIPTION"))? else {
+        return Ok(None);
+    };
     let mut output = String::new();
     let mut found = false;
     let mut previous_version = false;
@@ -335,16 +351,19 @@ pub(crate) fn diagnose_description(root: &Utf8Path, sync: bool) -> anyhow::Resul
     if !sync {
         return Ok(());
     }
-    let expected = version_get_from(root).unwrap_or(ProjVersion {
+    let authority = read_version_metadata(&root.join("VERSION"))?
+        .as_deref()
+        .and_then(ProjVersion::parse);
+    let expected = authority.as_ref().unwrap_or(&ProjVersion {
         major: 0,
         minor: 0,
         patch: 1,
         dev: 0,
     });
-    if description_bytes(root, &expected)?.is_some() {
+    if description_bytes(root, expected)?.is_some() {
         let text = crate::fs_utils::read_managed_text(root.join("DESCRIPTION"))?;
         if let Some(current) = text.lines().find_map(|line| line.strip_prefix("Version:"))
-            && let Some(authority) = version_get_from(root)
+            && let Some(authority) = authority
             && ProjVersion::parse(current) != Some(authority)
         {
             eprintln!(
@@ -355,7 +374,8 @@ pub(crate) fn diagnose_description(root: &Utf8Path, sync: bool) -> anyhow::Resul
     Ok(())
 }
 
-/// Write VERSION and optionally an existing DESCRIPTION using frozen build policy.
+/// Write VERSION and optionally an existing DESCRIPTION using the caller's
+/// writer claim and frozen synchronization policy.
 /// Two guarded replacements have exact local failure recovery, not crash atomicity.
 pub(crate) fn version_set_at_with_sync(
     root: &Utf8Path,
@@ -398,11 +418,12 @@ pub(crate) fn version_set_at_with_sync(
     }
 }
 
-/// Thin production wrapper: Updates the current project version globally using implicit system environment to find root.
+/// Resolve the project root and set its version through [`version_set_at`].
 ///
 /// # Errors
 ///
-/// Returns an error if the project root cannot be resolved, or if the write fails.
+/// Fails if the root cannot be resolved, another writer owns the project,
+/// or version validation or writing fails.
 ///
 /// ```rust,ignore
 /// use proj::version::version_set;

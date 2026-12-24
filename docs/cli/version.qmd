@@ -56,6 +56,26 @@ When using `--format=json`, the output consists of the separated standard semant
 - `dev` (integer, optional, indicating build cycles or pre-release versioning)
 
 
+## `proj version set`
+
+Pass a version string or JSON object to write `VERSION`.
+
+```bash
+proj version set 1.2.3
+```
+
+With preview.6, wait until the build finishes before changing the version.
+A build can overwrite a concurrent `version set` even if both report success.
+
+In development source, this command takes the same `.projr/build.lock` as a
+build or restore. If a writer already holds it, the command fails and leaves
+`VERSION` and `DESCRIPTION` unchanged. Wait for the writer to finish before
+retrying. You can still use `proj version get` while the claim exists.
+Synchronization requires readable regular files for existing version metadata.
+For example, a named pipe at `VERSION` causes the command to fail and release
+the claim without waiting for a writer on the pipe. The same applies to a
+named pipe in a selected [configuration layer](../configuration.qmd).
+
 ## Existing DESCRIPTION metadata
 
 VERSION writes also synchronize the Version field of an

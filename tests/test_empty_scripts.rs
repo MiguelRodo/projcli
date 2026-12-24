@@ -186,3 +186,130 @@ fn absent_dev_scripts_still_fall_back_to_build_scripts() {
         "ran"
     );
 }
+
+#[test]
+fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
+    for case in ["discovery", "hooks-only", "explicit", "excluded"] {
+        for clear in ["pre", "post", "never"] {
+            let project = tempfile::tempdir().unwrap();
+            let root = project.path();
+            fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+            fs::create_dir(root.join("released")).unwrap();
+            fs::write(root.join("released/previous.csv"), b"previous").unwrap();
+            let stage = root.join(".projr/v1.2.4/output");
+            fs::create_dir_all(&stage).unwrap();
+            fs::write(stage.join("staged.csv"), b"unpublished").unwrap();
+            let scripts = match case {
+                "explicit" => "  scripts: []\n",
+                "excluded" => "  scripts: ['!skip.py']\n",
+                _ => "",
+            };
+            if !scripts.is_empty() {
+                fs::write(root.join("skip.py"), "raise SystemExit(19)").unwrap();
+            }
+            let hooks = if case == "discovery" {
+                ""
+            } else {
+                fs::write(root.join("hook.py"), "from pathlib import Path\nwith Path('events').open('a') as log: log.write('hook\\n')\n").unwrap();
+                "  hooks: {both: [hook.py]}\n"
+            };
+            fs::write(root.join("_projr.yml"), format!(
+                "directories:\n  output: {{path: released}}\nremotes:\n  local:\n    arch: {{path: remote, content: [output]}}\nbuild:\n{scripts}{hooks}  git: false\n  clear-output: {clear}\n  dest: [arch]\n"
+            )).unwrap();
+            let result = Command::new(env!("CARGO_BIN_EXE_proj"))
+                .args(["build", "--non-interactive"])
+                .current_dir(root)
+                .env_remove(proj::PROJECT_ROOT_ENV)
+                .env_remove(proj::RUN_CONTEXT_ENV)
+                .env_remove("PROJR_PROFILE")
+                .env_remove("QUARTO_PROFILE")
+                .env_remove("PROJR_CLEAR_OUTPUT")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{case}/{clear}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            for dir in [root.join("released"), root.join("remote/output/v1.2.4")] {
+                assert_eq!(
+                    fs::read(dir.join("previous.csv")).ok().as_deref(),
+                    Some(&b"previous"[..]),
+                    "{case}/{clear} {dir:?}"
+                );
+                assert!(!dir.join("staged.csv").exists(), "{case}/{clear} {dir:?}");
+            }
+            assert_eq!(fs::read(stage.join("staged.csv")).unwrap(), b"unpublished");
+            if !hooks.is_empty() {
+                assert_eq!(
+                    fs::read_to_string(root.join("events"))
+                        .unwrap()
+                        .lines()
+                        .collect::<Vec<_>>(),
+                    ["hook", "hook"]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_empty_inline_list_still_runs_selected_pipeline_scripts_unless_disabled() {
+    for (selection, disabled) in [
+        ("analysis.py", false),
+        ("analysis.py", true),
+        ("'!skip.py'", false),
+        ("'!skip.py'", true),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::create_dir(root.join("results")).unwrap();
+        fs::write(root.join("results/previous.csv"), "previous").unwrap();
+        fs::write(root.join("skip.py"), "raise SystemExit(20)\n").unwrap();
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                r#"directories:
+  output: {{path: results}}
+pipelines:
+  analyze: {{scripts: [{selection}], hooks: {{pre: [prepare.py]}}}}
+build:
+  git: false
+  scripts: []
+  pipeline: analyze
+  clear-output: pre
+"#
+            ),
+        )
+        .unwrap();
+        for name in ["analysis", "prepare"] {
+            fs::write(
+                root.join(format!("{name}.py")),
+                format!("from pathlib import Path\nPath('{name}').touch()\n"),
+            )
+            .unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+        command.args(["build", "--non-interactive"]);
+        if disabled {
+            command.args(["--pipeline", "false"]);
+        }
+        let result = command
+            .current_dir(root)
+            .env_remove(proj::PROJECT_ROOT_ENV)
+            .env_remove(proj::RUN_CONTEXT_ENV)
+            .env_remove("PROJR_PROFILE")
+            .env_remove("QUARTO_PROFILE")
+            .env_remove("PROJR_CLEAR_OUTPUT")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(root.join("results/previous.csv").is_file(), disabled);
+        assert_eq!(root.join("analysis").is_file(), !disabled);
+        assert_eq!(root.join("prepare").is_file(), !disabled);
+    }
+}
