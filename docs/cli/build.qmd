@@ -358,7 +358,8 @@ fails, the build stops before start hooks and Git staging. The installed data
 and records stay in place. Check the reported folders for private originals
 before using Git manually. Later builds exclude folders named `.projr-get-`
 plus six ASCII letters or digits at any repository depth and reject tracked
-files inside them.
+files inside them. For packages, the [managed R exclusion](ignore.qmd)
+also keeps their contents out of working-tree source tarballs.
 
 
 ## Exact development-version recovery

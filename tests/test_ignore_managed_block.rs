@@ -125,6 +125,26 @@ fn package_rbuildignore_gets_projr_starter_regexes_once() {
     ] {
         assert!(rbuild.lines().any(|line| line == pattern), "{pattern}");
     }
+    let rules = regex::RegexSet::new(
+        rbuild
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#')),
+    )
+    .unwrap();
+    for path in [
+        ".projr-get-Ab1234/aside/data.csv",
+        "input/.projr-get-456abc/new/file",
+    ] {
+        assert!(rules.is_match(path), "{path}");
+    }
+    for path in [
+        ".projr-get-notes/data.csv",
+        ".projr-get-Ab12345/data.csv",
+        "other.projr-get-Ab1234/data.csv",
+        ".projr-get-Ab1234",
+    ] {
+        assert!(!rules.is_match(path), "{path}");
+    }
     assert!(rbuild.ends_with(&format!("{END}\n^custom$\n")));
     assert!(init(temp.path()).status.success());
     assert_eq!(

@@ -218,6 +218,12 @@ pub(crate) fn update_ignores_for_generated(
         }
     }
     if project_root.join("DESCRIPTION").exists() {
+        // Working-tree R builds can see retained originals outside .projr.
+        rbuild_ignores.push(format!(
+            r"(^|/){}[A-Za-z0-9]{{{}}}/",
+            regex::escape(crate::get::STAGE_PREFIX),
+            crate::path_safety::PRIVATE_SUFFIX_LEN
+        ));
         // Only dots in these four basenames need escaping in projr's glob2rx output.
         rbuild_ignores
             .extend(CREDENTIAL_FILES.map(|name| format!("^{}$", name.replace('.', r"\."))));

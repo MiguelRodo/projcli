@@ -5952,6 +5952,16 @@ main on 28 November, checked with the commits API), static source:
   parents and paths blocked by files skip enumeration. Existing unfamiliar
   parents still require the native spelling check. The separate inventory
   prefix search in `commit` remains unchanged.
+- **Package exclusion (different, development source).** Review found
+  that a working-tree R package could include private originals despite
+  the Git guard. The CLI extends [projr's managed rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L59-L160)
+  with the installer's prefix and suffix length. A local synthetic
+  `R CMD build` probe with Git disabled previously packaged
+  `.projr-get-Ab1234/aside/data.csv`. After the change, only the
+  `.projr-get-notes` control remained of those two folders.
+  `tests/test_ignore_managed_block.rs` checks nested and root paths,
+  suffix lengths and unrelated names. This requires a refreshed managed
+  block and does not remove leftover files from disk.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers

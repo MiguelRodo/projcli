@@ -1271,6 +1271,11 @@ for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`
 preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
+In development source, projects with DESCRIPTION also get a managed
+`.Rbuildignore` rule for files under private installation folders at any
+depth. A working-tree package build can otherwise include originals left
+behind by a failed rollback or cleanup.
+
 Production builds and directory initialization refresh the managed Git ignore
 rules for conventional credential files at any depth. A project with DESCRIPTION
 also gets root-anchored package exclusions for the same four names. See the
