@@ -4898,6 +4898,48 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Exclusive version changes and restore profiles (development source)
+
+- **Same, static source.** The project claim uses exclusive creation of
+  `.projr/build.lock`. In projr 0.27.0,
+  [build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L1-L52)
+  implements the claim and
+  [restore-build.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L114-L122)
+  holds it for checkout changes.
+- **Different.** The standalone R
+  [version setter](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L34-L46)
+  does not acquire the build claim. A concurrent projcli build could silently
+  overwrite a successful `version set`. The CLI and public Rust setters now take
+  the claim through both metadata writes and ordinary error recovery. Reads
+  remain available. Build and restore use their existing claims.
+- **New in projcli.** General init protects both creation of an opted-in
+  DESCRIPTION and synchronization with an existing VERSION under one claim.
+  The standalone `init version` also claims the writer. The pinned
+  [R initialization helper](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/init-std.R#L283-L302)
+  creates DESCRIPTION before calling the version setter when VERSION exists.
+- **Different.** projr's
+  [restore](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L563-L569)
+  writes a missing VERSION directly. projcli keeps VERSION authoritative and
+  applies the selected restore profiles' `settings.sync-description-version`
+  when creating it.
+- **Ponytail review.** Re-entering the public setter would compete with restore's
+  own claim and reselect profiles. Reuse the internal writer and check the
+  version and synchronized DESCRIPTION before installation. Previously a
+  rejected `v1.2` could leave local edits deleted by `--clear`.
+  Init also had a separate DESCRIPTION write after skipping an existing
+  VERSION. Its claim must cover both files, starting before the first write.
+- **Local verification.** All 79 tests passed in the writer, build recovery,
+  CLI exit status, DESCRIPTION, init, machine protocol, preview version and
+  restore/get suites. The regressions cover a paused build, unchanged files
+  and claim, read access, successful retry, occupied init, profile opt-out,
+  default synchronization and preflight failures before `--clear`.
+  Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
+  denied. Independent review and remote checks remain pending.
+- **Unverified and separate.** No R runtime comparison. The version parser
+  remains permissive about trailing components. Late metadata I/O errors can
+  still occur after input installation. The claim coordinates cooperating
+  writers only. Published and installed tools are unchanged.
+
 ## VERSION-authoritative DESCRIPTION updates (overnight candidate)
 
 Approved user deviation from original projr: VERSION is the default authority, and

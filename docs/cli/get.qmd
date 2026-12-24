@@ -36,7 +36,7 @@ BUILDLOG when no attempt record exists).
 
 Restore holds the project's build claim (`.projr/build.lock`) while it runs, so it
 cannot run during a build, from a build script, or alongside another restore. If
-a crash left a claim behind, remove it only once no build is running.
+a crash left a claim behind, remove it only after confirming no writer is active.
 
 The checkout's `.projr/manifests` store (or a projr-written root `manifest.csv`)
 records each label's files at that version. A directory that already matches is
@@ -76,8 +76,12 @@ with the identical file list is used. A remote's own `manifests/` (or
 otherwise); a Release without a manifest relies on the checkout's snapshot alone.
 Snapshot identifiers and file rows are validated before installation. A valid
 snapshot checksum still requires a safe relative filename on every file row.
-A snapshot found only at the remote is added to the checkout's manifest store. A
-missing `VERSION` is written. Nothing else in the project changes.
+A snapshot found only at the remote is added to the checkout's manifest store.
+Restore writes a missing `VERSION` and by default updates the Version field of
+an existing `DESCRIPTION`. In development source the selected `--profile` applies
+to this write too. Set `settings.sync-description-version` to `false` to leave
+`DESCRIPTION` untouched. When creating `VERSION`, restore checks the requested
+version and any synchronized metadata before `--clear` can remove files.
 
 ## proj get local and proj get github
 

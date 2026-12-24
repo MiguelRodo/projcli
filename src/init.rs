@@ -1,7 +1,6 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use crate::ignore::root;
-use crate::version::version_set;
 use std::fs;
 
 pub fn is_prompt_enabled() -> bool {
@@ -112,8 +111,16 @@ pub fn ask_choice(prompt: &str, choices: &[&str], default: Option<&str>) -> Stri
 
 use anyhow::Context;
 
+/// Seed a missing VERSION from DESCRIPTION or the default initial version.
+/// Fails if the project writer is busy or the version cannot be written.
 pub fn init_version() -> anyhow::Result<()> {
     let project_root = root().context("Failed to find project root.")?;
+    let (_claim, sync) = crate::version::claim_version_writer(&project_root)?;
+    init_version_at(&project_root, sync)
+}
+
+/// Seed VERSION under the caller's claim and synchronization policy.
+pub(crate) fn init_version_at(project_root: &camino::Utf8Path, sync: bool) -> anyhow::Result<()> {
     let version_file = project_root.join("VERSION");
     let desc_file = project_root.join("DESCRIPTION");
 
@@ -135,7 +142,9 @@ pub fn init_version() -> anyhow::Result<()> {
         }
 
         println!("Initializing VERSION file with {}", initial_version);
-        version_set(&initial_version).context("Failed to set initial version.")?;
+        let version = crate::version::prepare_version_write(project_root, &initial_version, sync)?;
+        crate::version::version_set_at_with_sync(project_root, &version, sync)
+            .context("Failed to set initial version.")?;
     } else {
         println!("VERSION file already exists. Skipping.");
     }

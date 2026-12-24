@@ -253,6 +253,70 @@ fn restore_takes_the_build_writer_claim() {
 }
 
 #[test]
+fn restore_seeds_version_under_its_claim_with_the_selected_description_policy() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let version = root.join("VERSION");
+    let description = root.join("DESCRIPTION");
+    fs::write(&description, "Package: example\nVersion: 9.9.9\n").unwrap();
+    fs::write(
+        root.join("_projr-keep.yml"),
+        "settings: {sync-description-version: false}\n",
+    )
+    .unwrap();
+    fs::remove_file(&version).unwrap();
+    success(proj(
+        &root,
+        &["restore", "--version", "1.2.4", "--profile", "keep"],
+    ));
+    assert_eq!(fs::read(&version).unwrap(), b"v1.2.4\n");
+    assert_eq!(
+        fs::read(&description).unwrap(),
+        b"Package: example\nVersion: 9.9.9\n"
+    );
+
+    fs::remove_file(&version).unwrap();
+    success(proj(&root, &["restore", "--version", "1.2.4"]));
+    assert_eq!(fs::read(&version).unwrap(), b"v1.2.4\n");
+    assert_eq!(
+        fs::read(&description).unwrap(),
+        b"Package: example\nVersion: 1.2.4\n"
+    );
+    assert!(!root.join(".projr/build.lock").exists());
+}
+
+#[test]
+fn restore_checks_missing_version_before_clearing_inputs() {
+    let (_temporary, root) = project("store");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    for (version, description, error) in [
+        ("1.2", "Version: 9.9.9\n", "Could not parse version"),
+        ("1.2.3", "invalid DCF\n", "Invalid DESCRIPTION field"),
+    ] {
+        fs::write(
+            root.join("manifest.csv"),
+            format!("label,fn,version,hash\nraw-data,,v{version},\n"),
+        )
+        .unwrap();
+        fs::write(root.join("DESCRIPTION"), description).unwrap();
+        let before = files(&root);
+        let message = failure(proj(&root, &["restore", "--version", version, "--clear"]));
+        assert!(message.contains(error), "{message}");
+        assert_eq!(files(&root), before);
+    }
+    #[cfg(unix)]
+    {
+        let path = root.join("VERSION");
+        std::os::unix::fs::symlink("absent", &path).unwrap();
+        let before = files(&root.join("input"));
+        let message = failure(proj(&root, &["restore", "--version", "1.2.3", "--clear"]));
+        assert!(message.contains("symlink"), "{message}");
+        assert_eq!(files(&root.join("input")), before);
+        assert_eq!(fs::read_link(path).unwrap(), Path::new("absent"));
+    }
+}
+
+#[test]
 fn restore_falls_back_to_an_identical_snapshot_and_restores_several_labels() {
     let (_temporary, root) = project("store");
     build(&root);
