@@ -80,8 +80,8 @@ impl ProjVersion {
     ///
     /// # Errors
     ///
-    /// If the input string cannot be recognized as a valid JSON object or a regex
-    /// formatted string, it returns `None`.
+    /// Returns `None` for malformed JSON, unsupported suffixes, extra text
+    /// or components outside the range of a `u32`. Surrounding whitespace is ignored.
     ///
     /// ```rust
     /// use proj::version::ProjVersion;
@@ -90,16 +90,14 @@ impl ProjVersion {
     /// assert_eq!(version.dev, 4);
     /// ```
     pub fn parse(s: &str) -> Option<Self> {
-        // Try JSON first
-        if s.trim().starts_with('{') {
-            if let Ok(version) = serde_json::from_str::<ProjVersion>(s) {
-                return Some(version);
-            }
+        let s = s.trim();
+        if s.starts_with('{') {
+            return serde_json::from_str(s).ok();
         }
-
-        // Try regex for string format (e.g. "Version: v1.2.3.4", "v1.2.3-4", "1.2.3")
-        let re = Regex::new(r"(?i)(?:Version:\s*)?v?(\d+)\.(\d+)\.(\d+)(?:[.\-](\d+))?").ok()?;
-        let caps = re.captures(s.trim())?;
+        let re =
+            Regex::new(r"(?i)\A(?:Version:\s*)?v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[.\-]([0-9]+))?\z")
+                .ok()?;
+        let caps = re.captures(s)?;
 
         let major: u32 = caps.get(1)?.as_str().parse().ok()?;
         let minor: u32 = caps.get(2)?.as_str().parse().ok()?;
@@ -145,37 +143,43 @@ impl ProjVersion {
 /// assert_eq!(version.patch, 0);
 /// ```
 pub fn version_get_from(root: &Utf8Path) -> Option<ProjVersion> {
-    let version_file_path = root.join("VERSION");
-    let content = fs::read_to_string(version_file_path).ok()?;
-    ProjVersion::parse(&content)
+    checked_version_file(root).ok().flatten()
+}
+
+/// A read-only selection may follow a VERSION link. A dangling link is an
+/// invalid authority, not permission to select an older build.
+pub(crate) fn checked_version_file(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
+    let path = root.join("VERSION");
+    if !crate::yml::configuration_entry_exists(&path)? {
+        return Ok(None);
+    }
+    let target = fs::canonicalize(&path).with_context(|| format!("Cannot resolve {path}"))?;
+    let content = crate::fs_utils::read_managed_text(target)
+        .with_context(|| format!("Cannot read {path}"))?;
+    parse_version_file(&content).map(Some)
+}
+
+fn parse_version_file(text: &str) -> anyhow::Result<ProjVersion> {
+    ProjVersion::parse(text).context("VERSION exists but is invalid: expected a version")
 }
 
 /// Read the checkout version for staging before a build starts. VERSION takes
 /// precedence over the optional Version field in DESCRIPTION.
 pub(crate) fn checkout_version(root: &Utf8Path) -> anyhow::Result<Option<ProjVersion>> {
-    for name in ["VERSION", "DESCRIPTION"] {
-        let path = root.join(name);
-        match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-            Ok(_) => {}
-        }
-        let content = crate::fs_utils::read_managed_text(path)?;
-        let value = if name == "VERSION" {
-            Some(content.as_str())
-        } else {
-            content
-                .lines()
-                .find_map(|line| line.strip_prefix("Version:").map(str::trim))
-        };
-        return value
-            .map(|value| {
-                ProjVersion::parse(value)
-                    .with_context(|| format!("{name} exists but is invalid: expected a version"))
-            })
-            .transpose();
+    if let Some(text) = read_version_metadata(&root.join("VERSION"))? {
+        return parse_version_file(&text).map(Some);
     }
-    Ok(None)
+    let Some(content) = read_version_metadata(&root.join("DESCRIPTION"))? else {
+        return Ok(None);
+    };
+    content
+        .lines()
+        .find_map(|line| line.strip_prefix("Version:"))
+        .map(|value| {
+            ProjVersion::parse(value)
+                .context("DESCRIPTION exists but is invalid: expected a version")
+        })
+        .transpose()
 }
 
 /// Thin production wrapper: Retrieves the current project version from the `VERSION` file using implicit system environment to find root.
@@ -464,6 +468,26 @@ mod tests {
         assert_eq!(v4.minor, 2);
         assert_eq!(v4.patch, 3);
         assert_eq!(v4.dev, 5);
+    }
+
+    #[test]
+    fn complete_versions_only() {
+        for value in [
+            "1.2.3-rc.2",
+            "1.2.3.4.5",
+            "version 1.2.3",
+            "1.2.3-",
+            "1.2.3\n4.5.6",
+            "1.2.3.4294967296",
+            r#"{"version":"1.2.3"}"#,
+            r#"{"major":1,"minor":2,"patch":3,"dev":"1.2.3"}"#,
+        ] {
+            assert_eq!(ProjVersion::parse(value), None, "{value}");
+        }
+        let expected = ProjVersion::parse("v1.2.3-4").unwrap();
+        for value in [" Version: V1.2.3.4\r\n", "1.2.3-4", "v1.2.3.4"] {
+            assert_eq!(ProjVersion::parse(value).as_ref(), Some(&expected));
+        }
     }
 
     #[test]

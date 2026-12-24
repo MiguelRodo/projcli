@@ -5017,6 +5017,47 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Complete project versions and restore selection (projr 0.27.0)
+
+- **Different.** The CLI retains three numeric release components and an
+  optional numeric development counter, plus its JSON input. Upstream
+  [version formats and history](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L132-L164)
+  also allow shorter release formats. Matching those formats and changing
+  the first version of a new project remain separate work.
+- **New guard.** A version-like substring cannot silently become a release.
+  A checkout with an invalid or unreadable VERSION stops implicit restore
+  before it can overwrite local files using an older recorded build.
+  Absent and development versions retain the history fallback. An explicit
+  selection still takes precedence. Compare
+  [upstream restore selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L622-L660).
+- **Evidence.** The previous CLI accepted `1.2.3-rc.2` as a release and
+  replaced edited data on implicit restore with a broken VERSION. Parser
+  tests exercise complete inputs, prefixes, both separators, invalid JSON
+  and overflow. `tests/test_description_sync.rs` covers get, set and build
+  with unchanged metadata. `tests/test_restore_get.rs` compares implicit
+  and explicit restoration with a damaged VERSION. It also verifies that
+  when VERSION is missing, neither `1.2` nor `1.2.3.4.5` can clear inputs.
+  The local Linux run passed 121 unit tests and 87 integration tests.
+  An unprivileged CLI probe preserved edited bytes with an unreadable
+  VERSION and restored the recorded build after removing VERSION. Rustdoc
+  passed 48 examples with 4 ignored. API docs built with warnings denied.
+- **Ponytail review, round 1.** Reproduced three regressions on Linux.
+  Implicit restore rejected disjoint VERSION links, init added a second
+  prefix to uppercase versions and a fixed archive fetch required a valid
+  consumer VERSION. The restore tests now cover disjoint, broken and malformed
+  links while builds and writers keep their stricter managed reads.
+  `tests/test_init_metadata.rs` checks both init commands preserve the original
+  DESCRIPTION bytes. `tests/test_source.rs` checks a producer pin at a fixed
+  path and a location that still requires `@version`. Placeholder detection
+  reuses the expansion grammar. Remote version ordering is unchanged.
+  No native R execution is claimed for this comparison.
+- **Ponytail review, round 2.** The existing direct producer test built the
+  producer first, so the attempt supplied the version. A second fixture in
+  `tests/test_restore_get.rs` gives `get local --path` only a VERSION and
+  legacy manifest for selection. It checks the selected version and copied
+  bytes, then verifies that a malformed producer VERSION stops `--overwrite`
+  and leaves a consumer edit intact.
+
 ## Exclusive version changes and restore profiles (development source)
 
 - **Same, static source.** The project claim uses exclusive creation of
@@ -5091,8 +5132,7 @@ the earlier README opt-in default for production output builds.
   A linked regular local configuration still selected the expected scripts.
   Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
   denied. Independent re-review and remote checks remain pending.
-- **Unverified and separate.** No R runtime comparison. The version parser
-  remains permissive about trailing components. Late metadata I/O errors can
+- **Unverified and separate.** No R runtime comparison. Late metadata I/O errors can
   still occur after input installation. The claim coordinates cooperating
   writers only. Published and installed tools are unchanged.
 

@@ -281,7 +281,7 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
     if let Some(version) = version {
         return crate::get::check_version(version);
     }
-    if let Some(version) = crate::get::completed_version_file(root) {
+    if let Some(version) = crate::get::completed_version_file(root)? {
         return Ok(version);
     }
     crate::get::project_record(root, None)?

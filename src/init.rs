@@ -132,9 +132,6 @@ pub(crate) fn init_version_at(project_root: &camino::Utf8Path, sync: bool) -> an
                 .find_map(|line| line.strip_prefix("Version:"))
         {
             initial_version = value.trim().to_owned();
-            if !initial_version.starts_with('v') {
-                initial_version.insert(0, 'v');
-            }
         }
 
         println!("Initializing VERSION file with {}", initial_version);

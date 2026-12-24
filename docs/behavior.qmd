@@ -1194,8 +1194,9 @@ each file in local recovery. For supported formats and fields, see
 
 Project VERSION writes use the projr single-line form, including the leading
 `v`, a hyphen before a development counter, and a terminating newline.
-Existing accepted inputs remain readable and pre-distribution failure restores
-their original bytes.
+In development source the entire trimmed value must be a three-component
+release with an optional numeric development counter, or a structured version
+object. Pre-distribution failure restores the original bytes.
 
 
 VERSION remains authoritative. settings.sync-description-version defaults true:
@@ -1339,7 +1340,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj restore` restores the checkout's exact build version: the completed
   `VERSION`, else the newest completed production attempt in `.projr/attempts`
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
-  `--version` selects another build. Labels default to every declared raw label.
+  A missing or development VERSION allows that fallback. In development
+  source, an invalid or unreadable VERSION stops implicit restore before
+  installation. `--version` selects another build. Labels default to every declared raw label.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.
