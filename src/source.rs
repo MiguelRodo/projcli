@@ -657,7 +657,7 @@ fn plan_remote(
         return producer.finish();
     }
     let pinned = |version: &str, source_id: &str, plans: &mut Vec<LabelPlan>| -> Result<bool> {
-        if settings.cue == "always" {
+        if settings.cue != "if-change" {
             return Ok(false);
         }
         let mut matched = Vec::new();
@@ -1595,11 +1595,15 @@ fn source_with_credentials(
     get::check_labels(&request.labels)?;
     let (profiles, config, validated) = load(root, request.profile.as_deref())?;
     let profile = profiles.join(",");
-    if request.version.as_deref() == Some("current") {
+    let never = request.cue.as_deref() == Some("never");
+    if !never && request.version.as_deref() == Some("current") {
         return current(root, &config, request);
     }
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot fetch sources while another build or restore owns this project")?;
+    if never {
+        return Ok(SourceOutcome { labels: Vec::new() });
+    }
     let mut targets = request_targets(root, &config, request, credentials)?;
     for target in &mut targets {
         let settings = &mut target.settings;
@@ -1660,15 +1664,17 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
             },
         ),
     };
-    let outcome = crate::restore::restore(
+    let if_empty = request.cue.as_deref() == Some("if-empty");
+    let outcome = crate::restore::restore_with_cue(
         root,
         &crate::restore::RestoreRequest {
             labels: request.labels.clone(),
             version: None,
             destination: destination.clone(),
-            clear: request.conflict.as_deref() == Some("remote"),
+            clear: !if_empty && request.conflict.as_deref() == Some("remote"),
             profile: request.profile.clone(),
         },
+        if_empty,
     )?;
     Ok(SourceOutcome {
         labels: outcome
@@ -1682,10 +1688,10 @@ fn current(root: &Utf8Path, config: &ProjConfig, request: &SourceRequest) -> Res
                     .or_else(|| destination.clone())
                     .unwrap_or_else(|| "archive".to_owned()),
                 version: outcome.version.clone(),
-                status: if installed.status == "installed" {
-                    "update"
-                } else {
-                    "current"
+                status: match installed.status {
+                    "installed" => "update",
+                    "present" => "present",
+                    _ => "current",
                 },
                 label: installed.label,
                 written: 0,

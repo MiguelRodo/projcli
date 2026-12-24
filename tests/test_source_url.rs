@@ -225,6 +225,33 @@ fn checksum_mismatch_fails_before_hooks_and_changes_nothing() {
 }
 
 #[test]
+fn if_empty_fetches_a_pinned_zip_again_after_an_empty_extraction() {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.add_directory("empty/", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    let body = zip.finish().unwrap().into_inner();
+    let hash = sha256(&body);
+    let server = Server::start(Routes::from([(
+        "/empty.zip".into(),
+        (200, Vec::new(), body),
+    )]));
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/empty.zip\", extract: true, sha256: {hash}}}",
+            server.base
+        ),
+        "data",
+    );
+    for (cue, hits) in [("if-change", 1), ("if-change", 1), ("if-empty", 2)] {
+        success(proj(&root, &["source", "--cue", cue]));
+        assert_eq!(server.hits.load(Ordering::SeqCst), hits, "{cue}");
+    }
+}
+
+#[test]
 fn unpinned_downloads_warn_and_zip_archives_extract() {
     let mut archive = std::io::Cursor::new(Vec::new());
     {

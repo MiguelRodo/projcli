@@ -50,7 +50,8 @@ pub struct Installed {
     pub label: String,
     /// Final directory.
     pub path: Utf8PathBuf,
-    /// `verified` when the directory already matched, `installed` otherwise.
+    /// `verified` when the directory already matched, `present` for a populated
+    /// source skipped under `if-empty`, `installed` otherwise.
     pub status: &'static str,
 }
 

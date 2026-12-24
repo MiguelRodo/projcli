@@ -80,8 +80,10 @@ Development source saves a SHA-256 digest called `source_id` in each archive
 or download fetch record. The digest lets proj compare addresses and selections
 without recording paths to external archives, URLs or credentials. A record
 without this digest still protects local edits. Reconnect once to verify a pin
-and refresh its record. `--cue always` bypasses reuse. `if-empty` still skips
-populated folders and `never` skips the fetch. When every selected label is
+and refresh its record. Only `if-change` reuses pins. With `if-empty`, proj
+skips populated folders and fetches empty ones again, even when a pinned
+ZIP previously extracted no files. An explicit `--cue never` skips discovery
+and restoration and returns an empty label list. When every selected label is
 already populated under `if-empty`, no archive address is needed. As soon
 as one label can fetch, all selected local archives are protected.
 
@@ -110,6 +112,9 @@ killed process can leave a label partly updated. `--version current` delegates t
 error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`). Without `--remote` it uses
 restore's default, including each label's recorded Zenodo record.
+With `--version current --cue if-empty`, proj checks each label separately.
+Even with `--conflict remote`, populated directories stay untouched and
+report `present`. Missing or empty directories still qualify for restore.
 
 `proj source` holds the project's build claim (`.projr/build.lock`), so it cannot
 run during a build or alongside a restore. The result lists each label:

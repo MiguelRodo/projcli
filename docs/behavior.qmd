@@ -1364,8 +1364,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
   private staging, MD5-verified against the remote's snapshot. Under `cue:
-  if-empty`, folders with files are left alone without network access. With
-  `if-change`, an exact archive pin works offline when the saved remote,
+  if-empty`, folders with files are left alone without network access. Empty
+  folders still need a fetch even after an empty extraction. Only under
+  `if-change` can an exact archive pin work offline when the saved remote,
   producer label, resolved archive, version and local file hashes all match.
   An older record without `source_id` still protects local edits and needs one
   successful check against the source before it can support offline reuse. The
@@ -1380,7 +1381,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
   `<type>:<title>`), `--version` (also `current`, which restores this checkout's
   recorded inputs through `proj restore`), `--cue` (default `if-change`),
-  `--strategy`, `--inspect`, `--conflict`. Without `build.source` or `--remote`,
+  `--strategy`, `--inspect`, `--conflict`. An explicit `--cue never` skips
+  discovery and restoration after validation and the project claim check.
+  With `--version current --cue if-empty`, only empty or missing labels are
+  eligible for restore, even under `--conflict remote`.
+  Without `build.source` or `--remote`,
   each label comes from the one registered remote that has published it. On a
   terminal, a conflict asks whether to keep or replace the files; otherwise
   `--conflict` or the configured policy decides, and noninteractive calls never

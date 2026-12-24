@@ -353,6 +353,20 @@ below. Local R/Docker workloads have not been run.
   both versions and the fetch record. Linux passed 64 tests across
   `test_restore_get`, `test_configured_restore`, `test_source`, `test_source_url`
   and `test_source_zenodo`, plus 48 doctests (four ignored) and strict rustdoc.
+- **Same cue decisions after Ponytail review, round 6.** On `0dc88a4`,
+  `--cue never` still attempted discovery and `--version current` could
+  clear edits under both `never` and `if-empty`. An explicit
+  [never skips both paths](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L172-L181).
+  Projcli retains configuration validation and the project claim.
+  [Current with if-empty](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L303-L310)
+  [skips populated directories individually](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L228-L270).
+  Only `if-change` reuses a pin. In `test_source_url`, the loopback ZIP
+  containing only an empty folder now gets a second request for `if-empty`.
+  `test_source` covers a broken discovery listing, a busy claim and a
+  mixed restore that keeps edits and fills the missing label. A separate
+  offline probe confirmed that an empty archive pin requires a source
+  under `if-empty`. Linux passed 66 tests across the five suites above
+  and 48 doctests (four ignored). Strict rustdoc passed.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

@@ -928,6 +928,8 @@ fn versions_pin_or_follow_and_proj_source_resolves_conflicts() {
     fs::write(root.join(".projr/build.lock"), "held").unwrap();
     let error = failure(proj(&root, &["source", "--conflict", "remote"]));
     assert!(error.contains("another build or restore"), "{error}");
+    let error = failure(proj(&root, &["source", "--cue", "never"]));
+    assert!(error.contains("another build or restore"), "{error}");
     fs::remove_file(root.join(".projr/build.lock")).unwrap();
 }
 
@@ -956,6 +958,8 @@ fn discovery_names_the_single_publisher_and_propagates_listing_errors() {
     fs::create_dir_all(&missing).unwrap();
     fs::write(missing.join("manifest.csv"), "not,a,manifest\n\"broken").unwrap();
     fs::write(missing.join("VERSION"), "v1.0.0\n").unwrap();
+    let skipped = success(proj(&root, &["--machine", "source", "--cue", "never"]));
+    assert_eq!(skipped["result"]["source"]["labels"], serde_json::json!([]));
     let error = failure(proj(&root, &["source"]));
     assert!(error.contains("Cannot list local:other"), "{error}");
 
@@ -1042,6 +1046,64 @@ fn configuration_is_validated_and_profile_layers_replace_build_source() {
     fs::rename(&store, base.join("store-away")).unwrap();
     success(proj(&root, &["build"]));
     assert_eq!(record(&root)["remote"], "local:other");
+}
+
+#[test]
+fn current_cues_protect_populated_labels_even_with_remote_conflict() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (root, _) = producer(&base, &[]);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace("content: [raw-data]", "content: [raw-data, raw-copy]");
+    fs::write(yaml, config).unwrap();
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/data.csv"), "published").unwrap();
+    success(proj(&root, &["build"]));
+    fs::remove_dir_all(root.join("copy")).unwrap();
+    fs::write(root.join("input/extra"), "private edits").unwrap();
+    let before = files(&root.join("input"));
+    let fetch = |cue: &str| {
+        let value = success(proj(
+            &root,
+            &[
+                "--machine",
+                "source",
+                "--version",
+                "current",
+                "--remote",
+                "arch",
+                "--conflict",
+                "remote",
+                "--cue",
+                cue,
+            ],
+        ));
+        assert_eq!(files(&root.join("input")), before, "{cue}");
+        value["result"]["source"]["labels"].clone()
+    };
+    assert_eq!(fetch("never"), serde_json::json!([]));
+    assert!(!root.join("copy").exists());
+    let result = fetch("if-empty");
+    let labels = result.as_array().unwrap();
+    assert!(
+        labels
+            .iter()
+            .any(|item| item["label"] == "raw-data" && item["status"] == "present")
+    );
+    assert_eq!(fs::read(root.join("copy/data.csv")).unwrap(), b"published");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    fs::rename(base.join("store"), base.join("offline")).unwrap();
+    assert!(
+        fetch("if-empty")
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["status"] == "present")
+    );
+    assert!(!root.join("VERSION").exists());
 }
 
 #[test]
