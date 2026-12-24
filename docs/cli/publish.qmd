@@ -39,20 +39,32 @@ it:
 2. refuses a receipt that Git tracks, so a clone never acts on another
    checkout's state;
 3. checks the frozen copy against the digest saved when it was made;
-4. checks that the copy's manifests and changelog are exactly those of the
-   build commit, and that the commit's subject names the build version;
-5. checks that the current branch has the build's upstream and remote, then
-   fetches that branch and requires it to contain the build commit (and, when
-   the build pushed a `build.git.tag` version tag, requires the upstream tag
-   to name that commit);
-6. rebuilds the ordinary local and GitHub destinations from the current
+4. rebuilds the ordinary local and GitHub destinations from the current
    configuration, with the build's profile, one-off archive request and
    `@version`, `@branch` and `@uuid` values, and requires the same send
    settings;
+5. compares the manifests and changelog with the build commit and checks
+   that the commit's subject names the build version;
+6. checks that the current branch has the build's upstream and remote, then
+   fetches that branch and requires it to contain the build commit (and, when
+   the build pushed a `build.git.tag` version tag, requires the upstream tag
+   to name that commit);
 7. checks each local `latest` destination in an unfinished group under its
    writer claim, using the history and file inventory observed before analysis;
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
+
+The digest check requires every frozen byte to stay unchanged. When comparing
+against Git, retry accepts CRLF line endings that Git stored as LF only in
+`CHANGELOG.md`, `.projr/manifests/FORMAT` and `.projr/manifests/.gitattributes`.
+Retry compares bytes, so a Latin-1 comment can survive this conversion.
+Git's current check-in rules for the original path must reproduce the committed
+bytes from the saved file. Retry requires exact bytes if the path has a
+`filter` or `working-tree-encoding` attribute or if Git reports different
+attributes with and without its index. If a tracked `.gitattributes` file is
+missing from the working tree, restore it before retrying. CSV files always
+require exact bytes. The comparison skips
+`.projr/manifests/.versions.lock` only when absent from the build commit.
 
 A failed retry preflight sends nothing. A later failure can leave earlier
 sends complete. A retry runs no scripts or hooks, never pushes and leaves
