@@ -31,8 +31,10 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Configuration precedence follows projr: local overrides profiles, profiles
   override base, and earlier-listed profiles win conflicts with later ones.
 - Missing `dev.scripts` falls back to `build.scripts`. An explicit empty list in
-  either disables inline analysis and discovery. A selected pipeline can
-  still supply scripts. In development source, `--pipeline false` disables
+  either contributes no inline entries. After combining the inline and
+  pipeline entries, an empty list disables discovery and an exclusion-only
+  list starts discovery with those exclusions. In development source,
+  `--pipeline false` disables
   that selection and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
@@ -48,7 +50,7 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   Initialization may write familiar projr defaults into configuration; runtime
   must not synthesize missing directory mappings or unknown subpaths.
 - Unsupported behavior-affecting configuration fails before mutations.
-- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. As in projr 0.8.0, a valid exclusion-only list means automatic discovery minus the matches. In a Quarto project, discovery uses the active profile’s native input inventory and top-level scripts. Bookdown requires explicit selections. An empty list disables analysis. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
+- Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. As in projr 0.8.0, a valid exclusion-only list means automatic discovery minus the matches. In a Quarto project, discovery uses the active profile’s native input inventory and top-level scripts. Bookdown requires explicit selections. An empty combined list disables analysis. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; a project with no selected document does not render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).

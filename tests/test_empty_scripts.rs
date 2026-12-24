@@ -255,12 +255,33 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
 
 #[test]
 fn an_empty_inline_list_still_runs_selected_pipeline_scripts_unless_disabled() {
-    for disabled in [false, true] {
+    for (selection, disabled) in [
+        ("analysis.py", false),
+        ("analysis.py", true),
+        ("'!skip.py'", false),
+        ("'!skip.py'", true),
+    ] {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         fs::create_dir(root.join("results")).unwrap();
         fs::write(root.join("results/previous.csv"), "previous").unwrap();
-        fs::write(root.join("_projr.yml"), "directories:\n  output: {path: results}\npipelines:\n  analyze: {scripts: [analysis.py], hooks: {pre: [prepare.py]}}\nbuild:\n  git: false\n  scripts: []\n  pipeline: analyze\n  clear-output: pre\n").unwrap();
+        fs::write(root.join("skip.py"), "raise SystemExit(20)\n").unwrap();
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                r#"directories:
+  output: {{path: results}}
+pipelines:
+  analyze: {{scripts: [{selection}], hooks: {{pre: [prepare.py]}}}}
+build:
+  git: false
+  scripts: []
+  pipeline: analyze
+  clear-output: pre
+"#
+            ),
+        )
+        .unwrap();
         for name in ["analysis", "prepare"] {
             fs::write(
                 root.join(format!("{name}.py")),

@@ -139,12 +139,17 @@ redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
 
-`build.scripts: []` disables inline analysis and automatic discovery.
+`build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
 and configured directory includes can still run.
 
-**In development source**, a selected pipeline can still supply analysis
-scripts. For an upload-only build, set `build.scripts: []` and run
+**In development source**, the CLI combines inline and selected pipeline
+entries before deciding what to run. An empty combined list disables
+discovery. A list containing only exclusions triggers discovery, even if
+the only entry comes from a pipeline. For example, a pipeline with
+`scripts: ['!skip.py']` can still run a root `analysis.py`.
+
+For an upload-only build in development source, set `build.scripts: []` and run
 `proj build --pipeline false`. This disables pipeline scripts and pipeline
 hooks. Hooks defined directly in `build.hooks` still run.
 
@@ -160,7 +165,7 @@ still clear previous results. Even with clearing disabled, it can copy old
 staged files into your results.
 
 For previews, an absent `dev.scripts` inherits `build.scripts`.
-`dev.scripts: []` disables inline analysis. In development source,
+`dev.scripts: []` supplies no inline entries. In development source,
 `proj build-dev --pipeline false` also disables pipeline scripts and hooks.
 Previews never publish.
 
