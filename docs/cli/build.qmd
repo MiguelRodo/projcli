@@ -9,6 +9,12 @@ when checking an analysis. Plain R scripts use separate child processes by defau
 `config.r.session: shared` selects one shared child for those scripts only.
 Document renderers and hooks keep their own execution rules.
 
+Scripts and hooks can read `PROJR_BUILD_VERSION` to get the same version as
+`proj version get` during the run. For example, starting from `v0.0.1`,
+a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
+Both commands override any inherited value without changing the caller's
+environment.
+
 ## Arguments & Flags
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
