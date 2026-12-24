@@ -335,15 +335,7 @@ fn analysis(
         None => build::resolve_fallback_scripts(root, &all_hooks)?,
     };
     scripts.retain(|file| file != &root.join("README.Rmd"));
-    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
-        let mut files = Vec::new();
-        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
-            files.extend(build::resolve_explicit_scripts(root, stage)?);
-        }
-        Ok(files)
-    };
-    let pre = stage_hooks(&plan.hooks.pre)?;
-    let post = stage_hooks(&plan.hooks.post)?;
+    let build::ResolvedHooks { pre, post, inputs } = build::resolve_hooks(root, &plan.hooks)?;
     ensure!(
         pre.iter()
             .chain(&post)
@@ -351,7 +343,7 @@ fn analysis(
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::resolve_hook_inputs(root, &plan.hooks)?);
+    sources.extend(inputs);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(

@@ -1009,6 +1009,17 @@ Amended exact-head CI and independent re-review remain required.
   mismatch when a post exclusion hid a pre hook from the recorded source
   list. Both commands now share the per-phase input check. Old records
   missing a selected hook can fail strict verification on replay.
+- **Retry review.** Re-expanding a hook glob after moving outputs executed
+  an excluded Python file from the retained tree. A post hook with a
+  parent component could disappear on the same move. Build and replay now
+  resolve all three hook groups once and exclude retained trees. The shared
+  resolver also validates bracket patterns and missing files without a
+  second literal lookup. The lifecycle tests cover two consecutive retries,
+  both staging roots, a generated post-hook candidate, a relative path
+  through a moved tree, `hook[12].py` and a genuinely missing hook.
+  [Upstream phase order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
+  also puts `both` last. The additional upstream `post-output` phase and
+  exact pattern semantics remain separate work.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

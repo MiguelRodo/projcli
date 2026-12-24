@@ -525,3 +525,105 @@ fn retry_preflight_preserves_inputs_working_directory_and_all_prior_outputs() {
         assert_eq!(fs::read(root.join(selected)).unwrap(), b"pass");
     }
 }
+
+#[test]
+fn retry_hook_globs_never_run_old_outputs_or_new_analysis_files() {
+    for (cache, stage) in [
+        ("", ".projr/v1.2.4"),
+        (
+            "  cache: {path: scratch, projr: true}\n",
+            "scratch/projr/v1.2.4",
+        ),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap().join("project");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n{cache}  output: {{path: released}}\nbuild:\n  scripts: [analysis.py]\n  hooks: {{both: ['**/hook*.py', '!{stage}/output/*.py']}}\n  git: false\n"
+        )).unwrap();
+        fs::write(
+            root.join("hook.py"),
+            "with open('../events', 'a') as f: f.write('h')\n",
+        )
+        .unwrap();
+        fs::write(root.join("analysis.py"), format!(
+            "from pathlib import Path\np = Path('{stage}/output')\np.mkdir(parents=True, exist_ok=True)\n(p / 'hook-old.py').write_text('raise SystemExit(17)')\nraise SystemExit(3)\n"
+        )).unwrap();
+        let failed = invoke(&root, "build", None, None);
+        let error = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !failed.status.success() && error.contains("analysis.py"),
+            "{error}"
+        );
+        fs::write(root.join("analysis.py"), "raise SystemExit(3)\n").unwrap();
+        let failed = invoke(&root, "build", None, None);
+        let error = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !failed.status.success() && error.contains("analysis.py"),
+            "{error}"
+        );
+        fs::write(
+            root.join("analysis.py"),
+            "from pathlib import Path\nPath('hook-new.py').write_text('raise SystemExit(18)')\n",
+        )
+        .unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read(project.path().join("events")).unwrap(), b"hhhh");
+    }
+}
+
+#[test]
+fn retry_resolves_an_end_hook_before_moving_its_intermediate_directory() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join(".projr/v1.2.4/output")).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+    fs::write(root.join("_projr.yml"), "directories:\n  output: {path: released}\nbuild:\n  scripts: [analysis.py]\n  hooks: {post: [.projr/v1.2.4/output/../../../finish.py]}\n  git: false\n").unwrap();
+    fs::write(root.join("analysis.py"), "pass\n").unwrap();
+    fs::write(
+        root.join("finish.py"),
+        "from pathlib import Path\nPath('finished').touch()\n",
+    )
+    .unwrap();
+    let result = invoke(&root, "build", None, None);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(root.join("finished").is_file());
+}
+
+#[test]
+fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_before_hooks() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    for name in ["1", "2"] {
+        fs::write(
+            root.join(format!("hook{name}.py")),
+            format!("with open('events', 'a') as f: f.write('{name}')\n"),
+        )
+        .unwrap();
+    }
+    let config = root.join("_projr.yml");
+    let yaml = "directories:\n  output: {path: released}\nbuild:\n  scripts: []\n  hooks: {pre: ['hook[12].py']}\n  git: false\n";
+    fs::write(&config, yaml.replace("]}", "], post: [missing.py]}")).unwrap();
+    let missing = invoke(&root, "build", None, None);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing.py"));
+    assert!(!root.join("events").exists());
+    fs::write(&config, yaml).unwrap();
+    let result = invoke(&root, "build", None, None);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(root.join("events")).unwrap(), b"12");
+}

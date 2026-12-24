@@ -422,7 +422,6 @@ pub fn build_project_with_policies(
         let build = project_config.build;
         let profile = Some(profile_text.clone());
         let build_scripts = pipeline_plan.scripts.clone();
-        let hooks_config = pipeline_plan.hooks.clone();
 
         // Pre-flight Environment Verification
         let exclusions_only = build_scripts.as_ref().is_some_and(|scripts| {
@@ -505,56 +504,7 @@ pub fn build_project_with_policies(
             }
         }
 
-        let resolved_hooks = resolve_hook_inputs(project_root, &hooks_config)?;
-        let raw_hooks: Vec<_> = [&hooks_config.pre, &hooks_config.post, &hooks_config.both]
-            .into_iter()
-            .flatten()
-            .flatten()
-            .cloned()
-            .collect();
-
-        for expected_hook in raw_hooks.iter() {
-            if expected_hook.starts_with('!') {
-                continue;
-            } // Exclusions not validated directly here
-            let mut found = false;
-            // Simple validation: Ensure explicitly asked scripts/hooks map to at least one file.
-            // It's covered by `resolve_explicit_scripts` failing on glob error, but we want to fail fast if explicitly missing.
-            for h in &resolved_hooks {
-                if h.as_str()
-                    .contains(&expected_hook.replace('/', std::path::MAIN_SEPARATOR_STR))
-                {
-                    found = true;
-                    break;
-                }
-            }
-            let target_pattern = project_root.join(expected_hook);
-            if !found
-                && !target_pattern.exists()
-                && !target_pattern.parent().map(|p| p.exists()).unwrap_or(true)
-            {
-                // Best effort check for explicitly missed files
-            }
-        }
-
-        // Fail fast if explicit targets are missing entirely (hooks or scripts without globs)
-        let check_explicit_missing = |items: &[String]| -> anyhow::Result<()> {
-            for item in items {
-                if item.starts_with('!') || item.contains('*') || item.contains('?') {
-                    continue;
-                }
-                let p = project_root.join(item);
-                if !p.exists() {
-                    anyhow::bail!(
-                        "Explicitly defined script or hook file '{}' does not exist",
-                        item
-                    );
-                }
-            }
-            Ok(())
-        };
-
-        check_explicit_missing(&raw_hooks)?;
+        let hooks = resolve_hooks(project_root, &pipeline_plan.hooks)?;
 
         // An explicit empty list selects no analysis; it never enables discovery or
         // renderer setup. Hooks are still validated and executed independently.
@@ -633,7 +583,7 @@ pub fn build_project_with_policies(
                 .context("Document rendering requires a declared docs directory")?;
         }
         let mut validation_files = resolved_files.clone();
-        validation_files.extend(resolved_hooks.clone());
+        validation_files.extend(hooks.inputs.iter().cloned());
         for file in &validation_files {
             if !crate::script_selection::supported(file) {
                 anyhow::bail!(
@@ -641,7 +591,8 @@ pub fn build_project_with_policies(
                 );
             }
         }
-        if resolved_hooks
+        if hooks
+            .inputs
             .iter()
             .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")))
         {
@@ -1444,21 +1395,16 @@ pub fn build_project_with_policies(
                 // `R/build.R:597`); raw directories are not managed build state.
                 let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hooks in [&hooks_config.pre, &hooks_config.both]
-                    .into_iter()
-                    .flatten()
-                {
-                    for hook in resolve_explicit_scripts(project_root, hooks)? {
-                        execute_script(
-                            project_root,
-                            &hook,
-                            profile.as_deref(),
-                            resolved_python_cmd.as_deref(),
-                            &environment,
-                            execution,
-                            None,
-                        )?;
-                    }
+                for hook in &hooks.pre {
+                    execute_script(
+                        project_root,
+                        hook,
+                        profile.as_deref(),
+                        resolved_python_cmd.as_deref(),
+                        &environment,
+                        execution,
+                        None,
+                    )?;
                 }
                 for (file, expected_target, expected_assets, expected_intermediate) in
                     &native_layouts
@@ -1849,21 +1795,16 @@ pub fn build_project_with_policies(
         }
         diagnostic_stage = "finalization";
         let run_end_hooks = || -> anyhow::Result<()> {
-            for hooks in [&hooks_config.post, &hooks_config.both]
-                .into_iter()
-                .flatten()
-            {
-                for hook in resolve_explicit_scripts(project_root, hooks)? {
-                    execute_script(
-                        project_root,
-                        &hook,
-                        profile.as_deref(),
-                        resolved_python_cmd.as_deref(),
-                        &environment,
-                        execution,
-                        None,
-                    )?;
-                }
+            for hook in &hooks.post {
+                execute_script(
+                    project_root,
+                    hook,
+                    profile.as_deref(),
+                    resolved_python_cmd.as_deref(),
+                    &environment,
+                    execution,
+                    None,
+                )?;
             }
             Ok(())
         };
@@ -2589,35 +2530,53 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
 }
 
-/// Ordered startup evidence for builds and replay. An exclusion in one hook
-/// phase cannot remove another phase's protected input.
-pub(crate) fn resolve_hook_inputs(
-    root: &camino::Utf8Path,
-    hooks: &crate::yml::HooksConfig,
-) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    let mut inputs = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for phase in [&hooks.pre, &hooks.post, &hooks.both].into_iter().flatten() {
-        for path in resolve_explicit_scripts(root, phase)? {
-            if seen.insert(path.clone()) {
-                inputs.push(path);
-            }
-        }
-    }
-    Ok(inputs)
+/// Phase order for execution and the distinct inputs in startup record order.
+pub(crate) struct ResolvedHooks {
+    pub(crate) pre: Vec<camino::Utf8PathBuf>,
+    pub(crate) post: Vec<camino::Utf8PathBuf>,
+    pub(crate) inputs: Vec<camino::Utf8PathBuf>,
 }
 
-/// Evaluates Path A: Explicit Configuration via `build.scripts`.
-///
-/// Supports exclusion globs starting with `!`, strictly matches root documents when no sub-directory
-/// prefix is provided, and captures valid formats under sub-directories.
-/// Malformed include or exclusion patterns return errors before execution; every
-/// exclusion is validated even if no include selects a file.
-pub(crate) fn resolve_explicit_scripts(
-    project_root: &camino::Utf8Path,
-    scripts: &[String],
-) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    resolve_hook_patterns(project_root, scripts, true)
+/// Freeze hook matches for build and replay before moving any staged output.
+/// Exclusions apply only inside their group. The shared group runs last in
+/// both phases but only contributes each file once to the startup record.
+pub(crate) fn resolve_hooks(
+    root: &camino::Utf8Path,
+    hooks: &crate::yml::HooksConfig,
+) -> anyhow::Result<ResolvedHooks> {
+    let resolve = |phase: &Option<Vec<String>>| {
+        resolve_hook_patterns(root, phase.as_deref().unwrap_or_default(), true)
+    };
+    let mut pre = resolve(&hooks.pre)?;
+    let mut post = resolve(&hooks.post)?;
+    let both = resolve(&hooks.both)?;
+    let mut seen = std::collections::HashSet::new();
+    let inputs = pre
+        .iter()
+        .chain(&post)
+        .chain(&both)
+        .filter(|path| seen.insert(*path))
+        .cloned()
+        .collect();
+    pre.extend(both.iter().cloned());
+    post.extend(both);
+    Ok(ResolvedHooks { pre, post, inputs })
+}
+
+/// Files left for inspection by earlier attempts are never hook candidates.
+fn retained_output(path: &Path) -> bool {
+    path.ancestors().any(|part| {
+        part.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".previous-attempt-"))
+            && matches!(
+                part.parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str()),
+                Some(".projr" | "projr")
+            )
+    })
 }
 
 fn resolve_hook_patterns(
@@ -2662,7 +2621,7 @@ fn resolve_hook_patterns(
         let mut matched = false;
         for entry in paths {
             let path = entry.with_context(|| format!("Failed to read script glob '{pattern}'"))?;
-            if path.is_file() {
+            if path.is_file() && !retained_output(&path) {
                 matched = true;
                 matched_files.push(
                     camino::Utf8PathBuf::try_from(path).context("Non-UTF-8 path encountered")?,
@@ -2680,9 +2639,19 @@ fn resolve_hook_patterns(
         if !excludes
             .iter()
             .any(|pattern| pattern.matches_path(file.as_std_path()))
-            && !final_files.contains(&file)
         {
-            final_files.push(file);
+            // Resolve any intermediate ".." before its parent can be moved.
+            let file = camino::Utf8PathBuf::try_from(crate::path_safety::resolve_path(
+                file.as_std_path(),
+                true,
+            )?)?;
+            anyhow::ensure!(
+                !retained_output(file.as_std_path()),
+                "Cannot run a retained output as a hook: {file}"
+            );
+            if !final_files.contains(&file) {
+                final_files.push(file);
+            }
         }
     }
 

@@ -74,6 +74,9 @@ Document renderers and hooks keep their own execution rules.
   clearing final results and applies even with `clear-output: never`.
   Launch outside those staged trees and keep scripts and hooks outside
   them. The build checks every tree before moving any of them.
+  Hook patterns such as `hook[12].py` select files at preflight. Retained
+  outputs and new matches created during analysis cannot join that run.
+  Keep selected files in place until their phase runs.
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).

@@ -347,7 +347,10 @@ the base and version before hooks and scripts, including an unversioned preview.
 Before production analysis, move any prior staged trees for the declared
 `output*` labels into a fresh `.previous-attempt-*` directory at the same
 version. Start hooks and analysis then see clean output paths, even on a
-retry with the same version. Preserve other cache contents, including
+retry with the same version. Resolve hook paths by phase at preflight.
+Keep retained outputs out of hook selection on this and later attempts.
+Freeze the selected paths through execution, without promising to freeze
+their contents. Preserve other cache contents, including
 renderer scratch. Previews keep their existing staging policy. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.
 
