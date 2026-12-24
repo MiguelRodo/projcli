@@ -756,6 +756,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#quarto-publication-through-actions-v4.0.0" id="toc-quarto-publication-through-actions-v4.0.0" class="nav-link" data-scroll-target="#quarto-publication-through-actions-v4.0.0">Quarto publication through Actions v4.0.0</a></li>
   <li><a href="#package-contact-details" id="toc-package-contact-details" class="nav-link" data-scroll-target="#package-contact-details">Package contact details</a></li>
   <li><a href="#development-image-v1.1.0" id="toc-development-image-v1.1.0" class="nav-link" data-scroll-target="#development-image-v1.1.0">Development image v1.1.0</a></li>
+  <li><a href="#rust-dependency-cleanup" id="toc-rust-dependency-cleanup" class="nav-link" data-scroll-target="#rust-dependency-cleanup">Rust dependency cleanup</a></li>
   <li><a href="#ponytail-v5.4.0-companion-skills" id="toc-ponytail-v5.4.0-companion-skills" class="nav-link" data-scroll-target="#ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</a></li>
   <li><a href="#active-version-in-build-scripts-and-hooks-projr-0.27.0" id="toc-active-version-in-build-scripts-and-hooks-projr-0.27.0" class="nav-link" data-scroll-target="#active-version-in-build-scripts-and-hooks-projr-0.27.0">Active version in build scripts and hooks (projr 0.27.0)</a></li>
   </ul></li>
@@ -2649,6 +2650,11 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="development-image-v1.1.0" class="level2">
 <h2 class="anchored" data-anchor-id="development-image-v1.1.0">Development image v1.1.0</h2>
 <p><strong>Different</strong> runtime for development and routine CI. The <a href="https://github.com/MiguelRodo/devcontainers/tree/5f5da0df4a78220d904cdabd6a4a13b4e1af42df/.devcontainer">image definition</a> and <a href="https://github.com/MiguelRodo/devcontainers/actions/runs/49086203666">published-image verification</a> correspond to <code>ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1</code>. The Dev Containers CLI 0.87.0 reference remains digest-only. The explicitly selected Weisberger comparison keeps its original image. Static checks covered matching references. The consumer jobs and local editor startup require separate verification. No comparative R result is inferred.</p>
+</section>
+<section id="rust-dependency-cleanup" class="level2">
+<h2 class="anchored" data-anchor-id="rust-dependency-cleanup">Rust dependency cleanup</h2>
+<p><strong>Same</strong> CLI behavior expected. Ponytail review of the <a href="https://github.com/MiguelRodo/projcli/blob/41e1054ad32aa2abf46d86f085d7858175db78db/Cargo.toml">previous manifest</a> found no code using <code>env_logger</code>. The warnings in <code>src/attempt.rs</code> use <code>log</code>, which stays. Production code and tests share one <code>tempfile</code> declaration. The offline lockfile update removed six packages without changing any retained package version.</p>
+<p>The locked offline Linux build passed, as did 873 tests and 48 doctests. Six tests and four doctests were marked ignored. Rustdoc passed with warnings treated as errors. Cross-platform CI and comparative R execution remain unverified.</p>
 </section>
 <section id="ponytail-v5.4.0-companion-skills" class="level2">
 <h2 class="anchored" data-anchor-id="ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</h2>
