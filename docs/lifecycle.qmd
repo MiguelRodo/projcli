@@ -168,13 +168,13 @@ flowchart TB
 
 ```{mermaid}
 %%| label: fig-lifecycle-build
-%%| fig-cap: "Released clearing order. Development source preserves curated package data at both clearing positions."
-%%| fig-alt: "With no analysis, skip execution and clearing. Otherwise an output pre-clear goes directly into ordered execution; successful execution goes directly to output post-clear if selected. Errors use recovery."
+%%| fig-cap: "Development source skips clearing when the combined plan has no analysis. Use an explicit empty list for upload-only builds on preview.6."
+%%| fig-alt: "In development source, a plan with no scripts or renders skips execution and clearing. Otherwise an output pre-clear goes directly into ordered execution; successful execution goes directly to output post-clear if selected. Errors use recovery."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
-  A{"Analysis selected?"}
+  A{"Plan includes a script<br/>or renderer?"}
   B{"Output build, promotion enabled<br/>and effective clear stage pre?"}
   C["Pre-clear final outputs<br/>development source preserves package data"]
   D["[R] Execute ordered scripts /<br/>supported renderer plan"]
@@ -184,7 +184,7 @@ flowchart TB
   N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
-  A -->|"Empty selection or all inputs excluded"| N --> G
+  A -->|"Source: no steps after discovery or selection"| N --> G
   B -->|"Yes"| C --> D
   B -->|"No"| D
   D -->|"Success"| E
@@ -196,8 +196,21 @@ flowchart TB
 ```
 
 Preview skips both final-output clear operations, even if an output setting asks
-for them. With `scripts: []`, hooks can still run and an output build may export
-existing artifacts; that is not proof of complete analysis-free retry identity.
+for them. In development source, a combined plan with no script or
+render skips both clearing and promotion. A selected pipeline can supply
+scripts even with `build.scripts: []`. A combined list containing only
+exclusions filters discovery in plain and Quarto projects. Bookdown
+rejects such lists before clearing. With no script list and no selected
+pipeline, a Quarto or Bookdown project renders even without top-level
+scripts and follows the analysis branch.
+
+For upload-only builds in development source, set `build.scripts: []`
+and run `proj build --pipeline false`.
+This also disables pipeline hooks. Inline hooks, configured includes and
+export of existing results can still run.
+
+On preview.6, use `build.scripts: []` explicitly because empty discovery
+can still clear results or promote old staged files.
 
 The target routes eligible safe output/data roles and rendered docs through an
 explicitly selected versioned cache, keeping configured final destinations
@@ -223,7 +236,7 @@ parity from this figure.
 
 ```{mermaid}
 %%| label: fig-lifecycle-post
-%%| fig-cap: "Released post-build order with bounded publication/recovery behavior."
+%%| fig-cap: "Development source promotes output only after a script or render runs."
 %%| fig-alt: "Restore renderer configuration, stage and validate cache artifacts, restore native artifacts, then conditionally promote output. Enabled publication keeps a local release boundary, exports CAS and commits or pushes Git before end hooks and the next-development bump. Previews skip promotion and publication."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
@@ -231,7 +244,7 @@ flowchart TB
   linkStyle default stroke:#26343f,color:#26343f
   A["Restore renderer config;<br/>stage and validate versioned artifacts;<br/>restore native artifacts"]
   B{"Output build?"}
-  C{"Analysis and promotion enabled?"}
+  C{"Development source<br/>Script or render ran<br/>and promotion enabled?"}
   P["[R] Promote safe output/docs to<br/>explicitly configured final roots"]
   H["Source, production only:<br/>selected renv snapshot and documentation;<br/>update citations, render README,<br/>then capture output inventory"]
   J{"Publication enabled?"}
@@ -285,9 +298,13 @@ the resulting copies. Preview and disabled promotion use the selected safe
 staging directory. `tests/test_directory_includes.rs` follows a nested include
 into a local archive and through two previews.
 
-Promotion is output-only and conditional on selected analysis and enabled
-promotion. Explicit empty analysis preserves existing upload inputs instead;
-configured publication may still use them. Metadata means existing project/version operations,
+In development source, promotion requires a script or render and enabled
+output promotion. Configured publication can still use existing results.
+On preview.6, set `build.scripts: []` explicitly for upload-only builds.
+When discovery finds nothing, that release can still copy old staged files
+into final results even with clearing disabled.
+
+Metadata means existing project/version operations,
 not finished attempt/release identifiers or complete provenance. The implemented
 storage path is configured local CAS export; Git commit/push and network checks
 are opt-in, not consequences of merely having a Git repository.

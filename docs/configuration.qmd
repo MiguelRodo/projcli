@@ -372,12 +372,20 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   without removing that remote as a restore source. `build.local` and
   `build.github` are rejected (projr 0.9).
 - **`scripts`**: An optional list of explicit script paths or glob patterns to execute during the build pipeline.
-  - Globbing patterns are supported.
+  - Globbing patterns are supported. An empty list supplies no inline entries.
+    A selected pipeline can still supply entries. See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
   - Prefix a pattern with `!` to exclude matching files from execution, or write the entry as `- exclude: scratch.R` (as in projr). An empty entry fails with a hint to quote `"!scratch.R"`, use `- exclude:`, or use `scripts: []`.
-  - A list containing only exclusions means automatic discovery minus the matches, as in projr. With a Quarto or Bookdown project this is not yet supported and fails clearly.
+  - With no script list and no selected pipeline, discovery renders a Quarto
+    or Bookdown project even without top-level scripts. That render alone
+    can trigger output clearing.
+  - In development source, an exclusion-only combined list filters discovery
+    in plain projects and filters native inputs and top-level scripts in Quarto.
+    Bookdown rejects exclusion-only lists before clearing.
   - The root `README.Rmd` is never run as analysis, even when listed.
   - Current source rejects malformed inclusion or exclusion syntax before execution, including hook patterns. The exclusion correction is included in preview.3; see the [build reference](cli/build.qmd).
-  - When provided, this selects scripts instead of automatic discovery. Document targets may be grouped for rendering, so mixed script and document targets are not guaranteed to run in the exact listed order.
+  - Explicit includes replace discovery. Selected project documents render
+    together at the last selected document. Other scripts and standalone
+    documents keep their order.
 - **`hooks`**: An optional map of lifecycle hook scripts to execute.
   - **`pre`**: Scripts executed before the actual build phase.
   - **`post`**: Scripts executed after analysis/promotion, before VERSION and publication.
@@ -426,7 +434,7 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
 
 You can define a `dev` block to completely override specific configurations during development builds (`proj build-dev`).
 
-- **`scripts`**: A list of script paths or globs. During development builds, this array entirely overrides `build.scripts`. An explicitly empty array (`[]`) selects no analysis scripts. An absent `dev.scripts` inherits `build.scripts`. Hooks can still run.
+- **`scripts`**: A list of script paths or globs. During development builds, this array entirely overrides `build.scripts`. An explicitly empty array (`[]`) supplies no inline entries. Selected pipelines can still supply scripts. An absent `dev.scripts` inherits `build.scripts`. Hooks can still run.
 - **`scripts`** accepts the same `- exclude:` entries and exclusion-only lists as `build.scripts`.
 - **`hooks`**: A mapping identical to `build.hooks`. Development builds run only `dev.hooks`; `build.hooks` never run in a development build, even when `dev.hooks` is omitted (as in projr, because production hooks may publish or notify).
 - **`pipeline`**: As `build.pipeline`, for development builds. When omitted, a
@@ -468,9 +476,9 @@ build:
   `pipeline`; above, `setup.R` runs before `clean.R`. A development build checks
   the `dev` block before the `build` block. `both` hooks join `pre` and `post`,
   and a hook named more than once runs once, at its first position.
-- A pipeline with no scripts, and no inline scripts, runs no analysis (it does
-  not fall back to automatic discovery); a list of only exclusions still means
-  discovery minus the matches.
+- A selected pipeline with no scripts and no inline scripts runs no
+  analysis. The same exclusion rules apply to the combined list as to
+  `build.scripts` alone.
 - Hook files of every pipeline are excluded from automatic discovery.
 - Production attempt records list the selected pipeline names and placements.
 
