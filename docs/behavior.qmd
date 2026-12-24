@@ -608,7 +608,30 @@ remains and blocks the next production build until it is resolved. The
 receipt holds a frozen copy of the label files, manifests and changelog that
 every send reads, and `proj publish retry` (projr 0.16 `projr_publish_retry()`)
 sends the remaining destinations from it once the upstream contains the build
-commit and the destination settings are unchanged. With `build.git.tag`
+commit and the destination settings are unchanged.
+
+Before pushing, the build checks that `publication.json` will fit within
+1 MiB including the expected hashes for every local `latest` destination.
+An oversized plan leaves the local commit without installing the receipt,
+pushing or sending. The same limit applies to every receipt update.
+
+For each local `latest` destination the receipt binds the original preflight
+history and selected file inventory to the send settings. Before hooks, a
+push-first build takes one writer claim per existing destination for both
+reads and releases it immediately afterwards. A busy claim stops the build.
+An absent destination counts as empty without being created. Retry checks both
+history tables and `VERSION` under the destination claim. A pending send also
+requires unchanged files and full/empty directory presence. The installer
+rechecks these conditions under its own claim. The sender checks that each
+history CSV and the complete generated `VERSION` fit within 16 MiB before
+saving their expected fingerprints in the receipt and writing the files.
+Once the fingerprints are saved, retry can only skip a completed send, and only
+when this build is still latest and all three files match those fingerprints.
+A conflict or missing evidence keeps the receipt. Completed sends are checked
+by their publication records only. Local `archive` and GitHub retries still
+lack this check.
+
+With `build.git.tag`
 (projr 0.16.1), the push also carries `refs/tags/v<version>` at the build
 commit in one atomic push, and a retry requires that tag upstream too. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
