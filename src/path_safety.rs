@@ -36,6 +36,21 @@ impl SnapshotScope {
     }
 }
 
+/// Resolve the original build source before its paths are rebased for publication.
+/// A missing prefix followed by `..` must not turn absence into a different source.
+pub(crate) fn build_source(path: &Utf8Path) -> anyhow::Result<camino::Utf8PathBuf> {
+    let physical = resolve_path(path.as_std_path(), true)?;
+    anyhow::ensure!(
+        !retained_output(&physical),
+        "Cannot publish a retained attempt: {path}"
+    );
+    if path.try_exists()? {
+        Ok(camino::Utf8PathBuf::try_from(physical)?)
+    } else {
+        Ok(path.to_owned())
+    }
+}
+
 /// Use ordinary drive or UNC syntax for tools such as Git and glob. Keep
 /// canonical identities for all filesystem checks.
 pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> {

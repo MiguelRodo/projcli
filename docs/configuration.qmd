@@ -156,7 +156,10 @@ directories:
 ```
 
 Here `bundle/output-tables/raw/` receives the raw files, including hidden files
-and empty directories. A missing source yields an empty subdirectory. Rebuilding
+and empty directories. The build skips retained attempts in the source
+even when copying would change their path. Selecting a directory inside
+a retained attempt fails, including with `hash: false`. A missing source
+yields an empty subdirectory. Rebuilding
 replaces the entire included subdirectory while preserving unrelated output
 under the normal clear policy. Use `include: []` to disable inherited includes.
 

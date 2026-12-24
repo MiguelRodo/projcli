@@ -359,7 +359,10 @@ even in a custom cache. In R packages the managed `.Rbuildignore` also
 excludes retained attempts under versioned `projr/` paths, including
 previously selected caches. Build inventories and configured CAS and Xet
 snapshots skip generated retention directories under any selected label.
-A configured snapshot rooted inside one fails. Explicit Rust directory
+Build inventories and directory includes check the resolved source path
+before traversal. A configured snapshot or include rooted inside a retained
+attempt fails. Includes skip those directories before copying files beneath
+the receiving label, including during preview. Explicit Rust directory
 snapshots and restore verification still inspect the complete tree.
 Start hooks and analysis then see clean output
 paths on retries at the same version. Resolve hook paths by phase at preflight.

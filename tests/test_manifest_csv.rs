@@ -582,3 +582,33 @@ fn plain_record_install_failure_removes_only_its_new_csv_and_restores_exact_vers
     );
     assert!(!root.join(".projr/build.lock").exists());
 }
+
+#[test]
+fn retained_build_root_rejects_dotted_paths_without_changing_explicit_scans() {
+    for prefix in [
+        "old/projr/./v1.2.4",
+        "old/projr/other/../v1.2.4",
+        "old/projr/v1.2.4",
+    ] {
+        let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = tmp.path();
+        let relative = format!("{prefix}/.previous-attempt-0123456789abcdefghijklmn/output");
+        let raw = root.join("old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output");
+        fs::create_dir_all(&raw).unwrap();
+        fs::create_dir_all(root.join("old/projr/other")).unwrap();
+        fs::write(raw.join("failed.csv"), b"failed").unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories:\n  raw-data: {{path: {relative}}}\nbuild:\n  scripts: []\n  git: false\n  dest: [archive]\nremotes:\n  local:\n    archive: {{path: remote, content: [raw-data]}}\n")).unwrap();
+        let result = invoke(root, "build");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains("retained attempt"),
+            "{prefix}: {stderr}"
+        );
+        assert!(!root.join("remote/raw-data").exists());
+        assert!(!root.join(".projr/manifests/raw-data").exists());
+        assert_eq!(fs::read(raw.join("failed.csv")).unwrap(), b"failed");
+        let rows = manifest::capture_directory("raw-data", path(&raw), "v1.2.4", false).unwrap();
+        assert_eq!(rows[0].r#fn, "failed.csv");
+    }
+}

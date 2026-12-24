@@ -1244,6 +1244,20 @@ Amended exact-head CI and independent re-review remain required.
   Rustdoc passed 48 examples with four ignored. API documentation built
   with warnings denied. The two fresh clones restored both releases after
   an intervening failure. No live provider or historical store rewrite.
+- **Ponytail review, round 10.** At [c9b2ad3](https://github.com/MiguelRodo/projcli/blob/c9b2ad31f0d5de096e1d2e434077aacd414ea9b2/src/manifest.rs#L192-L225)
+  a dotted raw path bypassed the retained directory check and an include
+  copied a retained tree outside its original version directory. Build
+  inventories and includes now resolve the original root with link checks.
+  The include installer skips retained directories when collecting modes,
+  validating and copying. The CSV regression covers direct, `./` and
+  `other/../` spellings. Include tests verify a clean sibling in preview,
+  final output, CSV and local archive, the untouched original failed file,
+  and refusal of a retained root even with hashing disabled. Explicit scans
+  and copies still include that file. The linked source guard also passed.
+  On Linux 31 suites reported 404 passes and three ignored. Rustdoc passed
+  48 examples with four ignored and API documentation built with warnings
+  denied. Fresh clones restored both releases after an intervening failure.
+  Native Xet and Windows checks remain for CI.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

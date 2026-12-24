@@ -83,7 +83,9 @@ environment.
   skips these retained attempts. Current staged results and unrelated
   cache files are still eligible. The ordinary CSV inventory continues
   to exclude the cache’s entire top-level `projr/` directory. Build
-  inventories also skip retained attempts under former cache locations.
+  inventories and directory includes also skip retained attempts under
+  former cache locations. They check the source before copying, so adding
+  `./` to the path or including a parent directory cannot expose those files.
   This leaves existing archives unchanged.
   Only newly staged results can be promoted,
   even with `clear-output: never`. Final clearing is a separate step.

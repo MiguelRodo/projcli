@@ -215,10 +215,6 @@ fn inventory(
         }
         Ok(())
     }
-    anyhow::ensure!(
-        !scope.excludes(directory.as_std_path()),
-        "Cannot publish a retained attempt"
-    );
     let mut files = Vec::new();
     // Reuse one heap buffer: a large local in recursive visit reserves it at every depth.
     let mut buffer = vec![0u8; 65536];
@@ -290,7 +286,7 @@ pub(crate) fn capture_build(
             label,
             version,
             inventory(
-                &config.get_path(root, label)?,
+                &crate::path_safety::build_source(&config.get_path(root, label)?)?,
                 cache,
                 true,
                 SnapshotScope::Build,
