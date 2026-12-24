@@ -747,17 +747,33 @@ pub(crate) fn check_destinations(
         let root =
             Utf8PathBuf::try_from(crate::path_safety::resolve_path(root.as_std_path(), false)?)?;
         let root = crate::path_safety::portable_path_key(&root);
+        let protected = |identity: &Utf8Path| {
+            [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
+                .iter()
+                .any(|name| identity.starts_with(root.join(name)))
+        };
         for (path, identity) in paths.iter().zip(&identities) {
             let identity = crate::path_safety::portable_path_key(
                 Utf8Path::from_path(identity).context("Restore path must be UTF-8")?,
             );
             anyhow::ensure!(
-                !root.starts_with(&identity)
-                    && [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
-                        .iter()
-                        .all(|name| !identity.starts_with(root.join(name))),
+                !root.starts_with(&identity) && !protected(&identity),
                 "Overlapping or protected restore directory: {path}"
             );
+            // Stage::beside creates missing parents even when a later .. backs out.
+            for step in path.ancestors().filter(|step| step.ends_with("..")) {
+                let parent = step.parent().context("Restore path has no parent")?;
+                if !parent.try_exists()? {
+                    let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
+                        parent.as_std_path(),
+                        true,
+                    )?)?;
+                    anyhow::ensure!(
+                        !protected(&crate::path_safety::portable_path_key(&resolved)),
+                        "Overlapping or protected restore directory: {path}"
+                    );
+                }
+            }
         }
     }
     for (index, identity) in identities.iter().enumerate() {

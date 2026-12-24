@@ -301,6 +301,12 @@ fn restore_rejects_metadata_destinations_before_clearing_another_label() {
         "DESCRIPTION/sub",
         "version/sub",
         "Description/sub",
+        #[cfg(unix)]
+        "VERSION/../new",
+        #[cfg(unix)]
+        "DESCRIPTION/../new",
+        #[cfg(unix)]
+        "version/sub/../../new",
     ] {
         fs::write(
             root.join("_projr.yml"),

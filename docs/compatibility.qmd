@@ -4934,14 +4934,24 @@ the earlier README opt-in default for production output builds.
   names and descendants before staging, including portable case aliases.
   Seeding and synchronization could also block on named pipes while holding
   the claim. Both now use guarded regular-file reads for present metadata.
-- **Local verification.** All 99 tests passed in the writer, build recovery,
+- **Round 2 Ponytail review.** The resolved destination hid parents that
+  staging would create before following `..`. Check missing parents against
+  the same reserved paths before staging. A named pipe at `_projr-local.yml`
+  also blocked initialization under the claim. The shared configuration
+  reader now checks the target type before opening each layer and retains
+  support for links to regular files.
+- **Local verification.** All 132 tests passed in the writer, build recovery,
   CLI exit status, DESCRIPTION, init, machine protocol, preview version,
-  source and restore/get suites. The regressions cover a paused build, unchanged files
+  configuration, source and restore/get suites. The regressions cover a paused
+  build, unchanged files
   and claim, read access, successful retry, occupied init, profile opt-out,
   default synchronization and preflight failures before `--clear`.
-  The two-label empty snapshot preserved edited files in six destination
-  cases. Time-limited Unix tests verified named pipe rejection and claim
-  release. The four original review probes also passed on the rebuilt CLI.
+  The two-label empty snapshot preserved edited files in nine Unix destination
+  cases. A CLI probe confirmed that `VERSION/../new` and `DESCRIPTION/../new`
+  failed before clearing edits while `ordinary/../new` and `.projr/../new`
+  still succeeded. Time-limited Unix tests verified named pipe rejection and
+  claim release, including the local configuration with an existing VERSION.
+  A linked regular local configuration still selected the expected scripts.
   Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
   denied. Independent re-review and remote checks remain pending.
 - **Unverified and separate.** No R runtime comparison. The version parser

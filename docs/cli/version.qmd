@@ -65,7 +65,8 @@ build or restore. If a writer already holds it, the command fails and leaves
 retrying. You can still use `proj version get` while the claim exists.
 Synchronization requires readable regular files for existing version metadata.
 For example, a named pipe at `VERSION` causes the command to fail and release
-the claim without waiting for a writer on the pipe.
+the claim without waiting for a writer on the pipe. The same applies to a
+named pipe in a selected [configuration layer](../configuration.qmd).
 
 ## Existing DESCRIPTION metadata
 

@@ -27,7 +27,8 @@ setup cannot create or update `VERSION` or `DESCRIPTION`, even with
 `--description-file`. The read-only `proj init plan` remains available.
 When seeding `VERSION`, `proj init version` stops if an existing `DESCRIPTION`
 is unreadable, linked or a special file. It also rejects these conditions on an
-existing `VERSION`.
+existing `VERSION`. The configuration reader also rejects named pipes, including
+`_projr-local.yml`, even when `VERSION` already exists.
 
 When no base configuration (and no active profile file) exists, init also writes
 projr's starter `_projr.yml` (raw-data, cache, output and docs folders), creates

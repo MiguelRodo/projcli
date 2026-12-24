@@ -40,9 +40,13 @@ fn version_writers_reject_named_pipes_and_release_the_claim() {
         ("VERSION", &["version", "set", "1.2.3"][..]),
         ("DESCRIPTION", &["init", "version"]),
         ("VERSION", &["init", "version"]),
+        ("_projr-local.yml", &["init", "version"]),
     ] {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
+        if name == "_projr-local.yml" {
+            fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        }
         let pipe = root.join(name);
         assert!(
             Command::new("mkfifo")
