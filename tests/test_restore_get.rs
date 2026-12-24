@@ -1490,6 +1490,57 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
     assert!(paths.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn get_and_restore_preserve_older_versions_linked_to_the_destination() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    fs::write(root.join("input/data.csv"), "newer").unwrap();
+    build(&root);
+
+    let older = root.join("store/raw-data/v1.2.4");
+    let destination = root.join("downloads/raw-data");
+    fs::create_dir(root.join("downloads")).unwrap();
+    fs::rename(&older, &destination).unwrap();
+    std::os::unix::fs::symlink(&destination, &older).unwrap();
+    let config = root.join("_projr.yml");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace("path: input", "path: downloads/raw-data");
+    fs::write(config, settings).unwrap();
+
+    let before = files(&root.join("store"));
+    assert_eq!(before["raw-data/v1.2.4/data.csv"], b"abc");
+    assert_eq!(before["raw-data/v1.2.5/data.csv"], b"newer");
+    for args in [
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--out",
+            "downloads",
+            "--version",
+            "1.2.5",
+            "--label",
+            "raw-data",
+            "--overwrite",
+        ][..],
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--clear",
+            "--version",
+            "1.2.5",
+        ],
+    ] {
+        let message = failure(proj(&root, args));
+        assert!(message.contains("symbolic links"), "{message}");
+        assert_eq!(files(&root.join("store")), before);
+    }
+}
+
 #[test]
 fn restore_protects_the_local_archive_before_installing_any_label() {
     for (destination, empty) in [

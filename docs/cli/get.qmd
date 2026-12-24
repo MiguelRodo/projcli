@@ -12,7 +12,11 @@ For local archives laid out as `<base>/<label>/<version>`, keep the label
 directory directly under the base. Restore and get reject a symbolic link at
 `<label>` or the requested version directory because it can redirect the
 lookup into a download destination. This includes the `-empty` variant.
-When the archive omits the label, the version check runs under the base.
+Both commands also check links at other version entries under each selected
+label. They stop if a link cannot be resolved or its target overlaps a
+destination. For example, if `raw-data/v1.2.4` points at `downloads/raw-data`,
+getting v1.2.5 with `--out downloads --overwrite` stops to protect v1.2.4.
+When the archive omits the label, the version checks run under the base.
 Latest layouts with appended labels check both `<label>` and `<label>-empty`.
 
 ## proj restore

@@ -344,6 +344,15 @@ below. Local R/Docker workloads have not been run.
   Linux passed 50 tests across `test_source`, `test_restore_get` and
   `test_configured_restore`, plus 48 doctests (four ignored) and strict
   rustdoc. The separate label-link probe still preserved bytes and records.
+- **New safeguard from Ponytail review, round 5.** On `50f199e`, getting
+  or restoring v1.2.5 overwrote v1.2.4 when the older version linked to the
+  destination. Both commands now pass every destination to the source
+  planner’s shallow link check after checking the requested full and empty
+  paths. The Unix regression in `test_restore_get` builds both versions and
+  checks the complete archive after each refusal. Separate probes retained
+  both versions and the fetch record. Linux passed 64 tests across
+  `test_restore_get`, `test_configured_restore`, `test_source`, `test_source_url`
+  and `test_source_zenodo`, plus 48 doctests (four ignored) and strict rustdoc.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

@@ -414,7 +414,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
-                source.check_archive_labels(&labels, &version)?;
+                source.check_archive_labels(&labels, &version, &paths)?;
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
                 }

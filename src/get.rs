@@ -388,7 +388,7 @@ pub(crate) fn check_archive_label(
     }
     if let Some(version) = version {
         reject_link(&directory.join(version))?;
-        return reject_link(&directory.join(format!("{version}-empty")));
+        reject_link(&directory.join(format!("{version}-empty")))?;
     }
     // Only inspect links immediately under the selected producer label.
     let entries = match fs::read_dir(&directory) {
@@ -417,7 +417,12 @@ pub(crate) fn check_archive_label(
 
 impl Source {
     /// Check the selected payload roots before any destination changes.
-    pub(crate) fn check_archive_labels(&self, labels: &[String], version: &str) -> Result<()> {
+    pub(crate) fn check_archive_labels(
+        &self,
+        labels: &[String],
+        version: &str,
+        destinations: &[Utf8PathBuf],
+    ) -> Result<()> {
         if let Kind::Local {
             base,
             archive,
@@ -425,7 +430,7 @@ impl Source {
         } = &self.kind
         {
             for label in labels {
-                check_archive_label(base, label, *archive, *append, Some(version), &[])?;
+                check_archive_label(base, label, *archive, *append, Some(version), destinations)?;
             }
         }
         Ok(())
@@ -1994,7 +1999,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
     let mut protected = Vec::new();
     for source in &sources {
-        source.check_archive_labels(&labels, &version)?;
+        source.check_archive_labels(&labels, &version, &paths)?;
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
             Kind::Project { root, dirs } => {
