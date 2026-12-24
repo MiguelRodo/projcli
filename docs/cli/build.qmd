@@ -79,6 +79,12 @@ environment.
   hooks run. Git ignores the contents of this new directory even if you track
   other files in the cache. R source packages also exclude retained
   attempts when `build.git: false` builds from the working tree.
+  Even when you select the cache for a CAS or Xet snapshot, the build
+  skips these retained attempts. Current staged results and unrelated
+  cache files are still eligible. The ordinary CSV inventory continues
+  to exclude the cache’s entire top-level `projr/` directory. Build
+  inventories also skip retained attempts under former cache locations.
+  This leaves existing archives unchanged.
   Only newly staged results can be promoted,
   even with `clear-output: never`. Final clearing is a separate step.
   Launch outside those staged trees. Keep temporary storage, scripts, hooks,

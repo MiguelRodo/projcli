@@ -1,5 +1,6 @@
 //! Configured Xet over complete GitHub ZIPs; Git metadata selects the trusted base.
 //! Immutable exports preserve prior bytes. No distributed mutable head or GC.
+use crate::path_safety::SnapshotScope;
 use crate::{
     github_release::GithubReleaseClient,
     xet::{Engine, Snapshot},
@@ -254,7 +255,14 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
         fs::create_dir(&fresh)?;
         &fresh
     };
-    let id = crate::xet::publish(root, store, &target.sources, version, &target.engine)?;
+    let id = crate::xet::publish_scoped(
+        SnapshotScope::Build,
+        root,
+        store,
+        &target.sources,
+        version,
+        &target.engine,
+    )?;
     let reference = crate::xet_github::upload(
         root,
         store,

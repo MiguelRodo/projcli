@@ -1228,6 +1228,22 @@ Amended exact-head CI and independent re-review remain required.
   Individual documents and a Quarto project preserved the previous release
   on failure, then committed only the smaller retry's report with identical
   final and cached bytes. Windows verification of this merge remains pending.
+- **Ponytail review, round 9.** At [a977d41](https://github.com/MiguelRodo/projcli/blob/a977d41bad7cd7bc9c74c883605a448f781f4e56/src/cas_tree.rs#L278-L310)
+  a configured cache snapshot stored both the failed and successful bytes
+  of the same file. Configured CAS and Xet scans now skip retained attempts
+  during preparation and ingestion. Build CSV inventories use the same
+  rule for nested former caches. Ordinary publication still selects CSV
+  rows. Explicit Rust snapshots and verification keep their full scans.
+  A real failed analysis and retry in `tests/test_configured_cas_tree.rs`
+  checked local tree, flat and legacy CAS objects. Each store contained
+  the clean and unrelated files. Only the local cache and deliberately
+  requested explicit snapshots retained the failed bytes. A loopback GitHub
+  CAS restore and a CSV fixture covered former caches. With main through
+  `b913a3f`, 25 Linux suites reported 337 passes and three ignored. The
+  Xet engine fixture returns early locally and still needs native CI.
+  Rustdoc passed 48 examples with four ignored. API documentation built
+  with warnings denied. The two fresh clones restored both releases after
+  an intervening failure. No live provider or historical store rewrite.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

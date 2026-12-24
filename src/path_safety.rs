@@ -6,6 +6,36 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// Recognize the generated staging layout even after the selected cache changes.
+pub(crate) fn retained_output(path: &std::path::Path) -> bool {
+    static RETAINED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::RegexBuilder::new(
+            r"(^|/)\.?projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
+        )
+        .case_insensitive(cfg!(windows))
+        .build()
+        .unwrap()
+    });
+    let path = path.to_string_lossy();
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    RETAINED.is_match(&path)
+}
+
+/// Configured build publication leaves retained attempts local. Explicit
+/// snapshots and verification must still cover the entire selected directory.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SnapshotScope {
+    Build,
+    Explicit,
+}
+
+impl SnapshotScope {
+    pub(crate) fn excludes(self, directory: &Path) -> bool {
+        self == Self::Build && retained_output(directory)
+    }
+}
+
 /// Use ordinary drive or UNC syntax for tools such as Git and glob. Keep
 /// canonical identities for all filesystem checks.
 pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> {

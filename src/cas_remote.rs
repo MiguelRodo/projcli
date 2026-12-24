@@ -1,5 +1,6 @@
 //! Configured local recursive CAS publication; ordinary provider policies remain separate.
 use crate::catalogue::Format;
+use crate::path_safety::SnapshotScope;
 use crate::path_safety::portable_paths_overlap as overlaps;
 use crate::snapshot_format::{DirectoryRoot, FlatSnapshot, TreeSnapshot};
 use anyhow::{Context, Result};
@@ -443,7 +444,7 @@ pub(crate) fn publish(
             .labels
             .iter()
             .map(|(label, path)| {
-                crate::cas_tree::ingest_flat_directory(root, &target.base, path, label)
+                crate::cas_tree::ingest_flat(SnapshotScope::Build, root, &target.base, path, label)
             })
             .collect::<Result<_>>()?;
         let snapshot = FlatSnapshot::new(version.into(), None, directories)?;
@@ -463,7 +464,13 @@ pub(crate) fn publish(
     for (label, path) in &target.labels {
         roots.push(DirectoryRoot {
             label: label.clone(),
-            tree: crate::cas_tree::ingest_directory(root, &target.base, primary, path)?,
+            tree: crate::cas_tree::ingest_tree(
+                SnapshotScope::Build,
+                root,
+                &target.base,
+                primary,
+                path,
+            )?,
         });
     }
     let snapshot = TreeSnapshot::new(version.into(), None, roots)?;

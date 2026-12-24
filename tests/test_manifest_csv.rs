@@ -172,6 +172,9 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
     fs::write(root.join("_projr.yml"), config).unwrap();
     fs::create_dir_all(root.join("cache/projr/v0.1.0")).unwrap();
     fs::write(root.join("cache/projr/v0.1.0/private"), b"framework").unwrap();
+    let former = root.join("cache/old/projr/v1.2.3/.previous-attempt-0123456789abcdefghijklmn");
+    fs::create_dir_all(&former).unwrap();
+    fs::write(former.join("discarded"), b"private").unwrap();
     fs::write(root.join("cache/retained.csv"), b"abc").unwrap();
     success(invoke(root, "build"));
     let rows = proj::manifest_store::read_project(path(root)).unwrap();

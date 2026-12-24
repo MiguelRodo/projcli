@@ -357,7 +357,11 @@ version. Before moving the first tree, write a local `.gitignore` containing
 `*` in that directory so ordinary Git staging skips the retained files
 even in a custom cache. In R packages the managed `.Rbuildignore` also
 excludes retained attempts under versioned `projr/` paths, including
-previously selected caches. Start hooks and analysis then see clean output
+previously selected caches. Build inventories and configured CAS and Xet
+snapshots skip generated retention directories under any selected label.
+A configured snapshot rooted inside one fails. Explicit Rust directory
+snapshots and restore verification still inspect the complete tree.
+Start hooks and analysis then see clean output
 paths on retries at the same version. Resolve hook paths by phase at preflight.
 Build and replay skip retained attempt trees when selecting scripts and
 hooks, even after changing caches. Recursive analysis skips these trees

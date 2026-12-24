@@ -1,5 +1,6 @@
 //! Configured CAS over complete GitHub ZIPs; Git metadata selects the trusted base.
 //! Immutable exports preserve prior bytes. No distributed mutable head or GC.
+use crate::path_safety::SnapshotScope;
 use crate::{
     cas_github::Reference,
     cas_remote::{Placement, Style},
@@ -272,7 +273,13 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
             .map(|(label, source)| {
                 Ok(DirectoryRoot {
                     label: label.clone(),
-                    tree: crate::cas_tree::ingest_directory(root, store, store, source)?,
+                    tree: crate::cas_tree::ingest_tree(
+                        SnapshotScope::Build,
+                        root,
+                        store,
+                        store,
+                        source,
+                    )?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -283,7 +290,7 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
             .sources
             .iter()
             .map(|(label, source)| {
-                crate::cas_tree::ingest_flat_directory(root, store, source, label)
+                crate::cas_tree::ingest_flat(SnapshotScope::Build, root, store, source, label)
             })
             .collect::<Result<Vec<_>>>()?;
         let snapshot = FlatSnapshot::new(version.into(), None, directories)?;

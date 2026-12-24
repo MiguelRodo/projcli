@@ -1,5 +1,6 @@
 //! Opt-in experimental local Xet routing; content structure is always "xet".
 use crate::cas_remote::{Definition, Placement, Style};
+use crate::path_safety::SnapshotScope;
 use crate::path_safety::portable_paths_overlap as overlaps;
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -155,7 +156,14 @@ pub(crate) fn publish(root: &Utf8Path, target: &Target, version: &str) -> Result
         .engine
         .as_ref()
         .context("Preview Xet target cannot publish")?;
-    let id = crate::xet::publish(root, &target.base, &target.sources, version, engine)?;
+    let id = crate::xet::publish_scoped(
+        SnapshotScope::Build,
+        root,
+        &target.base,
+        &target.sources,
+        version,
+        engine,
+    )?;
     let snapshot = crate::xet::read_snapshot(root, &target.base, &id)?;
     let path = crate::cas_tree::native(
         &references(root, &target.project)?,

@@ -1,4 +1,4 @@
-use crate::script_selection::retained_output;
+use crate::path_safety::retained_output;
 use crate::version::{version_get_from, version_set_at_with_sync};
 use crate::yml::ProjConfig;
 use std::fs;
@@ -2199,7 +2199,8 @@ pub fn build_project_with_policies(
                                 |_| {
                                     distribution_started = true;
                                     drop(publication_backup.take());
-                                    crate::cas::ingest_directory(
+                                    crate::cas::ingest_scoped(
+                                        crate::path_safety::SnapshotScope::Build,
                                         project_root,
                                         &remote.path,
                                         label,

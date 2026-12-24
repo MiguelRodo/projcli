@@ -1,4 +1,5 @@
 //! Ordered analysis selection from explicit files, source directories and globs.
+use crate::path_safety::retained_output;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -18,22 +19,6 @@ fn metadata_component(value: &str) -> bool {
             value == *name
         }
     })
-}
-
-/// Recognize the generated staging layout even after the selected cache changes.
-pub(crate) fn retained_output(path: &std::path::Path) -> bool {
-    static RETAINED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::RegexBuilder::new(
-            r"(^|/)\.?projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
-        )
-        .case_insensitive(cfg!(windows))
-        .build()
-        .unwrap()
-    });
-    let path = path.to_string_lossy();
-    #[cfg(windows)]
-    let path = path.replace('\\', "/");
-    RETAINED.is_match(&path)
 }
 
 enum Exclusion {
