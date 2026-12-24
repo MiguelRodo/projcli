@@ -128,12 +128,15 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
 - Each file to be overwritten or removed is first moved aside into the staging
   folder. If a later step fails, every change is undone; an original that cannot
   be moved back is kept and its staging folder reported. In development
-  source, the CLI creates staging folders with mode 0700 on Unix. A folder
+  source, the CLI requests mode 0700 on Unix when creating staging folders
+  and the temporary folder for ZIP extraction. A folder
   needed for incoming files keeps its permissions. Before deleting files,
   the CLI rejects a parent name that resolves to an existing folder under
   a different spelling, such as `Private` and `private` on a case-insensitive
   volume. Other folders emptied by deletions move aside so rollback
-  restores the originals.
+  restores the originals. If a folder cannot be restored, its files stay
+  in the reported staging folder. Restore the folder with its original
+  permissions before moving those files back.
   A file edited in the moment between the final check and its update is replaced
   without notice.
 - A destination that changed while restoring stops the restore before anything

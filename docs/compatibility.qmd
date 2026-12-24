@@ -5827,6 +5827,16 @@ main on 28 November, checked with the commits API), static source:
   distinguishes `Sub` from `sub` on Linux. **Unverified locally** on a
   case-insensitive Unix volume, where the test requires refusal and the
   original private folder and bytes.
+- **Round 2 review and evidence.** Three Linux regressions in
+  `tests/test_restore_get.rs` failed before the fixes under umask 022.
+  A failed parent rename let rollback recreate a private folder. Direct
+  renames now leave the child in the reported 0700 stage when that happens.
+  ZIP extraction used a separate 0755 folder and now shares the private
+  directory builder. Updating 32 existing sample folders with one obsolete
+  file opened their common root 35 times. Reusing exact parent names from
+  the rechecked inventory avoids one scan per known folder. Unfamiliar names
+  still undergo native alias checks. The separate file-prefix search in
+  `commit` is unchanged.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers

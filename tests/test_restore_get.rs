@@ -1561,3 +1561,96 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
     );
     assert!(paths.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn downloaded_zip_extraction_root_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    let (zip, _) =
+        proj::github_zip::directory_zip(Utf8Path::from_path(&root.join("input")).unwrap()).unwrap();
+    let tree =
+        proj::github_zip::extract_zip(Utf8Path::from_path(zip.path()).unwrap(), 1024).unwrap();
+    assert_eq!(
+        fs::metadata(tree.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[path = "common/rename_fault.rs"]
+mod rename_fault;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_parent_rollback_keeps_children_in_the_reported_private_stage() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temporary, root) = project("store");
+    build(&root);
+    let private = root.join("input/private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(private.join("old.csv"), "private").unwrap();
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    let error = failure(
+        command(&root)
+            .args(["restore", "--destination", "local:arch", "--clear"])
+            .env("LD_PRELOAD", rename_fault::rename_fault(temporary.path()))
+            .env("PROJ_TEST_RENAME_ROOT", &root)
+            .env("PROJ_TEST_FAIL_PARENT", "1")
+            .output()
+            .unwrap(),
+    );
+    assert!(error.contains("Original files retained in"), "{error}");
+    assert!(!private.exists(), "{error}");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+    let stage = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".projr-get-")
+        })
+        .unwrap();
+    assert!(error.contains(stage.to_str().unwrap()), "{error}");
+    assert_eq!(
+        fs::metadata(&stage).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::read(stage.join("aside/private/old.csv")).unwrap(),
+        b"private"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn known_parents_do_not_each_rescan_all_siblings() {
+    let (temporary, root) = project("store");
+    let input = root.join("input");
+    for i in 0..32 {
+        let folder = input.join(format!("sample-{i}"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("data"), "wanted").unwrap();
+    }
+    build(&root);
+    for i in 0..32 {
+        fs::write(input.join(format!("sample-{i}/data")), "edited").unwrap();
+    }
+    fs::write(input.join("obsolete"), "remove").unwrap();
+    let result = command(&root)
+        .args(["restore", "--destination", "local:arch", "--clear"])
+        .env("LD_PRELOAD", rename_fault::rename_fault(temporary.path()))
+        .env("PROJ_TEST_COUNT_DIR", &input)
+        .output()
+        .unwrap();
+    let scans = String::from_utf8_lossy(&result.stderr)
+        .matches("opened watched directory")
+        .count();
+    success(result);
+    assert!((1..32).contains(&scans), "{scans} root scans");
+    assert!(!input.join("obsolete").exists());
+    assert_eq!(fs::read(input.join("sample-31/data")).unwrap(), b"wanted");
+}

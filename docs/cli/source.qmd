@@ -70,8 +70,10 @@ changed files are copied from the verified download into a hidden folder beside
 its directory and checked again. In development source, the CLI also
 stages the fetch records for current and updated labels before changing any
 data. It installs the data file by file and the records last, keeping all
-originals until the final record succeeds. On Unix the CLI creates the data
-and record staging folders with mode 0700. Before deleting files, it rejects
+originals until the final record succeeds. On Unix the CLI requests mode
+0700 for data and record staging folders and the temporary folder for ZIP
+extraction. If rollback cannot restore a folder, its files stay in the reported
+staging folder. Before deleting files, the CLI rejects
 an incoming parent name that resolves to an existing folder under a different
 spelling, so it cannot recreate that folder with wider permissions.
 A read-only record can block the fetch. After installation succeeds,

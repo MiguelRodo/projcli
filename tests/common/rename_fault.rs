@@ -10,10 +10,18 @@ pub fn rename_fault(physical: &Path) -> std::path::PathBuf {
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
+DIR *opendir(const char *path) {
+    DIR *(*real_opendir)(const char *) = dlsym(RTLD_NEXT, "opendir");
+    const char *watch = getenv("PROJ_TEST_COUNT_DIR");
+    if (watch && !strcmp(path, watch))
+        fprintf(stderr, "opened watched directory\n");
+    return real_opendir(path);
+}
 int mkdir(const char *path, mode_t mode) {
     int (*real_mkdir)(const char *, mode_t) = dlsym(RTLD_NEXT, "mkdir");
     int result = real_mkdir(path, mode);
@@ -34,6 +42,12 @@ int rename(const char *from, const char *to) {
         from[strlen(root)] == '/' && strstr(from, "/.proj-download-") &&
         (ends(from, "/next") ||
          (getenv("PROJ_TEST_FAIL_ROLLBACK") && ends(from, "/previous")))) {
+        errno = EIO;
+        return -1;
+    }
+    if (root && !strncmp(from, root, strlen(root)) && from[strlen(root)] == '/' &&
+        getenv("PROJ_TEST_FAIL_PARENT") && strstr(from, "/.projr-get-") &&
+        (ends(from, "/new/data.csv") || (strstr(from, "/aside-") && ends(to, "/input/private")))) {
         errno = EIO;
         return -1;
     }

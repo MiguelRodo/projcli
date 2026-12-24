@@ -367,20 +367,12 @@ pub(crate) struct Transfer<'a> {
 const MANIFEST_ZIP_LIMIT: u64 = 256 * 1024 * 1024;
 const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
-/// Restrict access at creation, before downloaded bytes or originals enter the directory.
-fn private_directory(parent: &std::path::Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder.prefix(prefix).tempdir_in(parent)
-}
-
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = private_directory(&fs::canonicalize(std::env::temp_dir())?, "projr-get-")?;
+    let directory = crate::path_safety::private_directory(
+        &fs::canonicalize(std::env::temp_dir())?,
+        "projr-get-",
+    )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -817,7 +809,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: private_directory(parent.as_std_path(), ".projr-get-")?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -893,9 +885,14 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         .iter()
         .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
         .collect();
-    if !stage.delete.is_empty() {
-        // A differently spelled native alias would bypass the parent set below.
-        for parent in &parents {
+    if !stage.delete.is_empty() && !parents.is_empty() {
+        // The rechecked inventory already supplies exact native spellings.
+        let known: std::collections::HashSet<_> = stage
+            .existing
+            .iter()
+            .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
+            .collect();
+        for parent in parents.difference(&known) {
             crate::path_safety::validate_native_names(path, parent.as_str(), true)?;
         }
     }
@@ -988,11 +985,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
                 }
             }
             Change::Aside { stage, path, aside } => {
-                let restored = path
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&aside, &path));
-                if restored.is_err() {
+                // Parents roll back first. Never recreate a missing one with default permissions.
+                if fs::rename(&aside, &path).is_err() {
                     kept.insert(stage);
                 }
             }

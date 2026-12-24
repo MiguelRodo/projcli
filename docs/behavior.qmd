@@ -1385,10 +1385,11 @@ that cannot be listed as an error rather than treating it as "not published"
 installation stages each changed label's planned writes beside its directory
 and verifies them. Development source includes fetch records for current and
 updated labels in the same rollback operation, as in projr 0.27.0. The shared
-installer creates Unix staging directories with mode 0700. Before deleting
-files it rejects native aliases of incoming parent directories to preserve
-existing directory permissions. A failure
-while installing records restores the previous data and records, with any
+installer requests mode 0700 for Unix staging and ZIP extraction directories.
+Before deleting files it rejects native aliases of incoming parent directories
+to preserve existing directory permissions. If rollback cannot restore a parent,
+its files stay in the reported staging directory. A failure while installing
+records restores the previous data and records, with any
 unrecoverable original retained and reported. A later analysis failure keeps
 the completed fetch. Process interruption can still leave partial changes.
 `version: current`
