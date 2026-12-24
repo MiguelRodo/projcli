@@ -746,11 +746,22 @@ pub(crate) fn check_destinations(
     if let Some(root) = root {
         let root =
             Utf8PathBuf::try_from(crate::path_safety::resolve_path(root.as_std_path(), false)?)?;
+        // Clearing a directory can break a live metadata link outside it.
+        let mut metadata = Vec::new();
+        for name in ["VERSION", "DESCRIPTION"] {
+            let target = crate::path_safety::resolve_path(root.join(name).as_std_path(), false)?;
+            metadata.push(crate::path_safety::portable_path_key(
+                &Utf8PathBuf::try_from(target)?,
+            ));
+        }
         let root = crate::path_safety::portable_path_key(&root);
         let protected = |identity: &Utf8Path| {
             [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
                 .iter()
                 .any(|name| identity.starts_with(root.join(name)))
+                || metadata
+                    .iter()
+                    .any(|target| target.starts_with(identity) || identity.starts_with(target))
         };
         for (path, identity) in paths.iter().zip(&identities) {
             let identity = crate::path_safety::portable_path_key(

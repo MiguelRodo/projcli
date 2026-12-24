@@ -353,6 +353,44 @@ fn restore_checks_missing_version_before_clearing_inputs() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn restore_protects_live_version_metadata_links_before_clearing_inputs() {
+    for (name, bytes) in [
+        ("VERSION", "v1.2.4\n"),
+        ("DESCRIPTION", "Package: example\nVersion: 1.2.4\n"),
+    ] {
+        let (_temporary, root) = project("store");
+        fs::write(
+            root.join("manifest.csv"),
+            "label,fn,version,hash\nraw-data,,v1.2.4,\n",
+        )
+        .unwrap();
+        fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
+        let link = root.join(name);
+        if link.exists() {
+            fs::remove_file(&link).unwrap();
+        }
+        fs::write(root.join("input/current"), bytes).unwrap();
+        std::os::unix::fs::symlink("input/current", &link).unwrap();
+        let args = ["restore", "--version", "1.2.4", "--clear"];
+        let before = files(&root.join("input"));
+        let message = failure(proj(&root, &args));
+        assert!(message.contains("protected restore directory"), "{message}");
+        assert_eq!(files(&root.join("input")), before);
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("input/current"));
+        assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+        assert!(!root.join(".projr/build.lock").exists());
+
+        fs::remove_file(&link).unwrap();
+        fs::rename(root.join("input/current"), root.join("outside")).unwrap();
+        std::os::unix::fs::symlink("outside", &link).unwrap();
+        success(proj(&root, &args));
+        assert!(files(&root.join("input")).is_empty());
+        assert_eq!(fs::read_to_string(&link).unwrap(), bytes);
+    }
+}
+
 #[test]
 fn restore_falls_back_to_an_identical_snapshot_and_restores_several_labels() {
     let (_temporary, root) = project("store");

@@ -4940,7 +4940,17 @@ the earlier README opt-in default for production output builds.
   also blocked initialization under the claim. The shared configuration
   reader now checks the target type before opening each layer and retains
   support for links to regular files.
-- **Local verification.** All 132 tests passed in the writer, build recovery,
+- **Round 3 Ponytail review.** An existing `VERSION` link skipped the
+  missing-file check. An empty snapshot and `--clear` could then delete
+  its target. The same case affected `DESCRIPTION`. Protect both resolved
+  targets in the shared destination check, preserving disjoint links.
+  On Linux, 67 writer, configured restore, DESCRIPTION, reproduction,
+  restore/get and source tests passed. Unix fixtures preserved both links,
+  target bytes and local edits on rejection, then cleared inputs successfully
+  with each link pointing outside. Rustdoc passed 48 examples with 4 ignored.
+  API docs built with warnings denied. A separate probe still reproduced
+  deletion of a linked `_projr.yml` target inside the input directory.
+- **Local verification before round 3.** All 132 tests passed in the writer, build recovery,
   CLI exit status, DESCRIPTION, init, machine protocol, preview version,
   configuration, source and restore/get suites. The regressions cover a paused
   build, unchanged files
