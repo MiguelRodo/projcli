@@ -252,3 +252,43 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
         }
     }
 }
+
+#[test]
+fn an_empty_inline_list_still_runs_selected_pipeline_scripts_unless_disabled() {
+    for disabled in [false, true] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::create_dir(root.join("results")).unwrap();
+        fs::write(root.join("results/previous.csv"), "previous").unwrap();
+        fs::write(root.join("_projr.yml"), "directories:\n  output: {path: results}\npipelines:\n  analyze: {scripts: [analysis.py], hooks: {pre: [prepare.py]}}\nbuild:\n  git: false\n  scripts: []\n  pipeline: analyze\n  clear-output: pre\n").unwrap();
+        for name in ["analysis", "prepare"] {
+            fs::write(
+                root.join(format!("{name}.py")),
+                format!("from pathlib import Path\nPath('{name}').touch()\n"),
+            )
+            .unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+        command.args(["build", "--non-interactive"]);
+        if disabled {
+            command.args(["--pipeline", "false"]);
+        }
+        let result = command
+            .current_dir(root)
+            .env_remove(proj::PROJECT_ROOT_ENV)
+            .env_remove(proj::RUN_CONTEXT_ENV)
+            .env_remove("PROJR_PROFILE")
+            .env_remove("QUARTO_PROFILE")
+            .env_remove("PROJR_CLEAR_OUTPUT")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(root.join("results/previous.csv").is_file(), disabled);
+        assert_eq!(root.join("analysis").is_file(), !disabled);
+        assert_eq!(root.join("prepare").is_file(), !disabled);
+    }
+}

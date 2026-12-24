@@ -139,26 +139,30 @@ redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
 
-`build.scripts: []` selects no analysis scripts. Hooks still run, and production
-builds can version and export existing artefacts as an upload-only workflow.
-Analysis cleanup, renderer setup and document promotion are skipped so those
-existing artefacts are preserved. The CLI does not discover scripts instead.
+`build.scripts: []` disables inline analysis and automatic discovery.
+Production builds can still version and export existing files. Hooks
+and configured directory includes can still run.
+
+**In development source**, a selected pipeline can still supply analysis
+scripts. For an upload-only build, set `build.scripts: []` and run
+`proj build --pipeline false`. This disables pipeline scripts and pipeline
+hooks. Hooks defined directly in `build.hooks` still run.
+
+When the combined plan contains no script or render, development source
+skips analysis cleanup and promotion. This includes empty discovery, hook-only
+projects and exclusions that remove every analysis step. Even with
+`clear-output: pre` or `post`, old staged files stay out of the upload.
+A Quarto or Bookdown project render by itself counts as analysis.
 
 **On preview.6**, set `build.scripts: []` explicitly for an upload-only
 build. If you omit the key and discovery finds nothing, that release can
 still clear previous results. Even with clearing disabled, it can copy old
 staged files into your results.
 
-**In development source**, the same protection applies when discovery
-finds only hooks or no files,
-or exclusions remove all analysis. Even with `clear-output: pre` or `post`,
-these builds keep the existing results and leave previously staged files
-out of the upload. A Quarto or Bookdown project render by itself counts as
-analysis. Configured directory includes still run.
-
-For previews, an absent `dev.scripts` inherits `build.scripts`; `dev.scripts: []`
-overrides it with no analysis. Hooks still run, but previews never publish.
-
+For previews, an absent `dev.scripts` inherits `build.scripts`.
+`dev.scripts: []` disables inline analysis. In development source,
+`proj build-dev --pipeline false` also disables pipeline scripts and hooks.
+Previews never publish.
 
 ## Active configuration and validation
 
@@ -175,9 +179,9 @@ recorded managed files; arbitrary script changes and completed uploads are outsi
 that recovery. See the [lifecycle reference](../lifecycle.qmd) for ordering and limits.
 
 
-Explicit script/hook include patterns must match at least one file. Use an empty
-list (`scripts: []`) when intentionally selecting no analysis; unmatched configured
-includes return an error instead of a successful no-op.
+Explicit script/hook include patterns must match at least one file. Unmatched
+includes return an error. See [explicit empty script lists](#explicit-empty-script-lists)
+to disable inline and pipeline analysis.
 
 Current source reports directory-enumeration and entry-inspection errors instead
 of treating a failed fallback scan as an empty selection. Errors name whether

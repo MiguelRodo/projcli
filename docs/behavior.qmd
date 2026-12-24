@@ -31,8 +31,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Configuration precedence follows projr: local overrides profiles, profiles
   override base, and earlier-listed profiles win conflicts with later ones.
 - Missing `dev.scripts` falls back to `build.scripts`. An explicit empty list in
-  either selects no analysis scripts and never triggers fallback/discovery.
-  Hooks still run; production version/publication/export behavior remains available
+  either disables inline analysis and discovery. A selected pipeline can
+  still supply scripts. In development source, `--pipeline false` disables
+  that selection and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
 - With no configuration anywhere above, the invocation directory is the root

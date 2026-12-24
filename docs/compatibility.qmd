@@ -6554,6 +6554,9 @@ transport; the CLI validates values and owns the workflow.
   treats omitted scripts as active. Even without clearing, it can
   [promote staged files](https://github.com/MiguelRodo/projcli/blob/712cd9a2daffa9e0a04448252a24ac2de5754194/src/build.rs#L1211-L1217).
   Set `build.scripts: []` explicitly on that release for upload-only builds.
+  A second control in development source showed that a selected pipeline
+  can still supply scripts. The upload-only example pairs the empty list
+  with `--pipeline false` to disable that pipeline and its hooks.
 - **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
   empty discovery, hooks alone, an empty list and exclusions. It verifies
   hook calls, final and archived bytes, and that a previously staged file
