@@ -15,13 +15,14 @@ pub(crate) struct BuildState {
 
 impl BuildState {
     pub(crate) fn capture(caches: &[PathBuf], paths: &[PathBuf]) -> anyhow::Result<Self> {
-        Self::capture_with_claims(caches, paths, || Ok(Vec::new()))
+        Self::capture_with_claims(caches, paths, &[], || Ok(Vec::new()))
     }
 
     /// Capture destination contents while retaining exclusive ownership through recovery.
     pub(crate) fn capture_with_claims(
         caches: &[PathBuf],
         paths: &[PathBuf],
+        source_paths: &[PathBuf],
         acquire_claims: impl FnOnce() -> anyhow::Result<Vec<DestinationClaim>>,
     ) -> anyhow::Result<Self> {
         // Disposable project cache is not a safe location for recovery bytes.
@@ -41,7 +42,7 @@ impl BuildState {
                 anyhow::bail!("Private recovery storage overlaps disposable project cache");
             }
         }
-        let roots = recovery_roots(&caches, paths, &recovery)?;
+        let roots = recovery_roots(&caches, paths, &recovery, source_paths)?;
         // Validate the originally absent parents against caches before claims
         // create a store. Then capture only while the store claims are live.
         let claims = acquire_claims()?;
@@ -50,7 +51,7 @@ impl BuildState {
         } else {
             // Parent creation may narrow the actual recovery paths. Never
             // restore a shared ancestor of a store whose claim we hold.
-            recovery_roots(&caches, paths, &recovery)?
+            recovery_roots(&caches, paths, &recovery, source_paths)?
         };
         let mut state = Self {
             backup,
@@ -165,6 +166,7 @@ fn recovery_roots(
     caches: &[PathBuf],
     paths: &[PathBuf],
     recovery: &Path,
+    source_paths: &[PathBuf],
 ) -> anyhow::Result<Vec<PathBuf>> {
     // Callers provide the concrete managed files/directories, not a whole-project copy.
     let mut selected: Vec<(PathBuf, PathBuf)> = paths
@@ -172,12 +174,18 @@ fn recovery_roots(
         .map(|path| {
             let mut target = crate::path_safety::resolve_path(path, true)?;
             // Also remove parent directories created solely for a previously absent target.
-            while !target.try_exists()? {
+            'expand: while !target.try_exists()? {
                 let parent = target
                     .parent()
                     .context("Managed target has no existing ancestor")?;
                 if parent.try_exists()? {
                     break;
+                }
+                // A first fetch can create this same parent after capture.
+                for source in source_paths {
+                    if recovery_paths_overlap(parent, source)? {
+                        break 'expand;
+                    }
                 }
                 target = parent.to_owned();
             }

@@ -27,7 +27,7 @@ int mkdir(const char *path, mode_t mode) {
     int result = real_mkdir(path, mode);
     const char *name = strrchr(path, '/');
     struct stat st;
-    if (!result && getenv("PROJ_TEST_FAIL_RECORD") && name && (strstr(name, "/.projr-get-") || strstr(name, "/projr-get-")) &&
+    if (!result && getenv("PROJ_TEST_FAIL_RECORD") && name && strstr(name, "/.projr-get-") &&
         !stat(path, &st))
         fprintf(stderr, "created stage mode %o (requested %o)\n", st.st_mode & 0777, mode & 0777);
     return result;

@@ -6037,6 +6037,21 @@ main on 28 November, checked with the commits API), static source:
   `tests/test_ignore_managed_block.rs` checks nested and root paths,
   suffix lengths and unrelated names. This requires a refreshed managed
   block and does not remove leftover files from disk.
+- **Round 4 review and evidence (development source).** The Linux
+  `test_source` Git fixture placed the child process's temporary directory
+  in an unignored `scratch/`. Git committed two copies from the download
+  workspace despite ignoring `input/`. Downloads now share the installation
+  prefix and the existing Git and managed R package exclusions. The Git
+  test verifies a fresh download and checks the commit. **Remaining gap.**
+  The same synthetic commit contained a separate run-context file with
+  project paths and profiles. Other temporary files remain outside this rule.
+  Keep temporary storage outside the checkout.
+  A first fetch under `work/input` also disappeared when a failed build
+  recovered the previously absent `work/results` by removing `work`.
+  Recovery now stops expanding missing paths at a parent shared with a
+  planned input. The regression checks the failed output is gone and both
+  the input bytes and their record remain. The managed and native artifact
+  captures use the same overlap check, including after acquiring claims.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers

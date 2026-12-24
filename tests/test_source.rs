@@ -1546,6 +1546,44 @@ fn a_completed_fetch_survives_a_later_analysis_failure() {
     assert_eq!(record(&root)["version"], "v1.2.5");
 }
 
+#[test]
+fn first_fetch_survives_recovery_of_a_missing_sibling_output() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first"]);
+    let root = consumer(&base, &store, "  source: {arch: {cue: if-change}}\n");
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("path: input", "path: work/input")
+            .replace("path: results", "path: work/results")
+            .replace("scripts: []", "scripts: [fail.py]"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("fail.py"),
+        r#"from pathlib import Path
+assert Path('work/input/data.csv').read_bytes() == b'first'
+Path('work/results').mkdir(exist_ok=True)
+Path('work/results/failed').touch()
+Path('analysis-ran').touch()
+raise SystemExit(17)
+"#,
+    )
+    .unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("fail.py"), "{error}");
+    assert!(root.join("analysis-ran").exists(), "{error}");
+    assert_eq!(record(&root)["version"], "v1.2.4");
+    assert!(!root.join("work/results").exists());
+    assert_eq!(
+        fs::read(root.join("work/input/data.csv")).unwrap(),
+        b"first"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn failed_record_cleanup_stops_build_and_keeps_original_out_of_git() {
@@ -1602,7 +1640,26 @@ fn failed_record_cleanup_stops_build_and_keeps_original_out_of_git() {
         fs::read(stage.join("aside/raw-data.json")).unwrap(),
         original
     );
-    success(proj(&root, &["build"]));
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    fs::remove_file(root.join("input/data.csv")).unwrap();
+    success(
+        command(&root)
+            .args(["--non-interactive", "build"])
+            .env("TMPDIR", scratch)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    let tree = git(
+        &root,
+        &["ls-tree", "-r", "--name-only", "HEAD", "--", "scratch"],
+    );
+    let tree = String::from_utf8(tree).unwrap();
+    assert!(
+        !tree.contains("projr-get-") && !tree.contains("data.csv"),
+        "{tree}"
+    );
     assert_ne!(git(&root, &["rev-parse", "HEAD"]), head);
     assert_eq!(
         git(&root, &["ls-files", "--", ":(glob)**/.projr-get-*/**"]),

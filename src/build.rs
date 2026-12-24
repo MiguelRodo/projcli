@@ -1298,9 +1298,14 @@ pub fn build_project_with_policies(
                     .map(|path| path.as_std_path().to_owned()),
             );
         }
+        let source_paths = source_plan
+            .destinations()
+            .map(|path| crate::path_safety::resolve_path(path.as_std_path(), true))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let backup = crate::build_state::BuildState::capture_with_claims(
             &recovery_caches,
             &managed,
+            &source_paths,
             || crate::cas_remote::preview_claims(preview_stores),
         )?;
         // Native tools may emit beside their input. Restore those original compiled
@@ -1308,9 +1313,11 @@ pub fn build_project_with_policies(
         let mut native_backup = if native_artifacts.is_empty() {
             None
         } else {
-            Some(crate::build_state::BuildState::capture(
+            Some(crate::build_state::BuildState::capture_with_claims(
                 &recovery_caches,
                 &native_artifacts,
+                &source_paths,
+                || Ok(Vec::new()),
             )?)
         };
         let mut engine_originals = Vec::new();

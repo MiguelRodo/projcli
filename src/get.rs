@@ -371,7 +371,7 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
     let directory = crate::path_safety::private_directory(
         &fs::canonicalize(std::env::temp_dir())?,
-        "projr-get-",
+        STAGE_PREFIX,
     )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
@@ -871,7 +871,7 @@ pub(crate) struct Stage {
     pub(crate) delete: Vec<String>,
 }
 
-/// Reserved prefix for installation stages beside their destinations.
+/// Reserved prefix for download workspaces and installation stages.
 pub(crate) const STAGE_PREFIX: &str = ".projr-get-";
 
 impl Stage {

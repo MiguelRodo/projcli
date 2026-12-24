@@ -573,7 +573,7 @@ of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
 cannot replace .projr. Optional Git integration excludes reserved live
-`.projr/build.lock` paths and private installation folders (`.projr-get-` plus
+`.projr/build.lock` paths and private download and installation folders (`.projr-get-` plus
 six ASCII letters or digits) at every repository depth from clean-state checks
 and staging. It rejects tracked claims and tracked files in these folders. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
@@ -1295,7 +1295,7 @@ preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
 In development source, projects with DESCRIPTION also get a managed
-`.Rbuildignore` rule for files under private installation folders at any
+`.Rbuildignore` rule for files under private download and installation folders at any
 depth. A working-tree package build can otherwise include originals left
 behind by a failed rollback or cleanup.
 
@@ -1451,7 +1451,9 @@ records restores the previous data and records, with any
 unrecoverable original retained and reported. If cleanup fails after installation,
 the command reports the completed install and retained paths. The build stops
 before start hooks and Git staging. A later analysis failure keeps the completed
-fetch. Process interruption can still leave partial changes.
+fetch. When an output and a planned input share a missing parent, recovery
+removes the new output and leaves the input and its parent in place.
+Process interruption can still leave partial changes.
 `version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
