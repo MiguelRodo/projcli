@@ -44,14 +44,29 @@ Which remotes are used:
   be listed or read is an error (decision D5; projr treats it as unpublished).
 
 Arguments override the configured settings for this call. Every selected label is
-checked before anything changes: the remote's metadata is read, the label's
-newest build at or before the selected version is chosen, and the files needed
-are downloaded into private staging and checked against that build's MD5s.
+checked before anything changes. When the archive needs checking, proj reads
+its metadata and chooses the label's newest build at or before the selected
+version. It downloads required files into private staging and checks them
+against that build's MD5s.
 
 With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
 `output` directory. The machine result and fetch record include `from: output`.
-An exact-version pin can run offline when the record also matches the producer
-label and local bytes. Older records without `from` refer to the local label.
+Older records without `from` refer to the local label.
+
+With `if-change`, an exact archive version can run offline when the remote,
+resolved location, layout, producer label, version and local files match the
+last fetch. For example, changing `remotes.local.archive.path` from one study
+to another checks the new archive even if both have version `1.2.4`. An
+unavailable replacement fails the fetch. GitHub sources check the API,
+repository, tag and asset naming settings. An omitted repository follows
+the checkout’s current Git origin.
+
+Development source saves a SHA-256 digest called `source_id` in each archive
+or download fetch record. The digest lets proj compare addresses and selections
+without recording paths to external archives, URLs or credentials. A record
+without this digest still protects local edits. Reconnect once to verify a pin
+and refresh its record. `--cue always` bypasses reuse. `if-empty` still skips
+populated folders and `never` skips the fetch.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
@@ -148,8 +163,10 @@ used as received and a warning says so. `extract: true` unzips a `.zip` file
 in place of the archive, with the same path, link and CRC checks as other
 ZIP transfers; `path` must then be a plain file name. The download replaces
 the label's contents through the usual verified staging and conflict rules.
-Its recorded version is the SHA-256 pin, or `latest`. A pinned download already
-in place is reused without network access unless `cue: always`.
+Its recorded version is the SHA-256 pin, or `latest`. With `if-change`, a
+matching pin and files allow offline reuse at the same URL and saved path.
+The address check excludes queries and fragments so a renewed signed query
+alone does not trigger another download.
 
 `version` must be `latest`, and `content` lists consumer labels only (there
 are no remote labels to map). No credentials are sent. Redirects, including
@@ -179,10 +196,13 @@ the latest version) or `draft` (an unpublished deposition, which needs a token).
 proj reads the record's metadata, downloads each selected file and checks it
 against Zenodo's published MD5 checksum; a file without a checksum warns. The
 recorded version is the record ID (for a concept, the latest record's ID), or
-`draft:<id>`. A published record already in place, with the same `files` and
-`extract` selection, downloads no files again, although its metadata is still
-read; a draft is always downloaded. Metadata redirects are followed only
-within the API (Zenodo redirects a concept to its latest record).
+`draft:<id>`. With `if-change`, proj reads the metadata and checks the API,
+record ID, selected names and `extract` setting against the last fetch.
+Switching from `one.zip` to `two.zip` downloads the second archive even if
+both extract to `data.csv`. A matching published selection with unchanged
+local files needs only metadata. A draft is downloaded again.
+Metadata redirects are followed only within the API (Zenodo redirects a
+concept to its latest record).
 
 `ZENODO_TOKEN` (or `ZENODO_TOKEN_<NAME>` for `token: <name>`) is sent as a
 bearer token only to the Zenodo API's own origin, never to another file host
@@ -190,7 +210,7 @@ or a redirect. A fetch after `proj restore-repo` uses only `ZENODO_TOKEN`.
 `PROJR_ZENODO_API` (default `https://zenodo.org/api`) selects another HTTPS
 API and is read only from the process environment, never from the project's
 `_environment` files (which cannot set it), so a checkout cannot redirect your token. Draft file URLs
-must be under that API. Restoring recorded Zenodo inputs is not implemented yet.
+must be under that API. For recorded inputs see [proj restore](get.qmd).
 
 ## proj restore-repo
 

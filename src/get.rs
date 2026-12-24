@@ -2040,6 +2040,167 @@ impl<'a> ReadCredentials<'a> {
     }
 }
 
+/// Concrete archive chosen before reading its manifest or looking up any credentials.
+pub(crate) enum Archive {
+    /// A project-relative or absolute local archive, with its resolved base.
+    Local {
+        base: Utf8PathBuf,
+        archive: bool,
+        append: bool,
+    },
+    /// A GitHub Release and its asset naming rules.
+    Github(GithubTarget),
+}
+
+impl Archive {
+    fn open(
+        self,
+        title: &str,
+        transfer: &Transfer<'_>,
+        environment: &RunEnvironment,
+        has_metadata: bool,
+    ) -> Result<Option<Source>> {
+        match self {
+            Self::Local {
+                base,
+                archive,
+                append,
+            } => {
+                let source = local_source(format!("local:{title}"), base, archive, append);
+                Ok((manifest_store::ready(&source.store)?
+                    || !missing(&source.csv)?
+                    || has_metadata)
+                    .then_some(source))
+            }
+            Self::Github(target) => github_source(target, transfer, environment),
+        }
+    }
+
+    /// Read the registered source's manifest and version, or return None for an unpublished archive.
+    pub(crate) fn read(
+        self,
+        title: &str,
+        transfer: &Transfer<'_>,
+        environment: &RunEnvironment,
+    ) -> Result<Option<(Source, String)>> {
+        let Some(source) = self.open(title, transfer, environment, false)? else {
+            return Ok(None);
+        };
+        let version = source_version(&source, transfer)?
+            .context("No completed build recorded at this source. Supply --version.")?;
+        Ok(Some((source, version)))
+    }
+}
+
+impl Producer {
+    fn archive(
+        &self,
+        root: &Utf8Path,
+        provider: Provider,
+        title: &str,
+        view: RemoteView,
+        address: (String, Option<String>),
+        credentials: ReadCredentials<'_>,
+    ) -> Result<Archive> {
+        let (target, recorded_repository) = address;
+        match provider {
+            Provider::Local => {
+                let path = expand_home(&target);
+                let base = if path.is_absolute() {
+                    path
+                } else {
+                    self.root.as_deref().unwrap_or(root).join(path)
+                };
+                Ok(Archive::Local {
+                    base,
+                    archive: view.archive,
+                    append: view.append,
+                })
+            }
+            Provider::Github => {
+                let environment = credentials.environment();
+                let repository = match view
+                    .repo
+                    .or(recorded_repository)
+                    .or(self.repository.clone())
+                {
+                    Some(repository) => repository,
+                    None => crate::restore::repository_in(
+                        root,
+                        None,
+                        github_api(environment),
+                        environment,
+                    )?,
+                };
+                anyhow::ensure!(
+                    repository_name(&repository),
+                    "Invalid GitHub repository: {repository}"
+                );
+                let token = if matches!(credentials, ReadCredentials::Registered(_)) {
+                    let active = &self.yml["remotes"]["github"][title];
+                    crate::git::configured_token_name(active)?.map(str::to_owned)
+                } else {
+                    None
+                };
+                Ok(Archive::Github(GithubTarget {
+                    token,
+                    repository,
+                    tag: target,
+                    prefix: view.path,
+                    append: view.append,
+                    archive: view.archive,
+                    direct_tag: false,
+                }))
+            }
+        }
+    }
+}
+
+/// Resolve an active source without contacting the archive. A historical destination
+/// can supply an expansion only while its recorded address matches the registration.
+pub(crate) fn source_archive(
+    root: &Utf8Path,
+    provider_key: &str,
+    title: &str,
+    profile: Option<&str>,
+    credentials: ReadCredentials<'_>,
+) -> Result<Archive> {
+    let profiles = crate::run_context::select_profiles(profile, root)?;
+    let mut producer = local_producer(root, Some(&profiles.join(",")), None)?;
+    let view = remote_view(&producer.yml, provider_key, title)
+        .with_context(|| format!("Unknown {provider_key} remote: {title}"))?;
+    let previous = producer
+        .record
+        .yml
+        .as_ref()
+        .and_then(|yml| remote_view(yml, provider_key, title));
+    let provider = if provider_key == "local" {
+        if previous.is_none_or(|old| old.path != view.path) {
+            producer.record.local.remove(title);
+        }
+        Provider::Local
+    } else {
+        if previous.is_none_or(|old| {
+            old.repo != view.repo || old.tag != view.tag || old.title != view.title
+        }) {
+            producer.record.github.remove(title);
+        }
+        Provider::Github
+    };
+    // An omitted GitHub repo follows the checkout's current origin, even when
+    // a previous build supplies the tag.
+    let (target, _) = remote_target(
+        provider,
+        title,
+        Some(&view),
+        &producer,
+        producer.version.as_deref(),
+        false,
+    )?
+    .context("Missing source destination")?;
+    producer.archive(root, provider, title, view, (target, None), credentials)
+}
+
 /// Resolves a `proj get` request without installing anything. None when no
 /// selected source has published a manifest (a missing Release or local
 /// archive); listing, download and parse failures are errors. A trusted project
@@ -2186,7 +2347,7 @@ pub(crate) fn resolve(
                 direct_source,
             )?,
         };
-        let Some((target, recorded_repository)) = target else {
+        let Some(target) = target else {
             continue;
         };
         let view = view.unwrap_or(RemoteView {
@@ -2194,63 +2355,17 @@ pub(crate) fn resolve(
             append: true,
             ..Default::default()
         });
-        match provider {
-            Provider::Local => {
-                let path = expand_home(&target);
-                let base = if path.is_absolute() {
-                    path
-                } else {
-                    producer.root.as_deref().unwrap_or(root).join(path)
-                };
-                let source =
-                    local_source(format!("local:{title}"), base, view.archive, view.append);
-                if manifest_store::ready(&source.store)? || !missing(&source.csv)? || has_metadata {
-                    sources.push(source);
-                }
-            }
-            Provider::Github => {
-                let repository = match view
-                    .repo
-                    .clone()
-                    .or(recorded_repository)
-                    .or(producer.repository.clone())
-                {
-                    Some(repository) => repository,
-                    None => crate::restore::repository_in(
-                        root,
-                        None,
-                        github_api(environment),
-                        environment,
-                    )?,
-                };
-                anyhow::ensure!(
-                    repository_name(&repository),
-                    "Invalid GitHub repository: {repository}"
-                );
-                let token = if matches!(credentials, ReadCredentials::Registered(_))
-                    && request.remote.is_some()
-                {
-                    let active = &producer.yml["remotes"][provider_key][&title];
-                    crate::git::configured_token_name(active)?.map(str::to_owned)
-                } else {
-                    None
-                };
-                if let Some(source) = github_source(
-                    GithubTarget {
-                        token,
-                        repository,
-                        tag: target,
-                        prefix: view.path.clone(),
-                        append: view.append,
-                        archive: view.archive,
-                        direct_tag: request.tag.is_some() && request.remote.is_none(),
-                    },
-                    transfer,
-                    environment,
-                )? {
-                    sources.push(source);
-                }
-            }
+        let policy = if request.remote.is_some() {
+            credentials
+        } else {
+            ReadCredentials::Default(environment)
+        };
+        let mut archive = producer.archive(root, provider, &title, view, target, policy)?;
+        if let Archive::Github(github) = &mut archive {
+            github.direct_tag = request.tag.is_some() && request.remote.is_none();
+        }
+        if let Some(source) = archive.open(&title, transfer, environment, has_metadata)? {
+            sources.push(source);
         }
     }
     if sources.is_empty() {

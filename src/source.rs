@@ -12,7 +12,7 @@
 //! files beside its directory and applies every label's writes and deletions
 //! file by file with the shared [`crate::get`] commit, so a failure part-way
 //! undoes the earlier changes and unchanged files are never touched.
-use crate::get::{self, Files, Provider, ReadCredentials};
+use crate::get::{self, Files, ReadCredentials};
 use crate::run_environment::RunEnvironment;
 use crate::source_project::{self, Producer};
 use crate::source_url;
@@ -339,6 +339,7 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 /// projr's fetch record, `.projr/source/<label>.json` (Git-ignored).
 #[derive(Default)]
 struct Record {
+    source_id: Option<String>,
     from: Option<String>,
     remote: Option<String>,
     version: Option<String>,
@@ -377,21 +378,19 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         }
         Some(_) => anyhow::bail!(invalid()),
     };
+    let optional_text = |key: &str| match value.get(key) {
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => anyhow::bail!(invalid()),
+    };
     Ok(Record {
-        from: match value.get("from") {
-            Some(Value::String(from)) => Some(from.clone()),
-            None | Some(Value::Null) => None,
-            Some(_) => anyhow::bail!(invalid()),
-        },
+        source_id: optional_text("source_id")?,
+        from: optional_text("from")?,
         remote: value
             .get("remote")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        version: match value.get("version") {
-            Some(Value::String(version)) => Some(version.clone()),
-            None | Some(Value::Null) => None,
-            Some(_) => anyhow::bail!(invalid()),
-        },
+        version: optional_text("version")?,
         files,
     })
 }
@@ -415,6 +414,9 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
         "kept": if plan.kept.is_empty() { Value::Null } else { serde_json::to_value(&plan.kept)? },
         "files": files,
     });
+    if let Some(source_id) = &plan.source_id {
+        record["source_id"] = Value::String(source_id.clone());
+    }
     if let Some(from) = &plan.from {
         record["from"] = Value::String(from.clone());
     }
@@ -428,7 +430,7 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
 enum Status {
     /// `if-empty` with local files: left alone.
     Present,
-    /// The pinned exact version is already in place: no network access.
+    /// The pin and local files match. Zenodo still reads record metadata.
     Pinned,
     /// Already matches the remote.
     Current,
@@ -447,7 +449,9 @@ impl Status {
     }
 }
 
+/// One planned label and the evidence saved on a successful fetch.
 struct LabelPlan {
+    source_id: Option<String>,
     label: String,
     from: Option<String>,
     remote: String,
@@ -561,6 +565,13 @@ fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, File
     Ok((path, files))
 }
 
+// Only the digest of the resolved, credential-free fields enters the fetch record.
+fn source_id(parts: impl Serialize) -> Result<String> {
+    Ok(crate::manifest_store::sha256_hex(&serde_json::to_vec(
+        &parts,
+    )?))
+}
+
 fn plan_remote(
     context: &Planning<'_>,
     target: &Target,
@@ -572,6 +583,7 @@ fn plan_remote(
     let bare = |label: &str, status: Status| -> Result<LabelPlan> {
         let (path, local) = local_files(context, label)?;
         Ok(LabelPlan {
+            source_id: None,
             label: label.to_owned(),
             from: target.from.get(label).cloned(),
             remote: id.clone(),
@@ -630,6 +642,7 @@ fn plan_remote(
                 target,
                 label,
                 &version,
+                None,
                 Payload::Producer(&directory),
             )?;
             if let Some(conflict) = plan.1 {
@@ -643,6 +656,30 @@ fn plan_remote(
         }
         return producer.finish();
     }
+    let pinned = |version: &str, source_id: &str, plans: &mut Vec<LabelPlan>| -> Result<bool> {
+        if settings.cue == "always" {
+            return Ok(false);
+        }
+        let mut matched = Vec::new();
+        for label in &target.content {
+            let record = read_record(context.root, label)?;
+            if record.source_id.as_deref() != Some(source_id)
+                || record.remote.as_deref() != Some(id.as_str())
+                || record.from.as_deref().unwrap_or(label) != target.producer_label(label)
+                || record.version.as_deref() != Some(version)
+            {
+                return Ok(false);
+            }
+            let mut plan = bare(label, Status::Pinned)?;
+            if record.files.as_ref() != Some(&plan.local) {
+                return Ok(false);
+            }
+            plan.version = Some(version.to_owned());
+            matched.push(plan);
+        }
+        plans.extend(matched);
+        Ok(true)
+    };
     if let Some(source) = &target.download {
         anyhow::ensure!(
             settings.version == "latest",
@@ -657,48 +694,29 @@ fn plan_remote(
             )?),
             DownloadSource::Url(_) => None,
         };
-        let (version, reusable, names, extract) = match (source, &resolved) {
+        let (version, reusable, source_id) = match (source, &resolved) {
             (DownloadSource::Url(definition), _) => (
                 definition.version(),
                 definition.pinned(),
-                vec![definition.path()],
-                definition.extracts(),
+                source_id((
+                    "url",
+                    definition.location(),
+                    definition.path(),
+                    definition.extracts(),
+                ))?,
             ),
-            (DownloadSource::Zenodo(definition), Some(resolved)) => (
-                resolved.version.clone(),
-                !resolved.mutable,
-                resolved
-                    .files
-                    .iter()
-                    .map(|file| file.path.as_path())
-                    .collect(),
-                definition.extract(),
-            ),
+            (DownloadSource::Zenodo(definition), Some(resolved)) => {
+                let names: Vec<_> = resolved.files.iter().map(|file| &file.path).collect();
+                (
+                    resolved.version.clone(),
+                    !resolved.mutable,
+                    source_id(("zenodo", &resolved.api, names, definition.extract()))?,
+                )
+            }
             _ => unreachable!("Zenodo sources are resolved"),
         };
-        if reusable && settings.cue != "always" {
-            // The same pinned content and selection already in place is not
-            // downloaded again (a Zenodo record's metadata is still read).
-            let mut current = true;
-            for label in &target.content {
-                let record = read_record(context.root, label)?;
-                current &= record.from.is_none()
-                    && record.remote.as_deref() == Some(id.as_str())
-                    && record.version.as_deref() == Some(version.as_str())
-                    && record
-                        .files
-                        .as_ref()
-                        .is_some_and(|files| same_selection(files, &names, extract))
-                    && record.files.as_ref() == Some(&local_files(context, label)?.1);
-            }
-            if current {
-                for label in &target.content {
-                    let mut plan = bare(label, Status::Pinned)?;
-                    plan.version = Some(version.clone());
-                    plans.push(plan);
-                }
-                return Ok(());
-            }
+        if reusable && pinned(&version, &source_id, plans)? {
+            return Ok(());
         }
         // One download serves every selected label (projr `.source_plan_download`).
         let download = match (source, &resolved) {
@@ -720,6 +738,7 @@ fn plan_remote(
                 target,
                 label,
                 &version,
+                Some(&source_id),
                 Payload::Download(download.directory()),
             )?;
             if let Some(conflict) = plan.1 {
@@ -729,34 +748,7 @@ fn plan_remote(
         }
         return Ok(());
     }
-    let requested = &settings.version;
-    if requested.split('.').count() == 3 && settings.cue != "always" {
-        // A pinned build already in place needs no network access.
-        let mut current = true;
-        for label in &target.content {
-            let record = read_record(context.root, label)?;
-            current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
-                && record.remote.as_deref() == Some(id.as_str())
-                && record.version.as_deref() == Some(get::v_add(requested).as_str())
-                && record.files.as_ref() == Some(&local_files(context, label)?.1);
-        }
-        if current {
-            for label in &target.content {
-                let mut plan = bare(label, Status::Pinned)?;
-                plan.version = Some(get::v_add(requested));
-                plans.push(plan);
-            }
-            return Ok(());
-        }
-    }
-    let transfer = get::Transfer {
-        workspace: context.workspace,
-    };
-    let provider = if target.provider == "local" {
-        Provider::Local
-    } else {
-        Provider::Github
-    };
+    // An extra label selected on the CLI can collide with a configured mapping.
     let mut producer_labels = target
         .content
         .iter()
@@ -764,32 +756,52 @@ fn plan_remote(
         .collect::<Vec<_>>();
     producer_labels.sort();
     producer_labels.dedup();
-    let resolved = get::resolve(
+    get::check_labels(&producer_labels)?;
+    let archive = get::source_archive(
         context.root,
-        provider,
-        &get::GetRequest {
-            direct: None,
-            remote: Some(id.clone()),
-            tag: None,
-            labels: producer_labels,
-            version: None,
-            out: Utf8PathBuf::new(),
-            overwrite: false,
-            profile: context.profile.map(str::to_owned),
-        },
-        &transfer,
+        target.provider,
+        &target.title,
+        context.profile,
         context.credentials,
-    )?
-    .with_context(|| format!("build.source: {id} has not published a manifest."))?;
-    let store = &resolved.sources[0];
+    )?;
+    let environment = context.credentials.environment();
+    let source_id = match &archive {
+        get::Archive::Local {
+            base,
+            archive,
+            append,
+        } => {
+            let path = crate::path_safety::resolve_path(base.as_std_path(), false)?;
+            source_id(("local", path, archive, append))?
+        }
+        get::Archive::Github(target) => source_id((
+            "github",
+            get::github_api(environment),
+            &target.repository,
+            &target.tag,
+            &target.prefix,
+            target.append,
+            target.archive,
+        ))?,
+    };
+    let requested = &settings.version;
+    if requested.split('.').count() == 3 && pinned(&get::v_add(requested), &source_id, plans)? {
+        return Ok(());
+    }
+    let transfer = get::Transfer {
+        workspace: context.workspace,
+    };
+    let (store, latest) = archive
+        .read(&target.title, &transfer, environment)?
+        .with_context(|| format!("build.source: {id} has not published a manifest."))?;
     let version = if requested == "latest" {
-        resolved.version.clone()
+        latest
     } else {
-        version_match(store, requested, &id)?
+        version_match(&store, requested, &id)?
     };
     for label in &target.content {
         let from = target.producer_label(label);
-        let Some(at) = label_version(store, from, &version)? else {
+        let Some(at) = label_version(&store, from, &version)? else {
             let message = format!("{id} has no {from} in build {version}.");
             anyhow::ensure!(!target.explicit, "build.source: {message}");
             eprintln!("Skipping {label}: {message}");
@@ -798,7 +810,14 @@ fn plan_remote(
         if at != version {
             eprintln!("{id} last published {from} in {at}; using it for build {version}.");
         }
-        let plan = plan_label(context, target, label, &at, Payload::Archive(&resolved))?;
+        let plan = plan_label(
+            context,
+            target,
+            label,
+            &at,
+            Some(&source_id),
+            Payload::Archive(&store),
+        )?;
         if let Some(conflict) = plan.1 {
             conflicts.push(conflict);
         }
@@ -807,26 +826,9 @@ fn plan_remote(
     Ok(())
 }
 
-/// Whether recorded files came from the same download selection: exactly the
-/// selected names without extraction; with extraction, every selected non-ZIP
-/// name and no selected ZIP itself (it would have been unzipped).
-fn same_selection(recorded: &Files, names: &[&Utf8Path], extract: bool) -> bool {
-    let recorded: std::collections::BTreeSet<&str> =
-        recorded.iter().map(|(name, _)| name.as_str()).collect();
-    if !extract {
-        return recorded.len() == names.len()
-            && names.iter().all(|name| recorded.contains(name.as_str()));
-    }
-    names.iter().all(|name| {
-        let zip = name
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
-        recorded.contains(name.as_str()) != zip
-    })
-}
-
+/// Verified source of a label's files.
 enum Payload<'a> {
-    Archive(&'a get::Resolved),
+    Archive(&'a get::Source),
     Producer(&'a Utf8Path),
     /// A private tree downloaded from a url or Zenodo remote.
     Download(&'a Utf8Path),
@@ -837,6 +839,7 @@ fn plan_label(
     target: &Target,
     label: &str,
     version: &str,
+    source_id: Option<&str>,
     payload: Payload<'_>,
 ) -> Result<(LabelPlan, Option<String>)> {
     let settings = &target.settings;
@@ -844,6 +847,7 @@ fn plan_label(
     let (path, local) = local_files(context, label)?;
     let record = read_record(context.root, label)?;
     let mut plan = LabelPlan {
+        source_id: source_id.map(str::to_owned),
         label: label.to_owned(),
         from: target.from.get(label).cloned(),
         remote: id.clone(),
@@ -867,8 +871,7 @@ fn plan_label(
     }
     let from = target.producer_label(label);
     let (snapshot_id, expected) = match payload {
-        Payload::Archive(resolved) => {
-            let store = &resolved.sources[0];
+        Payload::Archive(store) => {
             let snapshot = get::snapshot(&store.store, &store.csv, from, version)?
                 .with_context(|| format!("{id} has no {from} snapshot at {version}."))?;
             (snapshot.id, snapshot.files)
@@ -885,10 +888,10 @@ fn plan_label(
         if !*downloaded {
             fs::create_dir_all(context.workspace.join("files"))?;
             match payload {
-                Payload::Archive(resolved) => {
+                Payload::Archive(store) => {
                     get::install(
                         get::Install {
-                            sources: &resolved.sources,
+                            sources: std::slice::from_ref(store),
                             labels: &[from.to_owned()],
                             paths: std::slice::from_ref(&staging),
                             version,
@@ -1328,28 +1331,17 @@ fn discover(
         let transfer = get::Transfer {
             workspace: Utf8Path::from_path(directory.path()).context("Workspace must be UTF-8")?,
         };
-        let resolved = get::resolve(
-            root,
-            if provider == "local" {
-                Provider::Local
-            } else {
-                Provider::Github
-            },
-            &get::GetRequest {
-                direct: None,
-                remote: Some(id.clone()),
-                tag: None,
-                labels: Vec::new(),
-                version: None,
-                out: Utf8PathBuf::new(),
-                overwrite: false,
-                profile: profile.map(str::to_owned),
-            },
-            &transfer,
-            credentials,
-        )
-        .with_context(|| format!("Cannot list {id}"))?;
-        let published = resolved.map(|resolved| resolved.labels).unwrap_or_default();
+        let published = get::source_archive(root, provider, &title, profile, credentials)
+            .and_then(|archive| archive.read(&title, &transfer, credentials.environment()))
+            .and_then(|source| match source {
+                Some((store, version)) => {
+                    let labels = get::labels_at(&store, &version)?;
+                    get::check_labels(&labels)?;
+                    Ok(labels)
+                }
+                None => Ok(Vec::new()),
+            })
+            .with_context(|| format!("Cannot list {id}"))?;
         for local in &target.content {
             if wanted.contains(local)
                 && published

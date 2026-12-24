@@ -193,8 +193,11 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     assert!(!log.contains(&server.base), "the URL is not logged");
     assert_eq!(server.hits.load(Ordering::SeqCst), 2);
 
-    // A pinned download already in place needs no network access.
+    // Rotating a signed query leaves the pinned resource usable offline.
     drop(server);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(yaml, config.replace("/moved", "/moved?signature=rotated")).unwrap();
     success(proj(&root, &["build"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
 }

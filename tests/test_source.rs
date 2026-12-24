@@ -477,6 +477,140 @@ fn development_builds_fetch_only_with_dev_source() {
     assert_eq!(record(&root)["version"], "v1.2.4");
 }
 
+fn previous_destination(
+    root: &Path,
+    provider: &str,
+    title: &str,
+    definition: &str,
+    resolved: &str,
+) {
+    fs::create_dir_all(root.join(".projr")).unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        format!(
+            r#"## v1.0.0: Release
+
+**Metadata**
+
+**`projr` config**
+
+```yaml
+remotes:
+  {provider}:
+    {title}: {{{definition}}}
+```
+
+**Resolved archive destinations**
+
+```yaml
+{provider}:
+  {title}: {{{resolved}}}
+```
+"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn pinned_source_follows_a_changed_archive_before_hooks_and_on_demand() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, first) = producer(&base.join("study-a"), &["first"]);
+    let (_, second) = producer(&base.join("study-b"), &["second"]);
+    let source = "  source: {arch: {version: '1.2.4', cue: if-change}}\n";
+    for mode in ["manual", "automatic"] {
+        let root = consumer(&base.join(mode), &first, source);
+        if mode == "manual" {
+            // An old build's recorded destination must not hide the new registration.
+            let path = yaml_path(&first);
+            previous_destination(
+                &root,
+                "local",
+                "arch",
+                &format!("path: {path}"),
+                &format!("destination: {path}"),
+            );
+        }
+        success(proj(&root, &["source"]));
+        let old = record(&root);
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"first");
+        let yaml = root.join("_projr.yml");
+        let config = fs::read_to_string(&yaml).unwrap();
+        fs::write(
+            &yaml,
+            config.replace(&yaml_path(&first), &yaml_path(&second)),
+        )
+        .unwrap();
+        fs::write(
+            root.join("hook.py"),
+            "assert open('input/data.csv').read() == 'second'\n",
+        )
+        .unwrap();
+        if mode == "manual" {
+            let value = success(proj(&root, &["--machine", "source"]));
+            assert_eq!(value["result"]["source"]["labels"][0]["status"], "update");
+        }
+        success(proj(&root, &["build"]));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+        let new = record(&root);
+        assert_eq!(new["version"], old["version"]);
+        assert_ne!(new["source_id"], old["source_id"]);
+        assert!(!new.to_string().contains("study-b"));
+    }
+}
+
+#[test]
+fn pinned_source_checks_the_expanded_path_when_the_template_stays_the_same() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = consumer(
+        &base,
+        Path::new("../study-@version/store"),
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    for version in ["v6.0.0", "v6.0.1"] {
+        producer(&base.join(format!("study-{version}")), &[version]);
+        fs::write(root.join("VERSION"), version).unwrap();
+        success(proj(&root, &["source"]));
+        assert_eq!(record(&root)["version"], "v1.2.4");
+        assert_eq!(
+            fs::read(root.join("input/data.csv")).unwrap(),
+            version.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn pinned_source_refreshes_legacy_records_once_and_keeps_edit_detection() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    let mut old = record(&root);
+    old.as_object_mut().unwrap().remove("source_id");
+    fs::write(root.join(".projr/source/raw-data.json"), old.to_string()).unwrap();
+    let offline = base.join("offline");
+    fs::rename(&store, &offline).unwrap();
+    failure(proj(&root, &["source"]));
+    assert_eq!(record(&root), old);
+    fs::rename(&offline, &store).unwrap();
+    let value = success(proj(&root, &["--machine", "source"]));
+    assert_eq!(value["result"]["source"]["labels"][0]["status"], "current");
+    assert!(record(&root)["source_id"].is_string());
+    fs::rename(store, offline).unwrap();
+    let value = success(proj(&root, &["--machine", "source"]));
+    assert_eq!(value["result"]["source"]["labels"][0]["status"], "pinned");
+    fs::write(root.join("input/data.csv"), b"local").unwrap();
+    failure(proj(&root, &["source"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+}
+
 #[test]
 fn versions_pin_or_follow_and_proj_source_resolves_conflicts() {
     let temporary = tempfile::tempdir().unwrap();
@@ -1061,6 +1195,51 @@ remotes:
 }
 
 #[test]
+fn pinned_source_checks_github_api_and_tag_without_requiring_a_token_offline() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = github_consumer(temporary.path());
+    let api = Server::with_token(release("archive", &github_assets()), Some("fixture-token"));
+    let other = Server::start(release("archive", &github_assets()));
+    let source = |base: &str, token: &str| {
+        command(&root)
+            .env("GITHUB_API_URL", base)
+            .env("GITHUB_PAT", token)
+            .args([
+                "--machine",
+                "source",
+                "--remote",
+                "archive",
+                "--version",
+                "1.2.4",
+            ])
+            .output()
+            .unwrap()
+    };
+    success(source(&api.base, "fixture-token"));
+    let initial = record(&root);
+    let text = initial.to_string();
+    assert!(!text.contains("fixture-token") && !text.contains(&api.base));
+    let base = api.base.clone();
+    drop(api);
+    let result = success(source(&base, ""));
+    assert_eq!(result["result"]["source"]["labels"][0]["status"], "pinned");
+    let result = success(source(&other.base, "new-token"));
+    assert_eq!(result["result"]["source"]["labels"][0]["status"], "current");
+    let refreshed = record(&root);
+    assert_ne!(refreshed["source_id"], initial["source_id"]);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace("owner/repo", "owner/repo, tag: missing"),
+    )
+    .unwrap();
+    failure(source(&other.base, "new-token"));
+    assert_eq!(record(&root), refreshed);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+}
+
+#[test]
 fn build_source_uses_the_frozen_api_origin_and_named_credential() {
     let temporary = tempfile::tempdir().unwrap();
     let root = github_consumer(temporary.path());
@@ -1075,6 +1254,14 @@ fn build_source_uses_the_frozen_api_origin_and_named_credential() {
         ],
     );
     fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nbuild:\n  scripts: []\n  git: false\n  source: archive\n  restrictions: {not_behind_remote: false}\nremotes:\n  github:\n    archive: {token: research-lab}\n").unwrap();
+    // With repo omitted, a past build may have resolved a different Git origin.
+    previous_destination(
+        &root,
+        "github",
+        "archive",
+        "token: research-lab",
+        "repo: other/repo, destination: archive",
+    );
     let api = Server::with_token(release("archive", &github_assets()), Some("scoped-fixture"));
     // Environment files may hold credentials, but only the user chooses the API.
     fs::write(

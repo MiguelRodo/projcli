@@ -275,6 +275,44 @@ below. Local R/Docker workloads have not been run.
 - **Ponytail (full).** One shared predicate is used by both environment-file
   readers; no new configuration.
 
+## Reuse of pinned raw inputs (projr 0.27.0)
+
+- **Same in source.** A pin needs the resolved archive, producer label,
+  version and local hashes to match. Older records still identify local
+  edits and need one successful verification before offline reuse. Zenodo
+  reuse depends on the selected names before extraction and the extraction
+  setting. Two ZIPs can supply different bytes under identical member names.
+  See the pinned [archive check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L629-L702),
+  [address resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source-select.R#L260-L355)
+  and [download selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1549-L1614).
+- **Different in development source.** Projcli adds one SHA-256 `source_id`
+  to the Git-ignored fetch record. It hashes the resolved local path or GitHub
+  API, repository, tag and prefix with the layout settings. For Zenodo it
+  hashes the API, selected names and `extract`. For a URL it hashes the
+  address excluding query and fragment, the saved path and ZIP extraction
+  choice. Tokens and download links stay out of the record. Versions and
+  local file MD5s retain their own fields. Projr's
+  [record keys](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L2091-L2125)
+  use another encoding. No cross-client digest reuse is assumed.
+- **Local evidence.** `test_source` switches two real archives at v1.2.4 for
+  a manual fetch and an automatic build with a pre-hook byte check. It covers
+  a changed `@version` expansion, one-time legacy refresh, offline reuse,
+  local edits and mock GitHub API and tag changes. `test_source_zenodo`
+  switches ZIPs on loopback record 11,
+  checks the result against `always`, and tests metadata-only reuse and
+  disabling extraction. `test_source_url` renews a signed query offline.
+  These suites and `test_restore_get` passed 51 tests on Linux.
+- **Ponytail review (full).** Tracing historical lookups showed that a saved
+  destination could mask a new registration or a changed Git origin. Source
+  discovery and fetch now use the active address through the same archive
+  resolver. Regression fixtures cover both cases and retain historical
+  `get` behavior. The shared pin check also removes the old inference from
+  extracted names and a second inventory of matching files.
+- **Unverified.** No comparative R run or live provider requests. This check
+  cannot detect a remote rewriting the same pin at the same address while
+  offline. Record-write rollback and provenance for deliberately skipped
+  inputs remain separate work.
+
 ## Zenodo raw-input sources (projr 0.15.0/0.16.0)
 
 - **Same.** `remotes.zenodo.<title>` takes exactly one of `record`, `concept`
@@ -296,10 +334,9 @@ below. Local R/Docker workloads have not been run.
   in-memory metadata response is bounded at 16 MiB. Tokens are never forwarded
   to a redirect. A fresh-clone fetch (`restore-repo`) ignores `token` names and
   uses only `ZENODO_TOKEN`. Duplicate file names in the metadata are rejected.
-  Metadata redirects must stay on the API origin (at most five). Reuse also
-  requires the recorded files to match the current `files`/`extract`
-  selection, so a changed selection is downloaded. projr reuses the earlier
-  files instead.
+  Metadata redirects must stay on the API origin (at most five). The original
+  reuse check inferred the selection from installed files and could miss a
+  switch between extracted ZIPs. The 0.27.0 comparison above covers the fix.
   Errors name `zenodo:<title>`, not URLs. `PROJR_ZENODO_API` is read from the
   process environment, and project `_environment` files cannot set it (see
   the protected environment keys entry).
