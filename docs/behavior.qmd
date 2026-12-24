@@ -1419,9 +1419,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   manifest and payload reads and the local label for installation and conflicts.
   Discovery honors registered fetch mappings and counts earlier publications
   through an exact requested build or the advertised latest build. When all
-  requested labels record the sole archive and exact pin, discovery delegates
-  to the ordinary planner without listing that archive. The recorded producer label
-  (or identity for older records) participates in exact-version offline checks.
+  requested labels match the sole remote, resolved archive identity, producer
+  mapping and exact pin, discovery delegates to the ordinary planner without
+  listing that archive. Records without a producer label use the local label.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
@@ -1500,6 +1500,9 @@ Before reusing pins or staging source files, the planner checks every selected
 raw destination against every selected local archive. Equal paths and nesting
 in either direction fail, including when another label would write over an
 archive whose own fetch would skip a populated directory.
+Even if every directory is populated, builds check resolvable local archives
+and paths needed to reach them against managed outputs and staging. A skipped
+fetch may leave a template unresolved when a placeholder value is unavailable.
 For versioned local archives with appended labels, source, get and restore
 reject symbolic links at the intermediate producer label directory. Get and
 restore also check both the full and empty paths for the requested version.

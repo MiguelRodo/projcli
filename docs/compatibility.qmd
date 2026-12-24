@@ -546,6 +546,21 @@ below. Local R/Docker workloads have not been run.
   archive bytes under pre, post and disabled clearing, absence of a new
   VERSION directory, unchanged inputs and no hook or fetch record. Rustdoc
   passed 48 examples with four ignored and generated docs with warnings denied.
+- **Ponytail review, round 10.** Both extended `test_source` regressions
+  unexpectedly succeeded on `de27e86`. With every input already present, a
+  separate build probe lost all 14 archive files during pre-clear. The new
+  safeguard checks resolvable local archives and paths needed to reach them
+  against managed outputs and staging even if every fetch skips. A skipped
+  fetch can still lack an expansion for `@uuid`. Following the [pinned
+  publisher selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L391-L435),
+  discovery checks for a publisher again when the archive identity or producer
+  label changes. The sole publisher shortcut now uses the same identity check
+  as pin reuse, including when the user omits `--label`.
+- **Round 10 verification.** Linux passed 111 tests across the round 9 suites
+  and `test_project_context`, 48 doctests (four ignored) and strict rustdoc.
+  The standalone probe preserved all 14 files under both `if-empty` and
+  `always`. The implicit-label regression rejected an unpublished mapping
+  with the archive online and preserved both local data and the fetch record.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

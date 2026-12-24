@@ -728,12 +728,23 @@ fn build_protects_the_pinned_archive_from_output_clearing_and_promotion() {
             config.replace("scripts: []", "scripts: [analysis.py]"),
         )
         .unwrap();
-        let error = failure(proj(&root, &["build"]));
-        assert!(error.contains("overlap local archives"), "{error}");
-        assert_eq!(files(&root.join(archive)), files(&store));
-        assert!(!root.join("input").exists());
-        assert!(!root.join(".projr/source").exists());
-        assert!(!root.join("seen.txt").exists());
+        for populated in [false, true] {
+            if populated {
+                fs::create_dir(root.join("input")).unwrap();
+                fs::write(root.join("input/data.csv"), "local").unwrap();
+                success(proj(&root, &["source", "--cue", "if-empty"]));
+            }
+            let error = failure(proj(&root, &["build"]));
+            assert!(error.contains("overlap local archives"), "{error}");
+            assert_eq!(files(&root.join(archive)), files(&store));
+            if populated {
+                assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+            } else {
+                assert!(!root.join("input").exists());
+            }
+            assert!(!root.join(".projr/source").exists());
+            assert!(!root.join("seen.txt").exists());
+        }
     }
 }
 
@@ -1153,7 +1164,8 @@ fn discovery_reuses_only_matching_sole_publisher_pins() {
         "--version",
         "1.2.4",
     ];
-    success(proj(&root, &pin));
+    let implicit = ["source", "--version", "1.2.4"];
+    success(proj(&root, &implicit));
     fs::rename(&store, base.join("offline")).unwrap();
     let status = |args: &[&str]| {
         success(proj(&root, args))["result"]["source"]["labels"][0]["status"].clone()
@@ -1168,16 +1180,31 @@ fn discovery_reuses_only_matching_sole_publisher_pins() {
     failure(proj(&root, &["source", "--version", "latest"]));
     fs::write(
         &yaml,
-        config.replace(&yaml_path(&store), &yaml_path(&base.join("other"))),
-    )
-    .unwrap();
-    failure(proj(&root, &pin));
-    fs::write(
-        &yaml,
         config.replace("get: {", "get: {content: {raw-data: output}, "),
     )
     .unwrap();
     failure(proj(&root, &pin));
+    fs::rename(base.join("offline"), &store).unwrap();
+    let saved = record(&root);
+    let error = failure(proj(&root, &implicit));
+    assert!(
+        error.contains("No registered remote has published"),
+        "{error}"
+    );
+    assert_eq!(record(&root), saved);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    fs::rename(&store, base.join("offline")).unwrap();
+    fs::write(
+        &yaml,
+        config.replace(&yaml_path(&store), &yaml_path(&base.join("other"))),
+    )
+    .unwrap();
+    failure(proj(&root, &pin));
+    let error = failure(proj(&root, &implicit));
+    assert!(
+        error.contains("No registered remote has published"),
+        "{error}"
+    );
     fs::write(&yaml, &config).unwrap();
     fs::write(root.join("input/data.csv"), "edit").unwrap();
     failure(proj(&root, &pin));

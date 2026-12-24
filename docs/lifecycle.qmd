@@ -90,7 +90,7 @@ flowchart TB
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: plan build.source fetches<br/>Protect version metadata<br/>Check local archives against inputs,<br/>managed outputs and staging<br/>Protect parent and version link paths<br/>Check build pin, location and selection<br/>only for if-change reuse<br/>Verify needed files in private staging<br/>Apply local conflict policy"]
+  Q["Source: plan build.source fetches<br/>Protect version metadata<br/>Check local archives against inputs<br/>Protect archives from outputs and staging<br/>even when all inputs are present<br/>Protect parent and version link paths<br/>Check build pin, location and selection<br/>only for if-change reuse<br/>Verify needed files in private staging<br/>Apply local conflict policy"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]

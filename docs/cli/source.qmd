@@ -68,6 +68,8 @@ With `if-change`, an exact archive version can run offline when the remote,
 resolved location, layout, producer label, version and local files match the
 last fetch. With a single registered archive and matching records for
 every requested label, this also works without naming `--remote`.
+Changing the archive or producer mapping forces discovery to check the
+publisher again, including when you omit `--label`.
 For example, changing `remotes.local.archive.path` from one study
 to another checks the new archive even if both have version `1.2.4`. An
 unavailable replacement fails the fetch. GitHub sources check the API,
@@ -107,8 +109,10 @@ and refresh its record. Only `if-change` reuses pins. With `if-empty`, proj
 skips populated folders and fetches empty ones again, even when a pinned
 ZIP previously extracted no files. An explicit `--cue never` skips discovery
 and restoration and returns an empty label list. When every selected label is
-already populated under `if-empty`, no archive address is needed. As soon
-as one label can fetch, all selected local archives are protected.
+already populated under `if-empty`, a configured fetch needs no download.
+Builds still check each resolvable local archive against outputs and staging
+before hooks. A missing template value such as an unrecorded `@uuid` can
+remain unresolved until a fetch is needed.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that

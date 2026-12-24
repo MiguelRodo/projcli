@@ -578,6 +578,44 @@ fn source_id(parts: impl Serialize) -> Result<String> {
     )?))
 }
 
+fn archive_id(archive: &get::Archive, environment: &RunEnvironment) -> Result<String> {
+    match archive {
+        get::Archive::Local {
+            base,
+            archive,
+            append,
+        } => {
+            let path = crate::path_safety::resolve_path(base.as_std_path(), false)?;
+            source_id(("local", path, archive, append))
+        }
+        get::Archive::Github(target) => source_id((
+            "github",
+            get::github_api(environment),
+            &target.repository,
+            &target.tag,
+            &target.prefix,
+            target.append,
+            target.archive,
+        )),
+    }
+}
+
+impl Record {
+    fn matches_pin(
+        &self,
+        target: &Target,
+        label: &str,
+        id: &str,
+        version: &str,
+        source_id: &str,
+    ) -> bool {
+        self.source_id.as_deref() == Some(source_id)
+            && self.remote.as_deref() == Some(id)
+            && self.from.as_deref().unwrap_or(label) == target.producer_label(label)
+            && self.version.as_deref() == Some(version)
+    }
+}
+
 fn plan_remote(
     context: &Planning<'_>,
     target: &Target,
@@ -668,11 +706,7 @@ fn plan_remote(
         let mut matched = Vec::new();
         for label in &target.content {
             let record = read_record(context.root, label)?;
-            if record.source_id.as_deref() != Some(source_id)
-                || record.remote.as_deref() != Some(id.as_str())
-                || record.from.as_deref().unwrap_or(label) != target.producer_label(label)
-                || record.version.as_deref() != Some(version)
-            {
+            if !record.matches_pin(target, label, &id, version, source_id) {
                 return Ok(false);
             }
             let mut plan = bare(label, Status::Pinned)?;
@@ -770,28 +804,12 @@ fn plan_remote(
             &target.title,
             context.profile,
             context.credentials,
-        )?,
+            false,
+        )?
+        .context("Missing source destination")?,
     };
     let environment = context.credentials.environment();
-    let source_id = match &archive {
-        get::Archive::Local {
-            base,
-            archive,
-            append,
-        } => {
-            let path = crate::path_safety::resolve_path(base.as_std_path(), false)?;
-            source_id(("local", path, archive, append))?
-        }
-        get::Archive::Github(target) => source_id((
-            "github",
-            get::github_api(environment),
-            &target.repository,
-            &target.tag,
-            &target.prefix,
-            target.append,
-            target.archive,
-        ))?,
-    };
+    let source_id = archive_id(&archive, environment)?;
     let requested = &settings.version;
     let pin = exact_pin(requested);
     if pin.is_some() && pinned(&get::v_add(requested), &source_id, plans)? {
@@ -1104,8 +1122,7 @@ pub(crate) fn plan(
         destinations: &paths,
         present: Default::default(),
     };
-    // A completely skipped fetch needs no remote address, even if a template
-    // requires a build record that does not exist in this checkout.
+    // A skipped fetch may lack a template value, such as an unrecorded UUID.
     for target in &targets {
         if target.settings.cue == "if-empty" {
             for label in &target.content {
@@ -1117,17 +1134,26 @@ pub(crate) fn plan(
     }
     let fetch = context.present.len() != labels.len();
     // A different label can overwrite an archive even when its own fetch is skipped.
-    // Check every destination before staging, then read the same resolved archives.
-    let mut writes = paths.clone();
-    writes.extend(managed_outputs);
+    // Even with all labels present a build can clear outputs or replace its stage.
+    let mut writes: Vec<_> = managed_outputs.into_iter().collect();
+    if fetch {
+        writes.extend_from_slice(&paths);
+    }
     let mut bases = Vec::new();
     let mut local_archives = Vec::new();
     for target in &targets {
-        let local = (fetch && target.provider == "local")
-            .then(|| {
-                get::source_archive(root, target.provider, &target.title, profile, credentials)
-            })
-            .transpose()?;
+        let local = if !writes.is_empty() && target.provider == "local" {
+            get::source_archive(
+                root,
+                target.provider,
+                &target.title,
+                profile,
+                credentials,
+                !fetch,
+            )?
+        } else {
+            None
+        };
         if let Some(get::Archive::Local {
             base,
             archive,
@@ -1330,20 +1356,21 @@ fn load(
     Ok((profiles, config, validated))
 }
 
-/// Records can identify the only publisher. Planning still verifies the address, mapping and bytes.
+/// Matching records identify the sole publisher. Planning still verifies local bytes.
 fn recorded_publisher(
     root: &Utf8Path,
     labels: &[String],
     target: &Target,
     id: &str,
     version: &str,
+    source_id: &str,
 ) -> Result<bool> {
     for label in labels {
         if !target.content.contains(label) {
             return Ok(false);
         }
         let record = read_record(root, label)?;
-        if record.remote.as_deref() != Some(id) || record.version.as_deref() != Some(version) {
+        if !record.matches_pin(target, label, id, version, source_id) {
             return Ok(false);
         }
     }
@@ -1416,9 +1443,20 @@ fn discover(
                 .as_deref()
                 .unwrap_or(&target.settings.version),
         );
+        let archive = get::source_archive(root, provider, &title, profile, credentials, false)
+            .with_context(|| format!("Cannot list {id}"))?
+            .context("Missing source destination")?;
+        let environment = credentials.environment();
         if sole
             && let Some(pin) = pin
-            && recorded_publisher(root, &wanted, &target, &id, &get::v_add(pin))?
+            && recorded_publisher(
+                root,
+                &wanted,
+                &target,
+                &id,
+                &get::v_add(pin),
+                &archive_id(&archive, environment)?,
+            )?
         {
             let mut target = target;
             target.content = wanted;
@@ -1431,8 +1469,8 @@ fn discover(
         let transfer = get::Transfer {
             workspace: Utf8Path::from_path(directory.path()).context("Workspace must be UTF-8")?,
         };
-        let published = get::source_archive(root, provider, &title, profile, credentials)
-            .and_then(|archive| archive.read(&title, pin, &transfer, credentials.environment()))
+        let published = archive
+            .read(&title, pin, &transfer, environment)
             .and_then(|source| match source {
                 Some((store, version)) => {
                     let limit = get::version_key(&version);

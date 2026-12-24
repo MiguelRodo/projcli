@@ -2052,7 +2052,7 @@ fn remote_target(
             .unwrap_or_else(|| title.to_owned()),
     };
     let version = match (version, producer.root.as_deref()) {
-        (None, Some(root)) if !optional && crate::template::needs_version(&template) => {
+        (None, Some(root)) if crate::template::needs_version(&template) => {
             completed_version_file(root)?
         }
         _ => version.map(str::to_owned),
@@ -2368,13 +2368,15 @@ impl Producer {
 
 /// Resolve an active source without contacting the archive. A historical destination
 /// can supply an expansion only while its recorded address matches the registration.
+/// An optional address can stay unresolved when a skipped fetch lacks a template value.
 pub(crate) fn source_archive(
     root: &Utf8Path,
     provider_key: &str,
     title: &str,
     profile: Option<&str>,
     credentials: ReadCredentials<'_>,
-) -> Result<Archive> {
+    optional: bool,
+) -> Result<Option<Archive>> {
     let profiles = crate::run_context::select_profiles(profile, root)?;
     let mut producer = local_producer(root, Some(&profiles.join(",")), None)?;
     let view = remote_view(&producer.yml, provider_key, title)
@@ -2399,16 +2401,20 @@ pub(crate) fn source_archive(
     };
     // An omitted GitHub repo follows the checkout's current origin, even when
     // a previous build supplies the tag.
-    let (target, _) = remote_target(
+    let Some((target, _)) = remote_target(
         provider,
         title,
         Some(&view),
         &producer,
         producer.version.as_deref(),
-        false,
+        optional,
     )?
-    .context("Missing source destination")?;
-    producer.archive(root, provider, title, view, (target, None), credentials)
+    else {
+        return Ok(None);
+    };
+    producer
+        .archive(root, provider, title, view, (target, None), credentials)
+        .map(Some)
 }
 
 /// Resolves a `proj get` request without installing anything. None when no
