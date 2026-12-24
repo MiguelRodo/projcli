@@ -1410,65 +1410,117 @@ fn a_failed_record_update_preserves_every_label_and_its_previous_record() {
     use std::os::unix::fs::PermissionsExt;
 
     for directory_failure in [false, true] {
-        let temporary = tempfile::tempdir().unwrap();
-        let base = temporary.path().canonicalize().unwrap();
-        let (_, store) = producer(&base, &["first", "second"]);
-        let root = consumer(
-            &base,
-            &store,
-            "  source: {arch: {content: [raw-copy, raw-data], cue: if-change}}\n",
-        );
-        let config = root.join("_projr.yml");
-        let yaml = fs::read_to_string(&config)
-            .unwrap()
-            .replace("  output:", "  raw-copy: {path: copy}\n  output:")
-            .replace(
-                "content: [raw-copy, raw-data]",
-                "content: [{raw-copy: raw-data}, raw-data]",
-            );
-        fs::write(&config, yaml).unwrap();
-        success(proj(&root, &["source", "--version", "1.2.4"]));
-        let records = root.join(".projr/source");
-        let original = files(&records);
-        assert_eq!(original.len(), 2);
-        let denied = if directory_failure {
-            records.clone()
-        } else {
-            records.join("raw-data.json")
-        };
-        let mode = fs::metadata(&denied).unwrap().permissions();
-        fs::set_permissions(
-            &denied,
-            fs::Permissions::from_mode(if directory_failure { 0o555 } else { 0o444 }),
-        )
-        .unwrap();
-        let privileged = if directory_failure {
-            tempfile::tempfile_in(&denied).is_ok()
-        } else {
-            fs::File::options().write(true).open(&denied).is_ok()
-        };
-        let result = proj(&root, &["source", "--version", "1.2.5"]);
-        fs::set_permissions(&denied, mode).unwrap();
-        if privileged {
-            continue;
-        }
-        let error = failure(result);
-        assert!(error.contains("Permission denied"), "{error}");
-        for label in ["input", "copy"] {
-            assert_eq!(
-                fs::read(root.join(label).join("data.csv")).unwrap(),
-                b"first",
-                "{error}"
-            );
-        }
-        assert_eq!(files(&records), original);
-        if directory_failure {
-            assert!(error.contains("Every local change was undone"), "{error}");
-        }
-        success(proj(&root, &["source", "--version", "1.2.5"]));
-        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
-        assert_eq!(record(&root)["version"], "v1.2.5");
+        check_record_failure(|_, root, records| {
+            let denied = if directory_failure {
+                records.to_owned()
+            } else {
+                records.join("raw-data.json")
+            };
+            let mode = fs::metadata(&denied).unwrap().permissions();
+            fs::set_permissions(
+                &denied,
+                fs::Permissions::from_mode(if directory_failure { 0o555 } else { 0o444 }),
+            )
+            .unwrap();
+            let privileged = if directory_failure {
+                tempfile::tempfile_in(&denied).is_ok()
+            } else {
+                fs::File::options().write(true).open(&denied).is_ok()
+            };
+            let result = proj(root, &["source", "--version", "1.2.5"]);
+            fs::set_permissions(&denied, mode).unwrap();
+            if privileged {
+                return None;
+            }
+            let error = failure(result);
+            assert!(error.contains("Permission denied"), "{error}");
+            if directory_failure {
+                assert!(error.contains("Every local change was undone"), "{error}");
+            }
+            Some(error)
+        });
     }
+}
+
+#[cfg(target_os = "linux")]
+#[path = "common/rename_fault.rs"]
+mod rename_fault;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_stages_restore_both_labels_after_the_first_record_was_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    check_record_failure(|base, root, records| {
+        fs::set_permissions(records, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = command(root)
+            .args(["--non-interactive", "source", "--version", "1.2.5"])
+            .env("LD_PRELOAD", rename_fault::rename_fault(base))
+            .env("PROJ_TEST_RENAME_ROOT", root)
+            .env("PROJ_TEST_FAIL_RECORD", "1")
+            .output()
+            .unwrap();
+        let error = failure(result);
+        assert!(
+            error.contains("installed raw-copy\nfailing raw-data install"),
+            "{error}"
+        );
+        assert!(error.contains("Every local change was undone"), "{error}");
+        let stages: Vec<_> = error
+            .lines()
+            .filter(|line| line.starts_with("created stage mode"))
+            .collect();
+        assert!(stages.len() >= 4, "{error}");
+        assert!(
+            stages
+                .iter()
+                .all(|line| *line == "created stage mode 700 (requested 700)"),
+            "{error}"
+        );
+        Some(error)
+    });
+}
+
+#[cfg(unix)]
+fn check_record_failure(fail: impl FnOnce(&Path, &Path, &Path) -> Option<String>) {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {content: [raw-copy, raw-data], cue: if-change}}\n",
+    );
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace(
+            "content: [raw-copy, raw-data]",
+            "content: [{raw-copy: raw-data}, raw-data]",
+        );
+    fs::write(&config, yaml).unwrap();
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let records = root.join(".projr/source");
+    let original = files(&records);
+    assert_eq!(original.len(), 2);
+    let Some(error) = fail(&base, &root, &records) else {
+        return;
+    };
+    for label in ["input", "copy"] {
+        assert_eq!(
+            fs::read(root.join(label).join("data.csv")).unwrap(),
+            b"first",
+            "{error}"
+        );
+    }
+    assert_eq!(files(&records), original);
+    success(proj(&root, &["source", "--version", "1.2.5"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(fs::read(root.join("copy/data.csv")).unwrap(), b"second");
+    let copy: serde_json::Value =
+        serde_json::from_slice(&fs::read(records.join("raw-copy.json")).unwrap()).unwrap();
+    assert_eq!(copy["version"], "v1.2.5");
 }
 
 #[test]

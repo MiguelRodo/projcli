@@ -5813,6 +5813,20 @@ main on 28 November, checked with the commits API), static source:
   permissions, aliases and a later analysis failure. In
   `tests/test_restore_get.rs`, rollback and a successful replacement each
   changed a private directory from 0700 to 0755 before the fix.
+- **Different safeguards in development source.** Round 1 review found
+  that the staging folders could expose private records and that a native
+  alias could bypass the check for a parent needed by incoming files.
+  The shared installer now requests mode 0700 when creating Unix stages and
+  the download workspace. It checks incoming parent spellings against native
+  names before deleting files in that destination.
+- **Round 1 evidence.** Under Linux umask 022 the rename fixture in
+  `tests/test_source.rs` observed stages created as 0755 before the fix.
+  It checks both requested and actual mode 0700, observes the successful
+  `raw-copy.json` install, then fails the `raw-data.json` rename and checks
+  both original records and data files before retrying. The restore test
+  distinguishes `Sub` from `sub` on Linux. **Unverified locally** on a
+  case-insensitive Unix volume, where the test requires refusal and the
+  original private folder and bytes.
 - **Ponytail review.** The existing installer already retains originals.
   Using it for the records avoids a second rollback mechanism. This covers
   ordinary errors. Crash recovery and changes by uncoordinated writers

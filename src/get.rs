@@ -367,11 +367,20 @@ pub(crate) struct Transfer<'a> {
 const MANIFEST_ZIP_LIMIT: u64 = 256 * 1024 * 1024;
 const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
+/// Restrict access at creation, before downloaded bytes or originals enter the directory.
+fn private_directory(parent: &std::path::Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix(prefix).tempdir_in(parent)
+}
+
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = tempfile::Builder::new()
-        .prefix("projr-get-")
-        .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let directory = private_directory(&fs::canonicalize(std::env::temp_dir())?, "projr-get-")?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -808,9 +817,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: tempfile::Builder::new()
-                .prefix(".projr-get-")
-                .tempdir_in(parent)?,
+            directory: private_directory(parent.as_std_path(), ".projr-get-")?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -886,6 +893,12 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         .iter()
         .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
         .collect();
+    if !stage.delete.is_empty() {
+        // A differently spelled native alias would bypass the parent set below.
+        for parent in &parents {
+            crate::path_safety::validate_native_names(path, parent.as_str(), true)?;
+        }
+    }
     for name in &stage.delete {
         set_aside(name, changes)?;
         // Move empty parents too. Recreating them on rollback can expose

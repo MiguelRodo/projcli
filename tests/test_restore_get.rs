@@ -989,6 +989,50 @@ fn restore_updates_only_changed_files_and_keeps_hard_links() {
 
 #[cfg(unix)]
 #[test]
+fn clear_refuses_a_native_alias_of_a_private_parent() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    build(&root);
+    let input = root.join("input");
+    let private = input.join("Sub");
+    fs::rename(input.join("sub"), input.join("old")).unwrap();
+    fs::rename(input.join("old"), &private).unwrap();
+    fs::rename(private.join("notes.txt"), private.join("old.txt")).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let alias = input.join("sub").exists();
+    let output = proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--label",
+            "raw-data",
+            "--clear",
+        ],
+    );
+    if alias {
+        let error = failure(output);
+        assert!(
+            error.contains("Ambiguous native filesystem alias"),
+            "{error}"
+        );
+        assert_eq!(fs::read(private.join("old.txt")).unwrap(), b"nested");
+        assert!(!private.join("notes.txt").exists());
+        assert_eq!(
+            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    } else {
+        success(output);
+        assert!(!private.exists());
+        assert_eq!(fs::read(input.join("sub/notes.txt")).unwrap(), b"nested");
+    }
+    assert!(no_staging_left(&root));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_failure_part_way_undoes_earlier_files_and_labels() {
     use std::os::unix::fs::PermissionsExt;
     let (_temporary, root) = project("store");
