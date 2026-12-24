@@ -982,6 +982,28 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Production retries at the same version (projr 0.27.0)
+
+- **Same intent.** A production analysis starts with fresh output paths.
+  [Upstream staging cleanup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-pre-clear.R#L92-L131)
+  clears the staging directory with an exception for `old`.
+- **Different.** Before start hooks, projcli moves each declared `output*`
+  tree aside under `.previous-attempt-*` in the same version directory.
+  This keeps failed results inspectable and avoids moving unrelated cache
+  files. Final clearing remains a separate policy. Renderer scratch already
+  uses a private directory per run.
+- **Evidence.** The compiled CLI in `tests/test_output_lifecycle.rs` failed
+  analysis after writing `failed-only.csv` and retried the same version with
+  `clear-output: post`. With both internal and custom staging, the start hook
+  saw no failed file and only `good.csv` reached the final output, manifest
+  and local archive. The previous bytes and an unrelated file survived.
+- **Ponytail review.** A prior owned directory include moves with its staged
+  parent. Reset only the staged collision expectations after that move.
+  `tests/test_directory_includes.rs` covers reuse at the same version and
+  still rejects unowned collisions before hooks.
+- **Unverified.** This comparison uses upstream source. It does not establish
+  parity for preview cleanup, shared external caches or crash recovery.
+
 ## Build staging (projr 0.15.0)
 
 - **Same.** Builds and safe output queries default to `.projr/v<version>/`.

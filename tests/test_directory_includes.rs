@@ -139,8 +139,20 @@ fn cache_free_output_build_and_nonpromoting_build_use_the_selected_roots() {
         fs::read(root.join(".projr/v1.2.4/output/raw/sample")).unwrap(),
         b"bytes"
     );
-    invoke(root, config, BUILD, true);
+    // Reuse this exact version so its previous staged include is still present.
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(root.join("analysis.py"), "pass").unwrap();
+    invoke(
+        root,
+        &config.replace("scripts: []", "scripts: [analysis.py]"),
+        BUILD,
+        true,
+    );
+    assert!(!root.join(".projr/v1.2.4/output/raw").exists());
     assert_eq!(fs::read(root.join("final/raw/sample")).unwrap(), b"bytes");
+    fs::write(root.join("input/sample"), "updated").unwrap();
+    invoke(root, config, BUILD, true);
+    assert_eq!(fs::read(root.join("final/raw/sample")).unwrap(), b"updated");
 }
 
 #[test]

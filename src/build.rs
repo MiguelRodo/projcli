@@ -938,7 +938,7 @@ pub fn build_project_with_policies(
             &environment,
         )?;
         let mut staged_outputs = Vec::new();
-        if output_build && run_analysis {
+        if !is_dev && run_analysis {
             for label in config
                 .directories
                 .keys()
@@ -1013,7 +1013,7 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
-        let includes = crate::directory_include::Includes::capture(
+        let mut includes = crate::directory_include::Includes::capture(
             project_root,
             &config,
             include_order,
@@ -1416,6 +1416,11 @@ pub fn build_project_with_policies(
         let mut project_embedding = None;
         let local_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
+                if !staged_outputs.is_empty() {
+                    let previous = version_stage.join(format!(".previous-{}", attempt.id()));
+                    set_aside_outputs(&staged_outputs, &previous)?;
+                    includes.reset_staged_outputs();
+                }
                 // After every read-only check, Release preparation and the recovery
                 // capture, register one-off archives in the base configuration
                 // (projr `.build_pre_register_archives`); the frozen plan is not reread.
@@ -2437,6 +2442,33 @@ pub fn build_project_with_policies(
         };
     }
     result
+}
+
+// Reusing a release version must not promote results from an earlier attempt.
+// Move only declared output trees. Renderers already use private scratch.
+fn set_aside_outputs(
+    outputs: &[(camino::Utf8PathBuf, camino::Utf8PathBuf)],
+    previous: &camino::Utf8Path,
+) -> anyhow::Result<()> {
+    let mut created = false;
+    for (staged, _) in outputs {
+        crate::path_safety::resolve_path(staged.as_std_path(), true)?;
+        if !staged.try_exists()? {
+            continue;
+        }
+        anyhow::ensure!(
+            staged.is_dir(),
+            "Staged output is not a directory: {staged}"
+        );
+        if !created {
+            fs::create_dir(previous).with_context(|| format!("Cannot create {previous}"))?;
+            created = true;
+        }
+        let label = staged.file_name().context("Missing staged output label")?;
+        fs::rename(staged, previous.join(label))
+            .with_context(|| format!("Cannot move prior output {staged} into {previous}"))?;
+    }
+    Ok(())
 }
 
 // One argument per independent build input; grouping them would only rename them.

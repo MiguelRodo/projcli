@@ -344,7 +344,11 @@ an override, named cache directories keep their own configured roles. A
 production build stages under its planned release version, including when
 output promotion is disabled. Run context freezes
 the base and version before hooks and scripts, including an unversioned preview.
-Private version staging is disposable. Control state such as manifest history,
+Before production analysis, move any prior staged trees for the declared
+`output*` labels into a fresh `.previous-attempt-*` directory at the same
+version. Start hooks and analysis then see clean output paths, even on a
+retry with the same version. Preserve other cache contents, including
+renderer scratch. Previews keep their existing staging policy. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.
 
 ## Explicit path representation
@@ -386,7 +390,7 @@ settings. Next comes a nonempty `PROJR_CLEAR_OUTPUT`, then `build.clear-output`
 The older spelling `build.clear_output` selects the same policy. A layer can
 supply only one spelling. Invalid values fail before active layers merge.
 
-After read-only validation/recovery setup, start hooks run first. Other preparation
+After validation and recovery setup, isolate prior staged outputs before start hooks. Other preparation
 (ignore metadata, renderer staging and fresh native artifact isolation) follows.
 Pre-clear is immediately before analysis; post-clear is immediately after successful
 analysis, before restoration/staging/promotion/hooks. These clear configured final

@@ -407,3 +407,69 @@ if sys.argv[1:2]==['render']:
         document
     );
 }
+
+#[test]
+fn production_retry_promotes_only_the_current_attempt() {
+    for (cache, stage) in [
+        ("", ".projr/v1.2.4"),
+        (
+            "  cache: {path: scratch, projr: true}\n",
+            "scratch/projr/v1.2.4",
+        ),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n{cache}  output: {{path: released}}\nremotes:\n  local:\n    archive: {{path: remote, content: [output]}}\nbuild:\n  scripts: [analysis.py]\n  hooks: {{pre: [check.py]}}\n  git: false\n  clear-output: post\n  dest: [archive]\n"
+        )).unwrap();
+        let binary = serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap();
+        let script = |name, exit| {
+            format!(
+                r#"import json, subprocess
+from pathlib import Path
+path = Path(json.loads(subprocess.check_output([{binary}, '--machine', 'path', 'get', '--label', 'output', '{name}', '--format', 'absolute']))['result']['path'])
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_bytes(b'{name}')
+raise SystemExit({exit})
+"#
+            )
+        };
+        fs::write(root.join("check.py"), format!("from pathlib import Path\nassert not Path('{stage}/output/failed-only.csv').exists()\n")).unwrap();
+        let stage = root.join(stage);
+        fs::write(root.join("analysis.py"), script("failed-only.csv", 17)).unwrap();
+        assert!(!invoke(root, "build", None, None).status.success());
+        assert_eq!(
+            fs::read(stage.join("output/failed-only.csv")).unwrap(),
+            b"failed-only.csv"
+        );
+        fs::write(stage.join("keep"), "unrelated").unwrap();
+        fs::write(root.join("analysis.py"), script("good.csv", 0)).unwrap();
+        let retry = invoke(root, "build", None, None);
+        assert!(
+            retry.status.success(),
+            "{}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        for path in [
+            root.join("released"),
+            root.join("remote/output/v1.2.4"),
+            stage.join("output"),
+        ] {
+            assert_eq!(fs::read(path.join("good.csv")).unwrap(), b"good.csv");
+            assert!(
+                !path.join("failed-only.csv").exists(),
+                "stale output in {path:?}"
+            );
+        }
+        let rows =
+            proj::manifest_store::read_project(camino::Utf8Path::from_path(root).unwrap()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].r#fn, "good.csv");
+        assert_eq!(fs::read(stage.join("keep")).unwrap(), b"unrelated");
+        assert!(fs::read_dir(&stage).unwrap().flatten().any(|entry| {
+            fs::read(entry.path().join("output/failed-only.csv"))
+                .is_ok_and(|bytes| bytes == b"failed-only.csv")
+        }));
+    }
+}
