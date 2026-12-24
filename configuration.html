@@ -689,6 +689,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tbody>
 </table>
 <p>For each layer the root file wins, then <code>.projr/config/</code>, then <code>_projr/config/</code>. Having both spellings of one layer in the same configuration directory (for example <code>.projr/config/_projr.yml</code> and <code>.projr/config/default.yml</code>) is an error: <code>Both _projr.yml and default.yml exist in .projr/config/. Keep one.</code> A <code>.projr/config/default.yml</code> (or <code>_projr.yml</code>) also marks the surrounding folder as the project root, as in projr. Local files take precedence over profiles, earlier profiles over later ones, and profiles over the base file.</p>
+<p>Each selected configuration file must resolve to a regular file. The reader accepts a symbolic link to a regular file and rejects a named pipe without waiting for a writer.</p>
 <section id="choosing-profiles" class="level3">
 <h3 class="anchored" data-anchor-id="choosing-profiles">Choosing profiles</h3>
 <p>Profiles are chosen in this order:</p>

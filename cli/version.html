@@ -599,6 +599,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#format-format" id="toc-format-format" class="nav-link" data-scroll-target="#format-format"><code>--format &lt;FORMAT&gt;</code></a></li>
   </ul></li>
   <li><a href="#json-output-properties" id="toc-json-output-properties" class="nav-link" data-scroll-target="#json-output-properties">JSON Output Properties</a></li>
+  <li><a href="#proj-version-set" id="toc-proj-version-set" class="nav-link" data-scroll-target="#proj-version-set"><code>proj version set</code></a></li>
   <li><a href="#existing-description-metadata" id="toc-existing-description-metadata" class="nav-link" data-scroll-target="#existing-description-metadata">Existing DESCRIPTION metadata</a></li>
   </ul></li>
   </ul>
@@ -646,6 +647,13 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li><code>patch</code> (integer)</li>
 <li><code>dev</code> (integer, optional, indicating build cycles or pre-release versioning)</li>
 </ul>
+</section>
+<section id="proj-version-set" class="level2">
+<h2 class="anchored" data-anchor-id="proj-version-set"><code>proj version set</code></h2>
+<p>Pass a version string or JSON object to write <code>VERSION</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> version set 1.2.3</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>With preview.6, wait until the build finishes before changing the version. A build can overwrite a concurrent <code>version set</code> even if both report success.</p>
+<p>In development source, this command takes the same <code>.projr/build.lock</code> as a build or restore. If a writer already holds it, the command fails and leaves <code>VERSION</code> and <code>DESCRIPTION</code> unchanged. Wait for the writer to finish before retrying. You can still use <code>proj version get</code> while the claim exists. Synchronization requires readable regular files for existing version metadata. For example, a named pipe at <code>VERSION</code> causes the command to fail and release the claim without waiting for a writer on the pipe. The same applies to a named pipe in a selected <a href="../configuration.html">configuration layer</a>.</p>
 </section>
 <section id="existing-description-metadata" class="level2">
 <h2 class="anchored" data-anchor-id="existing-description-metadata">Existing DESCRIPTION metadata</h2>
