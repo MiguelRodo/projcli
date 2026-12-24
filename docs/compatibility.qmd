@@ -7024,6 +7024,18 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   [projr's phase selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179)
   for repeated literals. Glob exclusions remain a projcli extension.
   The existing script placement and development inheritance rules still apply.
+- **Round 2 review.** On `b5e55be`, adding `hooks/../b-hook.py` to
+  `both` ran `b-hook.py` twice at the start and twice at the end.
+  After list-local exclusions, build and replay now compare guarded native
+  paths for each phase and the startup record, keeping the first spelling.
+  The ordering regression covers inline and named pipelines. A second
+  assertion checks that three scripts and three hooks yield six startup
+  entries. Linux CLI probes with `Prepare.py` and `prepare.py` at the root
+  and under `hooks/` reached recovery validation with both paths and failed
+  before execution as required by the existing case-alias guard.
+  Replay still requires an exact match, so older records containing
+  duplicate aliases can fail verification. Native projr alias behavior is
+  unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

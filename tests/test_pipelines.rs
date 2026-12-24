@@ -85,9 +85,10 @@ fn development_builds_inherit_pipeline_scripts_but_only_explicit_selection_runs_
 #[test]
 fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
     let config = format!(
-        "{PIPELINES}build:\n  git: false\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py, p-hook.py]}}\n  pipeline: [q, p]\n"
+        "{PIPELINES}build:\n  git: false\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py, p-hook.py, hooks/../p-hook.py]}}\n  pipeline: [q, p]\n"
     );
     let (_temporary, root) = project(&config);
+    fs::create_dir(root.join("hooks")).unwrap();
     let output = build(&root, &["build", "--patch"]);
     assert!(output.status.success(), "{output:?}");
     // Inline entries precede pipeline; a repeated hook runs once, first.
@@ -106,6 +107,10 @@ fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
         .collect();
     assert!(!records.is_empty());
     for record in records {
+        let selected = record["startup_provenance"]["selected_sources"]
+            .as_array()
+            .unwrap();
+        assert_eq!(selected.len(), 6); // Three scripts and three distinct hooks.
         assert_eq!(
             record["pipelines"],
             serde_json::json!({
@@ -132,10 +137,11 @@ fn hook_groups_exclude_locally_and_run_each_path_once_per_phase() {
 build:
   git: false
 {pipeline}  scripts: [inline.py]
-  hooks: {{pre: [b-hook.py, d-hook.py], post: [b-hook.py], both: ['[bd]-hook.py']}}
+  hooks: {{pre: [b-hook.py, d-hook.py], post: [b-hook.py], both: [hooks/../b-hook.py, '[bd]-hook.py']}}
 "
         );
         let (_temporary, root) = project(&config);
+        fs::create_dir(root.join("hooks")).unwrap();
         let output = build(&root, &["build", "--patch"]);
         assert!(output.status.success(), "{output:?}");
         if pipeline.is_empty() {

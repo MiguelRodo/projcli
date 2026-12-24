@@ -2511,7 +2511,12 @@ pub(crate) fn resolve_hooks(
     }
     for paths in [&mut pre, &mut post, &mut inputs] {
         let mut seen = std::collections::HashSet::new();
-        paths.retain(|path| seen.insert(path.clone()));
+        for path in std::mem::take(paths) {
+            let identity = crate::path_safety::resolve_path(path.as_std_path(), true)?;
+            if seen.insert(identity) {
+                paths.push(path);
+            }
+        }
     }
     Ok(ResolvedHooks { pre, post, inputs })
 }
