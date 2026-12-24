@@ -2091,6 +2091,7 @@ pub fn build_project_with_policies(
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
                                     latest,
+                                    expected_latest: Default::default(),
                                     files: String::new(),
                                 }),
                             },
@@ -2190,7 +2191,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "ordinary_local",
                         ordinary.len(),
-                        || {
+                        |pending| {
                             if !ordinary.is_empty() {
                                 distribution_started = true;
                                 drop(publication_backup.take());
@@ -2201,6 +2202,7 @@ pub fn build_project_with_policies(
                                 &initial_version.to_string(true),
                                 Some((&local_publication, &eligible)),
                                 frozen_local.as_deref().or(frozen.as_deref()),
+                                pending,
                             )
                         },
                         |effects| Some(effects.len()),
@@ -2208,7 +2210,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "github_release",
                         github.len(),
-                        || {
+                        |_| {
                             if !github.is_empty() {
                                 distribution_started = true;
                                 drop(publication_backup.take());
@@ -2236,7 +2238,7 @@ pub fn build_project_with_policies(
                             log.operation(
                                 "cas",
                                 1,
-                                || {
+                                |_| {
                                     distribution_started = true;
                                     drop(publication_backup.take());
                                     crate::cas::ingest_directory(
@@ -2261,7 +2263,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         crate::cas_remote::provider(target),
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::cas_remote::publish(
@@ -2279,7 +2281,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "xet_local",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::xet_remote::publish(
@@ -2296,7 +2298,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "xet_github",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::configured_xet_github::publish(
@@ -2313,7 +2315,7 @@ pub fn build_project_with_policies(
                     log.operation(
                         "cas_github",
                         1,
-                        || {
+                        |_| {
                             distribution_started = true;
                             drop(publication_backup.take());
                             crate::configured_cas_github::publish(

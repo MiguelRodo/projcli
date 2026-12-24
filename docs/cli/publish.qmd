@@ -49,8 +49,9 @@ it:
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
 
-Nothing is sent if any check fails. A retry runs no scripts or hooks, never
-pushes and leaves the checkout's version and tracked files unchanged (a local
+A failed retry preflight sends nothing. A later failure can leave earlier
+sends complete. A retry runs no scripts or hooks, never pushes and leaves
+the checkout's version and tracked files unchanged (a local
 destination inside the project is Git-ignored). The settings compared include
 each GitHub destination's API origin and Release branch, and a destination
 that would write projcli manifests (a `manifest` field) is refused, since that
@@ -73,11 +74,15 @@ deciding whether to abandon the older send.
 The receipt records fingerprints of `VERSION`, `VERSION-history.csv` and
 `BUILD-history.csv`, including missing files, as observed before analysis.
 Retry sends only if that history still matches. The writer checks the same
-files again under its claim before installation. If a previous send finished
-before the group was marked done, retry skips it only when the last completed
-build matches this receipt, the preceding builds match and the selected
-directory records agree with the version summary. A conflict, incomplete
-completion record or older receipt without the original history stops retry.
+files again under its claim before installation.
+
+Before replacing the three metadata files the writer saves fingerprints of
+the exact bytes it intends to write. If a send finished before the group was
+marked done, retry skips it only when the build is still latest, earlier builds
+match and all three files match the saved result. This preserves intentional
+reuse of older versions and catches changes even when two edited records agree.
+If the history conflicts or the receipt lacks the evidence needed to send or
+skip, retry stops and keeps the receipt.
 
 This checks the publication records. It does not rehash completed destinations
 or detect later damage to their data or manifest files.

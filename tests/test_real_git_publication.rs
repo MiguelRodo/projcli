@@ -377,13 +377,17 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
     }
 
     /// The single pending-publication receipt.
-    fn pending_publication(&self) -> serde_json::Value {
+    fn pending_file(&self) -> PathBuf {
         let entries: Vec<_> = fs::read_dir(self.root.join(".projr/pending-publications"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();
         assert_eq!(entries.len(), 1, "{entries:?}");
-        serde_json::from_slice(&fs::read(entries[0].join("publication.json")).unwrap()).unwrap()
+        entries[0].join("publication.json")
+    }
+
+    fn pending_publication(&self) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(self.pending_file()).unwrap()).unwrap()
     }
 
     fn assert_local_release(&self) {
@@ -2872,20 +2876,22 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
 }
 
 /// Push a build to the bare upstream but block the local send under a foreign claim.
-fn pending_latest(earlier: Option<(&str, &str)>) -> (Fixture, PathBuf) {
+fn pending_latest(earlier: Option<(&str, Option<&str>)>) -> (Fixture, PathBuf) {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("VERSION"), "v1.2.3\n").unwrap();
     let delivery = fixture.with_local_content("[output]\n      structure: latest");
     if let Some((strategy, advertisement)) = earlier {
         let completed = delivery.with_file_name("completed");
-        fs::create_dir_all(completed.join("output")).unwrap();
-        fs::write(completed.join("output/previous.csv"), "old").unwrap();
-        fs::write(completed.join("output/results.csv"), "old").unwrap();
-        fs::write(
-            completed.join("VERSION"),
-            format!("Project: v1.2.3\n{advertisement}"),
-        )
-        .unwrap();
+        if let Some(advertisement) = advertisement {
+            fs::create_dir_all(completed.join("output")).unwrap();
+            fs::write(completed.join("output/previous.csv"), "old").unwrap();
+            fs::write(completed.join("output/results.csv"), "old").unwrap();
+            fs::write(
+                completed.join("VERSION"),
+                format!("Project: v1.2.3\n{advertisement}"),
+            )
+            .unwrap();
+        }
         let path = fixture.root.join("_projr.yml");
         let config = fs::read_to_string(&path)
             .unwrap()
@@ -3016,7 +3022,7 @@ fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
 
 #[test]
 fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
-    let (fixture, delivery) = pending_latest(Some(("sync-diff", "")));
+    let (fixture, delivery) = pending_latest(Some(("sync-diff", None)));
     let pending = fixture.pending_publication();
     let completed = delivery.with_file_name("completed");
     let history = completed.join("BUILD-history.csv");
@@ -3024,6 +3030,24 @@ fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
     let record = fs::read_to_string(&history).unwrap();
     assert!(record.contains(pending["id"].as_str().unwrap()));
     assert!(!delivery.join("output").exists());
+
+    // An older receipt can identify the preflight but cannot prove completion.
+    let mut older = pending.clone();
+    let planned = older["retry"]
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_latest")
+        .unwrap();
+    assert_eq!(planned.as_object().unwrap().len(), 1);
+    fs::write(fixture.pending_file(), serde_json::to_vec(&older).unwrap()).unwrap();
+    assert!(!fixture.retry().status.success());
+    assert_eq!(fixture.pending_publication(), older);
+    assert!(!delivery.join("output").exists());
+    fs::write(
+        fixture.pending_file(),
+        serde_json::to_vec(&pending).unwrap(),
+    )
+    .unwrap();
 
     let claim = completed.join(".projr/build.lock");
     fs::create_dir_all(claim.parent().unwrap()).unwrap();
@@ -3044,15 +3068,29 @@ fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
     // A matching UUID cannot excuse a contradictory label version or commit.
     let dirs = completed.join("VERSION-history.csv");
     let rows = fs::read_to_string(&dirs).unwrap();
+    let text = String::from_utf8(summary.clone()).unwrap();
+    let earlier = rows.replace("\"output\",\"1.2.4\"", "\"output\",\"1.2.2\"");
+    for (changed_summary, changed_rows) in [
+        (text.replace("output: v1.2.4\n", ""), &rows),
+        (text.replace("output: v1.2.4", "output: v1.2.2"), &earlier),
+    ] {
+        assert_ne!(text, changed_summary);
+        fs::write(&version, &changed_summary).unwrap();
+        fs::write(&dirs, changed_rows).unwrap();
+        assert!(!fixture.retry().status.success());
+        assert_eq!(fixture.pending_publication(), pending);
+        assert_eq!(fs::read_to_string(&version).unwrap(), changed_summary);
+        assert_eq!(&fs::read_to_string(&dirs).unwrap(), changed_rows);
+        assert!(!delivery.join("output").exists());
+    }
+    fs::write(&version, &summary).unwrap();
+    fs::write(&dirs, &rows).unwrap();
     for (path, changed) in [
         (
             &version,
             String::from_utf8_lossy(&summary).replace("output: v1.2.4", "output: v1.2.7"),
         ),
-        (
-            &dirs,
-            rows.replace("\"output\",\"1.2.4\"", "\"output\",\"1.2.2\""),
-        ),
+        (&dirs, earlier),
         (&dirs, rows.replace("\"available\"", "\"empty\"")),
         (
             &dirs,
@@ -3101,7 +3139,7 @@ fn retry_latest_accepts_reused_starred_and_unadvertised_directory_versions() {
         ("upload-all", "output: v1.2.3\n", Some("output: v1.2.4*")),
         ("upload-missing", "", None),
     ] {
-        let (fixture, delivery) = pending_latest(Some((strategy, before)));
+        let (fixture, delivery) = pending_latest(Some((strategy, Some(before))));
         let completed = delivery.with_file_name("completed");
         let version = completed.join("VERSION");
         let summary = fs::read_to_string(&version).unwrap();
@@ -3134,11 +3172,7 @@ fn retry_latest_requires_original_history_even_if_the_tables_are_absent() {
     assert_eq!(fs::read(&version).unwrap(), b"Project: v1.2.5\n");
     fs::write(&version, "Project: v1.2.3\n").unwrap();
 
-    let file = fixture
-        .root
-        .join(".projr/pending-publications")
-        .join(pending["id"].as_str().unwrap())
-        .join("publication.json");
+    let file = fixture.pending_file();
     let mut legacy = pending.clone();
     assert_eq!(legacy["retry"]["latest"].as_array().unwrap().len(), 1);
     legacy["retry"].as_object_mut().unwrap().remove("latest");

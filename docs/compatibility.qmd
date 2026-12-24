@@ -131,11 +131,13 @@ below. Local R/Docker workloads have not been run.
 - **Different.** The receipt binds BLAKE3 fingerprints of both CSV histories,
   `VERSION` and the ordered completed builds to the send plan for each local
   `latest` destination. The local writer now also checks `VERSION` before
-  installation. A retry requires the original history or this build's
-  complete record and matching summary. Missing evidence in older receipts
-  and partial history writes stop the retry. projr also handles some partial
-  writes. These checks establish a recorded send, without rehashing the
-  completed destination's data or checking its manifest store for later edits.
+  installation. Under the claim it records the expected hashes of the three
+  metadata files before replacing any of them. Retry requires the original
+  history or an exact match with this build's saved result. Missing evidence
+  in older receipts and partial history writes stop the retry. projr also
+  handles some partial writes. These checks establish a recorded send without
+  rehashing the completed destination's data or checking its manifest store
+  for later edits.
 - **Tests.** In `tests/test_real_git_publication.rs`, checkout A pushed
   `v1.2.4` but a busy claim prevented its send. Checkout B then published
   `v1.2.5` to the shared directory with the default archive checks enabled.
@@ -143,14 +145,15 @@ below. Local R/Docker workloads have not been run.
   refusal and preservation of B's bytes, advertisement, both histories and
   A's pending receipt. A change to `VERSION` during analysis also blocks
   the first send and retry until the original absence is restored.
-  A two-destination build checks the first send is
-  skipped after the second fails. Controls cover a busy writer, missing or
+  A two-destination build checks the first send is skipped after the second
+  fails. Controls cover a busy writer, missing receipt evidence, partial or
   contradictory records, reused versions, starred and unadvertised labels.
 - **Ponytail full review.** Checking the build ID and project version alone
-  accepted conflicting directory versions. The completion check now compares
-  the selected rows, availability, trust markers and final summary, reusing
-  the writer's summary formatter and claim. The installer rechecks the same
-  history under its own claim.
+  accepted conflicting directory versions. Independent review also reproduced
+  acceptance of a missing `sync-diff` advertisement and an invented earlier
+  version in both the directory row and `VERSION`. Comparing the exact expected
+  files covers both without reconstructing transfer decisions from potentially
+  changed records. The installer rechecks the original history under its claim.
 - **Unverified or pending.** No comparative R runtime or live provider test.
   GitHub and local `archive` retries retain their previous behavior. A completed
   archive in a mixed local group can stop retry on its duplicate build ID

@@ -96,6 +96,7 @@ impl LocalPublication {
         &mut self,
         tokens: &mut std::slice::Iter<'_, crate::publication_history::Token>,
         build: &crate::publication_history::Build,
+        saved: &crate::pending_publication::Retry,
     ) -> anyhow::Result<bool> {
         if self.archive {
             self.capture_history()?;
@@ -106,9 +107,8 @@ impl LocalPublication {
             .context("Missing original local latest publication history")?;
         let claim = crate::attempt::DestinationClaim::acquire(&self.base)?;
         let history = crate::publication_history::History::capture(&self.base)?;
-        let versions = read_version_entries(&self.base.join("VERSION"), true)?;
         let done = history
-            .retry_completed(expected, build, &self.labels, &versions)
+            .retry_completed(expected, build, saved.expected_history(&self.base))
             .with_context(|| format!("Cannot retry local latest destination {}", self.title))?;
         anyhow::ensure!(claim.attempt().owns_claim(), "Lost local publication claim");
         self.history = Some(history);
@@ -531,14 +531,6 @@ pub(crate) fn version_entries(path: &Utf8Path) -> anyhow::Result<Vec<(String, St
     read_version_entries(path, false)
 }
 
-/// Render the legacy advertisement lines at the end of a destination VERSION.
-pub(crate) fn version_text(versions: &[(String, String)]) -> String {
-    versions
-        .iter()
-        .map(|(label, version)| format!("{label}: {version}\n"))
-        .collect()
-}
-
 fn read_version_entries(
     path: &Utf8Path,
     paired_history: bool,
@@ -837,6 +829,7 @@ pub(crate) fn publish_local(
     version: &str,
     publication: Option<(&crate::publication_history::Build, &[String])>,
     frozen: Option<&Utf8Path>,
+    mut pending: Option<&mut crate::pending_publication::Pending>,
 ) -> anyhow::Result<Vec<String>> {
     if targets.is_empty() {
         return Ok(Vec::new());
@@ -1301,6 +1294,11 @@ pub(crate) fn publish_local(
                     Some(&target.base.join("manifest.csv")),
                     true,
                 )?;
+                let text = item
+                    .versions
+                    .iter()
+                    .map(|(label, version)| format!("{label}: {version}\n"))
+                    .collect::<String>();
                 if let Some(changelog) = &changelog {
                     write_bytes(&target.base.join("CHANGELOG.md"), changelog)?;
                 }
@@ -1315,21 +1313,16 @@ pub(crate) fn publish_local(
                     )?;
                 }
                 if let Some(history) = &target.history {
-                    let (publication, eligible) =
-                        publication.context("Missing local publication context")?;
                     history.clone().publish(
                         &target.base,
-                        publication,
+                        publication.context("Missing local publication context")?,
                         records,
-                        eligible,
                         !target.archive,
-                        &item.versions,
+                        &text,
+                        pending.as_deref_mut(),
                     )?;
                 } else {
-                    write_bytes(
-                        &target.base.join("VERSION"),
-                        version_text(&item.versions).as_bytes(),
-                    )?;
+                    write_bytes(&target.base.join("VERSION"), text.as_bytes())?;
                 }
                 Ok(())
             })();

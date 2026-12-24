@@ -607,7 +607,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     }) {
         let mut latest = saved.latest.iter();
         for mut target in std::mem::take(&mut targets.ordinary) {
-            if !target.retry_completed(&mut latest, &build)? {
+            if !target.retry_completed(&mut latest, &build, &saved)? {
                 targets.ordinary.push(target);
             }
         }
@@ -634,6 +634,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
                     &receipt.version,
                     Some((&build, &eligible)),
                     Some(&payload),
+                    Some(&mut pending),
                 )?;
             }
             "github_release" => crate::github_publication::publish(

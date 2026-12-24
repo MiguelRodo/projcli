@@ -17,6 +17,7 @@
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{fs, io::Write};
 
 /// The checkout-relative directory holding pending receipts.
@@ -96,8 +97,22 @@ pub(crate) struct Retry {
     /// Local latest histories in plan order. Older receipts lack this evidence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) latest: Vec<crate::publication_history::Token>,
+    /// Expected directory history, build history and VERSION hashes by local base digest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) expected_latest: BTreeMap<String, [String; 3]>,
     /// BLAKE3 of the frozen payload.
     pub(crate) files: String,
+}
+
+fn local_key(base: &Utf8Path) -> String {
+    blake3::hash(base.as_str().as_bytes()).to_hex().to_string()
+}
+
+impl Retry {
+    /// The writer's intended metadata for this destination, absent before sending.
+    pub(crate) fn expected_history(&self, base: &Utf8Path) -> Option<&[String; 3]> {
+        self.expected_latest.get(&local_key(base))
+    }
 }
 
 /// A saved receipt and its directory.
@@ -204,6 +219,22 @@ impl Pending {
             .with_context(|| format!("{provider} is not in the pending publication plan"))?;
         entry.state = state;
         write_private(&self.path.join(FILE), &self.receipt)
+    }
+
+    /// Save the exact metadata the claimed writer is about to install. This
+    /// alone is not proof that any of the three writes actually completed.
+    pub(crate) fn expect_latest(&mut self, base: &Utf8Path, files: [&[u8]; 3]) -> Result<()> {
+        let retry = self
+            .receipt
+            .retry
+            .as_mut()
+            .context("Missing retry context")?;
+        retry.expected_latest.insert(
+            local_key(base),
+            files.map(|bytes| blake3::hash(bytes).to_hex().to_string()),
+        );
+        write_private(&self.path.join(FILE), &self.receipt)
+            .context("Cannot save expected local publication history")
     }
 
     /// Removes the receipt once every destination is done.

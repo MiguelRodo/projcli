@@ -885,7 +885,7 @@ flowchart TB
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
   D -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
-  D -->|"No"| S["Send ordinary local, then GitHub<br/>(from the frozen copy when pushing;<br/>otherwise generate code/package artifacts first)"]
+  D -->|"No"| S["Send ordinary local, then GitHub<br/>When pushing, send frozen files and save expected<br/>local latest fingerprints before writing history.<br/>Otherwise generate code/package artifacts first."]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
   S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]

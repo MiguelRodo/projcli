@@ -64,7 +64,6 @@ pub(crate) struct Build {
 pub(crate) struct History {
     dirs: Vec<Directory>,
     builds: Vec<Build>,
-    incomplete: bool,
     seen: [Option<blake3::Hash>; 3],
 }
 
@@ -188,7 +187,6 @@ impl History {
             );
         }
         Ok(Self {
-            incomplete: dir_versions.len() != runs.len(),
             dirs,
             builds,
             seen: [
@@ -213,57 +211,29 @@ impl History {
         &self,
         expected: &Token,
         build: &Build,
-        labels: &[(String, camino::Utf8PathBuf)],
-        versions: &[(String, String)],
+        planned: Option<&[String; 3]>,
     ) -> anyhow::Result<bool> {
-        if self.token()? == *expected {
+        let current = self.token()?;
+        if current == *expected {
             anyhow::ensure!(
                 !self.builds.iter().any(|prior| prior.run_id == build.run_id),
                 "Destination already recorded this build at preflight"
             );
             return Ok(false);
         }
+        // The sender decides which labels advance, keep an older advertisement
+        // or remain unadvertised. Reconstructing those choices from changed
+        // destination records could validate two mutually consistent edits.
         let conflict = "Destination history changed since this build's preflight";
         let (last, prior) = self.builds.split_last().context(conflict)?;
         let mut completed = build.clone();
         completed.published_at.clone_from(&last.published_at);
         anyhow::ensure!(
-            !self.incomplete
-                && last == &completed
-                && chrono::DateTime::parse_from_rfc3339(&last.published_at).is_ok()
+            last == &completed
                 && build_digest(prior)? == expected.builds
-                && versions.iter().any(|(label, version)| label == "Project"
-                    && version == &format!("v{}", build.build_version))
-                && self.seen[2] == Some(blake3::hash(self.summary(versions).as_bytes())),
+                && planned.is_some_and(|hashes| current.seen == hashes.clone().map(Some)),
             conflict
         );
-        let mut selected: BTreeSet<_> = labels.iter().map(|(label, _)| label).collect();
-        for row in self.dirs.iter().filter(|row| row.run_id == build.run_id) {
-            if !selected.remove(&row.directory) {
-                anyhow::ensure!(row.availability == "not_published", conflict);
-                continue;
-            }
-            let advertised = versions.iter().find(|(name, _)| name == &row.directory);
-            // A reused label may still advertise an earlier version. An existing
-            // unadvertised directory can instead have an explicitly unknown version.
-            let consistent = match advertised {
-                Some((_, version)) => {
-                    row.directory_version == version.trim_start_matches('v').trim_end_matches('*')
-                        && (row.status == "needs_checking") == version.ends_with('*')
-                }
-                None => {
-                    (row.status == "trusted" && row.directory_version == build.build_version)
-                        || (row.status == "needs_checking" && row.directory_version.is_empty())
-                }
-            };
-            let asset_matches = match row.availability.as_str() {
-                "available" => row.asset == row.directory,
-                "empty" => row.asset == format!("{}-empty", row.directory),
-                _ => false,
-            };
-            anyhow::ensure!(asset_matches && consistent, conflict);
-        }
-        anyhow::ensure!(selected.is_empty(), conflict);
         Ok(true)
     }
 
@@ -282,12 +252,13 @@ impl History {
     pub(crate) fn publish(
         mut self,
         base: &Utf8Path,
-        build: &Build,
+        publication: (&Build, &[String]),
         mut records: Vec<Directory>,
-        eligible: &[String],
         latest: bool,
-        versions: &[(String, String)],
+        legacy: &str,
+        pending: Option<&mut crate::pending_publication::Pending>,
     ) -> anyhow::Result<()> {
+        let (build, eligible) = publication;
         let completed: BTreeSet<_> = self.builds.iter().map(|b| &b.run_id).collect();
         anyhow::ensure!(
             !completed.contains(&build.run_id),
@@ -345,18 +316,6 @@ impl History {
         self.builds.push(completed);
         let dirs = encode(&self.dirs, DIR_FIELDS)?;
         let builds = encode(&self.builds, BUILD_FIELDS)?;
-        let summary = self.summary(versions);
-        self.verify(base)?;
-        crate::publication::write_bytes(&base.join(DIRS), &dirs)?;
-        anyhow::ensure!(
-            read(base, BUILDS)?.as_deref().map(blake3::hash) == self.seen[1],
-            "Destination build history changed before completion"
-        );
-        crate::publication::write_bytes(&base.join(BUILDS), &builds)?;
-        crate::publication::write_bytes(&base.join("VERSION"), summary.as_bytes())
-    }
-
-    fn summary(&self, versions: &[(String, String)]) -> String {
         let mut summary = String::from(
             "Generated by projcli after publication.\n\nDirectory history in VERSION-history.csv. Build history in BUILD-history.csv.\n\nRecent builds (UTC)\n===================\n",
         );
@@ -373,11 +332,20 @@ impl History {
                 ));
             }
         }
-        let legacy = crate::publication::version_text(versions);
         summary.push_str(&format!(
             "\n{SUMMARY}\n{}\n{legacy}",
             "=".repeat(SUMMARY.len())
         ));
-        summary
+        self.verify(base)?;
+        if latest && let Some(pending) = pending {
+            pending.expect_latest(base, [&dirs, &builds, summary.as_bytes()])?;
+        }
+        crate::publication::write_bytes(&base.join(DIRS), &dirs)?;
+        anyhow::ensure!(
+            read(base, BUILDS)?.as_deref().map(blake3::hash) == self.seen[1],
+            "Destination build history changed before completion"
+        );
+        crate::publication::write_bytes(&base.join(BUILDS), &builds)?;
+        crate::publication::write_bytes(&base.join("VERSION"), summary.as_bytes())
     }
 }
