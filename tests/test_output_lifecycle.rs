@@ -1,11 +1,6 @@
 use std::{fs, path::Path, process::Command};
 
-fn invoke(
-    root: &Path,
-    mode: &str,
-    explicit: Option<&str>,
-    env: Option<&str>,
-) -> std::process::Output {
+fn command(root: &Path, mode: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_proj"));
     cmd.args([mode, "--non-interactive", "--project"])
         .arg(root)
@@ -15,6 +10,16 @@ fn invoke(
         .env_remove("PROJR_PROFILE")
         .env_remove("QUARTO_PROFILE")
         .env_remove("PROJR_CLEAR_OUTPUT");
+    cmd
+}
+
+fn invoke(
+    root: &Path,
+    mode: &str,
+    explicit: Option<&str>,
+    env: Option<&str>,
+) -> std::process::Output {
+    let mut cmd = command(root, mode);
     if let Some(value) = explicit {
         cmd.args(["--output-clear-stage", value]);
     }
@@ -626,4 +631,150 @@ fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_befor
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read(root.join("events")).unwrap(), b"12");
+}
+
+#[test]
+fn moving_staged_outputs_must_not_break_configured_paths_or_recovery() {
+    for case in ["raw", "output", "tmp"] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let stage = ".projr/v1.2.4/output";
+        let prior = root.join(stage);
+        fs::create_dir_all(&prior).unwrap();
+        fs::write(prior.join("keep"), "prior").unwrap();
+        fs::create_dir(root.join("input")).unwrap();
+        fs::write(root.join("input/data"), "input").unwrap();
+        fs::create_dir(root.join("released")).unwrap();
+        fs::write(root.join("released/existing"), "existing").unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        let mapping = |role: &str, name: &str| {
+            if case == role {
+                format!("{stage}/../../../{name}")
+            } else {
+                name.to_owned()
+            }
+        };
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  raw-data: {{path: {}}}\n  output: {{path: {}}}\nbuild:\n  scripts: [run.py]\n  git: false\n  clear-output: pre\n",
+            mapping("raw","input"),mapping("output","released")
+        )).unwrap();
+        fs::write(
+            root.join("run.py"),
+            "from pathlib import Path\nPath('started').touch()\nraise SystemExit(12)\n",
+        )
+        .unwrap();
+        let mut cmd = command(&root, "build");
+        if case == "tmp" {
+            for key in ["TMPDIR", "TMP", "TEMP"] {
+                cmd.env(key, &prior);
+            }
+        }
+        let result = cmd.output().unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains("Staged output"),
+            "{case} {error}"
+        );
+        assert!(!root.join("started").exists());
+        assert_eq!(fs::read(prior.join("keep")).unwrap(), b"prior");
+        assert_eq!(
+            fs::read(root.join("released/existing")).unwrap(),
+            b"existing"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_staged_outputs_cannot_relocate_a_selected_interpreter() {
+    use std::os::unix::fs::PermissionsExt;
+    for case in ["rscript", "python", "venv", "chain"] {
+        let python = case != "rscript";
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let prior = root.join(".projr/v1.2.4/output");
+        fs::create_dir_all(&prior).unwrap();
+        let runner = if matches!(case, "venv" | "chain") {
+            root.join("runner")
+        } else {
+            prior.join("runner")
+        };
+        fs::write(&runner, "#!/bin/sh\necho 'Python 3.11.8'\n").unwrap();
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        let config = if python {
+            ""
+        } else {
+            "config: {r: {rscript: .projr/v1.2.4/output/runner}}\n"
+        };
+        let finish = if python { "finish.py" } else { "finish.R" };
+        fs::write(root.join(finish), "").unwrap();
+        fs::write(
+            root.join("run.py"),
+            "from pathlib import Path\nPath('started').touch()\n",
+        )
+        .unwrap();
+        fs::write(root.join("_projr.yml"), format!(
+            "{config}directories:\n  output: {{path: released}}\nbuild:\n  scripts: [run.py]\n  git: false\n  hooks: {{post: [{finish}]}}\n"
+        )).unwrap();
+        let mut cmd = command(&root, "build");
+        cmd.env_remove("PROJR_PYTHON").env_remove("VIRTUAL_ENV");
+        match case {
+            "python" => {
+                cmd.env("PROJR_PYTHON", &runner);
+            }
+            "venv" | "chain" => {
+                let bin = prior.join("bin");
+                fs::create_dir(&bin).unwrap();
+                std::os::unix::fs::symlink(&runner, bin.join("python3")).unwrap();
+                if case == "venv" {
+                    cmd.env("VIRTUAL_ENV", &prior);
+                } else {
+                    let link = root.join("python");
+                    std::os::unix::fs::symlink(bin.join("python3"), &link).unwrap();
+                    cmd.env("PROJR_PYTHON", link);
+                }
+            }
+            _ => {}
+        }
+        let result = cmd.output().unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains("Staged output"),
+            "{case} {error}"
+        );
+        assert!(!root.join("started").exists());
+        assert!(runner.is_file());
+        assert!(prior.is_dir());
+    }
+}
+
+#[test]
+fn a_directory_cannot_replace_a_frozen_hook_at_dispatch() {
+    for (scripts, hooks, replace) in [
+        ("run.py", "post: [finish.py]", "run.py"),
+        ("analysis.py", "pre: [start.py, finish.py]", "start.py"),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        fs::write(root.join("_projr.yml"),format!("directories: {{output: {{path: released}}}}\nbuild: {{scripts: [{scripts}], hooks: {{{hooks}}}, git: false}}\n")).unwrap();
+        fs::write(root.join("finish.py"), "pass").unwrap();
+        fs::write(root.join("analysis.py"), "pass").unwrap();
+        fs::write(
+            root.join(replace),
+            r#"from pathlib import Path
+p=Path('finish.py')
+p.unlink()
+p.mkdir()
+(p/'__main__.py').write_text("from pathlib import Path; Path('ran').touch()")
+"#,
+        )
+        .unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert!(!root.join("ran").exists());
+        assert!(
+            !result.status.success()
+                && String::from_utf8_lossy(&result.stderr).contains("finish.py")
+        );
+    }
 }

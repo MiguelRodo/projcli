@@ -38,6 +38,16 @@ pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> 
 /// Resolves existing prefixes, optionally rejecting symlinks, without creating paths.
 /// Missing suffixes are retained; filesystem errors other than absence propagate.
 pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result<PathBuf> {
+    resolve_avoiding(path, reject_symlinks, &[])
+}
+
+/// Check every traversed prefix, including those lost to `..` or a symlink.
+/// The excluded directories are canonical identities of planned staging moves.
+pub(crate) fn resolve_avoiding(
+    path: &Path,
+    reject_symlinks: bool,
+    moving: &[PathBuf],
+) -> anyhow::Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -85,9 +95,24 @@ pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result
                                 resolved.display()
                             );
                         }
-                        resolved = fs::canonicalize(&resolved).with_context(|| {
+                        let physical = fs::canonicalize(&resolved).with_context(|| {
                             format!("Cannot resolve path {}", resolved.display())
                         })?;
+                        // Canonicalization above also rejects link cycles. A chain
+                        // can pass through a moved directory and end outside it.
+                        if !moving.is_empty() && metadata.is_symlink() {
+                            let target = resolved.with_file_name(fs::read_link(&resolved)?);
+                            resolve_avoiding(&target, false, moving)?;
+                        }
+                        resolved = physical;
+                        if let Some(stage) = moving.iter().find(|stage| resolved.starts_with(stage))
+                        {
+                            anyhow::bail!(
+                                "Staged output {} is required to access {}",
+                                stage.display(),
+                                path.display()
+                            );
+                        }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {

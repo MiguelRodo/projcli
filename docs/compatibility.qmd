@@ -1020,6 +1020,18 @@ Amended exact-head CI and independent re-review remain required.
   [Upstream phase order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
   also puts `both` last. The additional upstream `post-output` phase and
   exact pattern semantics remain separate work.
+- **Ponytail review, round 3.** A move could strand the recovery backup
+  or make a mapped directory or interpreter disappear even when its final
+  resolved path lay elsewhere. The path resolver now checks each prefix,
+  including symlink targets, against the planned moves. CLI lifecycle
+  regressions cover child-only temporary storage, raw and final mappings
+  through `..`, configured Rscript, explicit Python and a linked virtual
+  environment. Build and replay share the dispatch check. Replacing a
+  selected start or end hook with a Python directory fails before its
+  `__main__.py` can run. These checks leave bare PATH lookup unchanged.
+  Eleven focused suites passed 117 tests, including real Git replay.
+  Three entries were ignored by the harness, two subprocess helpers
+  and one replay fixture requiring an older binary.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

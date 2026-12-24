@@ -87,7 +87,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze hook paths and<br/>check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze hook paths, check<br/>staging moves and archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   V["Source: for production analysis,<br/>set aside prior staged outputs"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
@@ -122,6 +122,9 @@ flowchart TB
   dependencies and explicitly enabled Git actions before controlled build writes.
   In development source, hook paths are fixed at preflight. A staging move
   or a new file created during analysis cannot add an end hook.
+  Preflight protects access to temporary storage, mapped directories and
+  interpreter paths before moving any staged tree. Each hook must still
+  be a regular file when its phase runs.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;

@@ -315,7 +315,8 @@ pub fn build_project_with_policies(
             .context("Failed to deserialize combined configuration")?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
         environment.self_contained_html = config.settings.self_contained_html.unwrap_or(true);
-        environment.set_rscript(project_config.config.r.executable(project_root)?);
+        let rscript = project_config.config.r.executable(project_root)?;
+        environment.set_rscript(rscript.clone());
         let mut destinations = crate::remote_registry::selected(&project_config)?;
         // build.source: production builds fetch raw inputs before hooks; development
         // builds only with dev.source: true (decision D3, unlike projr).
@@ -354,10 +355,11 @@ pub fn build_project_with_policies(
         let execution = execution_override
             .or(config.settings.execution_directory)
             .unwrap_or(ExecutionDirectory::Native);
-        environment.set_working_directory(match execution {
-            ExecutionDirectory::Native => caller_directory.clone(),
-            ExecutionDirectory::Project => project_root.as_std_path().to_owned(),
-        });
+        let execution_cwd = match execution {
+            ExecutionDirectory::Native => caller_directory.as_path(),
+            ExecutionDirectory::Project => project_root.as_std_path(),
+        };
+        environment.set_working_directory(execution_cwd.to_owned());
         let clear_stage = config.settings.clear_stage(
             clear_stage,
             config.clear_output.as_deref(),
@@ -946,8 +948,8 @@ pub fn build_project_with_policies(
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
         let mut staged_outputs = Vec::new();
+        let mut moving = Vec::new();
         if !is_dev && run_analysis {
-            let caller = crate::path_safety::resolve_path(&caller_directory, false)?;
             for label in config
                 .directories
                 .keys()
@@ -960,19 +962,23 @@ pub fn build_project_with_policies(
                         staged.is_dir(),
                         "Staged output is not a directory: {staged}"
                     );
-                    anyhow::ensure!(
-                        !caller.starts_with(&identity),
-                        "Staged output contains the working directory. Run the build from outside {staged}"
-                    );
-                    for input in &protected_inputs {
-                        anyhow::ensure!(
-                            !crate::path_safety::resolve_path(input.as_std_path(), false)?
-                                .starts_with(&identity),
-                            "Staged output contains a protected input: {input}"
-                        );
-                    }
+                    moving.push(identity);
                 }
                 staged_outputs.push((staged, config.get_path(project_root, label)?));
+            }
+        }
+        if !moving.is_empty() {
+            let check = |path: &Path| crate::path_safety::resolve_avoiding(path, false, &moving);
+            check(&caller_directory)?;
+            check(&std::env::temp_dir())?;
+            if let Some(path) = &rscript {
+                check(path)?;
+            }
+            for input in &protected_inputs {
+                check(input.as_std_path())?;
+            }
+            for directory in config.directories.values() {
+                check(project_root.join(&directory.path).as_std_path())?;
             }
         }
         let mut includes = crate::directory_include::Includes::capture(
@@ -1037,6 +1043,13 @@ pub fn build_project_with_policies(
             bookdown_exists,
             &environment,
         )?;
+
+        if !moving.is_empty()
+            && let Some(python) = resolved_python_cmd.as_deref().map(Path::new)
+            && python.components().count() > 1
+        {
+            crate::path_safety::resolve_avoiding(&execution_cwd.join(python), false, &moving)?;
+        }
 
         let observed_head = if !is_dev
             && (config.git.commit
@@ -3315,6 +3328,13 @@ pub(crate) fn execute_script(
     execution: ExecutionDirectory,
     options: Option<&crate::engines::EngineOptions>,
 ) -> anyhow::Result<()> {
+    crate::path_safety::resolve_path(script_path.as_std_path(), true)?;
+    anyhow::ensure!(
+        fs::symlink_metadata(script_path)
+            .with_context(|| format!("Cannot inspect selected script {script_path}"))?
+            .is_file(),
+        "Selected script must still be a regular file: {script_path}"
+    );
     let ext = script_path.extension().unwrap_or("");
     let mut render_context = None;
     let params = engine_params_file(options)?;
