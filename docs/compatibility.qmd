@@ -512,6 +512,24 @@ below. Local R/Docker workloads have not been run.
   plus 48 doctests (four ignored) and strict rustdoc. The six cue cases
   passed again. Source, build and restore each refused a linked archive label
   while preserving the payload and fetch record in a separate probe.
+- **Same as projr after Ponytail review, round 8.** [Publisher discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L391-L435)
+  uses [manifest rows through the selected version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L636-L679).
+  On `08bc2bd` an output-only release hid a second raw publisher, an offline
+  repeat lost the sole publisher and an exact pin required the latest VERSION.
+  Discovery now uses the CLI pin or registered default. A sole publisher
+  identified by all requested records still goes through ordinary planning.
+  Exact fetches check build history. Latest still requires the advertised version.
+  Listing failures propagate. Get and replay retain exact-row selection.
+- **New safeguard.** The Unix `test_restore_get` regression on `08bc2bd`
+  allowed a clear that removed a directory needed to traverse an older
+  archive link before `..`. Source, get and restore now reuse the metadata
+  link traversal check. The test verifies the old payload and the edit survive.
+- **Round 8 verification.** Linux passed 82 tests across `test_restore_get`,
+  `test_source`, `test_source_url`, `test_source_zenodo` and
+  `test_description_sync`, plus 48 doctests (four ignored) and strict rustdoc.
+  Discovery fixtures check the earlier publisher, exclude a later mapping,
+  refuse stale addresses, mappings and edits offline, and distinguish an
+  exact pin from latest when VERSION is missing.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

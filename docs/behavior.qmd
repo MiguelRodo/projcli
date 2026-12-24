@@ -1417,7 +1417,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   a source's `content` may map local raw labels to published producer labels.
   Ordinarily configured local and GitHub sources use the producer label for
   manifest and payload reads and the local label for installation and conflicts.
-  Discovery honors registered fetch mappings. The recorded producer label
+  Discovery honors registered fetch mappings and counts earlier publications
+  through an exact requested build or the advertised latest build. When all
+  requested labels record the sole archive and exact pin, discovery delegates
+  to the ordinary planner without listing that archive. The recorded producer label
   (or identity for older records) participates in exact-version offline checks.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
@@ -1429,7 +1432,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   producer label, resolved archive, version and local file hashes all match.
   An older record without `source_id` still protects local edits and needs one
   successful check against the source before it can support offline reuse.
-  The archive pin and BUILDLOG identify the selected build even when a
+  Exact pins are checked against manifest history without requiring the
+  archive's latest VERSION. The archive pin and BUILDLOG identify the selected build even when a
   label's most recent snapshot came from an earlier build. The fetched inputs
   are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
@@ -1497,7 +1501,8 @@ reject symbolic links at the intermediate producer label directory. Get and
 restore also check both the full and empty paths for the requested version.
 Source, get and restore check version links immediately under each selected
 producer label against every destination before installation, including
-deletion alone. This protects older versions that could supply unchanged
+deletion alone. A destination cannot contain a directory needed to traverse
+a version link before a later `..`. This protects older versions that could supply unchanged
 snapshots and labels skipped while another fetch runs. With no appended label
 the commands check the version entries directly under the archive base. In a latest
 layout with appended labels, both the label and its empty variant must be

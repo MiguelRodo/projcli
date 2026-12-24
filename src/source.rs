@@ -54,6 +54,11 @@ fn version_request(text: &str) -> bool {
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
 }
 
+/// Only a validated three-component request identifies a single producer build.
+fn exact_pin(requested: &str) -> Option<&str> {
+    (requested.split('.').count() == 3).then_some(requested)
+}
+
 /// Ordered consumer labels and their exact producer labels. Lists preserve identity.
 fn content_labels(value: &Value, key: &str) -> Result<Vec<(String, String)>> {
     let mut pairs = Vec::new();
@@ -788,14 +793,15 @@ fn plan_remote(
         ))?,
     };
     let requested = &settings.version;
-    if requested.split('.').count() == 3 && pinned(&get::v_add(requested), &source_id, plans)? {
+    let pin = exact_pin(requested);
+    if pin.is_some() && pinned(&get::v_add(requested), &source_id, plans)? {
         return Ok(());
     }
     let transfer = get::Transfer {
         workspace: context.workspace,
     };
     let (store, latest) = archive
-        .read(&target.title, &transfer, environment)?
+        .read(&target.title, pin, &transfer, environment)?
         .with_context(|| format!("build.source: {id} has not published a manifest."))?;
     let version = if requested == "latest" {
         latest
@@ -1320,17 +1326,37 @@ fn load(
     Ok((profiles, config, validated))
 }
 
+/// Records can identify the only publisher. Planning still verifies the address, mapping and bytes.
+fn recorded_publisher(
+    root: &Utf8Path,
+    labels: &[String],
+    target: &Target,
+    id: &str,
+    version: &str,
+) -> Result<bool> {
+    for label in labels {
+        if !target.content.contains(label) {
+            return Ok(false);
+        }
+        let record = read_record(root, label)?;
+        if record.remote.as_deref() != Some(id) || record.version.as_deref() != Some(version) {
+            return Ok(false);
+        }
+    }
+    Ok(!labels.is_empty())
+}
+
 /// Without `build.source` or a named remote, each label comes from the one
 /// registered remote that has published it (projr `.source_targets_discover`).
-/// Unlike projr, a remote that cannot be listed is an error rather than
-/// "not published" (decision D5); a missing Release or archive is not published.
+/// Listing errors propagate (decision D5). Missing Releases or archives are unpublished.
 fn discover(
     root: &Utf8Path,
     config: &ProjConfig,
-    labels: &[String],
-    profile: Option<&str>,
+    request: &SourceRequest,
     credentials: ReadCredentials<'_>,
 ) -> Result<Vec<Target>> {
+    let labels = &request.labels;
+    let profile = request.profile.as_deref();
     let wanted = if labels.is_empty() {
         raw_labels(config)
     } else {
@@ -1358,6 +1384,7 @@ fn discover(
     anyhow::ensure!(!ids.is_empty(), "No remotes are registered under remotes.");
     let (_guard, workspace) = get::workspace()?;
     let mut holders: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let sole = ids.len() == 1;
     for (provider, title) in ids {
         let id = format!("{provider}:{title}");
         let target = targets(config, &Value::String(id.clone()))?
@@ -1379,6 +1406,21 @@ fn discover(
             producer.finish()?;
             continue;
         }
+        let pin = exact_pin(
+            request
+                .version
+                .as_deref()
+                .unwrap_or(&target.settings.version),
+        );
+        if sole
+            && let Some(pin) = pin
+            && recorded_publisher(root, &wanted, &target, &id, &get::v_add(pin))?
+        {
+            let mut target = target;
+            target.content = wanted;
+            target.explicit = !labels.is_empty();
+            return Ok(vec![target]);
+        }
         let directory = tempfile::Builder::new()
             .prefix("discover-")
             .tempdir_in(&workspace)?;
@@ -1386,10 +1428,13 @@ fn discover(
             workspace: Utf8Path::from_path(directory.path()).context("Workspace must be UTF-8")?,
         };
         let published = get::source_archive(root, provider, &title, profile, credentials)
-            .and_then(|archive| archive.read(&title, &transfer, credentials.environment()))
+            .and_then(|archive| archive.read(&title, pin, &transfer, credentials.environment()))
             .and_then(|source| match source {
                 Some((store, version)) => {
-                    let labels = get::labels_at(&store, &version)?;
+                    let limit = get::version_key(&version);
+                    let labels = get::labels_matching(&store, |candidate| {
+                        get::version_key(candidate) <= limit
+                    })?;
                     get::check_labels(&labels)?;
                     Ok(labels)
                 }
@@ -1505,13 +1550,7 @@ fn request_targets(
         );
         return Ok(result);
     }
-    discover(
-        root,
-        config,
-        &request.labels,
-        request.profile.as_deref(),
-        credentials,
-    )
+    discover(root, config, request, credentials)
 }
 
 fn check_choice(value: &Option<String>, name: &str) -> Result<()> {

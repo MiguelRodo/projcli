@@ -1036,6 +1036,108 @@ fn discovery_names_the_single_publisher_and_propagates_listing_errors() {
     );
     success(proj(&root, &["source", "--remote", "local:other"]));
     assert_eq!(record(&root)["remote"], "local:other");
+
+    // A later output-only build does not retire the earlier raw-data publisher.
+    let yaml = producer.join("_projr.yml");
+    let settings = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("content: [raw-data]", "content: [output]");
+    fs::write(yaml, settings).unwrap();
+    success(proj(&producer, &["build"]));
+    let pin = ["source", "--label", "raw-data", "--version", "1.2.4"];
+    let before = record(&root);
+    for args in [&pin[..], &["source"][..]] {
+        let error = failure(proj(&root, args));
+        assert!(
+            error.contains("raw-data is published by local:arch and local:other"),
+            "{error}"
+        );
+        assert_eq!(record(&root), before);
+    }
+    // The output mapping first appears in v1.2.5. CLI pins override get.version.
+    let later = config.replace(
+        "arch: {",
+        "arch: {get: {version: '1.2.5', content: {raw-data: output}}, ",
+    );
+    fs::write(
+        root.join("_projr.yml"),
+        format!("{later}    other: {{path: {}}}\n", yaml_path(&missing)),
+    )
+    .unwrap();
+    success(proj(&root, &pin));
+    assert_eq!(record(&root)["remote"], "local:other");
+    fs::write(root.join("_projr.yml"), config).unwrap();
+    success(proj(&root, &pin));
+    assert_eq!(record(&root)["remote"], "local:arch");
+}
+
+#[test]
+fn discovery_reuses_only_matching_sole_publisher_pins() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["abc"]);
+    let root = consumer(&base, &store, "");
+    let pin = [
+        "--machine",
+        "source",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.4",
+    ];
+    success(proj(&root, &pin));
+    fs::rename(&store, base.join("offline")).unwrap();
+    let status = |args: &[&str]| {
+        success(proj(&root, args))["result"]["source"]["labels"][0]["status"].clone()
+    };
+    assert_eq!(status(&pin), "pinned");
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("arch: {", "arch: {get: {version: '1.2.4'}, ");
+    fs::write(&yaml, &config).unwrap();
+    assert_eq!(status(&pin[..4]), "pinned");
+    failure(proj(&root, &["source", "--version", "latest"]));
+    fs::write(
+        &yaml,
+        config.replace(&yaml_path(&store), &yaml_path(&base.join("other"))),
+    )
+    .unwrap();
+    failure(proj(&root, &pin));
+    fs::write(
+        &yaml,
+        config.replace("get: {", "get: {content: {raw-data: output}, "),
+    )
+    .unwrap();
+    failure(proj(&root, &pin));
+    fs::write(&yaml, &config).unwrap();
+    fs::write(root.join("input/data.csv"), "edit").unwrap();
+    failure(proj(&root, &pin));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edit");
+}
+
+#[test]
+fn exact_source_pin_reads_manifest_without_latest_marker() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["abc"]);
+    let root = consumer(&base, &store, "");
+    fs::remove_file(store.join("VERSION")).unwrap();
+    success(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "1.2.4"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    failure(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "latest"],
+    ));
+    failure(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "1.2.5"],
+    ));
+    fs::remove_file(root.join(".projr/source/raw-data.json")).unwrap();
+    success(proj(&root, &["source", "--version", "1.2.4"]));
 }
 
 fn copy(from: &Path, to: &Path) {

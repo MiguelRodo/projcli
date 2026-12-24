@@ -1717,6 +1717,7 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
 fn get_and_restore_preserve_older_versions_linked_to_the_destination() {
     let (_temporary, root) = project("store");
     build(&root);
+    fs::remove_dir_all(root.join("input/sub")).unwrap();
     fs::write(root.join("input/data.csv"), "newer").unwrap();
     build(&root);
 
@@ -1761,6 +1762,27 @@ fn get_and_restore_preserve_older_versions_linked_to_the_destination() {
         assert!(message.contains("symbolic links"), "{message}");
         assert_eq!(files(&root.join("store")), before);
     }
+
+    fs::remove_file(&older).unwrap();
+    fs::rename(&destination, root.join("old")).unwrap();
+    fs::create_dir_all(destination.join("sub")).unwrap();
+    fs::write(destination.join("sub/extra"), "edit").unwrap();
+    std::os::unix::fs::symlink("../../downloads/raw-data/sub/../../../old", &older).unwrap();
+    assert_eq!(files(&root.join("store")), before);
+    let message = failure(proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--clear",
+            "--version",
+            "1.2.5",
+        ],
+    ));
+    assert!(message.contains("symbolic links"), "{message}");
+    assert_eq!(files(&root.join("store")), before);
+    assert_eq!(fs::read(destination.join("sub/extra")).unwrap(), b"edit");
 }
 
 #[test]

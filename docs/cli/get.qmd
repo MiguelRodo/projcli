@@ -170,6 +170,9 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   without notice.
 - A destination that changed while restoring stops the restore before anything
   changes.
+- In development source, get and restore protect older archive versions.
+  A version link cannot depend on a destination directory, even if the link
+  uses `..` to reach a final target outside that directory.
 - Links and special files are rejected in sources and destinations. GitHub
   transfers are bounded, extracted privately and checked for unsafe ZIP members.
   Tokens never appear in errors and are not sent on download redirects.

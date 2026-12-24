@@ -39,9 +39,11 @@ Which remotes are used:
   none of them supplies is an error ("Name a remote").
 - Without `build.source`, the CLI checks ordinary local and GitHub remotes and
   registered local producer dev sources for each mapped producer label. A label
-  found at multiple sources needs `--remote`. A remote that has not published a
-  manifest (a missing Release or archive folder) is skipped; a remote that cannot
-  be listed or read is an error (decision D5; projr treats it as unpublished).
+  found at multiple sources needs `--remote`. Discovery counts publications
+  up to and including the exact pin from `--version` or the remote's `get.version`.
+  Otherwise it checks through each archive's advertised latest version. A
+  missing Release or unpublished archive is skipped. Listing errors stop
+  discovery (decision D5).
 
 Arguments override the configured settings for this call. Every selected label is
 checked before anything changes. When the archive needs checking, proj reads
@@ -53,7 +55,8 @@ snapshot of `raw-data` and records v1.2.5 as the selected build. Repeating
 the v1.2.5 pin can then work offline.
 
 In development source, a pin such as `--version 1.2.4` selects the producer
-build. A fixed archive path works even if the consumer's VERSION is malformed.
+build from manifest history even if the archive lacks a VERSION file.
+`latest` still needs that file. A fixed archive path works even if the consumer's VERSION is malformed.
 If the archive location still needs `@version` after checking recorded
 destinations and build history, the checkout must supply a completed version.
 
@@ -63,7 +66,9 @@ Older records without `from` refer to the local label.
 
 With `if-change`, an exact archive version can run offline when the remote,
 resolved location, layout, producer label, version and local files match the
-last fetch. For example, changing `remotes.local.archive.path` from one study
+last fetch. With a single registered archive and matching records for
+every requested label, this also works without naming `--remote`.
+For example, changing `remotes.local.archive.path` from one study
 to another checks the new archive even if both have version `1.2.4`. An
 unavailable replacement fails the fetch. GitHub sources check the API,
 repository, tag and asset naming settings. An omitted repository follows
@@ -76,7 +81,8 @@ fetch records. The same rule covers an input inside the archive, an identical
 path and overlaps across labels. `--conflict remote` cannot override it.
 In a versioned archive such as `store/raw-data/v1.2.4`, `raw-data` cannot be
 a symbolic link. Version directories, including `v1.2.4-empty`, cannot link
-into any selected input or its parents. The check covers older versions and
+into any selected input or its parents. They also cannot pass through an
+input directory before backing out via `..`. The check covers older versions and
 runs even when sync only deletes files. It lists the version entries directly
 under each selected producer label, or under the base with
 `path-append-label: false`, without walking their contents. A version link

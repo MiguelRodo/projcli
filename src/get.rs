@@ -411,6 +411,22 @@ pub(crate) fn check_archive_label(
             let path = directory.join(name);
             check_destinations(None, destinations, std::slice::from_ref(&path))
                 .with_context(|| format!("Cannot verify symbolic links in {path}."))?;
+            let mut traversed = Vec::new();
+            link_directories(&path, &mut traversed, 0)?;
+            if traversed.is_empty() {
+                continue;
+            }
+            for destination in destinations {
+                let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
+                    destination.as_std_path(),
+                    true,
+                )?)?;
+                let key = crate::path_safety::portable_path_key(&resolved);
+                anyhow::ensure!(
+                    !traversed.iter().any(|dir| dir.starts_with(&key)),
+                    "Cannot preserve symbolic links in {path} when updating {destination}."
+                );
+            }
         }
     }
     Ok(())
@@ -1921,17 +1937,25 @@ fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<Str
 }
 
 pub(crate) fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
+    labels_matching(source, |candidate| candidate == version)
+}
+
+/// List unique labels whose manifest rows match the caller's version policy.
+pub(crate) fn labels_matching(
+    source: &Source,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
     let mut labels: Vec<String> = Vec::new();
     let found: Vec<String> = if manifest_store::ready(&source.store)? {
         manifest_store::read_index(&source.store, None)?
             .into_iter()
-            .filter(|entry| entry.version == version)
+            .filter(|entry| include(&entry.version))
             .map(|entry| entry.label)
             .collect()
     } else {
         crate::manifest::read(&source.csv)?
             .into_iter()
-            .filter(|row| row.version == version)
+            .filter(|row| include(&row.version))
             .map(|row| row.label)
             .collect()
     };
@@ -2237,18 +2261,23 @@ impl Archive {
         }
     }
 
-    /// Read the registered source's manifest and version, or return None for an unpublished archive.
+    /// Open a manifest at the requested pin or read the advertised version for unpinned calls.
+    /// The source planner verifies a pin against manifest history before fetching.
     pub(crate) fn read(
         self,
         title: &str,
+        pin: Option<&str>,
         transfer: &Transfer<'_>,
         environment: &RunEnvironment,
     ) -> Result<Option<(Source, String)>> {
         let Some(source) = self.open(title, transfer, environment, false)? else {
             return Ok(None);
         };
-        let version = source_version(&source, transfer)?
-            .context("No completed build recorded at this source. Supply --version.")?;
+        let version = match pin {
+            Some(version) => v_add(version),
+            None => source_version(&source, transfer)?
+                .context("No completed build recorded at this source. Supply --version.")?,
+        };
         Ok(Some((source, version)))
     }
 }
