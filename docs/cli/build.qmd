@@ -145,8 +145,9 @@ Analysis cleanup, renderer setup and document promotion are skipped so those
 existing artefacts are preserved. The CLI does not discover scripts instead.
 
 **On preview.6**, set `build.scripts: []` explicitly for an upload-only
-build. Leaving the key out can still clear previous results on that release
-even when discovery finds nothing.
+build. If you omit the key and discovery finds nothing, that release can
+still clear previous results. Even with clearing disabled, it can copy old
+staged files into your results.
 
 **In development source**, the same protection applies when discovery
 finds only hooks or no files,

@@ -6551,8 +6551,9 @@ transport; the CLI validates values and owns the workflow.
   runs before execution. The six native cases are recorded in
   [projr issue 1533](https://github.com/SATVILab/projr/issues/1533).
 - **Independent review.** The [released preview.6 selection logic](https://github.com/MiguelRodo/projcli/blob/712cd9a2daffa9e0a04448252a24ac2de5754194/src/build.rs#L400-L405)
-  treats omitted scripts as active. Its users should set `build.scripts: []`
-  explicitly for upload-only builds.
+  treats omitted scripts as active. Even without clearing, it can
+  [promote staged files](https://github.com/MiguelRodo/projcli/blob/712cd9a2daffa9e0a04448252a24ac2de5754194/src/build.rs#L1211-L1217).
+  Set `build.scripts: []` explicitly on that release for upload-only builds.
 - **Evidence.** `tests/test_empty_scripts.rs` checks all three policies with
   empty discovery, hooks alone, an empty list and exclusions. It verifies
   hook calls, final and archived bytes, and that a previously staged file
