@@ -921,6 +921,7 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
             if publishing {

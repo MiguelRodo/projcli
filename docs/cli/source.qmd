@@ -48,6 +48,11 @@ checked before anything changes: the remote's metadata is read, the label's
 newest build at or before the selected version is chosen, and the files needed
 are downloaded into private staging and checked against that build's MD5s.
 
+In development source, a pin such as `--version 1.2.4` selects the producer
+build. A fixed archive path works even if the consumer's VERSION is malformed.
+If the archive location still needs `@version` after checking recorded
+destinations and build history, the checkout must supply a completed version.
+
 With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
 `output` directory. The machine result and fetch record include `from: output`.
 An exact-version pin can run offline when the record also matches the producer

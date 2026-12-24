@@ -3867,3 +3867,209 @@ fn package_publishes_the_r_source_tarball_built_from_the_commit() {
     assert_eq!(published, ["artpkg_1.2.4.tar.gz"]);
     assert!(!fixture.root.join(".projr/manifests/package").exists());
 }
+
+/// Force a real post-push send failure without depending on Unix permissions.
+fn pending_text_build(fixture: &Fixture) -> (PathBuf, PathBuf) {
+    let config = fixture.root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config).unwrap().replace(
+            "    not_behind: false",
+            "    not_behind: false\n    not_behind_remote: false",
+        ),
+    )
+    .unwrap();
+    let delivery = fixture.with_local_destination();
+    let lock = delivery.join(".projr/build.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "busy").unwrap();
+    let build = fixture.build(false);
+    fs::remove_file(lock).unwrap();
+    let error = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        !build.status.success() && error.contains("publication is pending"),
+        "{error}"
+    );
+    let saved = fixture
+        .root
+        .join(".projr/pending-publications")
+        .join(fixture.pending_publication()["id"].as_str().unwrap())
+        .join("files");
+    (delivery, saved)
+}
+
+#[test]
+fn retry_allows_git_text_conversion_and_only_the_projr_manifest_lock() {
+    let fixture = Fixture::new(true);
+    fixture.git(&["config", "core.autocrlf", "true"]);
+    fs::create_dir_all(fixture.root.join(".projr/manifests")).unwrap();
+    let controls = [
+        ("CHANGELOG.md", "# Changelog\r\n\r\nRelease notes\r\n"),
+        (".projr/manifests/FORMAT", "1\r\n"),
+        (
+            ".projr/manifests/.gitattributes",
+            "files-*.csv -text\r\nversions.csv -text\r\n",
+        ),
+    ];
+    for (name, content) in controls {
+        fs::write(fixture.root.join(name), content).unwrap();
+    }
+    let lock = ".projr/manifests/.versions.lock";
+    fs::write(fixture.root.join(".gitignore"), format!("cache/\n{lock}\n")).unwrap();
+    fs::write(fixture.root.join(lock), "").unwrap();
+    let (delivery, saved) = pending_text_build(&fixture);
+    assert!(saved.join(lock).is_file());
+    for (name, _) in controls {
+        let frozen = fs::read(saved.join(name)).unwrap();
+        assert!(frozen.windows(2).any(|w| w == b"\r\n"), "{name}");
+        assert!(
+            !fixture
+                .git(&["show", &format!("HEAD:{name}")])
+                .contains(&b'\r'),
+            "{name}"
+        );
+    }
+    let changelog = saved.join("CHANGELOG.md");
+    let original = fs::read(&changelog).unwrap();
+    for edit in [
+        fixture.git(&["show", "HEAD:CHANGELOG.md"]),
+        b"edited\r\n".to_vec(),
+    ] {
+        fs::write(&changelog, edit).unwrap();
+        let rejected = fixture.retry();
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("saved publication files have changed")
+        );
+        assert!(!delivery.join("output").exists());
+    }
+    fs::write(&changelog, original).unwrap();
+
+    let attributes = fixture.root.join(".git/info/attributes");
+    fixture.git(&[
+        "config",
+        "filter.unspecified.clean",
+        "echo ran > filter-ran && cat",
+    ]);
+    for attr in ["-text", "filter=unspecified", "working-tree-encoding=UTF-8"] {
+        fs::write(&attributes, format!("CHANGELOG.md {attr}\n")).unwrap();
+        let rejected = fixture.retry();
+        assert!(!fixture.root.join("filter-ran").exists());
+        assert!(!rejected.status.success(), "{attr}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("differ from the Git build"),
+            "{attr}"
+        );
+        assert!(!delivery.join("output").exists());
+    }
+    fs::remove_file(attributes).unwrap();
+    fs::write(fixture.root.join("CHANGELOG.md"), "edited later\n").unwrap();
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
+fn retry_requires_exact_csv_and_tracked_lock_bytes_and_rejects_other_ignored_files() {
+    for name in ["other.csv", ".versions.lock", ".other.lock"] {
+        let fixture = Fixture::new(true);
+        fixture.git(&["config", "core.autocrlf", "true"]);
+        let relative = format!(".projr/manifests/{name}");
+        fs::create_dir_all(fixture.root.join(".projr/manifests")).unwrap();
+        if name == ".other.lock" {
+            fs::write(
+                fixture.root.join(".gitignore"),
+                format!("cache/\n{relative}\n"),
+            )
+            .unwrap();
+        }
+        fs::write(fixture.root.join(&relative), "content\r\n").unwrap();
+        let (delivery, saved) = pending_text_build(&fixture);
+        assert_eq!(fs::read(saved.join(&relative)).unwrap(), b"content\r\n");
+        if name != ".other.lock" {
+            assert_eq!(
+                fixture.git(&["show", &format!("HEAD:{relative}")]),
+                b"content\n"
+            );
+        }
+        let rejected = fixture.retry();
+        assert!(!rejected.status.success(), "{name}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("differ from the Git build"),
+            "{name}"
+        );
+        assert!(!delivery.join("output").exists());
+        assert!(saved.is_dir());
+    }
+}
+
+#[test]
+fn retry_conversion_rejects_a_missing_nested_filter_override() {
+    let fixture = Fixture::new(true);
+    let store = fixture.root.join(".projr/manifests");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(
+        fixture.root.join(".gitattributes"),
+        "FORMAT text filter=unspecified\n",
+    )
+    .unwrap();
+    let attributes = store.join(".gitattributes");
+    fs::write(
+        &attributes,
+        "files-*.csv -text\nversions.csv -text\nFORMAT !filter\n",
+    )
+    .unwrap();
+    fs::write(store.join("FORMAT"), b"1\r\n").unwrap();
+    let (delivery, saved) = pending_text_build(&fixture);
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/manifests/FORMAT"]),
+        b"1\n"
+    );
+    fixture.git(&[
+        "config",
+        "filter.unspecified.clean",
+        "echo ran > filter-ran && cat",
+    ]);
+    fs::remove_file(attributes).unwrap();
+    let rejected = fixture.retry();
+    assert!(!fixture.root.join("filter-ran").exists());
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("differ from the Git build"));
+    assert!(!delivery.join("output").exists());
+    assert!(saved.is_dir());
+}
+
+#[test]
+fn retry_conversion_preserves_a_latin1_attributes_comment() {
+    let fixture = Fixture::new(true);
+    let store = fixture.root.join(".projr/manifests");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(fixture.root.join(".gitattributes"), ".gitattributes text\n").unwrap();
+    let contents = b"# caf\xe9\r\nfiles-*.csv -text\r\nversions.csv -text\r\n";
+    fs::write(store.join(".gitattributes"), contents).unwrap();
+    let (delivery, saved) = pending_text_build(&fixture);
+    assert_eq!(
+        fs::read(saved.join(".projr/manifests/.gitattributes")).unwrap(),
+        contents
+    );
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/manifests/.gitattributes"]),
+        b"# caf\xe9\nfiles-*.csv -text\nversions.csv -text\n"
+    );
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(delivery.join("output/v1.2.4/results.csv").is_file());
+}

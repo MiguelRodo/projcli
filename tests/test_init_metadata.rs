@@ -375,12 +375,16 @@ fn init_does_not_resync_description_while_another_writer_owns_version() {
 
 #[test]
 fn existing_description_seeds_version_without_normalizing_other_bytes() {
-    let f = Fixture::new();
-    let desc = "Package: fixture\r\nVersion:   1.2.3-4\r\nTitle: Keep\r\n";
-    fs::write(f.root.join("DESCRIPTION"), desc).unwrap();
-    good(f.cli(&["init"]));
-    assert_eq!(text(&f.root, "DESCRIPTION"), desc);
-    assert_eq!(text(&f.root, "VERSION"), "v1.2.3-4\n");
+    for args in [&["init"][..], &["init", "version"]] {
+        for value in ["1.2.3-4", "V1.2.3.4"] {
+            let f = Fixture::new();
+            let desc = format!("Package: fixture\r\nVersion:   {value}\r\nTitle: Keep\r\n");
+            fs::write(f.root.join("DESCRIPTION"), &desc).unwrap();
+            good(f.cli(args));
+            assert_eq!(text(&f.root, "DESCRIPTION"), desc);
+            assert_eq!(text(&f.root, "VERSION"), "v1.2.3-4\n");
+        }
+    }
 }
 #[test]
 fn existing_description_mismatch_follows_version_unless_opted_out() {

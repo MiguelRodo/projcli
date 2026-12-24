@@ -9,6 +9,50 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Publication retry with Git line endings (audit 8, development source)
+
+- **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
+  compares the saved changelog with the Git build by line and checks selected
+  manifest indexes and snapshots. A CRLF changelog can match a committed LF copy.
+- **Different.** projcli checks the entire frozen digest first. Only
+  `CHANGELOG.md` and the manifest store's `FORMAT` and `.gitattributes` can use
+  Git's CRLF-to-LF conversion. Current check-in rules for the original path
+  must produce the build blob. CSVs still require exact bytes. The store's
+  `.versions.lock` participates in the commit comparison only when tracked.
+- **Tests.** `tests/test_real_git_publication.rs` uses a bare local upstream
+  and a blocked send after push. It checks all three conversions together
+  with an ignored lock, refusal after changing frozen text or line endings,
+  changed attributes, converted CSV and tracked lock bytes, and another
+  ignored file. Editing the live changelog leaves the saved retry usable.
+- **Local integration with #309 at `41e1054`.** The CRLF changelog regression
+  failed before this fix. The merged real-Git suite passed 62 tests with
+  three ignored. Separate two-destination probes completed the second send
+  for each of the three CRLF controls and the ignored lock. A changed frozen
+  file, an extra ignored control or an altered completed history row each
+  kept the receipt and blocked the second send. Rustdoc passed 48 examples
+  with four ignored and generated the API docs with warnings denied.
+- **Ponytail review (full).** A later clean filter could run during
+  `git hash-object --path`. The fallback now checks all attributes first
+  and refuses filter and encoding attributes, including a filter literally
+  named `unspecified`. A marker verifies that the driver never ran.
+  Merge review corrected the command guide to place settings validation
+  before the build and upstream checks, as in `publish_retry::retry`.
+- **Ponytail review round 1 (#313).** Both findings reproduced on
+  `8e3d506` with local Git 2.53.0. Removing a tracked nested
+  `.gitattributes` let the index hide a parent filter from the first
+  check, and the marker showed the filter ran. Retry now requires matching
+  attributes with and without the index and uses the latter environment
+  for the Git conversion. A Latin-1 comment also blocked a valid retry.
+  The comparison now skips only CR immediately before LF without decoding
+  the text. Both regressions now pass, including no marker or delivery
+  when the override is missing. The real-Git suite passed 64 tests with
+  three ignored. All seven two-destination probes retained their expected
+  outcomes. Rustdoc passed 48 examples with four ignored and generated
+  the API docs with warnings denied.
+- **Unverified.** No native Windows or live provider run. Retry assumes
+  stable Git attributes and configuration during verification. It does
+  not reconstruct historical Git settings.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
@@ -4973,6 +5017,47 @@ the earlier README opt-in default for production output builds.
   constructed package references are outside projr's textual detection and
   remain unverified.
 
+## Complete project versions and restore selection (projr 0.27.0)
+
+- **Different.** The CLI retains three numeric release components and an
+  optional numeric development counter, plus its JSON input. Upstream
+  [version formats and history](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L132-L164)
+  also allow shorter release formats. Matching those formats and changing
+  the first version of a new project remain separate work.
+- **New guard.** A version-like substring cannot silently become a release.
+  A checkout with an invalid or unreadable VERSION stops implicit restore
+  before it can overwrite local files using an older recorded build.
+  Absent and development versions retain the history fallback. An explicit
+  selection still takes precedence. Compare
+  [upstream restore selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L622-L660).
+- **Evidence.** The previous CLI accepted `1.2.3-rc.2` as a release and
+  replaced edited data on implicit restore with a broken VERSION. Parser
+  tests exercise complete inputs, prefixes, both separators, invalid JSON
+  and overflow. `tests/test_description_sync.rs` covers get, set and build
+  with unchanged metadata. `tests/test_restore_get.rs` compares implicit
+  and explicit restoration with a damaged VERSION. It also verifies that
+  when VERSION is missing, neither `1.2` nor `1.2.3.4.5` can clear inputs.
+  The local Linux run passed 121 unit tests and 87 integration tests.
+  An unprivileged CLI probe preserved edited bytes with an unreadable
+  VERSION and restored the recorded build after removing VERSION. Rustdoc
+  passed 48 examples with 4 ignored. API docs built with warnings denied.
+- **Ponytail review, round 1.** Reproduced three regressions on Linux.
+  Implicit restore rejected disjoint VERSION links, init added a second
+  prefix to uppercase versions and a fixed archive fetch required a valid
+  consumer VERSION. The restore tests now cover disjoint, broken and malformed
+  links while builds and writers keep their stricter managed reads.
+  `tests/test_init_metadata.rs` checks both init commands preserve the original
+  DESCRIPTION bytes. `tests/test_source.rs` checks a producer pin at a fixed
+  path and a location that still requires `@version`. Placeholder detection
+  reuses the expansion grammar. Remote version ordering is unchanged.
+  No native R execution is claimed for this comparison.
+- **Ponytail review, round 2.** The existing direct producer test built the
+  producer first, so the attempt supplied the version. A second fixture in
+  `tests/test_restore_get.rs` gives `get local --path` only a VERSION and
+  legacy manifest for selection. It checks the selected version and copied
+  bytes, then verifies that a malformed producer VERSION stops `--overwrite`
+  and leaves a consumer edit intact.
+
 ## Exclusive version changes and restore profiles (development source)
 
 - **Same, static source.** The project claim uses exclusive creation of
@@ -5047,8 +5132,7 @@ the earlier README opt-in default for production output builds.
   A linked regular local configuration still selected the expected scripts.
   Rustdoc passed 48 examples with 4 ignored. API docs built with warnings
   denied. Independent re-review and remote checks remain pending.
-- **Unverified and separate.** No R runtime comparison. The version parser
-  remains permissive about trailing components. Late metadata I/O errors can
+- **Unverified and separate.** No R runtime comparison. Late metadata I/O errors can
   still occur after input installation. The claim coordinates cooperating
   writers only. Published and installed tools are unchanged.
 
@@ -6851,16 +6935,6 @@ The explicitly selected Weisberger comparison keeps its original image.
 Static checks covered matching references. The consumer jobs and local editor
 startup require separate verification. No comparative R result is inferred.
 
-## Ponytail v5.4.0 companion skills
-
-**New** contributor tools. The [previous update](https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2)
-included only the core skill. All seven skill files now match
-[Ponytail v5.4.0](https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills)
-byte for byte. Review found that the repository still directed change reviews
-to the core skill. The guidance now points to `ponytail-review` and keeps
-`ponytail-task-to-pr` opt-in. Verification covered file contents and skill
-metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
-
 ## Rust dependency cleanup
 
 **Same** CLI behavior expected. Ponytail review of the
@@ -6873,3 +6947,34 @@ package version.
 The locked offline Linux build passed, as did 873 tests and 48 doctests.
 Six tests and four doctests were marked ignored. Rustdoc passed with warnings
 treated as errors. Cross-platform CI and comparative R execution remain unverified.
+
+## Ponytail v5.4.0 companion skills
+
+**New** contributor tools. The [previous update](https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2)
+included only the core skill. All seven skill files now match
+[Ponytail v5.4.0](https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills)
+byte for byte. Review found that the repository still directed change reviews
+to the core skill. The guidance now points to `ponytail-review` and keeps
+`ponytail-task-to-pr` opt-in. Verification covered file contents and skill
+metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
+
+## Active version in build scripts and hooks (projr 0.27.0)
+
+- **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
+  for [Python scripts](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77).
+  In a native run starting at `v0.0.1`, the patch build exposed `v0.0.2`
+  through `PROJR_BUILD_VERSION` and restored the caller's `v9.9.9`.
+  The projcli patch build exposed the same value.
+- **Different.** The same native preview exposed `v0.0.1`. Projcli exposes
+  `v0.0.1.1` to match its captured preview version and nested `proj version get`.
+  This preserves the existing development counter and formatting policy.
+- **Local verification.** All 15 tests in `test_run_environment`,
+  `test_environment_inputs` and `test_run_context` passed on Linux. The new
+  Python script and pre-hook regression checks both commands with an absent
+  or stale inherited value and a conflicting project assignment. A separate
+  automatic-discovery probe passed all four cases. Concurrent library builds
+  left the parent value unchanged. Native renderer behavior remains unverified.
+- **Ponytail review (full).** Replay already sets the variable. Both ordinary
+  build modes now set it alongside the private run context, using the CLI's
+  dotted version text. The cache key would give a different preview spelling.
+  Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
