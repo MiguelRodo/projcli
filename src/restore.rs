@@ -383,7 +383,14 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let mut sources = vec![project];
     let mut consulted = None;
     let mut archive = None;
-    if release.iter().any(|needed| *needed) {
+    let needs_payload = release.iter().any(|needed| *needed);
+    // Even a recorded empty snapshot can delete its own archive with --clear.
+    // Resolve the selected local address without fetching any payload.
+    let local = request
+        .destination
+        .as_deref()
+        .is_some_and(|s| s.starts_with("local:"));
+    if needs_payload || (local && todo.contains(&true)) {
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
             .map(|i| labels[i].as_str())
@@ -401,15 +408,21 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             None if !cas_archive => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
             _ => Vec::new(),
         };
-        let covered = wanted
-            .iter()
-            .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
+        let covered = !wanted.is_empty()
+            && wanted
+                .iter()
+                .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
                 source.check_archive_labels(&labels, &version)?;
-                consulted = Some(source.name.clone());
-                archive = Some(sources.len());
-                sources.push(source);
+                if let crate::get::Kind::Local { base, .. } = &source.kind {
+                    crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
+                }
+                if needs_payload {
+                    consulted = Some(source.name.clone());
+                    archive = Some(sources.len());
+                    sources.push(source);
+                }
             }
             Ok(None) => {}
             // Every label has a recorded Zenodo origin, so the archive is optional.

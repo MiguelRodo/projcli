@@ -23,7 +23,7 @@ proj restore --label raw-data,raw-ref      # selected labels (repeat or comma-se
 proj restore --version 1.2.0               # an older build
 proj restore --destination reports         # a registered GitHub remote title
 proj restore --destination v1.2.0-data     # a concrete Release tag in this repository
-proj restore --destination local:backup    # a registered local remote (projcli only)
+proj restore --destination local:backup    # a registered local remote
 proj restore --clear                       # replace local changes
 ```
 
@@ -47,7 +47,8 @@ a crash left a claim behind, remove it only once no build is running.
 The checkout's `.projr/manifests` store (or a projr-written root `manifest.csv`)
 records each label's files at that version. A directory that already matches is
 left alone and needs no network access. A recorded empty directory needs no
-remote either. Other labels come from the destination:
+download. To clear it without a configured remote, omit `--destination`.
+Other labels come from the destination:
 
 - A registered GitHub title uses the Release its build recorded, so `@version`,
   `@uuid` and `@branch` tags resolve to the build's own Release. Without a record,
@@ -57,8 +58,12 @@ remote either. Other labels come from the destination:
   `origin`). Both its archive asset (`<label>-v<version>.zip`) and its latest
   asset (`<label>.zip`) are tried.
 - `local:<title>` reads a registered local remote at its recorded path (or its
-  path template with the recorded `@uuid`). projr restores only from GitHub; this
-  is a projcli addition.
+  path template with the recorded `@uuid`). In development source, keep every
+  selected directory separate from that archive. Restore stops before the
+  first replacement if a directory equals, contains or lies inside the
+  archive. This also protects it when `--clear` restores an empty snapshot
+  without downloading files. For a changed directory, the selected local
+  title must resolve even when no payload is needed.
 
 Without `--destination`, a raw label whose build fetched it from a Zenodo
 record or draft (`build.source` with a `remotes.zenodo` remote, as named under
