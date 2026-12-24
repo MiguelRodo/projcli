@@ -561,6 +561,102 @@ fn pinned_source_follows_a_changed_archive_before_hooks_and_on_demand() {
 }
 
 #[test]
+fn source_archive_inside_a_switched_pin_survives_manual_and_build_sync() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, inner) = producer(&base.join("inner"), &["inner"]);
+    let (outer, store) = producer(&base.join("outer"), &[]);
+    copy(&inner, &outer.join("input/arch"));
+    success(proj(&outer, &["build"]));
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    assert_eq!(files(&root.join("input/arch")), files(&inner));
+    let input = files(&root.join("input"));
+    let records = files(&root.join(".projr/source"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(yaml, config.replace(&yaml_path(&store), "input/arch")).unwrap();
+    for command in ["source", "build"] {
+        let output = proj(&root, &[command]);
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        assert!(!root.join("seen.txt").exists());
+        let error = failure(output);
+        assert!(error.contains("overlap local archives"), "{error}");
+    }
+}
+
+#[test]
+fn source_archive_rejects_equal_and_nested_install_paths_even_with_overwrite() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("input/arch"),
+        "  source: {arch: {cue: always, conflict: remote}}\n",
+    );
+    copy(&store, &root.join("input/arch"));
+    let input = files(&root.join("input"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    for path in ["input", "input/arch", "input/arch/raw-data"] {
+        fs::write(
+            &yaml,
+            config.replace("path: input}", &format!("path: {path}}}")),
+        )
+        .unwrap();
+        for args in [&["source", "--cue", "always"][..], &["build"]] {
+            let error = failure(proj(&root, args));
+            assert!(error.contains("overlap local archives"), "{error}");
+            assert_eq!(files(&root.join("input")), input);
+            assert!(!root.join(".projr/source").exists());
+            assert!(!root.join("seen.txt").exists());
+        }
+    }
+}
+
+#[test]
+fn source_archive_protects_recorded_paths_from_other_labels_even_when_present() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("saved-@version"),
+        "  source:\n    arch: {content: {raw-copy: raw-data}, cue: if-empty}\n    other: {content: [raw-data], cue: always, conflict: remote}\n",
+    );
+    copy(&store, &root.join("input/arch"));
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/keep"), "present").unwrap();
+    previous_destination(
+        &root,
+        "local",
+        "arch",
+        "path: saved-@version",
+        "destination: input/arch",
+    );
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:");
+    fs::write(yaml, format!("{config}    other: {{path: ../store}}\n")).unwrap();
+    for args in [&["build"][..], &["source", "--conflict", "remote"]] {
+        let error = failure(proj(&root, args));
+        assert!(error.contains("overlap local archives"), "{error}");
+        assert_eq!(files(&root.join("input/arch")), files(&store));
+        assert!(!root.join("input/data.csv").exists());
+        assert_eq!(fs::read(root.join("copy/keep")).unwrap(), b"present");
+        assert!(!root.join(".projr/source").exists());
+        assert!(!root.join("seen.txt").exists());
+    }
+}
+
+#[test]
 fn pinned_source_checks_the_expanded_path_when_the_template_stays_the_same() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();

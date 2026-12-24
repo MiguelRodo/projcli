@@ -61,6 +61,12 @@ unavailable replacement fails the fetch. GitHub sources check the API,
 repository, tag and asset naming settings. An omitted repository follows
 the checkout’s current Git origin.
 
+Keep each raw destination separate from every selected local archive. For
+example, a fetch into `input` could delete an archive at `input/arch`.
+Both `proj source` and builds reject that layout before changing inputs or
+fetch records. The same rule covers an input inside the archive, an identical
+path and overlaps across labels. `--conflict remote` cannot override it.
+
 Development source saves a SHA-256 digest called `source_id` in each archive
 or download fetch record. The digest lets proj compare addresses and selections
 without recording paths to external archives, URLs or credentials. A record

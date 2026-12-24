@@ -301,13 +301,24 @@ below. Local R/Docker workloads have not been run.
   switches ZIPs on loopback record 11,
   checks the result against `always`, and tests metadata-only reuse and
   disabling extraction. `test_source_url` renews a signed query offline.
-  These suites and `test_restore_get` passed 51 tests on Linux.
+  These suites and `test_restore_get` passed 54 tests on Linux.
 - **Ponytail review (full).** Tracing historical lookups showed that a saved
   destination could mask a new registration or a changed Git origin. Source
   discovery and fetch now use the active address through the same archive
   resolver. Regression fixtures cover both cases and retain historical
   `get` behavior. The shared pin check also removes the old inference from
   extracted names and a second inventory of matching files.
+- **New safeguard after review.** A pin switched to an archive inside the raw
+  directory let a sync delete the archive it had just read. The source planner
+  now checks every raw destination against every resolved local archive using
+  the existing `get` path guard. This includes recorded paths and a second
+  label whose own fetch would skip a populated folder. The initial failing
+  `test_source` fixture lost all 11 files in its nested archive. The regression
+  tests also cover equal paths, a destination inside the archive and explicit
+  overwrite from both the CLI and a build. A separate disposable archive
+  lost all 14 files before the fix. Both commands now stop with all 14 intact.
+  Offline reuse still passed after path, checkout and profile changes and
+  after switching to an archive with matching bytes.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

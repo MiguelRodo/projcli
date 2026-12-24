@@ -632,8 +632,10 @@ Validation errors: a remote not under `remotes`, an ambiguous title (use
 per-remote entry, unquoted or malformed versions, values outside the table, a
 `content` label that is not a declared raw directory, and CAS or Xet stores. A
 label supplied by two remotes, or two overlapping directories, fails when the
-fetch is planned. A profile or local layer's `build.source` replaces the lower
-value whole.
+fetch is planned. Keep every selected raw directory outside every selected
+local archive and keep the archives outside the raw directories. This includes
+archives supplying other labels. A profile or local layer's `build.source`
+replaces the lower value whole.
 
 Production builds fetch before start hooks; development builds only with
 `dev.source: true`. The last fetch of each label is recorded in the Git-ignored

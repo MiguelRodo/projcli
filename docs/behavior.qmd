@@ -1409,6 +1409,11 @@ template expansion when its recorded address settings still match. An omitted
 GitHub repository follows the current origin. Historical `get` and `restore`
 lookups retain their own rules.
 
+Before reusing pins or staging source files, the planner checks every selected
+raw destination against every selected local archive. Equal paths and nesting
+in either direction fail, including when another label would write over an
+archive whose own fetch would skip a populated directory.
+
 Read-only `remotes.url` registrations (projr 0.15/0.16) download one HTTPS
 file, verify an optional SHA-256 pin, optionally extract a ZIP with the shared
 guarded extractor, and supply every selected raw label through the same MD5

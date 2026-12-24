@@ -575,6 +575,7 @@ fn source_id(parts: impl Serialize) -> Result<String> {
 fn plan_remote(
     context: &Planning<'_>,
     target: &Target,
+    local_archive: Option<get::Archive>,
     plans: &mut Vec<LabelPlan>,
     conflicts: &mut Vec<String>,
 ) -> Result<()> {
@@ -757,13 +758,16 @@ fn plan_remote(
     producer_labels.sort();
     producer_labels.dedup();
     get::check_labels(&producer_labels)?;
-    let archive = get::source_archive(
-        context.root,
-        target.provider,
-        &target.title,
-        context.profile,
-        context.credentials,
-    )?;
+    let archive = match local_archive {
+        Some(archive) => archive,
+        None => get::source_archive(
+            context.root,
+            target.provider,
+            &target.title,
+            context.profile,
+            context.credentials,
+        )?,
+    };
     let environment = context.credentials.environment();
     let source_id = match &archive {
         get::Archive::Local {
@@ -1080,8 +1084,24 @@ pub(crate) fn plan(
         .iter()
         .map(|label| config.get_path(root, label))
         .collect::<Result<Vec<_>>>()?;
-    get::check_destinations(Some(root), &paths, &[])
-        .context("build.source selects overlapping or protected directories")?;
+    // A different label can overwrite an archive even when its own fetch is skipped.
+    // Check every destination before staging, then read the same resolved archives.
+    let mut bases = Vec::new();
+    let mut local_archives = Vec::new();
+    for target in &targets {
+        let local = (target.provider == "local")
+            .then(|| {
+                get::source_archive(root, target.provider, &target.title, profile, credentials)
+            })
+            .transpose()?;
+        if let Some(get::Archive::Local { base, .. }) = &local {
+            bases.push(base.clone());
+        }
+        local_archives.push(local);
+    }
+    get::check_destinations(Some(root), &paths, &bases).context(
+        "build.source destinations must not overlap local archives, protected paths or each other",
+    )?;
     let (guard, workspace) = get::workspace()?;
     let context = Planning {
         credentials,
@@ -1093,8 +1113,8 @@ pub(crate) fn plan(
     };
     let mut plans = Vec::new();
     let mut conflicts = Vec::new();
-    for target in &targets {
-        plan_remote(&context, target, &mut plans, &mut conflicts)?;
+    for (target, archive) in targets.iter().zip(local_archives) {
+        plan_remote(&context, target, archive, &mut plans, &mut conflicts)?;
     }
     let installs = plans
         .iter()
