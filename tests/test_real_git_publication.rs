@@ -4011,3 +4011,65 @@ fn retry_requires_exact_csv_and_tracked_lock_bytes_and_rejects_other_ignored_fil
         assert!(saved.is_dir());
     }
 }
+
+#[test]
+fn retry_conversion_rejects_a_missing_nested_filter_override() {
+    let fixture = Fixture::new(true);
+    let store = fixture.root.join(".projr/manifests");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(
+        fixture.root.join(".gitattributes"),
+        "FORMAT text filter=unspecified\n",
+    )
+    .unwrap();
+    let attributes = store.join(".gitattributes");
+    fs::write(
+        &attributes,
+        "files-*.csv -text\nversions.csv -text\nFORMAT !filter\n",
+    )
+    .unwrap();
+    fs::write(store.join("FORMAT"), b"1\r\n").unwrap();
+    let (delivery, saved) = pending_text_build(&fixture);
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/manifests/FORMAT"]),
+        b"1\n"
+    );
+    fixture.git(&[
+        "config",
+        "filter.unspecified.clean",
+        "echo ran > filter-ran && cat",
+    ]);
+    fs::remove_file(attributes).unwrap();
+    let rejected = fixture.retry();
+    assert!(!fixture.root.join("filter-ran").exists());
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("differ from the Git build"));
+    assert!(!delivery.join("output").exists());
+    assert!(saved.is_dir());
+}
+
+#[test]
+fn retry_conversion_preserves_a_latin1_attributes_comment() {
+    let fixture = Fixture::new(true);
+    let store = fixture.root.join(".projr/manifests");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(fixture.root.join(".gitattributes"), ".gitattributes text\n").unwrap();
+    let contents = b"# caf\xe9\r\nfiles-*.csv -text\r\nversions.csv -text\r\n";
+    fs::write(store.join(".gitattributes"), contents).unwrap();
+    let (delivery, saved) = pending_text_build(&fixture);
+    assert_eq!(
+        fs::read(saved.join(".projr/manifests/.gitattributes")).unwrap(),
+        contents
+    );
+    assert_eq!(
+        fixture.git(&["show", "HEAD:.projr/manifests/.gitattributes"]),
+        b"# caf\xe9\nfiles-*.csv -text\nversions.csv -text\n"
+    );
+    let retried = fixture.retry();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(delivery.join("output/v1.2.4/results.csv").is_file());
+}

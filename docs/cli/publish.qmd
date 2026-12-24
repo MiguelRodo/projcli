@@ -57,10 +57,13 @@ it:
 The digest check requires every frozen byte to stay unchanged. When comparing
 against Git, retry accepts CRLF line endings that Git stored as LF only in
 `CHANGELOG.md`, `.projr/manifests/FORMAT` and `.projr/manifests/.gitattributes`.
+Retry compares bytes, so a Latin-1 comment can survive this conversion.
 Git's current check-in rules for the original path must reproduce the committed
-bytes from the saved file. If the path has a `filter` or `working-tree-encoding`
-attribute, retry requires exact bytes. Restore the build's text settings if they
-changed. CSV files always require exact bytes. The comparison skips
+bytes from the saved file. Retry requires exact bytes if the path has a
+`filter` or `working-tree-encoding` attribute or if Git reports different
+attributes with and without its index. If a tracked `.gitattributes` file is
+missing from the working tree, restore it before retrying. CSV files always
+require exact bytes. The comparison skips
 `.projr/manifests/.versions.lock` only when absent from the build commit.
 
 A failed retry preflight sends nothing. A later failure can leave earlier

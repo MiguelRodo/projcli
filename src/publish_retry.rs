@@ -351,21 +351,31 @@ fn matches_build(
     if saved == committed {
         return Ok(true);
     }
+    let normalized = saved.iter().enumerate().filter_map(|(i, &byte)| {
+        (byte != b'\r' || saved.get(i + 1) != Some(&b'\n')).then_some(byte)
+    });
     if !matches!(
         path,
         "CHANGELOG.md" | ".projr/manifests/FORMAT" | ".projr/manifests/.gitattributes"
-    ) || !std::str::from_utf8(&saved)
-        .is_ok_and(|text| text.replace("\r\n", "\n").as_bytes() == committed)
+    ) || !normalized.eq(committed)
     {
+        return Ok(false);
+    }
+    // check-attr can fall back to indexed attributes missing on disk.
+    // hash-object can see only the working tree. Require both views to agree.
+    let check = ["check-attr", "-z", "--all", "--", path];
+    let attributes = git(root, environment, &check)?;
+    let scratch = tempfile::tempdir()?;
+    let mut unindexed = environment.clone();
+    unindexed.set(
+        "GIT_INDEX_FILE",
+        std::path::absolute(scratch.path())?.join("index"),
+    );
+    if attributes != git(root, &unindexed, &check)? {
         return Ok(false);
     }
     // --all omits unspecified attributes, even distinguishing them from a
     // filter literally named "unspecified". Never run a clean driver here.
-    let attributes = git(
-        root,
-        environment,
-        &["check-attr", "-z", "--all", "--", path],
-    )?;
     if attributes
         .split(|b| *b == 0)
         .skip(1)
@@ -378,7 +388,7 @@ fn matches_build(
     // never the user's current file. Without -w Git creates no object.
     let converted = git(
         root,
-        environment,
+        &unindexed,
         &[
             "hash-object",
             &format!("--path={path}"),

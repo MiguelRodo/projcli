@@ -643,6 +643,8 @@ below.
 [Publication retry](cli/publish.qmd) verifies the entire frozen payload digest
 before checking the build commit. It permits Git's CRLF-to-LF check-in conversion
 only for the changelog and the manifest store's `FORMAT` and `.gitattributes`.
+The comparison preserves every byte except CR immediately before LF. Git's
+attributes with and without index fallback must agree before conversion.
 CSV bytes in the build commit must match exactly. Retry skips the manifest
 store lock (`.versions.lock`) when the build commit does not track it.
 

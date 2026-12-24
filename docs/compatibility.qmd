@@ -37,6 +37,18 @@ below. Local R/Docker workloads have not been run.
   named `unspecified`. A marker verifies that the driver never ran.
   Merge review corrected the command guide to place settings validation
   before the build and upstream checks, as in `publish_retry::retry`.
+- **Ponytail review round 1 (#313).** Both findings reproduced on
+  `8e3d506` with local Git 2.53.0. Removing a tracked nested
+  `.gitattributes` let the index hide a parent filter from the first
+  check, and the marker showed the filter ran. Retry now requires matching
+  attributes with and without the index and uses the latter environment
+  for the Git conversion. A Latin-1 comment also blocked a valid retry.
+  The comparison now skips only CR immediately before LF without decoding
+  the text. Both regressions now pass, including no marker or delivery
+  when the override is missing. The real-Git suite passed 64 tests with
+  three ignored. All seven two-destination probes retained their expected
+  outcomes. Rustdoc passed 48 examples with four ignored and generated
+  the API docs with warnings denied.
 - **Unverified.** No native Windows or live provider run. Retry assumes
   stable Git attributes and configuration during verification. It does
   not reconstruct historical Git settings.
