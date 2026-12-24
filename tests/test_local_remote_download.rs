@@ -555,58 +555,10 @@ fn restore_rolls_back_earlier_labels_and_keeps_originals_when_rollback_fails() {
 }
 
 #[cfg(target_os = "linux")]
-fn rename_fault(physical: &Path) -> std::path::PathBuf {
-    let shim_source = physical.join("rename-fault.c");
-    let shim = physical.join("rename-fault.so");
-    fs::write(
-        &shim_source,
-        r#"
-#define _GNU_SOURCE
-#include <dlfcn.h>
-#include <errno.h>
-#include <stdlib.h>
-#include <string.h>
-static int ends(const char *text, const char *suffix) {
-    size_t n = strlen(text), m = strlen(suffix);
-    return n >= m && strcmp(text + n - m, suffix) == 0;
-}
-int rename(const char *from, const char *to) {
-    const char *root = getenv("PROJ_TEST_RENAME_ROOT");
-    if (root && strncmp(from, root, strlen(root)) == 0 &&
-        from[strlen(root)] == '/' && strstr(from, "/.proj-download-") &&
-        (ends(from, "/next") ||
-         (getenv("PROJ_TEST_FAIL_ROLLBACK") && ends(from, "/previous")))) {
-        errno = EIO;
-        return -1;
-    }
-    /* proj restore/get: fail one label's install, optionally every rollback. */
-    const char *label = getenv("PROJ_TEST_FAIL_NEW");
-    if (root && strncmp(from, root, strlen(root)) == 0 && strstr(from, "/.projr-get-") &&
-        ((label && strstr(from, label) && ends(from, "/new")) ||
-         (getenv("PROJ_TEST_FAIL_ROLLBACK") && ends(from, "/original")))) {
-        errno = EIO;
-        return -1;
-    }
-    int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
-    return real_rename(from, to);
-}
-"#,
-    )
-    .unwrap();
-    let compiled = Command::new("cc")
-        .args(["-shared", "-fPIC"])
-        .arg(&shim_source)
-        .args(["-ldl", "-o"])
-        .arg(&shim)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    shim
-}
+#[path = "common/rename_fault.rs"]
+mod rename_fault;
+#[cfg(target_os = "linux")]
+use rename_fault::rename_fault;
 
 #[cfg(target_os = "linux")]
 #[test]

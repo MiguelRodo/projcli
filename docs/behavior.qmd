@@ -572,9 +572,10 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes only reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
-existing whole-repository staging scope. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes reserved live
+`.projr/build.lock` paths and private download and installation folders (`.projr-get-` plus
+six ASCII letters or digits) at every repository depth from clean-state checks
+and staging. It rejects tracked claims and tracked files in these folders. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -1293,6 +1294,11 @@ for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`
 preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
+In development source, projects with DESCRIPTION also get a managed
+`.Rbuildignore` rule for files under private download and installation folders at any
+depth. A working-tree package build can otherwise include originals left
+behind by a failed rollback or cleanup.
+
 Production builds and directory initialization refresh the managed Git ignore
 rules for conventional credential files at any depth. A project with DESCRIPTION
 also gets root-anchored package exclusions for the same four names. See the
@@ -1434,10 +1440,24 @@ projcli differences: development builds fetch only with `dev.source: true`
 (decision D3; projr also fetches in dev builds); discovery propagates a remote
 that cannot be listed as an error rather than treating it as "not published"
 (decision D5; a missing Release or local archive is still "not published");
-installation stages only each changed label's planned writes beside its
-directory, verifies them, and applies every label's writes and deletions file by
-file with set-aside originals, so a failure part-way undoes every change (projr
-writes and deletes files in place without rollback); `version: current`
+installation stages each changed label's planned writes beside its directory
+and verifies them. Development source includes fetch records for current and
+updated labels in the same rollback operation, as in projr 0.27.0. The shared
+installer requests mode 0700 for Unix staging and ZIP extraction directories.
+Before deleting files it rejects native aliases of incoming parent directories
+to preserve existing directory permissions. If rollback cannot restore a parent,
+its files stay in the reported staging directory. A failure while installing
+records restores the previous data and records, with any
+unrecoverable original retained and reported. If cleanup fails after installation,
+the command reports the completed install and retained paths. The build stops
+before start hooks and Git staging. A later analysis failure keeps the completed
+fetch. Before installation, a build rejects planned writes and deletions
+that overlap managed recovery targets, including selected scripts and hooks.
+An unchanged script can share its input directory with files being updated.
+When an output and a planned input share a missing parent, recovery
+removes the new output and leaves the input and its parent in place.
+Process interruption can still leave partial changes.
+`version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.

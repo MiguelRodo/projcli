@@ -962,7 +962,7 @@ fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() 
 fn sibling_project_claims_are_preserved_but_never_staged() {
     let fixture = Fixture::new(false);
     let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
-    fs::write(fixture.root.join("analysis.py"), analysis + "\nPath('sibling/.projr').mkdir(parents=True)\nPath('sibling/.projr/build.lock').write_bytes(b'other active attempt')\nPath('sibling/result').write_bytes(b'whole repository scope')\n").unwrap();
+    fs::write(fixture.root.join("analysis.py"), analysis + "\nPath('sibling/.projr').mkdir(parents=True)\nPath('sibling/.projr/build.lock').write_bytes(b'other active attempt')\nPath('sibling/result').write_bytes(b'whole repository scope')\nfor name in ['.projr-get-notes', '.projr-get-a-b123']:\n    folder = Path('sibling') / name\n    folder.mkdir()\n    (folder / 'result').write_bytes(b'keep')\n").unwrap();
     fixture.git(&["add", "-A"]);
     fixture.git(&["commit", "-m", "sibling ownership fixture"]);
     let result = fixture.build(false);
@@ -982,6 +982,14 @@ fn sibling_project_claims_are_preserved_but_never_staged() {
         paths.lines().any(|path| path == "sibling/result"),
         "{paths}"
     );
+    for name in [".projr-get-notes", ".projr-get-a-b123"] {
+        assert!(
+            paths
+                .lines()
+                .any(|path| path == format!("sibling/{name}/result")),
+            "{paths}"
+        );
+    }
     assert_eq!(
         fs::read(fixture.root.join("sibling/.projr/build.lock")).unwrap(),
         b"other active attempt"
@@ -990,7 +998,11 @@ fn sibling_project_claims_are_preserved_but_never_staged() {
 
 #[test]
 fn tracked_sibling_control_files_are_rejected_before_analysis() {
-    for path in ["sibling/.projr/build.lock", "sibling/.projr/v1.2.4/forced"] {
+    for path in [
+        "sibling/.projr/build.lock",
+        "sibling/.projr/v1.2.4/forced",
+        "sibling/.projr-get-ABC123/aside/private",
+    ] {
         let fixture = Fixture::new(false);
         let reserved = fixture.root.join(path);
         fs::create_dir_all(reserved.parent().unwrap()).unwrap();

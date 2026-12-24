@@ -5971,6 +5971,102 @@ main on 28 November, checked with the commits API), static source:
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
 
+## Source installation with fetch records (projr 0.27.0)
+
+- **Same rollback boundary in development source.** Like
+  [projr's installer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1742-L1775)
+  and its [record writes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1929-L1939),
+  `proj source` and `build.source` retain original inputs and records
+  until installation completes. A later analysis failure keeps both.
+- **Different mechanism.** The CLI stages records as the final destination
+  of its per-file installer. It checks existing records for write access
+  and preserves file permissions and the old bytes of hard-linked aliases.
+  Empty parents needed for incoming files stay in place. Other directories
+  emptied by deletions move aside with the files so rollback restores
+  private directory permissions too. This also affects restore and get.
+- **Evidence.** In `tests/test_source.rs`, an unprivileged two-label update
+  from v1.2.4 to v1.2.5 previously left the new bytes and a stale record.
+  Tests cover read-only records, failure during record installation, retry,
+  permissions, aliases and a later analysis failure. In
+  `tests/test_restore_get.rs`, rollback and a successful replacement each
+  changed a private directory from 0700 to 0755 before the fix.
+- **Different safeguards in development source.** Round 1 review found
+  that the staging folders could expose private records and that a native
+  alias could bypass the check for a parent needed by incoming files.
+  The shared installer now requests mode 0700 when creating Unix stages and
+  the download workspace. It checks incoming parent spellings against native
+  names before deleting files in that destination.
+- **Round 1 evidence.** Under Linux umask 022 the rename fixture in
+  `tests/test_source.rs` observed stages created as 0755 before the fix.
+  It checks both requested and actual mode 0700, observes the successful
+  `raw-copy.json` install, then fails the `raw-data.json` rename and checks
+  both original records and data files before retrying. The restore test
+  distinguishes `Sub` from `sub` on Linux. **Unverified locally** on a
+  case-insensitive Unix volume, where the test requires refusal and the
+  original private folder and bytes.
+- **Round 2 review and evidence.** Three Linux regressions in
+  `tests/test_restore_get.rs` failed before the fixes under umask 022.
+  A failed parent rename let rollback recreate a private folder. Direct
+  renames now leave the child in the reported 0700 stage when that happens.
+  ZIP extraction used a separate 0755 folder and now shares the private
+  directory builder. Updating 32 existing sample folders with one obsolete
+  file opened their common root 35 times. Reusing exact parent names from
+  the rechecked inventory avoids one scan per known folder. Unfamiliar names
+  still undergo native alias checks. The separate file-prefix search in
+  `commit` is unchanged.
+- **Round 3 review and evidence.** In development source, cleanup failures
+  after installation leave the completed fetch in place and report all failed
+  staging paths. The Linux `test_source` fault fixture denied removal of the
+  previous record. The build formerly succeeded. It now stops before the pre
+  hook with unchanged Git index and HEAD. A subsequent build commits without
+  the retained original. This extra Git guard reserves `.projr-get-` plus six
+  ASCII letters or digits, matching tempfile 3.27.0. `test_real_git_publication`
+  checks tracked private files and similarly named ordinary folders.
+  Replacing `old/data` with `new/data` under 32 existing samples previously
+  caused 35 root scans. `test_restore_get` now verifies fewer than 32. Missing
+  parents and paths blocked by files skip enumeration. Existing unfamiliar
+  parents still require the native spelling check. The separate inventory
+  prefix search in `commit` remains unchanged.
+- **Package exclusion (different, development source).** Review found
+  that a working-tree R package could include private originals despite
+  the Git guard. The CLI extends [projr's managed rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L59-L160)
+  with the installer's prefix and suffix length. A local synthetic
+  `R CMD build` probe with Git disabled previously packaged
+  `.projr-get-Ab1234/aside/data.csv`. After the change, only the
+  `.projr-get-notes` control remained of those two folders.
+  `tests/test_ignore_managed_block.rs` checks nested and root paths,
+  suffix lengths and unrelated names. This requires a refreshed managed
+  block and does not remove leftover files from disk.
+- **Round 4 review and evidence (development source).** The Linux
+  `test_source` Git fixture placed the child process's temporary directory
+  in an unignored `scratch/`. Git committed two copies from the download
+  workspace despite ignoring `input/`. Downloads now share the installation
+  prefix and the existing Git and managed R package exclusions. The Git
+  test verifies a fresh download and checks the commit. **Remaining gap.**
+  The same synthetic commit contained a separate run-context file with
+  project paths and profiles. Other temporary files remain outside this rule.
+  Keep temporary storage outside the checkout.
+  A first fetch under `work/input` also disappeared when a failed build
+  recovered the previously absent `work/results` by removing `work`.
+  Recovery now stops expanding missing paths at a parent shared with a
+  planned input. The regression checks the failed output is gone and both
+  the input bytes and their record remain. The managed and native artifact
+  captures use the same overlap check, including after acquiring claims.
+- **Round 5 review (different safeguard, development source).** The
+  `test_source` two-version regression reproduced a failed build restoring
+  the v1.2.4 selected script while leaving a v1.2.5 fetch record. Recovery
+  planning checks each affected directory's actual writes and deletions
+  against its recovery targets before installation. It uses the same
+  overlap check as missing-parent protection. The test checks rejection
+  of script replacement and hook deletion with unchanged files and record.
+  Controls cover a skipped `if-empty` fetch and a successful sibling
+  update with an unchanged selected script. Standalone `proj source` has
+  no build recovery targets and keeps its existing behavior.
+- **Ponytail review.** The existing installer already retains originals.
+  Using it for the records avoids a second rollback mechanism. This covers
+  ordinary errors. Crash recovery and changes by uncoordinated writers
+  remain outside the guarantee. The comparison uses pinned upstream source.
+
 ## Per-file installation and build.source fingerprint (29 November 2026)
 
 Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).

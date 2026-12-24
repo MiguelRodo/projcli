@@ -359,7 +359,15 @@ ID and is removed on normal completion. A crashed process may leave a stale clai
 confirm the project has no active build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. Development-source publication attempt logs are described below.
+by the build's optional Git integration.
+
+In development source, if [input fetching](source.qmd) finishes but cleanup
+fails, the build stops before start hooks and Git staging. The installed data
+and records stay in place. Check the reported folders for private originals
+before using Git manually. Later builds exclude folders named `.projr-get-`
+plus six ASCII letters or digits at any repository depth and reject tracked
+files inside them. For packages, the [managed R exclusion](ignore.qmd)
+also keeps their contents out of working-tree source tarballs.
 
 
 ## Exact development-version recovery

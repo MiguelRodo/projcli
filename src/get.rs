@@ -8,7 +8,7 @@
 //! updated file by file: only new or changed files move in and only files the
 //! snapshot lacks are removed (when allowed), so unchanged files keep their
 //! inode, timestamps and hard links. Each overwritten or deleted file is first
-//! moved aside; if a later step fails every change is undone, and an original
+//! moved aside; if installation fails every change is undone, and an original
 //! that cannot be moved back is kept and its path reported. This is not crash
 //! atomic: an interrupted process can leave a label partly updated.
 //!
@@ -369,9 +369,10 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = tempfile::Builder::new()
-        .prefix("projr-get-")
-        .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let directory = crate::path_safety::private_directory(
+        &fs::canonicalize(std::env::temp_dir())?,
+        STAGE_PREFIX,
+    )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -870,6 +871,9 @@ pub(crate) struct Stage {
     pub(crate) delete: Vec<String>,
 }
 
+/// Reserved prefix for download workspaces and installation stages.
+pub(crate) const STAGE_PREFIX: &str = ".projr-get-";
+
 impl Stage {
     /// A private staging directory beside `path`, on the same filesystem as the
     /// destination's parent so files move in and aside by rename.
@@ -879,9 +883,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: tempfile::Builder::new()
-                .prefix(".projr-get-")
-                .tempdir_in(parent)?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), STAGE_PREFIX)?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -893,21 +895,6 @@ impl Stage {
         Utf8PathBuf::try_from(self.directory.path().join("new"))
             .context("Staging path must be UTF-8")
     }
-}
-
-/// Removes the empty directories left above `relative` inside `root`, never
-/// `root` itself.
-fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
-    let mut current = Utf8Path::new(relative).parent();
-    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
-        let path = root.join(directory);
-        if fs::read_dir(&path)?.next().is_some() {
-            break;
-        }
-        fs::remove_dir(&path)?;
-        current = directory.parent();
-    }
-    Ok(())
 }
 
 /// One local change made by [`commit`], undone in reverse order on failure.
@@ -965,9 +952,50 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         });
         Ok(())
     };
+    // Keep parents needed by incoming files, even when deletion of the
+    // last old file temporarily leaves a private directory empty.
+    let parents: std::collections::HashSet<_> = stage
+        .write
+        .iter()
+        .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
+        .collect();
+    if !stage.delete.is_empty() && !parents.is_empty() {
+        // The rechecked inventory already supplies exact native spellings.
+        let known: std::collections::HashSet<_> = stage
+            .existing
+            .iter()
+            .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
+            .collect();
+        for parent in parents.difference(&known) {
+            // A missing parent cannot alias a native entry. Mirror writes
+            // may also replace a file blocking this path.
+            match fs::symlink_metadata(path.join(parent)) {
+                Ok(_) => crate::path_safety::validate_native_names(path, parent.as_str(), true)?,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Cannot inspect {}", path.join(parent)));
+                }
+            }
+        }
+    }
     for name in &stage.delete {
         set_aside(name, changes)?;
-        prune_empty(path, name)?;
+        // Move empty parents too. Recreating them on rollback can expose
+        // previously private files through the default directory mode.
+        for parent in Utf8Path::new(name).ancestors().skip(1) {
+            if parent.as_str().is_empty()
+                || parents.contains(parent)
+                || fs::read_dir(path.join(parent))?.next().is_some()
+            {
+                break;
+            }
+            set_aside(parent.as_str(), changes)?;
+        }
     }
     let new = base.join("new");
     for name in &stage.write {
@@ -988,10 +1016,10 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// changed since it was staged. Only the stages' new or changed files move in
 /// and only their deletions are removed; unchanged files are not touched. Each
 /// overwritten or deleted local file is first moved aside beside its
-/// destination. If a later step fails, every change is undone in reverse order;
+/// destination. If installation fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated.
+/// updated. A cleanup error reports the completed install and retained stages.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
@@ -1020,13 +1048,19 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         apply(position, stage, &paths[stage.index], &mut changes)
     });
     let Err(failure) = result else {
-        // Removing the stages discards the set-aside originals.
+        // Cleanup can already have discarded some originals. Never roll back here.
+        let mut failures = Vec::new();
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
-            if stage.directory.close().is_err() {
-                eprintln!("Could not remove the private staging folder {directory}.");
+            if let Err(error) = stage.directory.close() {
+                failures.push(format!("{directory} ({error})"));
             }
         }
+        anyhow::ensure!(
+            failures.is_empty(),
+            "Installation completed, but private staging cleanup failed. Check retained folders before staging files in Git: {}",
+            failures.join(", ")
+        );
         return Ok(());
     };
     let mut kept = std::collections::BTreeSet::new();
@@ -1044,11 +1078,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
                 }
             }
             Change::Aside { stage, path, aside } => {
-                let restored = path
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&aside, &path));
-                if restored.is_err() {
+                // Parents roll back first. Never recreate a missing one with default permissions.
+                if fs::rename(&aside, &path).is_err() {
                     kept.insert(stage);
                 }
             }

@@ -1145,6 +1145,50 @@ fn restore_updates_only_changed_files_and_keeps_hard_links() {
 
 #[cfg(unix)]
 #[test]
+fn clear_refuses_a_native_alias_of_a_private_parent() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    build(&root);
+    let input = root.join("input");
+    let private = input.join("Sub");
+    fs::rename(input.join("sub"), input.join("old")).unwrap();
+    fs::rename(input.join("old"), &private).unwrap();
+    fs::rename(private.join("notes.txt"), private.join("old.txt")).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let alias = input.join("sub").exists();
+    let output = proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--label",
+            "raw-data",
+            "--clear",
+        ],
+    );
+    if alias {
+        let error = failure(output);
+        assert!(
+            error.contains("Ambiguous native filesystem alias"),
+            "{error}"
+        );
+        assert_eq!(fs::read(private.join("old.txt")).unwrap(), b"nested");
+        assert!(!private.join("notes.txt").exists());
+        assert_eq!(
+            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    } else {
+        success(output);
+        assert!(!private.exists());
+        assert_eq!(fs::read(input.join("sub/notes.txt")).unwrap(), b"nested");
+    }
+    assert!(no_staging_left(&root));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_failure_part_way_undoes_earlier_files_and_labels() {
     use std::os::unix::fs::PermissionsExt;
     let (_temporary, root) = project("store");
@@ -1154,6 +1198,18 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
     age(&data);
     let before = identity(&data);
     fs::write(root.join("results/result.txt"), "changed").unwrap();
+    let shared_parent = root.join("input/sub");
+    fs::set_permissions(&shared_parent, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(
+        shared_parent.join("notes.txt"),
+        shared_parent.join("extra.txt"),
+    )
+    .unwrap();
+    let private = root.join("input/private");
+    fs::create_dir_all(private.join("nested")).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(private.join("nested/local.csv"), "private").unwrap();
+    let original_dir = fs::metadata(&private).unwrap();
     // The output directory cannot be written, so its update fails after
     // raw-data has already been updated.
     let results = root.join("results");
@@ -1184,6 +1240,14 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
         fs::read(root.join("results/result.txt")).unwrap(),
         b"changed"
     );
+    assert_eq!(
+        fs::read(private.join("nested/local.csv")).unwrap(),
+        b"private"
+    );
+    assert_eq!(
+        fs::metadata(&private).unwrap().permissions().mode(),
+        original_dir.permissions().mode()
+    );
     assert!(no_staging_left(&root));
     success(proj(
         &root,
@@ -1196,6 +1260,14 @@ fn a_failure_part_way_undoes_earlier_files_and_labels() {
             "--clear",
         ],
     ));
+    assert_eq!(
+        fs::read(shared_parent.join("notes.txt")).unwrap(),
+        b"nested"
+    );
+    assert_eq!(
+        fs::metadata(&shared_parent).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
     assert_eq!(fs::read(&data).unwrap(), b"abc");
     assert_eq!(fs::read(root.join("results/result.txt")).unwrap(), b"first");
 }
@@ -1644,6 +1716,103 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
         "unrecorded"
     );
     assert!(paths.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn downloaded_zip_extraction_root_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    let (zip, _) =
+        proj::github_zip::directory_zip(Utf8Path::from_path(&root.join("input")).unwrap()).unwrap();
+    let tree =
+        proj::github_zip::extract_zip(Utf8Path::from_path(zip.path()).unwrap(), 1024).unwrap();
+    assert_eq!(
+        fs::metadata(tree.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[path = "common/rename_fault.rs"]
+mod rename_fault;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_parent_rollback_keeps_children_in_the_reported_private_stage() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temporary, root) = project("store");
+    build(&root);
+    let private = root.join("input/private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(private.join("old.csv"), "private").unwrap();
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    let error = failure(
+        command(&root)
+            .args(["restore", "--destination", "local:arch", "--clear"])
+            .env("LD_PRELOAD", rename_fault::rename_fault(temporary.path()))
+            .env("PROJ_TEST_RENAME_ROOT", &root)
+            .env("PROJ_TEST_FAIL_PARENT", "1")
+            .output()
+            .unwrap(),
+    );
+    assert!(error.contains("Original files retained in"), "{error}");
+    assert!(!private.exists(), "{error}");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+    let stage = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".projr-get-")
+        })
+        .unwrap();
+    assert!(error.contains(stage.to_str().unwrap()), "{error}");
+    assert_eq!(
+        fs::metadata(&stage).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::read(stage.join("aside/private/old.csv")).unwrap(),
+        b"private"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn known_parents_do_not_each_rescan_all_siblings() {
+    let (temporary, root) = project("store");
+    let input = root.join("input");
+    for i in 0..32 {
+        let folder = input.join(format!("sample-{i}"));
+        fs::create_dir_all(folder.join("new")).unwrap();
+        fs::write(folder.join("new/data"), "wanted").unwrap();
+    }
+    build(&root);
+    for i in 0..32 {
+        let folder = input.join(format!("sample-{i}"));
+        fs::rename(folder.join("new"), folder.join("old")).unwrap();
+    }
+    fs::write(input.join("obsolete"), "remove").unwrap();
+    let result = command(&root)
+        .args(["restore", "--destination", "local:arch", "--clear"])
+        .env("LD_PRELOAD", rename_fault::rename_fault(temporary.path()))
+        .env("PROJ_TEST_COUNT_DIR", &input)
+        .output()
+        .unwrap();
+    let scans = String::from_utf8_lossy(&result.stderr)
+        .matches("opened watched directory")
+        .count();
+    success(result);
+    assert!((1..32).contains(&scans), "{scans} root scans");
+    assert!(!input.join("obsolete").exists());
+    assert_eq!(
+        fs::read(input.join("sample-31/new/data")).unwrap(),
+        b"wanted"
+    );
 }
 
 #[test]
