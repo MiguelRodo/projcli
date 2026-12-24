@@ -817,22 +817,23 @@ fn plan_remote(
     Ok(())
 }
 
-/// Whether recorded files came from the same download selection: exactly the
-/// selected names without extraction; with extraction, every selected non-ZIP
-/// name and no selected ZIP itself (it would have been unzipped).
-fn same_selection(recorded: &Files, names: &[&Utf8Path], extract: bool) -> bool {
+/// Require exact selected names unless ZIP extraction replaced them with members.
+fn same_selection(files: &Files, names: &[&Utf8Path], extract: bool) -> bool {
     let recorded: std::collections::BTreeSet<&str> =
-        recorded.iter().map(|(name, _)| name.as_str()).collect();
-    if !extract {
+        files.iter().map(|(name, _)| name.as_str()).collect();
+    let is_zip = |name: &&Utf8Path| {
+        name.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    };
+    if !extract || !names.iter().any(is_zip) {
         return recorded.len() == names.len()
             && names.iter().all(|name| recorded.contains(name.as_str()));
     }
-    names.iter().all(|name| {
-        let zip = name
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
-        recorded.contains(name.as_str()) != zip
-    })
+    // Member names cannot prove ZIP identity. Keep the old heuristic only for bare MD5.
+    files.iter().all(|(_, hash)| !hash.contains(':'))
+        && names
+            .iter()
+            .all(|name| recorded.contains(name.as_str()) != is_zip(name))
 }
 
 enum Payload<'a> {

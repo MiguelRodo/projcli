@@ -240,6 +240,19 @@ pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<O
     Ok(None)
 }
 
+/// Find the first archived list matching the project's snapshot identity.
+pub(crate) fn matching_archive_files(
+    sources: &[Source],
+    label: &str,
+    id: &str,
+) -> Result<Option<Files>> {
+    sources
+        .iter()
+        .filter(|source| matches!(source.kind, Kind::Local { .. } | Kind::Github { .. }))
+        .find_map(|source| matching_files(source, label, id).transpose())
+        .transpose()
+}
+
 /// Versions in a store's index sharing `id`; a later upload can repair an archive.
 fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
@@ -1111,17 +1124,11 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        let snapshots = request
+        let mut snapshots = request
             .sources
             .iter()
             .map(|source| snapshot(&source.store, &source.csv, label, request.version))
             .collect::<Result<Vec<_>>>()?;
-        let formats = snapshots
-            .iter()
-            .flatten()
-            .find_map(|s| s.files.as_deref())
-            .unwrap_or_default();
-        let existing = hash_dir_like(path, label, formats)?;
         let mut ids = snapshots
             .iter()
             .flatten()
@@ -1133,6 +1140,20 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
                 request.version
             );
         }
+        // Only an ID recorded by the project can fill a missing exact-version list.
+        if snapshots.iter().flatten().all(|snap| snap.files.is_none())
+            && request.sources.first().is_some_and(Source::metadata_like)
+            && let Some(Some(project)) = snapshots.first_mut()
+            && let Some(id) = &project.id
+        {
+            project.files = matching_archive_files(request.sources, label, id)?;
+        }
+        let formats = snapshots
+            .iter()
+            .flatten()
+            .find_map(|s| s.files.as_deref())
+            .unwrap_or_default();
+        let existing = hash_dir_like(path, label, formats)?;
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
             if let Kind::Zenodo { label: own, .. } = &source.kind
                 && own != label

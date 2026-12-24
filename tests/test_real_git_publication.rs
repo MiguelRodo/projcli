@@ -2229,6 +2229,26 @@ fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
         "{report}"
     );
 
+    // Only the earlier indexed version has the list and payload for Git's ID.
+    let archive = root.join("_archive");
+    let csv = archive.join("manifest.csv");
+    let mut rows = proj::manifest::read(&csv).unwrap();
+    rows.retain(|row| row.label == "raw-other");
+    rows[0].version = "v1.9.0".into();
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    fs::remove_file(csv).unwrap();
+    fs::rename(
+        archive.join("raw-other/v2.0.0"),
+        archive.join("raw-other/v1.9.0"),
+    )
+    .unwrap();
+    let result = f.replay("older", &["--version", "2.0.0"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
     fs::write(
         f.root.join("start.py"),
         "open('raw/in', 'w').write('abd')\n",
@@ -2241,6 +2261,18 @@ fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
     assert!(!result.status.success());
     assert!(
         error.contains("differs from the recorded release after start hooks"),
+        "{error}"
+    );
+
+    // An older match cannot override a conflicting exact-version identity.
+    rows[0].version = "v2.0.0".into();
+    rows[0].hash = format!("sha256:{}", store::sha256_hex(b"different"));
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    let result = f.replay("conflict", &["--version", "2.0.0", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("Sources disagree about raw-other"),
         "{error}"
     );
 }

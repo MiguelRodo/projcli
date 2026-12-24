@@ -248,6 +248,7 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
         zip.write_all(b"top").unwrap();
         zip.finish().unwrap();
     }
+    let hash = sha256(archive.get_ref());
     let mut routes = Routes::new();
     routes.insert(
         "/bundle.zip".into(),
@@ -295,6 +296,27 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
     .unwrap();
     let error = failure(proj(&root, &["source", "--remote", "url:data"]));
     assert!(error.contains("cannot leave HTTPS"), "{error}");
+
+    // A legacy pin reuses extracted members. A tagged list cannot prove ZIP selection.
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/bundle.zip\", extract: true, sha256: {hash}}}",
+            server.base
+        ),
+        "{data: {cue: if-change}}",
+    );
+    let path = root.join(".projr/source/raw-data.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["version"] = hash.into();
+    fs::write(&path, record.to_string()).unwrap();
+    let hits = server.hits.load(Ordering::SeqCst);
+    success(proj(&root, &["build"]));
+    assert_eq!(server.hits.load(Ordering::SeqCst), hits);
+    record["files"]["c.txt"] = format!("sha256:{}", sha256(b"top")).into();
+    fs::write(&path, record.to_string()).unwrap();
+    success(proj(&root, &["build"]));
+    assert_eq!(server.hits.load(Ordering::SeqCst), hits + 1);
 }
 
 #[test]

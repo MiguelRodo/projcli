@@ -1485,6 +1485,11 @@ base comes only from the process environment. `proj restore` without
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
 
+For pinned URL and published Zenodo downloads, a selection without ZIP
+extraction must match the saved filenames exactly. Extracted member names
+cannot establish ZIP identity. Tagged records therefore require a fresh ZIP
+download. Legacy bare MD5 records retain the [name check](cli/source.qmd).
+
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
 licence writer); `sync-purge` behaves as `sync-diff`, as in projr.

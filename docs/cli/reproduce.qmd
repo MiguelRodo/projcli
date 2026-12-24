@@ -72,7 +72,9 @@ proj --project ./study reproduce --version 1.2.4 --destination release-data
 ```
 
 A missing file list may be recovered from an archive when its snapshot ID
-agrees with the build's Git record. A conflicting manifest or damaged payload
+agrees with the build's Git record. If no list is available at the requested
+version, an earlier indexed version with the same ID can supply both the
+tagged list and the raw files. A conflicting manifest or damaged payload
 fails the replay before any analysis or hooks. Recovery writes to the disposable
 baseline and new checkout. It leaves the source's assets and working data in place.
 

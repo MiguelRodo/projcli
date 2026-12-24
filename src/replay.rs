@@ -216,10 +216,7 @@ fn prepare_inputs(
         }
         // Retain the archive's digest formats for the post-hook input check.
         for (label, id) in missing_lists {
-            let expected = sources[1..]
-                .iter()
-                .find_map(|source| get::matching_files(source, &label, &id).transpose())
-                .transpose()?
+            let expected = get::matching_archive_files(&sources, &label, &id)?
                 .with_context(|| format!("Missing archived input inventory for {label}"))?;
             inputs.insert(label, expected);
         }
