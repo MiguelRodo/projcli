@@ -3541,7 +3541,8 @@ fn working_tree_package_omits_retained_outputs_even_after_switching_caches() {
             "writeLines(untar(commandArgs(TRUE)[1], list = TRUE, tar = 'internal'))",
             "--args",
         ])
-        .arg(delivery.join("package/v1.2.4/artpkg_1.2.4.tar.gz"))
+        .current_dir(&delivery)
+        .arg("package/v1.2.4/artpkg_1.2.4.tar.gz")
         .output()
         .unwrap();
     assert!(

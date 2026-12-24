@@ -1071,6 +1071,15 @@ Amended exact-head CI and independent re-review remain required.
   checks direct relative and absolute files, directory and glob selections.
   Six Linux suites passed 95 tests with three ignored. Rustdoc passed
   48 examples with four ignored. Native Windows case handling awaits CI.
+- **Ponytail review, Windows package build.** At
+  [454fbec](https://github.com/MiguelRodo/projcli/blob/454fbec7bf58810580b898ae85aa297c515ec6a6/src/release_artifacts.rs#L176-L192)
+  the Windows working-tree tarball test failed during R's `DESCRIPTION`
+  check. The commit extraction used an ordinary temporary path and passed.
+  Both sources now go through the existing drive and UNC conversion at the
+  R command boundary. Rust keeps the canonical paths for filesystem checks.
+  The test lists the tarball relative to the delivery directory to keep the
+  same Windows prefix out of R's archive reader. Native Windows verification
+  remains pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 
