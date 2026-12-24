@@ -93,6 +93,11 @@ error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`). Without `--remote` it uses
 restore's default, including each label's recorded Zenodo record.
 
+In development source, `proj source` and `build.source` reject destinations at
+or below the project's `VERSION` and `DESCRIPTION` paths, including case
+variants, even when those files are absent. This includes paths where staging
+would create a protected directory before following `..`.
+
 `proj source` holds the project's build claim (`.projr/build.lock`), so it cannot
 run during a build or alongside a restore. The result lists each label:
 

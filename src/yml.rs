@@ -1120,6 +1120,12 @@ pub(crate) fn base_configuration_path(base_dir: &Utf8Path) -> anyhow::Result<Opt
 }
 
 pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> {
+    anyhow::ensure!(
+        fs::metadata(path)
+            .with_context(|| format!("Failed to read configuration {path}"))?
+            .is_file(),
+        "Configuration must resolve to a regular file: {path}"
+    );
     let content =
         fs::read_to_string(path).with_context(|| format!("Failed to read configuration {path}"))?;
     // YAML's mapping visitor rejects duplicate keys; JSON's visitor overwrites them.

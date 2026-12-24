@@ -90,7 +90,7 @@ flowchart TB
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: archive version check"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
+  Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install raw inputs and records<br/>together, roll both back on install error<br/>and keep both after later failure"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
@@ -145,7 +145,10 @@ flowchart TB
   distribution restores the file's exact bytes. The frozen plan is not reread.
 - Development source (projr 0.9 `build.source` slice): after the archive version
   check, production builds plan their `build.source` fetches (projr
-  `R/build.R:563-566`): remote metadata is read and needed files are downloaded
+  `R/build.R:563-566`). Before staging, projcli rejects input destinations
+  that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
+  directories those links need to traverse before `..`.
+  Remote metadata is read and needed files are downloaded
   and MD5-verified into private staging, and local edits since the last fetch
   stop the build there. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw

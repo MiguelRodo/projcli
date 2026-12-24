@@ -370,15 +370,6 @@ pub fn initialize(mut options: InitOptions) -> anyhow::Result<()> {
             );
         }
     }
-    let combined = crate::yml::merged_configuration_from(&root, None, false)?;
-    let settings: crate::yml::SettingsConfig = combined
-        .get("settings")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let sync_description = settings.sync_description_version.unwrap_or(true);
-    crate::version::diagnose_description(&root, sync_description)?;
     let need_metadata = !root.join(readme).exists()
         || (options.desc && !state.description)
         || (options.citation && !state.citation);
@@ -511,6 +502,8 @@ pub fn initialize(mut options: InitOptions) -> anyhow::Result<()> {
         !want_git || state.git_available,
         "Install real Git before requesting Git initialization"
     );
+    let (claim, sync_description) = crate::version::claim_version_writer(&root)?;
+    crate::version::diagnose_description(&root, sync_description)?;
     if root.join("VERSION").exists() {
         anyhow::ensure!(
             crate::version::version_get_from(&root).is_some(),
@@ -552,7 +545,7 @@ pub fn initialize(mut options: InitOptions) -> anyhow::Result<()> {
         description.push_str("Encoding: UTF-8\n");
         create(&root, "DESCRIPTION", description.as_bytes())?;
     }
-    crate::init::init_version()?;
+    crate::init::init_version_at(&root, sync_description)?;
     if sync_description {
         let version = crate::version::version_get_from(&root)
             .context("Initialization requires valid VERSION")?;
@@ -562,6 +555,7 @@ pub fn initialize(mut options: InitOptions) -> anyhow::Result<()> {
             crate::fs_utils::replace_managed_file(&root.join("DESCRIPTION"), bytes)?;
         }
     }
+    drop(claim);
     crate::init::init_directories()?;
     let mut body = if options.readme_rmd {
         format!(

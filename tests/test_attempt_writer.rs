@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn command(root: &Path) -> Command {
+fn project_command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
     command
         .current_dir(root)
-        .args(["build", "--patch", "--non-interactive", "--project"])
+        .args(["--non-interactive", "--project"])
         .arg(root)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
@@ -21,9 +21,66 @@ fn command(root: &Path) -> Command {
     command
 }
 
+fn command(root: &Path) -> Command {
+    let mut command = project_command(root);
+    command.args(["build", "--patch"]);
+    command
+}
+
 fn fixture(root: &Path, scripts: &str) {
     fs::write(root.join("_projr.yml"), format!("directories:\n  cache: {{path: cache}}\nbuild:\n  scripts: {scripts}\n  git: false\n  restrictions:\n    not_behind: false\n")).unwrap();
     fs::write(root.join("VERSION"), b"v1.2.3-7\n").unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn version_writers_reject_named_pipes_and_release_the_claim() {
+    use std::os::unix::fs::FileTypeExt;
+    for (name, args) in [
+        ("VERSION", &["version", "set", "1.2.3"][..]),
+        ("DESCRIPTION", &["init", "version"]),
+        ("VERSION", &["init", "version"]),
+        ("_projr-local.yml", &["init", "version"]),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        if name == "_projr-local.yml" {
+            fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        }
+        let pipe = root.join(name);
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = project_command(&root)
+            .args(args)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("{args:?} blocked on {name}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("regular file"),
+            "{error}"
+        );
+        assert!(pipe.symlink_metadata().unwrap().file_type().is_fifo());
+        assert!(!root.join(".projr/build.lock").exists());
+        if name == "DESCRIPTION" {
+            assert!(!root.join("VERSION").exists());
+        }
+    }
 }
 
 #[test]
@@ -31,6 +88,8 @@ fn concurrent_attempt_is_rejected_then_a_fresh_identity_can_succeed() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
     fixture(&root, "[analysis.py]");
+    let description = b"Package: example\nVersion: 1.2.3.7\n";
+    fs::write(root.join("DESCRIPTION"), description).unwrap();
     fs::write(
         root.join("analysis.py"),
         r#"from pathlib import Path
@@ -65,12 +124,28 @@ while not Path('continue').exists():
     let second = command(&root).output().unwrap();
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("project build writer"));
+    let mut setter = project_command(&root);
+    setter.args(["--machine", "version", "set", "9.9.9"]);
+    let blocked = setter.output().unwrap();
+    let query = project_command(&root)
+        .args(["version", "get"])
+        .output()
+        .unwrap();
+    let description_during = fs::read(root.join("DESCRIPTION")).unwrap();
+    let version_during = fs::read(root.join("VERSION")).unwrap();
     assert_eq!(fs::read(root.join(".projr/build.lock")).unwrap(), claim);
     assert!(root.join(".projr/v1.2.4/manifest.csv").is_file());
     assert_eq!(fs::read_dir(root.join(".projr")).unwrap().count(), 2);
-    assert_eq!(fs::read(root.join("VERSION")).unwrap(), during);
     fs::write(root.join("continue"), b"release").unwrap();
     assert!(first.wait().unwrap().success());
+    assert!(!blocked.status.success());
+    let envelope: serde_json::Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "command_failed");
+    assert!(query.status.success());
+    assert_eq!(String::from_utf8(query.stdout).unwrap().trim(), "v1.2.3.7");
+    assert_eq!(description_during, description);
+    assert_eq!(version_during, during);
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.4-1\n");
     assert!(!root.join(".projr/build.lock").exists());
     assert_eq!(
         fs::read_dir(root.join(".projr/attempts")).unwrap().count(),
@@ -95,6 +170,13 @@ while not Path('continue').exists():
         fs::read(root.join(".projr/keep")).unwrap(),
         b"unrelated existing state"
     );
+    assert!(setter.output().unwrap().status.success());
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v9.9.9\n");
+    assert_eq!(
+        fs::read(root.join("DESCRIPTION")).unwrap(),
+        b"Package: example\nVersion: 9.9.9\n"
+    );
+    assert!(!root.join(".projr/build.lock").exists());
 }
 
 #[test]
@@ -105,6 +187,8 @@ fn stale_claim_and_invalid_configuration_preserve_exact_prior_state() {
     fs::create_dir(root.join(".projr")).unwrap();
     fs::write(root.join(".projr/build.lock"), b"opaque prior owner").unwrap();
     let before = fs::read(root.join("VERSION")).unwrap();
+    let project = camino::Utf8Path::from_path(&root).unwrap();
+    assert!(proj::version_set_at(project, "9.9.9").is_err());
     let result = command(&root).output().unwrap();
     assert!(!result.status.success());
     assert_eq!(fs::read(root.join("VERSION")).unwrap(), before);
@@ -115,6 +199,8 @@ fn stale_claim_and_invalid_configuration_preserve_exact_prior_state() {
     fs::remove_file(root.join(".projr/build.lock")).unwrap();
     fs::remove_dir(root.join(".projr")).unwrap();
     fs::write(root.join("_projr.yml"), b"broken: [").unwrap();
+    assert!(proj::version_set_at(project, "9.9.9").is_err());
+    assert!(!root.join(".projr/build.lock").exists());
     assert!(!command(&root).output().unwrap().status.success());
     assert!(!root.join(".projr/build.lock").exists());
     assert_eq!(
