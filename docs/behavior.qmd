@@ -594,7 +594,10 @@ sends the remaining destinations from it once the upstream contains the build
 commit and the destination settings are unchanged.
 
 For each local `latest` destination the receipt binds the original preflight
-history and selected file inventory to the send settings. Retry checks both
+history and selected file inventory to the send settings. Before hooks, a
+push-first build takes one writer claim per existing destination for both
+reads and releases it immediately afterwards. A busy claim stops the build.
+An absent destination counts as empty without being created. Retry checks both
 history tables and `VERSION` under the destination claim. A pending send also
 requires unchanged files and full/empty directory presence. The installer
 rechecks these conditions under its own claim. Before writing

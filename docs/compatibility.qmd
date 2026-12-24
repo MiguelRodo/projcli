@@ -132,6 +132,9 @@ below. Local R/Docker workloads have not been run.
   `VERSION` and the ordered completed builds to the send plan for each local
   `latest` destination. A further digest covers each selected label's sorted
   file names and MD5 hashes and the presence of both full and empty variants.
+  Push-first preflight holds one writer claim for both reads at each existing
+  destination and releases it before hooks. A missing root establishes absence
+  for all children without creating directories or reading them separately.
   Pending sends compare this inventory under the retry and installation claims.
   This adds a pre-analysis scan and a scan before installation even with
   `inspect: none`. Completed sends skip these scans on retry. Under the claim
@@ -143,7 +146,7 @@ below. Local R/Docker workloads have not been run.
   rehashing the completed destination's data or checking its manifest store
   for later edits.
 - **Tests.** In `tests/test_real_git_publication.rs`, checkout A pushed
-  `v1.2.4` but a busy claim prevented its send. Checkout B then published
+  `v1.2.4` but a claim taken during analysis prevented its send. Checkout B then published
   `v1.2.5` to the shared directory with the default archive checks enabled.
   Before this fix A replaced B's result with its own. The regression checks
   refusal and preservation of B's bytes, advertisement, both histories and
@@ -155,9 +158,11 @@ below. Local R/Docker workloads have not been run.
   Two real-Git regressions simulate interrupted publication before the
   first CSV write, changed files with intact history and a removed `raw-empty`
   marker. Restoring the pending files and marker permits legitimate reuse.
-  Local runs passed all seven latest retry tests, 59 real-Git tests overall
+  Local runs passed all eight latest retry tests, 60 real-Git tests overall
   (three ignored), 33 configured local and 35 mocked GitHub publication
-  tests, 48 doctests (four ignored), strict rustdoc and the command help check.
+  tests, 48 doctests (four ignored) and strict rustdoc. A disposable two-case
+  probe confirmed a busy baseline prevented analysis and push, while a later
+  claim allowed the push and retry published the new files as v1.2.4.
 - **Ponytail full review.** Checking the build ID and project version alone
   accepted conflicting directory versions. Independent review also reproduced
   acceptance of a missing `sync-diff` advertisement and an invented earlier
@@ -168,7 +173,11 @@ below. Local R/Docker workloads have not been run.
   hashes now rules out restarting, even if files and history are restored.
   A separate failure before the writer saves its intent left changed files
   vulnerable to overwrite. The shared manifest inventory detects this
-  without storing destination file names in the receipt.
+  without storing destination file names in the receipt. Round three reproduced
+  a busy writer exposing new data with old history during preflight. Taking the
+  existing build claim around both reads closes that race for cooperative writers.
+  The regression checks refusal before analysis, commit, receipt and push, and
+  the analysis fixture creates its own claim exclusively after preflight.
 - **Unverified or pending.** No comparative R runtime or live provider test.
   GitHub and local `archive` retries retain their previous behavior. A completed
   archive in a mixed local group can stop retry on its duplicate build ID

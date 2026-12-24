@@ -2910,7 +2910,21 @@ fn block_latest_send(fixture: &Fixture, delivery: &Path, version: &str) {
     fs::write(delivery.join("VERSION"), version).unwrap();
     fs::create_dir(delivery.join(".projr")).unwrap();
     let claim = delivery.join(".projr/build.lock");
-    fs::write(&claim, "busy").unwrap();
+    let script = fixture.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap();
+    fs::write(
+        &script,
+        // Only the first checkout has the delivery directory beside it.
+        analysis
+            + r#"
+claim = Path('../delivery/.projr/build.lock')
+if claim.parent.is_dir():
+    with claim.open('xb') as lock:
+        lock.write(b'busy')
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "claim delivery during analysis"]);
     let build = fixture.build(false);
     assert!(
         String::from_utf8_lossy(&build.stderr).contains("publication is pending"),
@@ -2929,16 +2943,51 @@ fn block_latest_send(fixture: &Fixture, delivery: &Path, version: &str) {
 }
 
 #[test]
+fn retry_latest_refuses_a_busy_baseline_before_analysis_or_push() {
+    let fixture = Fixture::new(true);
+    let delivery = fixture.with_local_content(
+        "[output]\n      structure: latest\n      send: {inspect: file, strategy: sync-diff, cue: if-change}",
+    );
+    let head = fixture.text(&["rev-parse", "HEAD"]);
+    fs::create_dir(delivery.join(".projr")).unwrap();
+    let claim = delivery.join(".projr/build.lock");
+    fs::write(&claim, "busy").unwrap();
+    fs::write(
+        delivery.join("VERSION"),
+        "Project: v1.2.3\noutput: v1.2.3\n",
+    )
+    .unwrap();
+    fs::create_dir(delivery.join("output")).unwrap();
+    fs::write(delivery.join("output/results.csv"), b"result\n84\n").unwrap();
+    let build = fixture.build(false);
+    let error = String::from_utf8_lossy(&build.stderr);
+    assert!(!build.status.success());
+    assert!(
+        error.contains("Cannot claim project build writer"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&claim).unwrap(), b"busy");
+    assert!(!fixture.root.join("released/results.csv").exists());
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), head);
+    fixture.assert_upstream_refs(
+        &fixture.text(&["rev-list", "--max-parents=0", "HEAD"]),
+        &head,
+    );
+}
+
+#[test]
 fn retry_latest_keeps_the_pre_analysis_history_when_a_writer_intervenes_before_push() {
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_content("[output]\n      structure: latest");
     let script = fixture.root.join("analysis.py");
+    fs::remove_dir(&delivery).unwrap();
     let version = delivery.join("VERSION");
     let path = serde_json::to_string(version.to_str().unwrap()).unwrap();
     let analysis = fs::read_to_string(&script).unwrap();
     fs::write(
         &script,
-        format!("{analysis}\nPath({path}).write_bytes(b'Project: v1.2.5\\n')\n"),
+        format!("{analysis}\nPath({path}).parent.mkdir()\nPath({path}).write_bytes(b'Project: v1.2.5\\n')\n"),
     )
     .unwrap();
     fixture.git(&["commit", "-am", "simulate a second writer before the push"]);

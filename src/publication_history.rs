@@ -60,7 +60,7 @@ pub(crate) struct Build {
 }
 
 /// Decoded preflight records and content identities for detecting intervening writes.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct History {
     dirs: Vec<Directory>,
     builds: Vec<Build>,

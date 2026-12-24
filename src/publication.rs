@@ -75,24 +75,37 @@ impl LocalPublication {
     }
     /// Freeze both local publication histories before analysis or any provider write.
     pub(crate) fn capture_history(&mut self, pushing: bool) -> anyhow::Result<()> {
-        self.history = Some(crate::publication_history::History::capture(&self.base)?);
-        if pushing && !self.archive {
-            self.latest_inventory = Some(self.inventory_digest()?);
+        use crate::publication_history::History;
+        crate::path_safety::resolve_path(self.base.as_std_path(), true)?;
+        if !pushing || self.archive {
+            self.history = Some(History::capture(&self.base)?);
+        } else if self.base.try_exists()? {
+            let claim = crate::attempt::Attempt::acquire(&self.base)?;
+            self.history = Some(History::capture(&self.base)?);
+            self.latest_inventory = Some(self.inventory_digest(true)?);
+            anyhow::ensure!(claim.owns_claim(), "Lost local publication claim");
+        } else {
+            // One observation covers all missing children. Never create the store in preflight.
+            self.history = Some(History::default());
+            self.latest_inventory = Some(self.inventory_digest(false)?);
         }
         Ok(())
     }
 
     // An interrupted writer may install files without changing any history.
-    fn inventory_digest(&self) -> anyhow::Result<String> {
+    fn inventory_digest(&self, present: bool) -> anyhow::Result<String> {
         let mut hash = blake3::Hasher::new();
         for (label, _) in &self.labels {
             for empty in [false, true] {
                 let path = destination(self, label, empty, "");
-                crate::path_safety::resolve_path(path.as_std_path(), true)?;
-                let files = path
-                    .try_exists()?
-                    .then(|| crate::manifest::inventory_required(&path, false))
-                    .transpose()?;
+                let files = if present {
+                    crate::path_safety::resolve_path(path.as_std_path(), true)?;
+                    path.try_exists()?
+                        .then(|| crate::manifest::inventory_required(&path, false))
+                        .transpose()?
+                } else {
+                    None
+                };
                 serde_json::to_writer(&mut hash, &(label, empty, files))?;
             }
         }
@@ -102,7 +115,7 @@ impl LocalPublication {
     fn verify_inventory(&self) -> anyhow::Result<()> {
         if let Some(expected) = &self.latest_inventory {
             anyhow::ensure!(
-                self.inventory_digest()? == *expected,
+                self.inventory_digest(true)? == *expected,
                 "Destination files changed since preflight for local latest destination {}",
                 self.title
             );

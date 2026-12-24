@@ -73,6 +73,11 @@ deciding whether to abandon the older send.
 
 The receipt records fingerprints of `VERSION`, `VERSION-history.csv` and
 `BUILD-history.csv`, including missing files, as observed before analysis.
+The build reads history and files together under one writer claim on each
+existing local `latest` destination and releases it before hooks. A busy
+claim at that point stops the build before it creates a receipt. If a writer
+takes the claim during analysis and still holds it after the push, the send
+fails and the receipt remains available for retry.
 For each pending local `latest` destination it also records a fingerprint
 covering selected file names and MD5 hashes, including destination-only
 files, and the presence of each label directory and its `-empty` marker.
