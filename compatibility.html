@@ -756,6 +756,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#package-contact-details" id="toc-package-contact-details" class="nav-link" data-scroll-target="#package-contact-details">Package contact details</a></li>
   <li><a href="#development-image-v1.1.0" id="toc-development-image-v1.1.0" class="nav-link" data-scroll-target="#development-image-v1.1.0">Development image v1.1.0</a></li>
   <li><a href="#ponytail-v5.4.0-companion-skills" id="toc-ponytail-v5.4.0-companion-skills" class="nav-link" data-scroll-target="#ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</a></li>
+  <li><a href="#active-version-in-build-scripts-and-hooks-projr-0.27.0" id="toc-active-version-in-build-scripts-and-hooks-projr-0.27.0" class="nav-link" data-scroll-target="#active-version-in-build-scripts-and-hooks-projr-0.27.0">Active version in build scripts and hooks (projr 0.27.0)</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -2641,6 +2642,15 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <section id="ponytail-v5.4.0-companion-skills" class="level2">
 <h2 class="anchored" data-anchor-id="ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</h2>
 <p><strong>New</strong> contributor tools. The <a href="https://github.com/MiguelRodo/projcli/commit/09719569e1f6f476908ab1db9fd530484fa15fa2">previous update</a> included only the core skill. All seven skill files now match <a href="https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills">Ponytail v5.4.0</a> byte for byte. Review found that the repository still directed change reviews to the core skill. The guidance now points to <code>ponytail-review</code> and keeps <code>ponytail-task-to-pr</code> opt-in. Verification covered file contents and skill metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.</p>
+</section>
+<section id="active-version-in-build-scripts-and-hooks-projr-0.27.0" class="level2">
+<h2 class="anchored" data-anchor-id="active-version-in-build-scripts-and-hooks-projr-0.27.0">Active version in build scripts and hooks (projr 0.27.0)</h2>
+<ul>
+<li><strong>Same.</strong> <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476">projr sets the build version</a> for <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77">Python scripts</a>. In a native run starting at <code>v0.0.1</code>, the patch build exposed <code>v0.0.2</code> through <code>PROJR_BUILD_VERSION</code> and restored the caller’s <code>v9.9.9</code>. The projcli patch build exposed the same value.</li>
+<li><strong>Different.</strong> The same native preview exposed <code>v0.0.1</code>. Projcli exposes <code>v0.0.1.1</code> to match its captured preview version and nested <code>proj version get</code>. This preserves the existing development counter and formatting policy.</li>
+<li><strong>Local verification.</strong> All 15 tests in <code>test_run_environment</code>, <code>test_environment_inputs</code> and <code>test_run_context</code> passed on Linux. The new Python script and pre-hook regression checks both commands with an absent or stale inherited value and a conflicting project assignment. A separate automatic-discovery probe passed all four cases. Concurrent library builds left the parent value unchanged. Native renderer behavior remains unverified.</li>
+<li><strong>Ponytail review (full).</strong> Replay already sets the variable. Both ordinary build modes now set it alongside the private run context, using the CLI’s dotted version text. The cache key would give a different preview spelling. Project files already exclude <code>PROJR_BUILD_*</code>. No lifecycle order changed.</li>
+</ul>
 
 
 </section>

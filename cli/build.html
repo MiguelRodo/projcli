@@ -621,6 +621,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h1><code>proj build</code></h1>
 <p>Run the analysis steps selected for your project, then save the results as configured.</p>
 <p>Choose scripts with <code>build.scripts</code> or a pipeline in <code>_projr.yml</code>. Omit both for automatic discovery. <code>proj build</code> is a production build: it can change the version, replace managed results, commit and upload. Start with <code>proj build-dev</code> when checking an analysis. Plain R scripts use separate child processes by default; <code>config.r.session: shared</code> selects one shared child for those scripts only. Document renderers and hooks keep their own execution rules.</p>
+<p>Scripts and hooks can read <code>PROJR_BUILD_VERSION</code> to get the same version as <code>proj version get</code> during the run. For example, starting from <code>v0.0.1</code>, a patch build provides <code>v0.0.2</code> and <code>proj build-dev</code> provides <code>v0.0.1.1</code>. Both commands override any inherited value without changing the caller’s environment.</p>
 <section id="arguments-flags" class="level2">
 <h2 class="anchored" data-anchor-id="arguments-flags">Arguments &amp; Flags</h2>
 <ul>
