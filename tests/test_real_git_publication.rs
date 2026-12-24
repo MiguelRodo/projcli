@@ -2091,7 +2091,7 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
     );
     base.push_str(
-        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py], hooks: {both: ['!start.Py']}}\n",
     );
     fs::write(&config, base).unwrap();
     fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();

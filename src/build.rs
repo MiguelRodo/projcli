@@ -504,7 +504,7 @@ pub fn build_project_with_policies(
             }
         }
 
-        let hooks = resolve_hooks(project_root, &pipeline_plan.hooks)?;
+        let hooks = resolve_hooks(project_root, &pipeline_plan)?;
 
         if quarto_exists
             && bookdown_exists
@@ -2481,28 +2481,38 @@ pub(crate) struct ResolvedHooks {
 }
 
 /// Freeze hook matches for build and replay before fetching inputs or running hooks.
-/// Exclusions apply only inside their group. The shared group runs last in
-/// both phases but only contributes each file once to the startup record.
+/// Resolve exclusions within each selector list before deduplicating phase paths.
 pub(crate) fn resolve_hooks(
     root: &camino::Utf8Path,
-    hooks: &crate::yml::HooksConfig,
+    plan: &crate::pipeline::Plan,
 ) -> anyhow::Result<ResolvedHooks> {
     let resolve = |phase: &Option<Vec<String>>| {
         resolve_hook_patterns(root, phase.as_deref().unwrap_or_default(), true)
     };
-    let mut pre = resolve(&hooks.pre)?;
-    let mut post = resolve(&hooks.post)?;
-    let both = resolve(&hooks.both)?;
-    let mut seen = std::collections::HashSet::new();
-    let inputs = pre
-        .iter()
-        .chain(&post)
-        .chain(&both)
-        .filter(|path| seen.insert(*path))
-        .cloned()
-        .collect();
-    pre.extend(both.iter().cloned());
-    post.extend(both);
+    let mut pre = Vec::new();
+    let mut post = Vec::new();
+    let mut inputs = Vec::new();
+    for hooks in &plan.hooks {
+        let start = resolve(&hooks.pre)?;
+        let end = resolve(&hooks.post)?;
+        let both = resolve(&hooks.both)?;
+        // Preserve the recorded pre, post, both order for inline-only builds.
+        if plan.hooks_placement.is_none() {
+            inputs.extend(start.iter().chain(&end).chain(&both).cloned());
+        }
+        pre.extend(start);
+        pre.extend(both.iter().cloned());
+        post.extend(end);
+        post.extend(both);
+    }
+    if plan.hooks_placement.is_some() {
+        // Named pipelines historically recorded the two combined phases.
+        inputs.extend(pre.iter().chain(&post).cloned());
+    }
+    for paths in [&mut pre, &mut post, &mut inputs] {
+        let mut seen = std::collections::HashSet::new();
+        paths.retain(|path| seen.insert(path.clone()));
+    }
     Ok(ResolvedHooks { pre, post, inputs })
 }
 

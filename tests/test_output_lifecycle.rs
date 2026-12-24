@@ -490,15 +490,17 @@ fn post_hooks_use_only_preflight_matches() {
 }
 
 #[test]
-fn post_exclusion_cannot_hide_a_pre_hook_from_output_protection() {
-    let project = tempfile::tempdir().unwrap();
-    let root = project.path();
-    fs::create_dir(root.join("released")).unwrap();
-    fs::write(root.join("_projr.yml"), "directories: {output: {path: released}}\nbuild: {scripts: [analysis.py], git: false, clear-output: post, hooks: {pre: [released/start.py], post: ['!released/start.py']}}\n").unwrap();
-    fs::write(root.join("analysis.py"), "pass").unwrap();
-    fs::write(root.join("released/start.py"), "open('ran','w').close()").unwrap();
-    let result = invoke(root, "build", None, None);
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("start.py"));
-    assert!(root.join("released/start.py").exists() && !root.join("ran").exists());
+fn exclusions_cannot_hide_a_pre_hook_from_output_protection() {
+    for (pipeline, group) in [("", "post"), ("", "both"), ("pipeline: p,", "both")] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::create_dir(root.join("released")).unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories: {{output: {{path: released}}}}\npipelines: {{p: {{}}}}\nbuild: {{{pipeline} scripts: [analysis.py], git: false, clear-output: post, hooks: {{pre: [released/start.py], {group}: ['!released/start.py']}}}}\n")).unwrap();
+        fs::write(root.join("analysis.py"), "open('ran','w').close()").unwrap();
+        fs::write(root.join("released/start.py"), "open('ran','w').close()").unwrap();
+        let result = invoke(root, "build", None, None);
+        assert!(!result.status.success(), "{pipeline} {group}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("start.py"));
+        assert!(root.join("released/start.py").exists() && !root.join("ran").exists());
+    }
 }

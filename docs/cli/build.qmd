@@ -198,7 +198,9 @@ Explicit script/hook include patterns must match at least one file. Unmatched
 includes return an error before any hook runs. For example, with only
 `hook1.py` and `hook2.py`, both `'hook[12].py'` and `'hook?.py'` select those
 files in order. Current source resolves `pre`, `post` and `both` separately.
-An exclusion in `post` leaves `pre` unchanged. Files newly matched after an
+An exclusion in `post` or `both` leaves `pre` unchanged, even with a named
+pipeline. Each pipeline has its own lists. If `pre` and `both` select the
+same file, it runs once at the start and once at the end. Files newly matched after an
 input fetch or an earlier hook do not join the run. See [explicit empty script lists](#explicit-empty-script-lists)
 to disable inline and pipeline analysis.
 

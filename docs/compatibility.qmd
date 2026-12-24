@@ -7014,15 +7014,28 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   Projcli also supports hook globs. The extra literal check in Rust
   `df10681` rejected `hook[12].py` after the glob had matched both files.
   Current source keeps one selection per group for validation and execution.
-  Startup evidence records distinct paths in pre, post, both order.
+  Startup evidence preserves distinct paths in pre, post, both order for
+  inline hooks alone and combined start then end order with pipeline hooks.
+- **Round 1 review.** Reproduced the loss of protection on `83f180d` with an
+  empty selected pipeline and `both: ['!released/start.py']`. The Rust
+  `pipeline::Plan.hooks` field now holds ordered hook blocks instead of a
+  single merged block. Each list applies its exclusions independently.
+  First-match deduplication by resolved path within each phase agrees with
+  [projr's phase selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179)
+  for repeated literals. Glob exclusions remain a projcli extension.
+  The existing script placement and development inheritance rules still apply.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from
   running a replacement directory's `__main__.py`. The plan fixes paths only.
   It provides no content immutability or concurrent writer guarantee.
-- **Local verification.** Linux passed 82 tests across `test_output_lifecycle`,
+- **Local verification.** Linux passed 87 tests across `test_pipelines`,
+  `test_output_lifecycle`,
   `test_real_git_publication`, `test_script_exclusions` and `test_empty_scripts`
   (three ignored), plus 48 doctests (four ignored), warnings-as-errors rustdoc
-  and help for build, build-dev and reproduce. A local archive probe fetched a
+  and the original CLI help checks for build, build-dev and reproduce.
+  The regressions cover the empty selected pipeline, overlapping literal
+  and glob matches with and without pipelines, cross-pipeline exclusions,
+  script order and real-Git replay of a pipeline override. A local archive probe fetched a
   second matching Python file. The first hook saw it on disk and only the first
   hook ran. Windows and a native projr hook comparison remain unverified.

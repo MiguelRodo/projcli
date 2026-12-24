@@ -119,6 +119,43 @@ fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
 }
 
 #[test]
+fn hook_groups_exclude_locally_and_run_each_path_once_per_phase() {
+    for pipeline in ["", "  pipeline: [p, q]\n"] {
+        let config = format!(
+            "pipelines:
+  p:
+    scripts: [own.py]
+    hooks: {{pre: [p-hook.py], both: [q-hook.py]}}
+  q:
+    scripts: [other.py]
+    hooks: {{pre: ['!p-hook.py'], post: ['!q-hook.py']}}
+build:
+  git: false
+{pipeline}  scripts: [inline.py]
+  hooks: {{pre: [b-hook.py, d-hook.py], post: [b-hook.py], both: ['[bd]-hook.py']}}
+"
+        );
+        let (_temporary, root) = project(&config);
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        if pipeline.is_empty() {
+            assert_eq!(
+                order(&root),
+                ["b-hook", "d-hook", "inline", "b-hook", "d-hook"]
+            );
+        } else {
+            assert_eq!(
+                order(&root),
+                [
+                    "p-hook", "q-hook", "b-hook", "d-hook", "own", "other", "inline", "q-hook",
+                    "b-hook", "d-hook"
+                ]
+            );
+        }
+    }
+}
+
+#[test]
 fn unmatched_pipeline_selection_fails_before_any_hook_or_script() {
     for (config, args) in [
         (

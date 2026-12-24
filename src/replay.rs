@@ -335,7 +335,7 @@ fn analysis(
         None => build::resolve_fallback_scripts(root, &all_hooks)?,
     };
     scripts.retain(|file| file != &root.join("README.Rmd"));
-    let build::ResolvedHooks { pre, post, inputs } = build::resolve_hooks(root, &plan.hooks)?;
+    let build::ResolvedHooks { pre, post, inputs } = build::resolve_hooks(root, &plan)?;
     ensure!(
         pre.iter()
             .chain(&post)

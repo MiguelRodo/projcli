@@ -476,8 +476,10 @@ build:
   `scripts`/`hooks`. Inline entries run first unless the highest-precedence
   configuration layer that sets `pipeline` puts `scripts` (or `hooks`) after
   `pipeline`; above, `setup.R` runs before `clean.R`. A development build checks
-  the `dev` block before the `build` block. `both` hooks join `pre` and `post`,
-  and a hook named more than once runs once, at its first position.
+  the `dev` block before the `build` block. In each block, `both` follows
+  `pre` at the start and `post` at the end. Exclusions affect only the list
+  that contains them. Each matching path runs once per phase at its first
+  position across all blocks, including when no pipeline is selected.
 - A selected pipeline with no scripts and no inline scripts runs no
   analysis. The same exclusion rules apply to the combined list as to
   `build.scripts` alone.

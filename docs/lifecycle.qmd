@@ -87,7 +87,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze hook paths by group,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: freeze paths per hook list,<br/>deduplicate within each phase,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
@@ -157,7 +157,8 @@ flowchart TB
   Development builds fetch only with `dev.source: true` (decision D3). Not in any
   published preview.
 - Start/end refer to the existing pre/both and post/both hook sets, not new
-  hook types. Their placement follows the controlled lifecycle shown here.
+  hook types. Each inline and pipeline list applies its own exclusions before
+  paths are combined. The first match in each phase determines execution order.
 - Recovery capture must precede hooks and managed mutations. Cache/staging setup,
   supported renderer preparation and permitted metadata/ignore work finish before
   the final pre-clear gate. No new metadata/provenance record is implied here.
