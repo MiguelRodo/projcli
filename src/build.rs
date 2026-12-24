@@ -282,8 +282,8 @@ pub fn build_project_with_policies(
         // STEP A: Resolve Per-Run Environment
         // ==========================================
         // Configuration errors preserve project inputs; owned production failures retain local diagnostics.
-        let profiles = crate::run_context::select_profiles(cli_profile, project_root)?;
-        let profile_text = profiles.join(",");
+        let profiles = crate::run_context::build_profiles(cli_profile, project_root)?;
+        let profile_text = profiles.active.join(",");
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());

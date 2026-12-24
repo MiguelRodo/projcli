@@ -1278,7 +1278,8 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 
 /// Merges the base configuration, active profiles, and local overrides.
 ///
-/// Explicit profiles replace the environment list. Local overrides win over profiles;
+/// An explicit list supplies the exact layers, including any always profiles.
+/// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
 /// Named profile files cannot set the `profile` key. Reading never modifies project files.
 pub fn get_combined_yml(
@@ -1327,7 +1328,7 @@ fn load_layers(
             .map(str::to_string)
             .collect()
     } else {
-        crate::run_context::select_profiles(None, base_dir)?
+        crate::run_context::configuration_profiles_from(base_dir, None)?
     };
     if profiles.iter().any(|name| {
         !name

@@ -2182,7 +2182,14 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
 #[test]
 fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
     let f = Fixture::new(false);
-    let config = r#"directories:
+    // The checkout's current always list cannot add to historical metadata.
+    fs::write(
+        f.root.join("_projr-late.yml"),
+        "directories: {output: {path: wrong}}\n",
+    )
+    .unwrap();
+    let config = r#"profile: {always: late}
+directories:
   output: {path: released}
 build: {scripts: [inline.py], pipeline: default}
 pipelines:

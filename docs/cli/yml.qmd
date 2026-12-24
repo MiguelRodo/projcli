@@ -16,8 +16,9 @@ The base is `_projr.yml`, at the project root or in `.projr/config/` (also
 `_projr/config/`), where `default.yml`, `<profile>.yml` and `local.yml` are accepted
 too; the root file wins. Active profile files override the base, with
 earlier-listed profiles winning conflicts, and the local file overrides all active
-profiles. `--profile` replaces `PROJR_PROFILE`, which replaces the `profile` key of
-the local and then the base file. See [configuration files and
+profiles. `--profile` takes priority over `PROJR_PROFILE`. Both override the
+default selection and keep `profile.projr.always` after it. Use
+`--profile default` to select only the always layers alongside base and local. See [configuration files and
 profiles](../configuration.qmd#configuration-files-and-profiles).
 
 Read-only queries accept missing configuration as an empty directory inventory.

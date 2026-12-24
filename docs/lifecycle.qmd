@@ -107,9 +107,10 @@ flowchart TB
 ```
 
 - Root selection, effective profiles, merged configuration and environment must
-  agree before analysis starts. In current source, profiles follow `--profile`,
-  `PROJR_PROFILE`, then the local and base `profile` keys, and a build without a
-  base `_projr.yml` first writes projr's starter file (before the recovery
+  agree before analysis starts. Current source appends
+  [always profiles](configuration.qmd#choosing-profiles) after the command,
+  environment or default selection, keeping the first occurrence of each name.
+  A build without a base `_projr.yml` first writes projr's starter file (before the recovery
   snapshot, so it is kept on failure). The target assigns **HOW** choices to
   `settings` and **WHAT** is selected/run to `build`; this is not permission
   to add unknown fields to the installed preview.

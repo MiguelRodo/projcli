@@ -99,6 +99,26 @@ fn profile_key_is_validated_and_forbidden_in_named_profiles() {
     for (file, content, message) in [
         (
             "_projr.yml",
+            "profile: {projr: fast, always: batch}",
+            "either directly or under profile.projr",
+        ),
+        (
+            "_projr.yml",
+            "profile: {projr: {other: fast}}",
+            "Unknown profile.projr key",
+        ),
+        (
+            "_projr.yml",
+            "profile: {always: [false]}",
+            "profile.projr.always must be a string",
+        ),
+        (
+            "_projr.yml",
+            "profile: {projr: {default: 1}}",
+            "profile.projr.default must be a string",
+        ),
+        (
+            "_projr.yml",
             "profile:\n  renv: x\n",
             "profile.renv is not supported yet.",
         ),
@@ -514,5 +534,89 @@ fn general_init_writes_the_starter_once_and_never_overwrites_a_base() {
     assert_eq!(
         fs::read_to_string(root.join(".projr/config/default.yml")).unwrap(),
         base
+    );
+}
+
+#[test]
+fn always_profiles_follow_the_selection_and_local_fields_override_independently() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {projr: {default: fast, always: [remote, shared]}}\nbuild: {scripts: [base.R]}\n",
+    );
+    for name in ["fast", "remote", "shared", "batch"] {
+        put(
+            root,
+            &format!(".projr/config/{name}.yml"),
+            &format!("build: {{scripts: [{name}.R]}}\n"),
+        );
+    }
+    for (local, env, expected) in [
+        ("{}", None, "fast"),
+        ("{}", Some("default"), "remote"),
+        ("{}", Some("shared,batch"), "shared"),
+        ("{default: []}", None, "remote"),
+        ("{default: batch}", None, "batch"),
+        ("{always: []}", None, "fast"),
+        ("{always: []}", Some("default"), "base"),
+        ("{always: batch, default: null}", None, "fast"),
+        ("{always: batch}", Some("default"), "batch"),
+        ("{projr: []}", None, "remote"),
+        ("{projr: {default: []}}", None, "remote"),
+        ("{projr: {always: []}}", Some("default"), "base"),
+    ] {
+        put(root, "_projr-local.yml", &format!("profile: {local}\n"));
+        assert_eq!(
+            selected(root, &["--check"], env),
+            serde_json::json!([format!("{expected}.R")]),
+            "{local} {env:?}"
+        );
+    }
+    put(root, "_projr-local.yml", "profile: batch\n");
+    put(
+        root,
+        ".projr/config/remote.yml",
+        "profile: {always: remote}\n",
+    );
+    assert!(!proj(root, &["yml", "get"], None).status.success());
+}
+
+#[test]
+fn build_and_child_queries_keep_the_ordered_selection_after_a_config_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {default: fast, always: [remote, shared]}\ndirectories: {cache: {path: cache}}\nbuild: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "_projr-remote.yml", "parameters: {seen: remote}\n");
+    put(root, "_projr-late.yml", "parameters: {late: true}\n");
+    put(
+        root,
+        "record.py",
+        &format!(
+            r#"import json, os, subprocess
+from pathlib import Path
+assert os.environ['PROJR_PROFILE'] == 'shared,batch,remote'
+Path('_projr.yml').write_text('profile: {{always: late}}\n')
+for args in [[], ['--profile', 'default']]:
+    config = json.loads(subprocess.check_output([{}, 'yml', 'get', *args]))
+    assert config['parameters'] == {{'seen': 'remote'}}, config
+"#,
+            serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap()
+        ),
+    );
+    let output = proj(
+        root,
+        &["build-dev", "--profile", "shared,batch"],
+        Some("other"),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

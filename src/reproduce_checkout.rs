@@ -503,8 +503,7 @@ pub fn checkout(
             let entry = crate::get::buildlog_entries(&log)
                 .find(|entry| entry.header == header)
                 .context("Original build entry is missing")?;
-            let profiles =
-                crate::run_context::select_profiles(Some(&projr_profiles(&entry)), stage_path)?;
+            let profiles = crate::run_context::normalized_profiles(&projr_profiles(&entry))?;
             let code = match explicit {
                 Some(code) => code,
                 None => delayed_code(stage_path, &build, entry.version)?,
