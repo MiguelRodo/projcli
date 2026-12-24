@@ -328,6 +328,60 @@ fn files(base: &Utf8Path, directory: &Utf8Path, found: &mut Vec<String>) -> Resu
     Ok(())
 }
 
+/// Compare Git's check-in conversion only for a CRLF difference in known
+/// text controls. All other payload files, including CSVs, need exact bytes.
+fn matches_build(
+    root: &Utf8Path,
+    environment: &RunEnvironment,
+    payload: &Utf8Path,
+    commit: &str,
+    path: &str,
+) -> Result<bool> {
+    let object = format!("{commit}:./{path}");
+    let committed = git(root, environment, &["show", &object])?;
+    let frozen = payload.join(path);
+    let saved = fs::read(&frozen)?;
+    if saved == committed {
+        return Ok(true);
+    }
+    if !matches!(
+        path,
+        "CHANGELOG.md" | ".projr/manifests/FORMAT" | ".projr/manifests/.gitattributes"
+    ) || !std::str::from_utf8(&saved)
+        .is_ok_and(|text| text.replace("\r\n", "\n").as_bytes() == committed)
+    {
+        return Ok(false);
+    }
+    // --all omits unspecified attributes, even distinguishing them from a
+    // filter literally named "unspecified". Never run a clean driver here.
+    let attributes = git(
+        root,
+        environment,
+        &["check-attr", "-z", "--all", "--", path],
+    )?;
+    if attributes
+        .split(|b| *b == 0)
+        .skip(1)
+        .step_by(3)
+        .any(|key| matches!(key, b"filter" | b"working-tree-encoding"))
+    {
+        return Ok(false);
+    }
+    // The path selects the repository's text rules. Hash the frozen copy,
+    // never the user's current file. Without -w Git creates no object.
+    let converted = git(
+        root,
+        environment,
+        &[
+            "hash-object",
+            &format!("--path={path}"),
+            "--",
+            &crate::path_safety::tool_path_text(&frozen)?,
+        ],
+    )?;
+    Ok(converted == git(root, environment, &["rev-parse", "--verify", &object])?)
+}
+
 /// projr's `.pub_pending_verify_build`: the frozen manifests and changelog
 /// are those of the build commit. Generated artifacts were made after that
 /// commit, so their files must instead match the payload's manifest rows.
@@ -381,7 +435,11 @@ fn verify_build(
     if manifests.is_dir() {
         files(payload, &manifests, &mut saved)?;
     }
-    saved.retain(|path| !artifact(path));
+    // A native projr checkout can have an ignored coordination file in the
+    // store. The payload digest still covers every byte, including the lock.
+    saved.retain(|path| {
+        !artifact(path) && (path != ".projr/manifests/.versions.lock" || tracked.contains(path))
+    });
     if payload.join("CHANGELOG.md").is_file() {
         saved.push("CHANGELOG.md".into());
     }
@@ -391,9 +449,8 @@ fn verify_build(
         "The saved manifests or changelog differ from the Git build"
     );
     for path in &saved {
-        let committed = git(root, environment, &["show", &format!("{commit}:./{path}")])?;
         anyhow::ensure!(
-            committed == fs::read(payload.join(path))?,
+            matches_build(root, environment, payload, commit, path)?,
             "The saved manifests or changelog differ from the Git build"
         );
     }

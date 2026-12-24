@@ -9,6 +9,29 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Publication retry with Git line endings (audit 8, development source)
+
+- **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
+  compares the saved changelog with the Git build by line and checks selected
+  manifest indexes and snapshots. A CRLF changelog can match a committed LF copy.
+- **Different.** projcli checks the entire frozen digest first. Only
+  `CHANGELOG.md` and the manifest store's `FORMAT` and `.gitattributes` can use
+  Git's CRLF-to-LF conversion. Current check-in rules for the original path
+  must produce the build blob. CSVs still require exact bytes. The store's
+  `.versions.lock` participates in the commit comparison only when tracked.
+- **Tests.** `tests/test_real_git_publication.rs` uses a bare local upstream
+  and a blocked send after push. It checks all three conversions together
+  with an ignored lock, refusal after changing frozen text or line endings,
+  changed attributes, converted CSV and tracked lock bytes, and another
+  ignored file. Editing the live changelog leaves the saved retry usable.
+- **Ponytail review (full).** A later clean filter could run during
+  `git hash-object --path`. The fallback now checks all attributes first
+  and refuses filter and encoding attributes, including a filter literally
+  named `unspecified`. A marker verifies that the driver never ran.
+- **Unverified.** No native Windows or live provider run. Retry assumes
+  stable Git attributes and configuration during verification. It does
+  not reconstruct historical Git settings.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
