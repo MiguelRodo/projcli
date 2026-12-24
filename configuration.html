@@ -83,9 +83,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-b16695a7b9ee8d998265adea8236ffb5.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-ec2af6afadc9155c4cfa947fc371d7fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-92e031d6e55d440f060916029f01fb6f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -857,12 +857,13 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li><strong><code>dest</code></strong>: The remotes a production build publishes to; see <a href="#remotes-configuration">Remotes Configuration</a>. Removing a name stops uploads without removing that remote as a restore source. <code>build.local</code> and <code>build.github</code> are rejected (projr 0.9).</li>
 <li><strong><code>scripts</code></strong>: An optional list of explicit script paths or glob patterns to execute during the build pipeline.
 <ul>
-<li>Globbing patterns are supported.</li>
+<li>Globbing patterns are supported. An empty list supplies no inline entries. A selected pipeline can still supply entries. See <a href="./cli/build.html#explicit-empty-script-lists">upload-only builds</a>.</li>
 <li>Prefix a pattern with <code>!</code> to exclude matching files from execution, or write the entry as <code>- exclude: scratch.R</code> (as in projr). An empty entry fails with a hint to quote <code>"!scratch.R"</code>, use <code>- exclude:</code>, or use <code>scripts: []</code>.</li>
-<li>A list containing only exclusions means automatic discovery minus the matches, as in projr. With a Quarto or Bookdown project this is not yet supported and fails clearly.</li>
+<li>With no script list and no selected pipeline, discovery renders a Quarto or Bookdown project even without top-level scripts. That render alone can trigger output clearing.</li>
+<li>In development source, an exclusion-only combined list filters discovery in plain projects and filters native inputs and top-level scripts in Quarto. Bookdown rejects exclusion-only lists before clearing.</li>
 <li>The root <code>README.Rmd</code> is never run as analysis, even when listed.</li>
 <li>Current source rejects malformed inclusion or exclusion syntax before execution, including hook patterns. The exclusion correction is included in preview.3; see the <a href="./cli/build.html">build reference</a>.</li>
-<li>When provided, this selects scripts instead of automatic discovery. Document targets may be grouped for rendering, so mixed script and document targets are not guaranteed to run in the exact listed order.</li>
+<li>Explicit includes replace discovery. Selected project documents render together at the last selected document. Other scripts and standalone documents keep their order.</li>
 </ul></li>
 <li><strong><code>hooks</code></strong>: An optional map of lifecycle hook scripts to execute.
 <ul>
@@ -894,7 +895,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h2 class="anchored" data-anchor-id="development-overrides">Development Overrides</h2>
 <p>You can define a <code>dev</code> block to completely override specific configurations during development builds (<code>proj build-dev</code>).</p>
 <ul>
-<li><strong><code>scripts</code></strong>: A list of script paths or globs. During development builds, this array entirely overrides <code>build.scripts</code>. An explicitly empty array (<code>[]</code>) selects no analysis scripts. An absent <code>dev.scripts</code> inherits <code>build.scripts</code>. Hooks can still run.</li>
+<li><strong><code>scripts</code></strong>: A list of script paths or globs. During development builds, this array entirely overrides <code>build.scripts</code>. An explicitly empty array (<code>[]</code>) supplies no inline entries. Selected pipelines can still supply scripts. An absent <code>dev.scripts</code> inherits <code>build.scripts</code>. Hooks can still run.</li>
 <li><strong><code>scripts</code></strong> accepts the same <code>- exclude:</code> entries and exclusion-only lists as <code>build.scripts</code>.</li>
 <li><strong><code>hooks</code></strong>: A mapping identical to <code>build.hooks</code>. Development builds run only <code>dev.hooks</code>; <code>build.hooks</code> never run in a development build, even when <code>dev.hooks</code> is omitted (as in projr, because production hooks may publish or notify).</li>
 <li><strong><code>pipeline</code></strong>: As <code>build.pipeline</code>, for development builds. When omitted, a development build inherits <code>build.pipeline</code>’s scripts but <strong>not</strong> its hooks (as in projr 0.16.0, after SATVILab/projr#1074); set <code>dev.pipeline</code> or pass <code>--pipeline</code> to run pipeline hooks in a development build.</li>
@@ -919,7 +920,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>Each pipeline accepts only <code>scripts</code> (entries as in <code>build.scripts</code>) and <code>hooks</code> (<code>pre</code>, <code>post</code>, <code>both</code>). Names cannot contain <code>:</code> or <code>,</code>.</li>
 <li><code>build.pipeline</code> (production) and <code>dev.pipeline</code> (development) select names or globs (<code>*</code> and <code>?</code>; every other character is literal, unlike projr, where characters such as <code>+</code> and <code>|</code> act as regular expressions). Entries keep their order, a glob’s matches keep their order under <code>pipelines</code>, and each pipeline runs once. An entry that matches no pipeline fails before any hook.</li>
 <li>The selected pipelines’ scripts and hooks combine with the inline <code>scripts</code>/<code>hooks</code>. Inline entries run first unless the highest-precedence configuration layer that sets <code>pipeline</code> puts <code>scripts</code> (or <code>hooks</code>) after <code>pipeline</code>; above, <code>setup.R</code> runs before <code>clean.R</code>. A development build checks the <code>dev</code> block before the <code>build</code> block. <code>both</code> hooks join <code>pre</code> and <code>post</code>, and a hook named more than once runs once, at its first position.</li>
-<li>A pipeline with no scripts, and no inline scripts, runs no analysis (it does not fall back to automatic discovery); a list of only exclusions still means discovery minus the matches.</li>
+<li>A selected pipeline with no scripts and no inline scripts runs no analysis. The same exclusion rules apply to the combined list as to <code>build.scripts</code> alone.</li>
 <li>Hook files of every pipeline are excluded from automatic discovery.</li>
 <li>Production attempt records list the selected pipeline names and placements.</li>
 </ul>
