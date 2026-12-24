@@ -6860,3 +6860,24 @@ byte for byte. Review found that the repository still directed change reviews
 to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
+
+## Active version in build scripts and hooks (projr 0.27.0)
+
+- **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
+  for [Python scripts](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77).
+  In a native run starting at `v0.0.1`, the patch build exposed `v0.0.2`
+  through `PROJR_BUILD_VERSION` and restored the caller's `v9.9.9`.
+  The projcli patch build exposed the same value.
+- **Different.** The same native preview exposed `v0.0.1`. Projcli exposes
+  `v0.0.1.1` to match its captured preview version and nested `proj version get`.
+  This preserves the existing development counter and formatting policy.
+- **Local verification.** All 15 tests in `test_run_environment`,
+  `test_environment_inputs` and `test_run_context` passed on Linux. The new
+  Python script and pre-hook regression checks both commands with an absent
+  or stale inherited value and a conflicting project assignment. A separate
+  automatic-discovery probe passed all four cases. Concurrent library builds
+  left the parent value unchanged. Native renderer behavior remains unverified.
+- **Ponytail review (full).** Replay already sets the variable. Both ordinary
+  build modes now set it alongside the private run context, using the CLI's
+  dotted version text. The cache key would give a different preview spelling.
+  Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
