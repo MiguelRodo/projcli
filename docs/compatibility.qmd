@@ -9,6 +9,50 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. No comparative R runtime tests have been run for the entries
 below. Local R/Docker workloads have not been run.
 
+## Publication retry with Git line endings (audit 8, development source)
+
+- **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
+  compares the saved changelog with the Git build by line and checks selected
+  manifest indexes and snapshots. A CRLF changelog can match a committed LF copy.
+- **Different.** projcli checks the entire frozen digest first. Only
+  `CHANGELOG.md` and the manifest store's `FORMAT` and `.gitattributes` can use
+  Git's CRLF-to-LF conversion. Current check-in rules for the original path
+  must produce the build blob. CSVs still require exact bytes. The store's
+  `.versions.lock` participates in the commit comparison only when tracked.
+- **Tests.** `tests/test_real_git_publication.rs` uses a bare local upstream
+  and a blocked send after push. It checks all three conversions together
+  with an ignored lock, refusal after changing frozen text or line endings,
+  changed attributes, converted CSV and tracked lock bytes, and another
+  ignored file. Editing the live changelog leaves the saved retry usable.
+- **Local integration with #309 at `41e1054`.** The CRLF changelog regression
+  failed before this fix. The merged real-Git suite passed 62 tests with
+  three ignored. Separate two-destination probes completed the second send
+  for each of the three CRLF controls and the ignored lock. A changed frozen
+  file, an extra ignored control or an altered completed history row each
+  kept the receipt and blocked the second send. Rustdoc passed 48 examples
+  with four ignored and generated the API docs with warnings denied.
+- **Ponytail review (full).** A later clean filter could run during
+  `git hash-object --path`. The fallback now checks all attributes first
+  and refuses filter and encoding attributes, including a filter literally
+  named `unspecified`. A marker verifies that the driver never ran.
+  Merge review corrected the command guide to place settings validation
+  before the build and upstream checks, as in `publish_retry::retry`.
+- **Ponytail review round 1 (#313).** Both findings reproduced on
+  `8e3d506` with local Git 2.53.0. Removing a tracked nested
+  `.gitattributes` let the index hide a parent filter from the first
+  check, and the marker showed the filter ran. Retry now requires matching
+  attributes with and without the index and uses the latter environment
+  for the Git conversion. A Latin-1 comment also blocked a valid retry.
+  The comparison now skips only CR immediately before LF without decoding
+  the text. Both regressions now pass, including no marker or delivery
+  when the override is missing. The real-Git suite passed 64 tests with
+  three ignored. All seven two-destination probes retained their expected
+  outcomes. Rustdoc passed 48 examples with four ignored and generated
+  the API docs with warnings denied.
+- **Unverified.** No native Windows or live provider run. Retry assumes
+  stable Git attributes and configuration during verification. It does
+  not reconstruct historical Git settings.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
@@ -1175,7 +1219,15 @@ Amended exact-head CI and independent re-review remain required.
   Git and archive probe kept the first result through an analysis failure,
   then restored v1.2.4 and v1.2.5 in separate fresh clones with only each
   version's expected output. Rustdoc passed 48 examples with four ignored.
-  Native renderer and Windows checks on this revision remain pending.
+- **Merge review with #313 at `d6ab9cb`.** The Git test additions shared
+  the same insertion point. Kept both the working-tree package check and
+  the retry conversion cases. Nine Linux suites passed 127 tests with
+  three ignored. Rustdoc passed 48 examples with four ignored and API
+  documentation built with warnings denied. Fresh clones restored both
+  releases after an intervening failure. Native engine order passed.
+  Individual documents and a Quarto project preserved the previous release
+  on failure, then committed only the smaller retry's report with identical
+  final and cached bytes. Windows verification of this merge remains pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

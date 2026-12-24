@@ -661,6 +661,14 @@ leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
 remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
 
+[Publication retry](cli/publish.qmd) verifies the entire frozen payload digest
+before checking the build commit. It permits Git's CRLF-to-LF check-in conversion
+only for the changelog and the manifest store's `FORMAT` and `.gitattributes`.
+The comparison preserves every byte except CR immediately before LF. Git's
+attributes with and without index fallback must agree before conversion.
+CSV bytes in the build commit must match exactly. Retry skips the manifest
+store lock (`.versions.lock`) when the build commit does not track it.
+
 Release artifacts (projr 0.16.1, development source). Destination content may
 list `code` or `package` when no directory has that name. A production build
 then generates `source-v<version>.tar.gz` (a `git archive` of the build commit)
