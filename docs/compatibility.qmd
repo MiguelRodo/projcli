@@ -7005,3 +7005,24 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   build modes now set it alongside the private run context, using the CLI's
   dotted version text. The cache key would give a different preview spelling.
   Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
+
+## Hook selection at preflight (audit item 11)
+
+- **Same.** Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1329-L1338),
+  projcli rejects missing literal hooks before execution.
+- **Different.** [projr resolves hook paths by phase](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L23-L36).
+  Projcli also supports hook globs. The extra literal check in Rust
+  `df10681` rejected `hook[12].py` after the glob had matched both files.
+  Current source keeps one selection per group for validation and execution.
+  Startup evidence records distinct paths in pre, post, both order.
+- **Ponytail review (full).** Combining exclusions across groups could hide
+  a start hook inside a directory subject to clearing. Build and replay now
+  use the same ordered union. A file check at dispatch prevents Python from
+  running a replacement directory's `__main__.py`. The plan fixes paths only.
+  It provides no content immutability or concurrent writer guarantee.
+- **Local verification.** Linux passed 82 tests across `test_output_lifecycle`,
+  `test_real_git_publication`, `test_script_exclusions` and `test_empty_scripts`
+  (three ignored), plus 48 doctests (four ignored), warnings-as-errors rustdoc
+  and help for build, build-dev and reproduce. A local archive probe fetched a
+  second matching Python file. The first hook saw it on disk and only the first
+  hook ran. Windows and a native projr hook comparison remain unverified.

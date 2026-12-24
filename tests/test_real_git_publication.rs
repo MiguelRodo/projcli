@@ -1556,7 +1556,11 @@ fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_ca
     let config = fs::read_to_string(&path)
         .unwrap()
         .replace("  cache: {path: cache}\n", "")
-        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+        // A post exclusion cannot remove a pre hook from the startup evidence.
+        .replace(
+            "  scripts:",
+            "  hooks: {pre: [prepare.py], post: ['!prepare.py']}\n  scripts:",
+        );
     fs::write(path, config).unwrap();
     let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
     fs::write(
