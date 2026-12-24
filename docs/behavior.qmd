@@ -552,6 +552,10 @@ Build and restore use their existing claims for internal version writes.
 General `init` holds a claim while creating or synchronizing version files,
 including an explicitly requested DESCRIPTION. `init version` claims the same
 writer when seeding VERSION.
+Initialization and synchronization require readable regular files for
+the version metadata they read. The shared restore, get and source destination
+check reserves the project's VERSION and DESCRIPTION paths and their descendants
+even when the metadata files are missing.
 Read-only version, path and configuration queries do not acquire a claim.
 
 The claim is released after ordinary success, failure and recovery. An existing

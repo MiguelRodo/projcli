@@ -124,20 +124,16 @@ pub(crate) fn init_version_at(project_root: &camino::Utf8Path, sync: bool) -> an
     let version_file = project_root.join("VERSION");
     let desc_file = project_root.join("DESCRIPTION");
 
-    if !version_file.exists() {
+    if crate::version::read_version_metadata(&version_file)?.is_none() {
         let mut initial_version = "v0.0.1".to_string();
-
-        if desc_file.exists() {
-            if let Ok(content) = fs::read_to_string(desc_file.as_std_path()) {
-                for line in content.lines() {
-                    if line.starts_with("Version:") {
-                        initial_version = line.trim_start_matches("Version:").trim().to_string();
-                        if !initial_version.starts_with('v') {
-                            initial_version = format!("v{}", initial_version);
-                        }
-                        break;
-                    }
-                }
+        if let Some(content) = crate::version::read_version_metadata(&desc_file)?
+            && let Some(value) = content
+                .lines()
+                .find_map(|line| line.strip_prefix("Version:"))
+        {
+            initial_version = value.trim().to_owned();
+            if !initial_version.starts_with('v') {
+                initial_version.insert(0, 'v');
             }
         }
 

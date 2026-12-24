@@ -286,6 +286,37 @@ fn restore_seeds_version_under_its_claim_with_the_selected_description_policy() 
 }
 
 #[test]
+fn restore_rejects_metadata_destinations_before_clearing_another_label() {
+    let (_temporary, root) = project("store");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\nraw-a,,v1.2.4,\nraw-b,,v1.2.4,\n",
+    )
+    .unwrap();
+    for path in [
+        "VERSION",
+        "DESCRIPTION",
+        "VERSION/sub",
+        "DESCRIPTION/sub",
+        "version/sub",
+        "Description/sub",
+    ] {
+        fs::write(
+            root.join("_projr.yml"),
+            format!("directories:\n  raw-a: {{path: input}}\n  raw-b: {{path: {path}}}\n"),
+        )
+        .unwrap();
+        let before = files(&root);
+        let message = failure(proj(&root, &["restore", "--version", "1.2.4", "--clear"]));
+        assert!(message.contains("protected restore directory"), "{message}");
+        assert_eq!(files(&root), before);
+        assert!(!root.join(path.split('/').next().unwrap()).exists());
+        assert!(!root.join(".projr/build.lock").exists());
+    }
+}
+
+#[test]
 fn restore_checks_missing_version_before_clearing_inputs() {
     let (_temporary, root) = project("store");
     fs::remove_file(root.join("VERSION")).unwrap();

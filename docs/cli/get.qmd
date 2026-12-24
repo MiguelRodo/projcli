@@ -82,6 +82,9 @@ an existing `DESCRIPTION`. In development source the selected `--profile` applie
 to this write too. Set `settings.sync-description-version` to `false` to leave
 `DESCRIPTION` untouched. When creating `VERSION`, restore checks the requested
 version and any synchronized metadata before `--clear` can remove files.
+Restore and get also reject destinations at or below the project's `VERSION`
+and `DESCRIPTION` paths, including case variants. This check runs before
+staging, even for empty snapshots and missing metadata files.
 
 ## proj get local and proj get github
 

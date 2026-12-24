@@ -724,7 +724,7 @@ fn fetch(
 }
 
 /// Rejects destinations that are files or links, contain the project root,
-/// fall inside its `.git`, `.projr` or `_projr`, overlap one another or overlap
+/// fall inside project metadata, overlap one another or overlap
 /// `protected` source paths (projr `.restore_build_check_paths` and the
 /// overlap checks of `.get_install`).
 pub(crate) fn check_destinations(
@@ -744,11 +744,16 @@ pub(crate) fn check_destinations(
         identities.push(crate::path_safety::resolve_path(path.as_std_path(), true)?);
     }
     if let Some(root) = root {
-        let root = crate::path_safety::resolve_path(root.as_std_path(), false)?;
+        let root =
+            Utf8PathBuf::try_from(crate::path_safety::resolve_path(root.as_std_path(), false)?)?;
+        let root = crate::path_safety::portable_path_key(&root);
         for (path, identity) in paths.iter().zip(&identities) {
+            let identity = crate::path_safety::portable_path_key(
+                Utf8Path::from_path(identity).context("Restore path must be UTF-8")?,
+            );
             anyhow::ensure!(
-                !root.starts_with(identity)
-                    && [".git", ".projr", "_projr"]
+                !root.starts_with(&identity)
+                    && [".GIT", ".PROJR", "_PROJR", "VERSION", "DESCRIPTION"]
                         .iter()
                         .all(|name| !identity.starts_with(root.join(name))),
                 "Overlapping or protected restore directory: {path}"
@@ -1923,7 +1928,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
             _ => {}
         }
     }
-    // The current project's .git, .projr and _projr are never destinations.
+    // Keep downloads out of the current project's metadata.
     check_destinations(Some(root), &paths, &protected)?;
     fs::create_dir_all(&out).with_context(|| format!("Cannot create {out}"))?;
     let labels = install(

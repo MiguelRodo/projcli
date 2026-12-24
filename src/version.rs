@@ -254,19 +254,23 @@ pub(crate) fn prepare_version_write(
     Ok(version)
 }
 
+/// Only a missing entry permits seeding or skipping version metadata.
+pub(crate) fn read_version_metadata(path: &Utf8Path) -> anyhow::Result<Option<String>> {
+    if !crate::yml::configuration_entry_exists(path)? {
+        return Ok(None);
+    }
+    crate::fs_utils::read_managed_text(path).map(Some)
+}
+
 /// Validate the existing DESCRIPTION and prepare only its Version field.
 /// Other bytes (including line endings, field order and continuation text) survive.
 pub(crate) fn description_bytes(
     root: &Utf8Path,
     version: &ProjVersion,
 ) -> anyhow::Result<Option<Vec<u8>>> {
-    let path = root.join("DESCRIPTION");
-    match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-        Ok(_) => {}
-    }
-    let text = crate::fs_utils::read_managed_text(&path)?;
+    let Some(text) = read_version_metadata(&root.join("DESCRIPTION"))? else {
+        return Ok(None);
+    };
     let mut output = String::new();
     let mut found = false;
     let mut previous_version = false;
@@ -348,16 +352,19 @@ pub(crate) fn diagnose_description(root: &Utf8Path, sync: bool) -> anyhow::Resul
     if !sync {
         return Ok(());
     }
-    let expected = version_get_from(root).unwrap_or(ProjVersion {
+    let authority = read_version_metadata(&root.join("VERSION"))?
+        .as_deref()
+        .and_then(ProjVersion::parse);
+    let expected = authority.as_ref().unwrap_or(&ProjVersion {
         major: 0,
         minor: 0,
         patch: 1,
         dev: 0,
     });
-    if description_bytes(root, &expected)?.is_some() {
+    if description_bytes(root, expected)?.is_some() {
         let text = crate::fs_utils::read_managed_text(root.join("DESCRIPTION"))?;
         if let Some(current) = text.lines().find_map(|line| line.strip_prefix("Version:"))
-            && let Some(authority) = version_get_from(root)
+            && let Some(authority) = authority
             && ProjVersion::parse(current) != Some(authority)
         {
             eprintln!(

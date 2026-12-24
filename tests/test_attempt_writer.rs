@@ -32,6 +32,53 @@ fn fixture(root: &Path, scripts: &str) {
     fs::write(root.join("VERSION"), b"v1.2.3-7\n").unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn version_writers_reject_named_pipes_and_release_the_claim() {
+    use std::os::unix::fs::FileTypeExt;
+    for (name, args) in [
+        ("VERSION", &["version", "set", "1.2.3"][..]),
+        ("DESCRIPTION", &["init", "version"]),
+        ("VERSION", &["init", "version"]),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let pipe = root.join(name);
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = project_command(&root)
+            .args(args)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("{args:?} blocked on {name}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("regular file"),
+            "{error}"
+        );
+        assert!(pipe.symlink_metadata().unwrap().file_type().is_fifo());
+        assert!(!root.join(".projr/build.lock").exists());
+        if name == "DESCRIPTION" {
+            assert!(!root.join("VERSION").exists());
+        }
+    }
+}
+
 #[test]
 fn concurrent_attempt_is_rejected_then_a_fresh_identity_can_succeed() {
     let temporary = tempfile::tempdir().unwrap();

@@ -25,6 +25,9 @@ In development source, `proj init` and `proj init version` use the project's
 `.projr/build.lock` for version changes. If a writer already holds the claim,
 setup cannot create or update `VERSION` or `DESCRIPTION`, even with
 `--description-file`. The read-only `proj init plan` remains available.
+When seeding `VERSION`, `proj init version` stops if an existing `DESCRIPTION`
+is unreadable, linked or a special file. It also rejects these conditions on an
+existing `VERSION`.
 
 When no base configuration (and no active profile file) exists, init also writes
 projr's starter `_projr.yml` (raw-data, cache, output and docs folders), creates
