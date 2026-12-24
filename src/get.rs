@@ -350,7 +350,36 @@ pub(crate) struct Source {
     pub(crate) name: String,
 }
 
+/// Reject a linked intermediate directory before the version lookup can follow it.
+/// Missing labels are valid for offline pins and unpublished archives.
+pub(crate) fn check_archive_label(base: &Utf8Path, label: &str) -> Result<()> {
+    let path = base.join(label);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            anyhow::bail!("Cannot verify symbolic links in {path}.")
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("Cannot inspect {path}")),
+    }
+}
+
 impl Source {
+    /// Check each selected label when it sits between the archive base and version.
+    pub(crate) fn check_archive_labels(&self, labels: &[String]) -> Result<()> {
+        if let Kind::Local {
+            base,
+            archive: true,
+            append: true,
+        } = &self.kind
+        {
+            for label in labels {
+                check_archive_label(base, label)?;
+            }
+        }
+        Ok(())
+    }
+
     fn metadata_like(&self) -> bool {
         matches!(self.kind, Kind::Metadata | Kind::Project { .. })
     }
@@ -1914,6 +1943,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
     let mut protected = Vec::new();
     for source in &sources {
+        source.check_archive_labels(&labels)?;
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
             Kind::Project { root, dirs } => {

@@ -590,6 +590,79 @@ fn source_archive_inside_a_switched_pin_survives_manual_and_build_sync() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, inner) = producer(&base.join("inner"), &["original"]);
+    let (outer, store) = producer(&base.join("outer"), &[]);
+    copy(&inner.join("raw-data"), &outer.join("input/payload"));
+    success(proj(&outer, &["build"]));
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    let input = files(&root.join("input"));
+    let records = files(&root.join(".projr/source"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        &yaml,
+        config.replace(&yaml_path(&store), &yaml_path(&inner)),
+    )
+    .unwrap();
+    let payload = root.join("input/payload");
+    let label = inner.join("raw-data");
+    assert_eq!(files(&payload), files(&label));
+    fs::rename(&label, base.join("original")).unwrap();
+    std::os::unix::fs::symlink(&payload, &label).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
+    for args in [
+        &["source"][..],
+        &["build"],
+        &["restore", "--destination", "local:arch", "--clear"],
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--label",
+            "raw-data",
+            "--out",
+            "downloads",
+        ],
+    ] {
+        let error = failure(proj(&root, args));
+        assert!(error.contains("symbolic links"), "{error}");
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        assert!(!root.join("seen.txt").exists());
+        assert!(!root.join("downloads").exists());
+    }
+
+    // A skipped producer label can still point into another label's install.
+    let mapped = config
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace(
+            "  source: {arch: {",
+            "  source: {other: {content: {raw-copy: raw-data}, cue: if-empty}, arch: {content: [raw-data],",
+        );
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/keep"), "present").unwrap();
+    fs::write(
+        &yaml,
+        format!("{mapped}    other: {{path: {}}}\n", yaml_path(&inner)),
+    )
+    .unwrap();
+    let error = failure(proj(&root, &["source"]));
+    assert!(error.contains("symbolic links"), "{error}");
+    assert_eq!(files(&root.join("input")), input);
+    assert_eq!(files(&root.join(".projr/source")), records);
+}
+
 #[test]
 fn source_archive_rejects_equal_and_nested_install_paths_even_with_overwrite() {
     let temporary = tempfile::tempdir().unwrap();

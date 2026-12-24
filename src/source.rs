@@ -1117,7 +1117,17 @@ pub(crate) fn plan(
                 get::source_archive(root, target.provider, &target.title, profile, credentials)
             })
             .transpose()?;
-        if let Some(get::Archive::Local { base, .. }) = &local {
+        if let Some(get::Archive::Local {
+            base,
+            archive,
+            append,
+        }) = &local
+        {
+            if *archive && *append {
+                for label in &target.content {
+                    get::check_archive_label(base, target.producer_label(label))?;
+                }
+            }
             bases.push(base.clone());
         }
         local_archives.push(local);

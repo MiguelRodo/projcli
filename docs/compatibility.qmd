@@ -319,6 +319,17 @@ below. Local R/Docker workloads have not been run.
   lost all 14 files before the fix. Both commands now stop with all 14 intact.
   Offline reuse still passed after path, checkout and profile changes and
   after switching to an archive with matching bytes.
+- **New safeguard from Ponytail review.** Checking the base alone missed a
+  symbolic link from `store/raw-data` into the consumer's input. In a Linux
+  fixture the version directory looked ordinary and sync deleted the payload.
+  Source planning checks the producer label before pin reuse, including a
+  mapped label skipped during another fetch. Get and restore use the same
+  check before installation. The Unix regression in `test_source` exercises
+  all four commands and checks input and fetch record bytes. A completely
+  skipped `if-empty` selection still needs no address. Linux passed 50 tests
+  across `test_source`, `test_restore_get` and `test_configured_restore`. A
+  separate switched-pin probe confirmed that source, build and restore all
+  refused the link and preserved the payload and fetch record.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

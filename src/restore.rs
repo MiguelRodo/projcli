@@ -406,6 +406,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
+                source.check_archive_labels(&labels)?;
                 consulted = Some(source.name.clone());
                 archive = Some(sources.len());
                 sources.push(source);

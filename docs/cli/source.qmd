@@ -66,6 +66,8 @@ example, a fetch into `input` could delete an archive at `input/arch`.
 Both `proj source` and builds reject that layout before changing inputs or
 fetch records. The same rule covers an input inside the archive, an identical
 path and overlaps across labels. `--conflict remote` cannot override it.
+In a versioned archive such as `store/raw-data/v1.2.4`, `raw-data` cannot be
+a symbolic link. For mapped labels, this check uses the producer's name.
 
 Development source saves a SHA-256 digest called `source_id` in each archive
 or download fetch record. The digest lets proj compare addresses and selections
