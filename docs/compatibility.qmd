@@ -1053,6 +1053,15 @@ Amended exact-head CI and independent re-review remain required.
   preview, and production still rejects the symlink.
   Four Linux suites passed 82 tests with three ignored. Rustdoc passed
   48 examples with four ignored. Exact-head platform CI remains pending.
+- **Ponytail review, round 6.** At [200364c](https://github.com/MiguelRodo/projcli/blob/200364cdeab99aed01d4cb0cfcb30c1ddc444eaf/src/release_artifacts.rs#L151-L191),
+  `R CMD build` from the working tree included a failed CSV after the move
+  took it outside a manual output exclusion. The managed R rule matches
+  the production staging path and generated attempt ID across versions
+  and caches. A rule limited to the active cache would miss old results.
+  The real Git suite now inspects the R source tarball with `build.git: false`
+  and `ignore: git`. Both retained trees stayed local, the sibling cache file
+  shipped and HEAD stayed unchanged. Three Linux suites passed 77 tests
+  with three ignored. Rustdoc passed 48 examples with four ignored.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

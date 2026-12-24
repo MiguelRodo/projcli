@@ -350,7 +350,9 @@ Before production analysis, move any prior staged trees for the declared
 `output*` labels into a fresh `.previous-attempt-*` directory at the same
 version. Before moving the first tree, write a local `.gitignore` containing
 `*` in that directory so ordinary Git staging skips the retained files
-even in a custom cache. Start hooks and analysis then see clean output
+even in a custom cache. In R packages the managed `.Rbuildignore` also
+excludes retained attempts under versioned `projr/` paths, including
+previously selected caches. Start hooks and analysis then see clean output
 paths on retries at the same version. Resolve hook paths by phase at preflight.
 Keep retained outputs out of hook selection on this and later attempts.
 Automatic discovery excludes the resolved targets of inactive hooks,

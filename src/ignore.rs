@@ -256,6 +256,8 @@ pub(crate) fn update_ignores_for_generated(
             [
                 r"^\.git$",
                 r"^\.projr$",
+                // A formerly selected cache can still hold failed outputs after a config change.
+                r"(^|/)projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
                 r"^_projr$",
                 r"^_projr(-[^/]+)?\.yml$",
                 r"^VERSION$",

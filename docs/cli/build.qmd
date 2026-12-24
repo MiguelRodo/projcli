@@ -71,7 +71,9 @@ Document renderers and hooks keep their own execution rules.
   analysis for that version moves the declared `output*` trees under
   `.previous-attempt-*` inside the version staging directory before start
   hooks run. Git ignores the contents of this new directory even if you track
-  other files in the cache. Only newly staged results can be promoted,
+  other files in the cache. R source packages also exclude retained
+  attempts when `build.git: false` builds from the working tree.
+  Only newly staged results can be promoted,
   even with `clear-output: never`. Final clearing is a separate step.
   Launch outside those staged trees. Keep temporary storage, scripts, hooks,
   configured Rscript and Python interpreter paths outside them too. Directory
