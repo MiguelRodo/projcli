@@ -1317,9 +1317,12 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
 
-projcli differences (user decisions, 28 November 2026): `--destination
-local:<title>` restores from a registered local remote (projr restores only from
-GitHub; proposed upstream as SATVILab/projr#1076); restore and get set no size cap
+In development source, `--destination local:<title>` protects the resolved
+local archive against every selected restore directory before making changes.
+This includes empty snapshots. Both projr 0.27.0 and projcli support explicit
+local archives. The default destination rules still differ.
+
+By user decision on 28 November 2026, restore and get set no size cap
 on downloaded data, leaving GitHub's own asset limit and the disk (remote manifest
 metadata, which is read into memory, stays bounded). `proj restore` takes the
 project's `.projr/build.lock` claim for its whole run, so it fails rather than
