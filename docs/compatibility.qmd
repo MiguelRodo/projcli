@@ -53,25 +53,6 @@ claim one.
   stable Git attributes and configuration during verification. It does
   not reconstruct historical Git settings.
 
-## Named Quarto settings (development source)
-
-- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
-  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
-  resolve Quarto settings independently from projr layer selection.
-  The first non-null setting wins. This supersedes the older restriction
-  on named files described in the 0.9 comparison.
-- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
-- **Ponytail review (full).** Resolving only the merged `profile` key could
-  lose a lower Quarto setting when a higher layer contains projr shorthand.
-  Inspect the ordered layers and freeze the selection once for the environment
-  files, run context and renderer. Replay resolves the recorded active list.
-- **Unverified.** The earlier CLI failed all twelve root and nested fixture
-  comparisons before analysis. `test_config_layout` covers priority, clearing,
-  inherited overrides and invalid named selections. `test_real_git_publication`
-  checks the same Quarto names during a build and Git replay. Post-change
-  runtime and platform verification pending.
-
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
@@ -5581,6 +5562,25 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   and `VERSION.zip` reader, `history::read`, publication path resolution and one
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
+
+## Named Quarto settings (development source)
+
+- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
+  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
+  resolve Quarto settings independently from projr layer selection.
+  The first non-null setting wins. This supersedes the older restriction
+  on named files described in the 0.9 comparison.
+- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
+  also permits renv in projr. Projcli still refuses it.
+- **Ponytail review (full).** Resolving only the merged `profile` key could
+  lose a lower Quarto setting when a higher layer contains projr shorthand.
+  Inspect the ordered layers and freeze the selection once for the environment
+  files, run context and renderer. Replay resolves the recorded active list.
+- **Unverified.** The earlier CLI failed all twelve root and nested fixture
+  comparisons before analysis. `test_config_layout` covers priority, clearing,
+  inherited overrides and invalid named selections. `test_real_git_publication`
+  checks the same Quarto names during a build and Git replay. Post-change
+  runtime and platform verification pending.
 
 ## Default and always profiles (development source)
 
