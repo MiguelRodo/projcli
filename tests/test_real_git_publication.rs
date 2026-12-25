@@ -478,24 +478,48 @@ fn production_git_commit_ignores_untracked_credential_files() {
 #[test]
 fn rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings() {
     for template in ["@version", "@uuid", "@branch", "[team]-@branching-@version"] {
-        let f = Fixture::new(false);
-        let store = f.root.join("store");
-        fs::create_dir(&store).unwrap();
-        fs::write(store.join("README"), "tracked").unwrap();
-        fs::create_dir(f.root.join("input")).unwrap();
-        fs::write(f.root.join("input/prior.csv"), "prior release").unwrap();
-        fs::write(
-            f.root.join(".gitignore"),
-            "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n",
-        )
-        .unwrap();
-        fs::write(f.root.join(".Rbuildignore"), "").unwrap();
-        fs::write(f.root.join("start.py"),
+        assert_rotating_archive(template, None);
+    }
+}
+
+#[test]
+fn inherited_projr_version_rule_keeps_the_previous_archive_out_of_git() {
+    assert_rotating_archive("@version", Some("/store/v[0-9]*/**"));
+}
+
+#[test]
+fn inherited_projr_uuid_rule_keeps_the_previous_archive_out_of_git() {
+    let hex = "[0-9a-f]";
+    let rule = format!(
+        "/store/{}-{}-4{}-[89ab]{}-{}/**",
+        hex.repeat(8),
+        hex.repeat(4),
+        hex.repeat(3),
+        hex.repeat(3),
+        hex.repeat(12)
+    );
+    assert_rotating_archive("@uuid", Some(&rule));
+}
+
+fn assert_rotating_archive(template: &str, inherited: Option<&str>) {
+    let f = Fixture::new(false);
+    let store = f.root.join("store");
+    fs::create_dir(&store).unwrap();
+    fs::write(store.join("README"), "tracked").unwrap();
+    fs::create_dir(f.root.join("input")).unwrap();
+    fs::write(f.root.join("input/prior.csv"), "prior release").unwrap();
+    fs::write(
+        f.root.join(".gitignore"),
+        "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n",
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "").unwrap();
+    fs::write(f.root.join("start.py"),
             "from pathlib import Path\np = Path('store/v1notes')\np.mkdir(exist_ok=True)\n(p / 'new.txt').write_text('new sibling')\n").unwrap();
-        fs::write(
-            f.root.join("_projr.yml"),
-            format!(
-                "directories: {{raw-data: {{path: input}}}}
+    fs::write(
+        f.root.join("_projr.yml"),
+        format!(
+            "directories: {{raw-data: {{path: input}}}}
 build:
   scripts: []
   hooks: {{pre: [start.py]}}
@@ -506,55 +530,142 @@ remotes:
   local:
     arch: {{path: 'store/{template}', structure: archive, content: [raw-data]}}
 "
-            ),
-        )
-        .unwrap();
-        f.git(&["add", "-A"]);
-        f.git(&["commit", "-m", "select rotating archive"]);
-        let mut archives = Vec::new();
-        for version in ["v1.2.4", "v1.2.5"] {
-            if version == "v1.2.5" && template == "@branch" {
-                f.git(&["checkout", "-b", "second/branch"]);
-            }
-            let result = f.build(false);
-            assert!(
-                result.status.success(),
-                "{template}: {}",
-                String::from_utf8_lossy(&result.stdout)
-            );
-            let folder = fs::read_dir(&store)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .find(|name| {
-                    store
-                        .join(name)
-                        .join(format!("raw-data/{version}/prior.csv"))
-                        .is_file()
-                })
-                .unwrap();
-            assert!(!archives.contains(&folder));
-            archives.push(folder);
-            assert_eq!(
-                f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
-                "store/README\nstore/v1notes/new.txt",
-                "{template}"
-            );
-            let git = fs::read_to_string(f.root.join(".gitignore")).unwrap();
-            assert!(git.lines().any(|line| line == "manual/"));
-            assert!(!git.contains("other/v1.2.3/**"));
-            let rbuild = fs::read_to_string(f.root.join(".Rbuildignore")).unwrap();
-            for (directory, release) in archives.iter().zip(["v1.2.4", "v1.2.5"]) {
-                let path = format!("store/{directory}/raw-data/{release}/prior.csv");
-                assert_eq!(fs::read(f.root.join(&path)).unwrap(), b"prior release");
-                f.git(&["check-ignore", "-q", &path]);
-                let rule = format!("^{}$", regex::escape(&format!("store/{directory}")));
-                assert_eq!(
-                    rbuild.lines().filter(|line| *line == rule).count(),
-                    1,
-                    "{rbuild}"
-                );
-            }
+        ),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "select rotating archive"]);
+    let mut archives = Vec::new();
+    for version in ["v1.2.4", "v1.2.5"] {
+        if version == "v1.2.5" && template == "@branch" {
+            f.git(&["checkout", "-b", "second/branch"]);
         }
+        if version == "v1.2.5"
+            && let Some(rule) = inherited
+        {
+            let concrete = format!("store/{}/**", archives[0]);
+            let path = f.root.join(".gitignore");
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.lines().any(|line| line == concrete));
+            fs::write(
+                path,
+                text.replace(&concrete, &format!("{rule}\n/store/nomatch*/**")),
+            )
+            .unwrap();
+            let prior = format!("store/{}/raw-data/v1.2.4/prior.csv", archives[0]);
+            f.git(&["check-ignore", "-q", &prior]);
+            f.git(&["add", "-A"]);
+            f.git(&["commit", "-m", "Use projr 0.27.0 managed archive rules"]);
+            f.git(&["check-ignore", "-q", &prior]);
+        }
+        let result = f.build(false);
+        assert!(
+            result.status.success(),
+            "{template}: {}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        let folder = fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| {
+                store
+                    .join(name)
+                    .join(format!("raw-data/{version}/prior.csv"))
+                    .is_file()
+            })
+            .unwrap();
+        assert!(!archives.contains(&folder));
+        archives.push(folder);
+        assert_eq!(
+            f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
+            "store/README\nstore/v1notes/new.txt",
+            "{template}"
+        );
+        let git = fs::read_to_string(f.root.join(".gitignore")).unwrap();
+        assert!(git.lines().any(|line| line == "manual/"));
+        assert!(!git.contains("other/v1.2.3/**"));
+        assert!(!git.contains("/store/nomatch*/**"));
+        let sibling = f
+            .command("git")
+            .args(["check-ignore", "--no-index", "-q", "store/v1notes/new.txt"])
+            .status()
+            .unwrap();
+        assert_eq!(sibling.code(), Some(1), "{git}");
+        let rbuild = fs::read_to_string(f.root.join(".Rbuildignore")).unwrap();
+        for (directory, release) in archives.iter().zip(["v1.2.4", "v1.2.5"]) {
+            let path = format!("store/{directory}/raw-data/{release}/prior.csv");
+            assert_eq!(fs::read(f.root.join(&path)).unwrap(), b"prior release");
+            f.git(&["check-ignore", "-q", &path]);
+            let rule = format!("^{}$", regex::escape(&format!("store/{directory}")));
+            assert_eq!(
+                rbuild.lines().filter(|line| *line == rule).count(),
+                1,
+                "{rbuild}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_local_destinations_cannot_hide_git_attempt_evidence() {
+    for structure in ["archive", "cas", "xet"] {
+        assert_rejected_empty_store(&format!(
+            "path: .projr/attempts\n      structure: {structure}"
+        ));
+    }
+}
+
+#[test]
+fn empty_local_destinations_cannot_insert_extra_ignore_lines() {
+    for path in ["path: |\n        store", r#"path: "store\rmore""#] {
+        assert_rejected_empty_store(path);
+    }
+}
+
+fn assert_rejected_empty_store(definition: &str) {
+    let f = Fixture::new(false);
+    let analysis = f.root.join("analysis");
+    fs::create_dir(&analysis).unwrap();
+    fs::write(
+        analysis.join("start.py"),
+        "from pathlib import Path\nPath('analysis/ran').touch()\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("_projr.yml"),
+        format!(
+            "directories:
+  scripts: {{path: analysis}}
+build:
+  scripts: []
+  hooks: {{pre: [analysis/start.py]}}
+  git: {{commit: true, push: false}}
+  dest: [arch]
+remotes:
+  local:
+    arch:
+      {definition}
+"
+        ),
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "^local$\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Configure invalid empty destination"]);
+    let before = f.text(&["rev-parse", "HEAD"]);
+    let result = f.build(false);
+    assert!(
+        !result.status.success(),
+        "{definition}: {}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_eq!(f.text(&["rev-parse", "HEAD"]), before);
+    assert!(!analysis.join("ran").exists(), "{definition}");
+    for file in [".gitignore", ".Rbuildignore"] {
+        assert_eq!(
+            fs::read(f.root.join(file)).unwrap(),
+            f.git(&["show", &format!("HEAD:{file}")])
+        );
     }
 }
 
