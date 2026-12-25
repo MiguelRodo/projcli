@@ -1325,14 +1325,17 @@ pub(crate) struct BuildlogEntry<'a> {
 /// Track Markdown fences without discarding the body of a YAML block.
 fn outside_fences() -> impl FnMut(&str) -> bool {
     let mut fence: Option<(char, usize)> = None;
-    let mut list_indent = 0;
+    let mut list_indents = Vec::new();
     move |line| {
         let mut text = line.trim_start_matches(' ');
         let indent = line.len() - text.len();
-        // A list continues across blank lines. Fence indentation is relative to its content.
-        if fence.is_none() && !text.is_empty() && indent < list_indent {
-            list_indent = 0;
+        // Blank lines and fenced content leave the enclosing list levels intact.
+        if fence.is_none() && !text.trim().is_empty() {
+            while list_indents.last().is_some_and(|&level| level > indent) {
+                list_indents.pop();
+            }
         }
+        let mut list_indent = list_indents.last().copied().unwrap_or(0);
         if fence.is_none()
             && indent <= list_indent + 3
             && let Some((bullet, rest)) = text.split_once([' ', '\t'])
@@ -1343,6 +1346,7 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
         {
             text = rest.trim_start_matches([' ', '\t']);
             list_indent = line.len() - text.len();
+            list_indents.push(list_indent);
         }
         if indent <= list_indent + 3
             && let Some(marker @ ('`' | '~')) = text.chars().next()
@@ -1561,8 +1565,9 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if outside(&line)
-            && let Some(version) = buildlog_version(&line)
+        let content = line.trim_end_matches(['\r', '\n']);
+        if outside(content)
+            && let Some(version) = buildlog_version(content)
             && version.split('.').count() == 3
             && !version.contains('-')
         {

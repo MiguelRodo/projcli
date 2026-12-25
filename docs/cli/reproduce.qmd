@@ -28,8 +28,9 @@ steps or the Pipeline block records any non-null `steps` value. Even
 `steps: []` can be a one-off selection that rules out the checkout's scripts.
 A missing or null field keeps the older pipeline-name behavior. Release
 headings and attempt markers inside fenced Markdown examples, including
-fences on list continuation lines, do not change
-which release is selected. Inline code in a description leaves the recorded
+fences on list continuation lines, do not change which release is selected.
+An example can resume in the outer list item after a nested list or a blank
+line. Inline code in a description leaves the recorded
 selection visible. Use
 `proj reproduce checkout` to inspect an ordered build without running it.
 
