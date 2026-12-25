@@ -600,13 +600,16 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="proj-ignore-remove" class="level2">
 <h2 class="anchored" data-anchor-id="proj-ignore-remove"><code>proj ignore remove</code></h2>
-<p>Manually forces paths to be tracked by appending negated syntax (e.g.&nbsp;<code>!path/</code> or <code>^!pattern$</code>).</p>
-<p>These unignore entries represent permanent, user-specified negations and are placed strictly <em>below</em> the <code># End of projr section</code> line in <code>.gitignore</code> and <code>.Rbuildignore</code> files.</p>
+<p>Appends patterns below the managed block. Existing rules stay in place. A successful command does not guarantee that Git tracks a file or that an R source package includes it. With <code>--type rbuild</code> or the default <code>all</code>, the command explains how R treats <code>!</code> even when it skips <code>.Rbuildignore</code>.</p>
+<ul>
+<li><strong>Git</strong> recognises <code>!</code> as an exception. For example, run <code>proj ignore remove --type git notes.txt</code> to append <code>!notes.txt</code>. If a parent directory is ignored, add exceptions for the parents too. Check with <code>git check-ignore -v notes.txt</code> and use <code>git add</code> to start tracking.</li>
+<li><strong>R</strong> excludes a path if any exclusion matches. <code>proj ignore remove --type rbuild notes.txt</code> writes <code>^!notes\.txt$</code>. This can exclude a file named <code>!notes.txt</code> and cannot undo <code>^notes\.txt$</code>. Narrow or remove each matching manual rule. For a configured directory, adjust its <code>ignore</code> setting in <code>_projr.yml</code> and refresh the managed block with <code>proj init directories</code>. Check the contents of the resulting <a href="https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Building-package-tarballs">R source package</a> after running <code>R CMD build .</code>.</li>
+</ul>
 <section id="arguments-flags-1" class="level3">
 <h3 class="anchored" data-anchor-id="arguments-flags-1">Arguments &amp; Flags</h3>
 <ul>
-<li><code>&lt;PATHS&gt;...</code>: One or more raw file or directory paths to force tracking.</li>
-<li><code>--type</code>: Optional filter selection (<code>all</code> [default], <code>git</code>, <code>rbuild</code>). Determines which ignore file receives the negated entries. Note that <code>.Rbuildignore</code> is skipped entirely if no <code>DESCRIPTION</code> file exists at the project root.</li>
+<li><code>&lt;PATHS&gt;...</code> accepts one or more file or directory paths.</li>
+<li><code>--type</code> selects <code>git</code>, <code>rbuild</code> or <code>all</code> (default). Without a root <code>DESCRIPTION</code>, the command skips <code>.Rbuildignore</code>.</li>
 </ul>
 </section>
 </section>
