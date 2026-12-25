@@ -162,6 +162,77 @@ claim one.
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
+## Manual lines in automatic ignore updates (development source)
+
+- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
+  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
+  with their original endings and skips identical writes. Automatic updates in
+  projcli now follow this approach so a rule refresh preserves user edits.
+  Both reject files containing NUL bytes and
+  [line breaks in generated rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L179-L182).
+- **Different.** projcli still generates its own rules and requires UTF-8.
+  It refuses a bare CR anywhere in `.gitignore` because Git can read the
+  entire generated block as one comment. The pinned writer can reuse a
+  bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
+  Both still accept bare CR in `.Rbuildignore`.
+  This supersedes the earlier LF-only limitation for automatic updates.
+  Manual add and remove now share the logical line reader, keeping their
+  existing LF output on edits. Rejecting NUL, CR and LF in supplied manual
+  paths is a local safeguard. Manual command parity remains unverified.
+- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
+  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
+  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
+  Before the fix, CI reproduced altered manual bytes on refresh and starter
+  seeding and rejected a first marker after the byte-order mark. Tests also
+  check unchanged modification times for both files, matching rule endings
+  and refusal of NUL bytes. CI passed the other ten managed block cases
+  and reproduced silent success on a CR-only `.gitignore`. The next CI run
+  passed the bare CR refusal and retention checks but reproduced a generated
+  rule containing CR and a lost blank separator in `.Rbuildignore`.
+  The expanded Unix test checks both files stay unchanged for paths containing
+  CR or LF, including an R-only rule. The separator test checks exact bytes
+  across two refreshes for both joins and deletion. Verification of these
+  corrections and a paired native run remain pending.
+- **Ponytail review.** The preview starter had a second LF-only writer.
+  Both paths now use the same guarded update. Seeding still leaves an
+  existing managed block alone. Checking each delimiter during that shared
+  scan also catches a bare CR after the first line without another file read.
+  Review found that incoming rules could introduce new line breaks and
+  adjacent CR and LF endings could merge. Validate both sets of generated
+  rules before the first update and preserve two endings at each join.
+- **Round 2 review.** CI job `160017518904` on run `51761488832` reproduced
+  duplicate markers after manual removal from a CR-only R file and acceptance
+  of a NUL in a generated directory rule. Both manual commands now use the
+  refresh reader and all incoming rules reject NUL. Tests also cover manual
+  addition after a byte-order mark and unchanged files for invalid manual
+  paths. Verification of the fixes remains pending.
+- **Round 3 review.** CI run `51764471979` reproduced loss of an added
+  exclusion on refresh and manual edits to files with malformed markers.
+  Like [projr 0.27.0 manual add](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-manual.R),
+  add checks for duplicates only above the block. Both commands reuse
+  the marker pair validated by the refresh parser. The regressions check
+  adding twice before refresh and unchanged bytes after rejected edits.
+  A Git rule matching a marker could now duplicate it, so manual add
+  rejects those rules and a test covers both marker lines.
+  Verification of the fixes remains pending.
+- **Round 4 review.** CI snapshot 1053 reproduced two failures in
+  `tests/test_ignore_managed_block.rs`. Manual add altered the bytes of a
+  hard-linked backup. Manual remove left `_tmp/keep.txt` ignored after
+  refresh when a byte-order mark and the same exception preceded the new
+  block. Both commands now share automatic refresh’s guarded replacement
+  for existing files. Remove checks for duplicates only below the end
+  marker, whether new or existing. The regression uses local Git to check
+  both exceptions and an ignored sibling, then checks repeated removal
+  leaves identical bytes. These are local safeguards. Verification of the
+  fixes and comparison with native projr remain pending.
+- **Round 5 review.** CI snapshot 1081 reproduced the loss of a single-space
+  `.Rbuildignore` rule on manual add before an existing block and manual
+  remove when creating a block. Both paths now discard only empty lines
+  because [R package builds](https://svn.r-project.org/R/trunk/src/library/tools/R/build.R)
+  use nonempty lines as exclusion patterns. The two cases in
+  `tests/test_ignore_managed_block.rs` check the rule after editing and
+  after refresh. Verification of the fix and native projr parity are pending.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -7895,3 +7966,68 @@ retry must complete in that same project.
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
+- **Integration with `6c01e7a`.** Ponytail review found that the YAML
+  regression did not exercise a production CLI override of legacy scripts.
+  Extended the real Git test to require both production and replay to
+  ignore a new post hook created by analysis with `--steps`. The existing
+  legacy control still expects the new hook to run without the override.
+  Both paths use the shared production hook runner. Rustfmt and diff checks
+  passed. Runtime confirmation remains pending.
+- **PR #339, Ponytail review round 1.** Short repeats left the 256 occurrence
+  limit untested. `one_off_replay_limit_counts_repeated_script_occurrences`
+  uses one observed file. It requires all 256 runs to replay and the 257th
+  to leave the entire `step_order` absent from JSON. Replay must then refuse
+  the selection at the same pre-hook check exercised by the real Git
+  redacted-source test. The new in-memory test awaits runtime verification.
+- **Integration with `56fbced1`.** Ponytail review found adjacent startup
+  methods in conflict. Keep both the renv profile fingerprint check and
+  one-off order reconstruction. Replay still refuses selected renv profiles
+  before hooks. The lifecycle diagram includes both preflight checks.
+  Rustfmt and diff checks passed. Combined runtime checks remain pending.
