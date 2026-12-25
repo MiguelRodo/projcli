@@ -19,7 +19,8 @@ Unlike automatic configurations driven by `_projr.yml`, these manual entries rep
 
 Appends patterns below the managed block. Existing rules stay in place.
 A successful command does not guarantee that Git tracks a file or that an R
-source package includes it.
+source package includes it. With `--type rbuild` or the default `all`, the
+command explains how R treats `!` even when it skips `.Rbuildignore`.
 
 - **Git** recognises `!` as an exception. For example, run
   `proj ignore remove --type git notes.txt` to append `!notes.txt`.

@@ -1180,8 +1180,12 @@ fn main() {
                 if let Some(root) = proj::root() {
                     if let Err(e) = proj::remove_manual_ignores(&root, paths, r#type.clone()) {
                         fail(format_args!("Error removing ignores: {}", e));
-                    } else {
+                    } else if matches!(r#type, proj::IgnoreType::Git) {
                         println!("Successfully removed paths from ignores");
+                    } else {
+                        println!(
+                            "In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to include a path."
+                        );
                     }
                 } else {
                     fail(format_args!("Error finding project root"));

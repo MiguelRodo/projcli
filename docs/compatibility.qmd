@@ -19,11 +19,15 @@ claim one.
   so neither cancels a match. The latter can exclude `!notes.txt`.
 - **Ponytail review (full).** The guide, help and Rust docs promised forced
   tracking. They now explain Git exceptions and how to narrow R exclusions.
-  The writer and generic success message remain unchanged.
-- **Unverified at runtime.** Rustfmt and `git diff --check` passed.
-  Added `remove_help_distinguishes_r_exclusions_from_git_exceptions` in
-  `tests/test_ignore_managed_block.rs`. Neither the help test nor an R package
-  build ran locally.
+  The success message also claimed removal for R. The CLI now explains
+  literal `!` for `rbuild` and `all`, preserving Git-only output and all writes.
+- **Evidence.** Before the message fix, CI snapshot 47 passed the help test
+  `remove_help_distinguishes_r_exclusions_from_git_exceptions` and failed
+  `remove_reports_literal_r_exclusions_and_preserves_git_response` in
+  `tests/test_ignore_managed_block.rs` because `rbuild` reported successful
+  removal while both exclusions remained. Rustfmt and `git diff --check`
+  passed locally. The corrected response and R package contents remain
+  unverified.
 
 ## Checkout ownership during a nested build (development source)
 
