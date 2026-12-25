@@ -194,6 +194,7 @@ pub enum Commands {
         output_clear_stage: Option<String>,
         /// Pipelines to run (comma-separated names or globs under `pipelines`), or
         /// `false` for none; replaces build.pipeline for this build.
+        /// Cannot be combined with YAML steps.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Also send directories to the GitHub Release `archive` without selecting
@@ -231,11 +232,13 @@ pub enum Commands {
         output_clear_stage: Option<String>,
         /// Pipelines to run (comma-separated names or globs under `pipelines`), or
         /// `false` for none; replaces dev.pipeline and also runs the pipelines' hooks.
+        /// Cannot be combined with YAML steps.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Scripts (paths, globs or `!exclusions`) in place of dev.scripts and
         /// build.scripts; they still combine with a selected pipeline. `--scripts`
         /// with no value runs no scripts.
+        /// Cannot be combined with YAML steps.
         #[arg(long, num_args = 0.., value_name = "SCRIPT")]
         scripts: Option<Vec<String>>,
         /// Renderer options per engine as a JSON object, like projr's args_engine:
@@ -661,11 +664,7 @@ pub enum IgnoreCommands {
         #[arg(long, value_enum, default_value_t = proj::IgnoreType::All)]
         r#type: proj::IgnoreType,
     },
-    /// Append ! patterns. Only Git treats them as exceptions
-    ///
-    /// Use --type git for Git exceptions. Include excluded parent directories too.
-    /// In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to
-    /// include a file in an R package.
+    /// Manually force paths to be tracked by removing them from ignores via negation
     Remove {
         /// One or more raw file or directory paths
         #[arg(required = true)]
@@ -1180,12 +1179,8 @@ fn main() {
                 if let Some(root) = proj::root() {
                     if let Err(e) = proj::remove_manual_ignores(&root, paths, r#type.clone()) {
                         fail(format_args!("Error removing ignores: {}", e));
-                    } else if matches!(r#type, proj::IgnoreType::Git) {
-                        println!("Successfully removed paths from ignores");
                     } else {
-                        println!(
-                            "In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to include a path."
-                        );
+                        println!("Successfully removed paths from ignores");
                     }
                 } else {
                     fail(format_args!("Error finding project root"));

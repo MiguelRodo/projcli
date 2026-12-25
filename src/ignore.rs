@@ -638,7 +638,6 @@ fn format_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String> {
     }
 }
 
-/// Retains the legacy `^!` prefix. R treats `!` as a literal in exclusion regexes.
 fn format_unignore_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String> {
     let stripped = path_str.trim_start_matches('!');
     let mut trimmed = stripped.trim_end_matches('/').trim().to_string();
@@ -732,7 +731,10 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
     Ok(())
 }
 
-/// Appends manual `remove` entries below the managed block, creating it if absent.
+/// Appends unignore (negated) entries to an ignore file strictly below the managed block.
+///
+/// Modifies the ignore file by appending user-specified manual negations
+/// strictly below the `# End of projr section` block.
 fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Result<()> {
     if ignores.is_empty() {
         return Ok(());
@@ -890,18 +892,21 @@ pub fn add_manual_ignores(
     Ok(())
 }
 
-/// Appends patterns for `paths` below the managed block in the selected ignore
-/// files at `project_root`. Existing rules stay in place. Missing files are
-/// created, except that `.Rbuildignore` is skipped without a root `DESCRIPTION`.
+/// Manually forces paths to be tracked by appending negated patterns.
 ///
-/// Git treats `!path` as an exception if parent directories are visible.
-/// R treats the `!` in `^!path$` literally. To include a path excluded by
-/// `.Rbuildignore`, narrow or remove every matching exclusion.
+/// Converts a list of raw string paths into properly formatted negated regular expressions
+/// or pattern rules (stripping duplicate negation tokens), and injects them into
+/// `.gitignore` or `.Rbuildignore` below the `# End of projr section` block.
+///
+/// Skips `.Rbuildignore` if no `DESCRIPTION` file exists in the project root.
+/// If the target ignore file does not exist, it will be created and the negated paths
+/// appended below the empty block position.
 ///
 /// # Validation & Errors
 ///
-/// Leading `!` characters are stripped before formatting each pattern.
-/// Returns an error if an ignore file cannot be read or written.
+/// Paths will be pre-processed to remove duplicate negation `!` operators.
+/// Returns an error if an I/O exception occurs while attempting to read or write
+/// to the configuration files.
 ///
 /// ```rust
 /// use std::fs;
