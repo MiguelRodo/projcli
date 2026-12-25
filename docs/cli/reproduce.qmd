@@ -36,8 +36,9 @@ Use `proj reproduce checkout` to inspect an ordered build without running it.
 
 If no Pipeline section is visible but an unfinished example contains a
 literal `**Pipeline**` heading followed by fenced YAML, checkout and replay
-stop because the recorded selection is ambiguous. A closed example alone
-does not prevent replay.
+stop because the recorded selection is ambiguous. Close the example with
+its own fence. A later YAML block such as System Resources closes only
+that block. A closed example alone does not prevent replay.
 
 This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
 and supports Python and R scripts, hooks and standalone Quarto and R Markdown

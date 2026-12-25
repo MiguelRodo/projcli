@@ -7381,3 +7381,14 @@ retry must complete in that same project.
   covers backticks, tildes and closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime checks
   await CI. This remains a reader for generated BUILDLOG sections.
+
+## Sequential YAML review, round 9 (25 December 2026)
+
+- **New guard in projcli.** [projr 0.27.0 writes more YAML sections after Pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L557-L565).
+  Checkout and replay now keep a hidden Pipeline flagged until the enclosing
+  example closes, even across System Resources and configuration blocks.
+- **Ponytail review.** Actions job `160002643976` reproduced the early hook
+  running with the fixture from `6e57c27`. The reader now uses the same
+  heading check for all generated YAML blocks and skips each terminator.
+  The fixture also covers a separately closed example. Formatting and diff
+  checks are local. Runtime verification of the fix awaits CI.
