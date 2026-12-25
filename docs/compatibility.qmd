@@ -816,6 +816,12 @@ claim one.
   archive base check before inspecting labels. The Unix regression checks
   the edit, link target and reachability alongside the absent archive controls.
   Post-fix runtime verification is pending.
+- **Windows CI on `b5f4f845`.** The first build in
+  `unrelated_build_uuid_keeps_a_source_only_archive_home_relative` failed
+  with OS error 123. Appending `/store` to a verbatim Windows home path
+  left a forward slash in the archive base. Home expansion now converts
+  the suffix to native separators. The two-build test remains enabled on
+  Windows. A passing Windows rerun is pending.
 - **Integration review with main `56fbced1`.** The lifecycle diagram retains
   both the selected renv checks before local latest claims and the source
   archive checks before recovery. Static review of `src/build.rs` confirmed

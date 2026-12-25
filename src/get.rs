@@ -2192,7 +2192,9 @@ fn expand_home(path: &str) -> Result<Utf8PathBuf> {
     if path == "~" || path.starts_with("~/") {
         let home = std::env::var("HOME").context("Cannot resolve home-relative producer path")?;
         anyhow::ensure!(Utf8Path::new(&home).is_absolute(), "HOME must be absolute");
-        return Ok(Utf8PathBuf::from(format!("{home}{}", &path[1..])));
+        // Verbatim Windows paths require native separators, even within the suffix.
+        let suffix = path[1..].replace('/', std::path::MAIN_SEPARATOR_STR);
+        return Ok(Utf8PathBuf::from(home + &suffix));
     }
     Ok(Utf8PathBuf::from(path))
 }
