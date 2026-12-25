@@ -29,7 +29,8 @@ These checks are not necessarily offline: Git checks can contact a remote, and
 optional package setup can require separate consent. A check is not a security
 sandbox. Reading configuration and looking up paths do not create directories or
 edit ignore files. In development source, [directory ignore settings](configuration.qmd#directory-ignore)
-are resolved from the merged active configuration during validation.
+are resolved from the merged active configuration during validation. Conflicts
+between `ignore` and either `ignore-git` or `ignore-rbuild` stop the build before hooks.
 
 ## Prepare and run the analysis {#local-production-build-and-restoration-boundary}
 
