@@ -446,11 +446,12 @@ pub fn read_index(store: &Utf8Path, label: Option<&str>) -> anyhow::Result<Vec<I
 /// Pass entries from [`read_index`] or [`decode_index`]. [`expand`] accepts
 /// directly constructed entries and validates them before it opens files.
 pub fn snapshot_path(entry: &IndexEntry) -> String {
-    format!(
-        "{}/files-{}.csv",
-        encode_component(&entry.label),
-        entry.snapshot
-    )
+    snapshot_path_for(&entry.label, &entry.snapshot)
+}
+
+/// Relative path of an indexed snapshot with a validated identity.
+fn snapshot_path_for(label: &str, id: &str) -> String {
+    format!("{}/files-{id}.csv", encode_component(label))
 }
 
 /// Reads and checksum-verifies the snapshot of each entry, expanding them to
@@ -551,6 +552,51 @@ pub fn write_project(root: &Utf8Path, rows: &[ManifestRow]) -> anyhow::Result<()
     )
 }
 
+/// Capture only files that recovered rows or missing list repairs can change under the project claim.
+/// BuildState expands missing targets to their first absent parent.
+pub(crate) fn capture_project_write<'a>(
+    root: &Utf8Path,
+    rows: &[ManifestRow],
+    repairs: impl Iterator<Item = (&'a str, &'a str)>,
+) -> anyhow::Result<crate::build_state::BuildState> {
+    let store = project_store(root);
+    let mut paths: Vec<_> = repairs
+        .map(|(label, id)| store.join(snapshot_path_for(label, id)).into_std_path_buf())
+        .collect();
+    if rows.is_empty() {
+        return crate::build_state::BuildState::capture(&[], &paths);
+    }
+    paths.push(store.join(".gitattributes").into_std_path_buf());
+    let legacy = if ready(&store)? {
+        Vec::new()
+    } else {
+        let marker = store.join("FORMAT");
+        if regular_bytes(&marker)?.is_some() {
+            // Retrying an import discards every provisional index.
+            for (_, index) in index_directories(&store)? {
+                paths.push(index.into_std_path_buf());
+            }
+        }
+        paths.push(marker.into_std_path_buf());
+        crate::manifest::read(&root.join("manifest.csv"))?
+    };
+    for batch in [legacy.as_slice(), rows] {
+        for (label, rows) in by_label(batch)? {
+            let directory = store.join(encode_component(label));
+            paths.push(directory.join(INDEX).into_std_path_buf());
+            if crate::path_safety::resolve_path(directory.as_std_path(), true)?.try_exists()? {
+                for (_, snapshot, _) in snapshots(&rows) {
+                    let path = directory.join(format!("files-{snapshot}.csv"));
+                    if !crate::path_safety::resolve_path(path.as_std_path(), true)?.try_exists()? {
+                        paths.push(path.into_std_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    crate::build_state::BuildState::capture(&[], &paths)
+}
+
 fn stage(directory: &Utf8Path, bytes: &[u8]) -> anyhow::Result<tempfile::NamedTempFile> {
     let mut staged = tempfile::Builder::new()
         .prefix(".manifest-")
@@ -629,15 +675,7 @@ pub fn write(
         }
     }
     for batch in batches {
-        for row in &batch {
-            row.validate()?;
-            version_key(&row.version)?;
-        }
-        let mut labels: BTreeMap<&str, Vec<&ManifestRow>> = BTreeMap::new();
-        for row in &batch {
-            labels.entry(row.label.as_str()).or_default().push(row);
-        }
-        for (label, rows) in labels {
+        for (label, rows) in by_label(&batch)? {
             let directory = store.join(encode_component(label));
             real_directory(&directory)?;
             write_label(&directory, label, &rows)?;
@@ -697,7 +735,7 @@ pub(crate) fn repair_snapshot(
         "Missing project snapshot identity for {label}"
     );
     let bytes = if ready(archive)? {
-        let path = archive.join(&directory).join(format!("files-{id}.csv"));
+        let path = archive.join(snapshot_path_for(label, id));
         regular_bytes(&path)?.with_context(|| format!("Missing manifest snapshot {path}"))?
     } else {
         encode_list(files)
@@ -732,16 +770,17 @@ fn save_snapshot(directory: &Utf8Path, snapshot: &str, bytes: &[u8]) -> anyhow::
     Ok(())
 }
 
-fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyhow::Result<()> {
-    let name = directory
-        .file_name()
-        .context("Manifest directory has no name")?;
-    let path = directory.join(INDEX);
-    let old = match regular_bytes(&path)? {
-        Some(bytes) => decode_index(&bytes, name)
-            .with_context(|| format!("Cannot read manifest index {path}"))?,
-        None => Vec::new(),
-    };
+fn by_label(batch: &[ManifestRow]) -> anyhow::Result<BTreeMap<&str, Vec<&ManifestRow>>> {
+    let mut labels: BTreeMap<&str, Vec<&ManifestRow>> = BTreeMap::new();
+    for row in batch {
+        row.validate()?;
+        version_key(&row.version)?;
+        labels.entry(row.label.as_str()).or_default().push(row);
+    }
+    Ok(labels)
+}
+
+fn snapshots<'a>(rows: &[&'a ManifestRow]) -> impl Iterator<Item = (&'a str, String, Vec<u8>)> {
     let mut groups: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
     for row in rows {
         let file = (row.r#fn.as_str(), row.hash.as_str());
@@ -753,8 +792,7 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
             None => groups.push((row.version.as_str(), vec![file])),
         }
     }
-    let mut incoming = Vec::new();
-    for (version, mut files) in groups {
+    groups.into_iter().map(|(version, mut files)| {
         // projr's historical empty directory is one row with blank fn and hash.
         if files
             .iter()
@@ -764,6 +802,22 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
         }
         let bytes = encode_files(&files);
         let snapshot = sha256_hex(&bytes);
+        (version, snapshot, bytes)
+    })
+}
+
+fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyhow::Result<()> {
+    let name = directory
+        .file_name()
+        .context("Manifest directory has no name")?;
+    let path = directory.join(INDEX);
+    let old = match regular_bytes(&path)? {
+        Some(bytes) => decode_index(&bytes, name)
+            .with_context(|| format!("Cannot read manifest index {path}"))?,
+        None => Vec::new(),
+    };
+    let mut incoming = Vec::new();
+    for (version, snapshot, bytes) in snapshots(rows) {
         save_snapshot(directory, &snapshot, &bytes)?;
         incoming.push(IndexEntry {
             label: label.to_owned(),

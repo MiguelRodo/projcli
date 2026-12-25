@@ -102,6 +102,17 @@ an existing `DESCRIPTION`. In development source the selected `--profile` applie
 to this write too. Set `settings.sync-description-version` to `false` to leave
 `DESCRIPTION` untouched. When creating `VERSION`, restore checks the requested
 version and any synchronized metadata before `--clear` can remove files.
+
+In development source, restore keeps the original files until these writes
+finish. Restore verifies every selected directory before saving any missing
+file lists. If saving a list, recording a snapshot or writing `VERSION` or
+`DESCRIPTION` fails, restore rolls back the inputs and metadata. This removes
+lists added by the failed restore and brings back files removed by `--clear`.
+Rollback leaves unrelated manifest files in place, even inside a label
+directory that restore updates. If a legacy import was in progress, rollback
+also restores the provisional indexes it discarded.
+If recovery itself fails, check the reported backup paths before retrying.
+
 Restore and get also reject destinations at or below the project's `VERSION`
 and `DESCRIPTION` paths, including case variants. This check runs before
 staging, even for empty snapshots and missing metadata files. For example,
@@ -168,9 +179,20 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   It still rechecks the full destination for changes after staging.
 - Each file to be overwritten or removed is first moved aside into the staging
   folder. If a later step fails, every change is undone; an original that cannot
-  be moved back is kept and its staging folder reported. Folders emptied by
-  removals are removed (and recreated, with default settings, by a rollback). A
-  file edited in the moment between the final check and its update is replaced
+  be moved back is kept and its staging folder reported. In development
+  source, the CLI requests mode 0700 on Unix when creating staging folders
+  and the temporary folder for ZIP extraction. A folder
+  needed for incoming files keeps its permissions. Before deleting files,
+  the CLI rejects a parent name that resolves to an existing folder under
+  a different spelling, such as `Private` and `private` on a case-insensitive
+  volume. Other folders emptied by deletions move aside so rollback
+  restores the originals. If a folder cannot be restored, its files stay
+  in the reported staging folder. Restore the folder with its original
+  permissions before moving those files back.
+- Cleanup runs after installation. If the CLI cannot remove a staging
+  folder, it warns with the folder path and leaves the installation in place.
+  Check retained folders for originals before adding files to Git.
+  A file edited in the moment between the final check and its update is replaced
   without notice.
 - A destination that changed while restoring stops the restore before anything
   changes.

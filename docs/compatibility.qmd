@@ -1045,10 +1045,20 @@ causes and data-preservation checks over cosmetic rewriting.
   between reuse and transfer, and reused the installer's archive lookup.
   Repair checks an existing project ID under the restore claim, writes
   the missing CSV without replacing a competing file and leaves the
-  index alone. No lifecycle order changed. On this branch a late metadata
-  write error can still follow successful data installation. Transactional
-  recovery is separate. Live providers and cross-platform runs remain
-  unverified for these fixes.
+  index alone. No build lifecycle order changed. Live providers and
+  cross-platform runs remain unverified for these fixes.
+- **New restore safeguard (Ponytail review, full).** The initial integration
+  wrote missing lists before verifying every payload. A corrupt
+  second payload left both lists behind. The first list remained after a
+  denied second list write or a failed VERSION write. Restore now runs
+  repairs alongside recovered rows in the installer's final step, following
+  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
+  When only lists need repair, rollback tracks the exact list paths so it
+  can leave read-only indexes untouched. `test_restore_get` covers all
+  three failures, retry and offline reuse. Seven Linux suites passed 155
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  eight local restore checks. Equivalent native failure handling remains
+  unverified. Process interruption is outside the rollback guarantee.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the
@@ -6219,6 +6229,53 @@ main on 28 November, checked with the commits API), static source:
   parser became `remote_registry::role_parse` for both keys; `remotes.*.get`
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
+
+## Restore rollback through metadata writes
+
+- **Same write order.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569)
+  installs the selected files, records recovered manifest rows and writes
+  a missing VERSION. The Rust CLI also honors DESCRIPTION synchronization.
+- **New Rust safeguard in development source.** A missing
+  FORMAT beside an existing index or a denied VERSION write left edited
+  inputs replaced and extra files deleted despite the error. Restore now
+  keeps the original inputs until metadata writes succeed. Only restores
+  recording recovered rows back up manifest entries. Rollback errors
+  retain their own diagnostics and recovery paths.
+- **Ponytail review of the recovery scope.** Removing the
+  entire store to roll back a failed VERSION write could delete unrelated
+  history before encountering a read-only directory. Restore now uses
+  the writer's label grouping and CSV encoding to identify new file lists
+  and saves the affected indexes, FORMAT and .gitattributes. An interrupted
+  import can discard provisional indexes for other labels, so those are
+  included too. Existing directories and immutable lists stay in place.
+  The normal build writer and store format are unchanged.
+- **Ponytail review (full).** Retaining only the input files would still
+  leave a newly created manifest after a denied VERSION write. The installer
+  now runs the metadata writes before releasing its originals. Recovery
+  also skips unchanged DESCRIPTION bytes and permissions so a read-only
+  parent cannot cause a second, misleading write failure. Build lifecycle
+  order is unchanged.
+- **Directory permissions.** Clearing a directory to replace its last
+  file could recreate a private 0700 parent as 0755 on Unix. Keep the
+  parent if an incoming file needs it. Otherwise move emptied directories
+  aside and restore them before their children. Private staging and ZIP
+  extraction folders request 0700 on Unix.
+- **Shared installer review.** Cleanup happens after installation. Turning a
+  cleanup warning into an error would stop `source` before it records the
+  inputs it already installed. Keep the warning and report the retained
+  folder. The restore transaction does not cover source records.
+- **Local evidence.** On unprivileged Linux, `test_restore_get` checks
+  missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
+  absent and unfinished stores, read-only sibling and nested directories,
+  a legacy import, exact prior bytes, original file identity and successful
+  retry. The eight suites passed 110 tests across `test_restore_get`,
+  `test_source`, `test_local_remote_download`, `test_attempt_writer`,
+  `test_manifest_store`, `test_description_sync`, `test_github_zip` and
+  `test_path_safety`. Eight manifest recovery probes, four installation
+  probes and two directory permission probes passed. Rustdoc passed with
+  warnings denied and 48 doctests passed with four ignored. Native projr
+  failure behavior and other operating systems remain unverified.
+  Process interruption and concurrent edits remain outside rollback guarantees.
 
 ## Per-file installation and build.source fingerprint (29 November 2026)
 
