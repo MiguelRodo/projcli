@@ -183,3 +183,51 @@ fn new_human_query_failures_withhold_private_deserialization_values() {
         assert!(!stderr.contains("private-key-canary"));
     }
 }
+
+#[test]
+fn whole_parameter_query_distinguishes_omission_from_empty_values() {
+    let temp = tempfile::tempdir().unwrap();
+    for (config, expected) in [
+        ("{}", Value::Null),
+        ("parameters: {}", json!({})),
+        ("param: []", json!([])),
+        ("parameters: false", json!(false)),
+    ] {
+        fs::write(temp.path().join("_projr.yml"), config).unwrap();
+        assert_eq!(
+            query(temp.path(), &["yml", "parameter"], true)["result"],
+            json!({"value": expected}),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn checked_query_preserves_active_profile_ignore_scalars() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  output: {path: results, ignore: git}\n",
+    )
+    .unwrap();
+    for value in [
+        json!(true),
+        json!(false),
+        json!("ignore"),
+        json!("no-ignore"),
+        json!("manual"),
+    ] {
+        fs::write(
+            root.join("_projr-team.yml"),
+            format!("directories:\n  output: {{ignore: {value}}}\n"),
+        )
+        .unwrap();
+        let response = query(root, &["yml", "get", "--profile", "team", "--check"], true);
+        assert_eq!(
+            response["result"]["configuration"]["directories"]["output"]["ignore"],
+            value
+        );
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}

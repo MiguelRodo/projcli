@@ -1,10 +1,21 @@
-//! Read-only identity checks before managed directory deletion or replacement.
+//! Filesystem identity checks and private staging for managed paths.
 use anyhow::Context;
 use camino::Utf8Path;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
+
+/// Restrict access at creation, before downloaded bytes or originals enter the directory.
+pub(crate) fn private_directory(parent: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix(prefix).tempdir_in(parent)
+}
 
 /// Use ordinary drive or UNC syntax for tools such as Git and glob. Keep
 /// canonical identities for all filesystem checks.
@@ -33,6 +44,21 @@ pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> 
         }
     }
     Ok(path.to_string())
+}
+
+/// Resolve the system temporary directory once and reject it inside any checked tree.
+pub(crate) fn temporary_directory_check() -> anyhow::Result<impl Fn(&Utf8Path) -> anyhow::Result<()>>
+{
+    let temporary = fs::canonicalize(std::env::temp_dir())
+        .context("Cannot resolve system temporary directory")?;
+    Ok(move |path: &Utf8Path| {
+        let directory = resolve_path(path.as_std_path(), true)?;
+        anyhow::ensure!(
+            !temporary.starts_with(directory),
+            "System temporary directory overlaps a managed directory. Choose a temporary directory outside it"
+        );
+        Ok(())
+    })
 }
 
 /// Resolves existing prefixes, optionally rejecting symlinks, without creating paths.

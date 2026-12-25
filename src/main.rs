@@ -679,7 +679,11 @@ pub enum IgnoreCommands {
         #[arg(long, value_enum, default_value_t = proj::IgnoreType::All)]
         r#type: proj::IgnoreType,
     },
-    /// Manually force paths to be tracked by removing them from ignores via negation
+    /// Append ! patterns. Only Git treats them as exceptions
+    ///
+    /// Use --type git for Git exceptions. Include excluded parent directories too.
+    /// In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to
+    /// include a file in an R package.
     Remove {
         /// One or more raw file or directory paths
         #[arg(required = true)]
@@ -1198,8 +1202,12 @@ fn main() {
                 if let Some(root) = proj::root() {
                     if let Err(e) = proj::remove_manual_ignores(&root, paths, r#type.clone()) {
                         fail(format_args!("Error removing ignores: {}", e));
-                    } else {
+                    } else if matches!(r#type, proj::IgnoreType::Git) {
                         println!("Successfully removed paths from ignores");
+                    } else {
+                        println!(
+                            "In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to include a path."
+                        );
                     }
                 } else {
                     fail(format_args!("Error finding project root"));
