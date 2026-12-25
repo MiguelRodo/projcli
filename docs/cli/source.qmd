@@ -9,6 +9,12 @@ SATVILab/projr@5f915ef `R/source.R`, `R/restore-repo.R`, with 6acb9b8's
 `remote`). Production builds run the same fetch for `build.source` before their
 start hooks; see [Raw-input sources](../configuration.qmd#raw-input-sources).
 
+On the development branch, keep the system temporary directory outside each
+selected fetch destination. The source planner checks this before staging
+downloads, even with `hash: false`. Otherwise a private download could make
+an empty input look populated to `if-empty`. The check also applies to
+`build.source`. The separate `--version current` restore path is unchanged.
+
 ## proj source
 
 ```bash
@@ -90,7 +96,9 @@ applied file by file. Unchanged files are not touched (they keep their
 modification times and hard links). A file about to be overwritten or deleted is
 first moved aside, so a failure part-way undoes every change; an original that
 cannot be moved back is kept and its path reported. A directory that changes
-during the fetch stops it before anything changes. This is not crash-atomic: a
+during the fetch stops it before anything changes. After installation, the
+command removes the private downloads. If removal fails, it reports the path
+and leaves the installed inputs in place. This is not crash-atomic: a
 killed process can leave a label partly updated. `--version current` delegates to
 [`proj restore`](get.qmd): `--conflict remote` maps to `--clear`, `local` is an
 error, and `--remote` names the destination (a local remote too, as with
