@@ -2,10 +2,8 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
-in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
-sequence for a preview. Omit both for automatic discovery. Legacy
-configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
+Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
+for automatic discovery. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -17,26 +15,7 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
-In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
-in YAML includes and exclusions. With `directories.scripts.path: analysis`,
-`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
-scratch script. An excluded directory also skips its hidden files.
-Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
-Unknown script labels stop the build before hooks.
-Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
-such as `!@scripts_alt/scratch.py` stops the build before hooks.
-
-With `build.steps`, production selects start and end hooks at startup.
-For example, if analysis creates `hooks/02.py`, a post hook pattern of
-`hooks/*.py` runs only files already selected at startup. Each selected
-hook must still be a regular file inside the project, with no symbolic
-links in its path, when it runs. The file contents can change. Previews
-and production without `build.steps` still resolve hooks at each phase.
-
 ## Arguments & Flags
-
-The selection flags `--pipeline` and `--scripts` apply only to legacy
-configurations. Combining either with YAML `steps` fails before hooks.
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
 - `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
@@ -174,11 +153,6 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
-
-In development source, `build.steps: []` skips the entire analysis and all
-pipeline hooks. This allows upload of existing results. `dev.steps: []`
-selects only the outer development hooks. The following combination rules
-apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
@@ -425,7 +399,25 @@ A crashed process may leave a stale claim. Confirm the project has no active
 build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. Development-source publication attempt logs are described below.
+by the build's optional Git integration. After installing `build.source` inputs,
+the build removes its private downloads before start hooks. A cleanup failure
+stops the build and leaves installed inputs in place.
+
+At publication, the build removes its recovery copy before Git staging or
+the first send. If removal fails, the build keeps the local release and stops.
+Check the reported location for private files before committing manually.
+
+If your temporary directory is in the
+repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
+staging changes. On Unix this also covers the same file under the same
+name through another mount. Other platforms compare canonical paths.
+Independent files with the same name follow the usual Git rules. Keep your
+temporary directory outside output include sources, even empty ones with
+`hash: false`. Copies become independent files before Git staging. A script
+that stages this private file itself blocks the build commit. Review the
+index before committing manually after such a failure. The build checks
+that Git's selected worktree contains your project both before analysis and
+before staging. If it points elsewhere, check `GIT_DIR` and `GIT_WORK_TREE`.
 
 
 ## Exact development-version recovery
@@ -456,7 +448,11 @@ No tokens, environment dumps, remote URLs, command arguments or subprocess outpu
 are copied into these records. Production records include publication-enabled
 builds and successful plain local builds without Git or publication.
 Successful plain production builds retain a completed record after hooks and the
-next-dev transition. Earlier owned production failures retain local-only JSON
+next-dev transition. If removing the recovery copy then fails, the command
+reports the cleanup error and exits unsuccessfully. `proj history` still lists
+one completed local build. No publication was requested.
+
+Earlier owned production failures retain local-only JSON
 diagnostics in .projr/logs/local-failures/, visible through proj history as failed
 attempts with no successful release. Only that reserved directory is ignored by
 Git; successful and distributed-failure records retain their normal Git behaviour.

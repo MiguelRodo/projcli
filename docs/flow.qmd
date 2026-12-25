@@ -15,10 +15,6 @@ active profiles and local overrides. It checks the selected scripts, hooks,
 folder paths, storage destinations and required tools. An explicit `scripts: []`
 means no analysis scripts; it does not trigger automatic discovery instead.
 
-In development source, preflight resolves [script directory labels](configuration.qmd#selecting-a-script-source-group-candidate)
-for both includes and exclusions. It merges hooks according to the active
-mode's steps. A preview override leaves production hook counts unchanged.
-
 Each child command keeps the selected project identity, even if a script changes
 its working folder. The parent R console or terminal environment is not rewritten.
 Project identity and the folder where a script executes are separate choices.
@@ -27,7 +23,8 @@ These checks are not necessarily offline: Git checks can contact a remote, and
 optional package setup can require separate consent. A check is not a security
 sandbox. Reading configuration and looking up paths do not create directories or
 edit ignore files. In development source, [directory ignore settings](configuration.qmd#directory-ignore)
-are resolved from the merged active configuration during validation.
+are resolved from the merged active configuration during validation. Conflicts
+between `ignore` and either `ignore-git` or `ignore-rbuild` stop the build before hooks.
 
 ## Prepare and run the analysis {#local-production-build-and-restoration-boundary}
 

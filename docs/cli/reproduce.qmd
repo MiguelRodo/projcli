@@ -10,35 +10,6 @@ proj --project ./study reproduce --version 1.2.4 --path ./replayed
 proj --machine --project ./study reproduce --path ./latest-replay
 ```
 
-In development source, a projcli build using [sequential YAML steps](../configuration.qmd#sequential-steps)
-replays the checked-out steps in order, including repeated scripts. The
-recorded pipeline names and placement must agree with that selection. The
-same-commit startup check also compares the resolved script order, including
-repeats, and each hook phase when the build recorded them. For example,
-an ignored preview hook
-can change which files a pipeline discovers in the clone. Replay stops before
-hooks if the sequence differs. Earlier records retain their existing checks.
-Ordered production and replay use their startup hook lists. Files created
-during analysis cannot join a post hook glob for that run. Each selected
-hook path is checked again before launch.
-
-For a projr
-BUILDLOG, replay stops before hooks or analysis if the checkout uses ordered
-steps or the Pipeline block records any non-null `steps` value. Even
-`steps: []` can be a one-off selection that rules out the checkout's scripts.
-A missing or null field keeps the older pipeline-name behavior. Release
-headings and attempt markers inside fenced Markdown examples, including
-fences on list continuation lines, do not change which release is selected.
-An example can resume in the outer list item after a nested list or a blank
-line. This also covers nested markers on one line, such as `- -`.
-Inline code in a description leaves the recorded selection visible.
-Use `proj reproduce checkout` to inspect an ordered build without running it.
-
-If no Pipeline section is visible but an unfinished example contains a
-literal `**Pipeline**` heading followed by fenced YAML, checkout and replay
-stop because the recorded selection is ambiguous. A closed example alone
-does not prevent replay.
-
 This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
 and supports Python and R scripts, hooks and standalone Quarto and R Markdown
 documents. It uses the recorded
@@ -47,10 +18,8 @@ raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
-It runs start hooks and checks the raw hashes again. With no analysis steps,
-replay keeps tracked final and staged outputs available to hooks.
-Staged files stay in the version cache without being copied to final output. With analysis, it clears the clone's ordinary output, docs
-and cache directories before running the scripts. As in a production
+It runs start hooks, checks the raw hashes again before analysis, then clears
+the clone's ordinary output, docs and cache directories. As in a production
 build, it retains tracked package datasets in `data/` for the analysis.
 Equality for this role includes retained files. It runs scripts from the clone's
 root, copies staged output trees including empty subdirectories and runs end
