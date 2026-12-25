@@ -15,6 +15,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::BTreeMap;
 use std::fs;
 
+const RESTORE_SETTINGS: &str =
+    "Restore the original destination settings for this build before retrying publication";
+
 /// Where label files sit inside a frozen payload.
 const LABELS: &str = "labels";
 
@@ -293,14 +296,31 @@ pub(crate) fn configured(
             .insert(crate::one_off_archive::TITLE.into(), value.clone());
     }
     anyhow::ensure!(
-        config.dest.is_empty()
-            && destinations.legacy_cas.is_empty()
-            && destinations.cas.is_empty()
-            && destinations.xet.is_empty()
-            && destinations.github_xet.is_empty()
-            && destinations.github_cas.is_empty(),
-        "Restore the original destination settings for this build before retrying publication"
+        config.dest.is_empty() && destinations.legacy_cas.is_empty(),
+        RESTORE_SETTINGS
     );
+    // Build skips CAS and Xet stores with no selected labels. Resolve the same
+    // content here without opening stores, starting helpers or requesting tokens.
+    let require_empty = |content: &serde_json::Value| -> Result<()> {
+        anyhow::ensure!(
+            crate::cas_remote::selected_labels(&config, content)?.is_empty(),
+            RESTORE_SETTINGS
+        );
+        Ok(())
+    };
+    for store in &destinations.cas {
+        require_empty(&store.definition.content)?;
+    }
+    for store in &destinations.xet {
+        require_empty(&store.definition.content)?;
+    }
+    for store in destinations
+        .github_cas
+        .values()
+        .chain(destinations.github_xet.values())
+    {
+        require_empty(store.get("content").context(RESTORE_SETTINGS)?)?;
+    }
     let ordinary =
         crate::publication::configured(root, destinations.local.as_ref(), &config, templates)?;
     let specs = crate::github_publication::validate(root, destinations.github.as_ref(), &config)?;
@@ -627,7 +647,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         targets.plan(&receipt.version, &saved.latest)? == saved.plan
             && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
             && !targets.github.iter().any(|t| t.writes_project_metadata()),
-        "Restore the original destination settings for this build before retrying publication"
+        RESTORE_SETTINGS
     );
     verify_build(root, &environment, &payload, &receipt, &targets.generated())?;
     let current = crate::git::push_target_in(root, &environment)?;

@@ -140,6 +140,61 @@ fn placeholder(after: &str) -> Option<&'static str> {
     })
 }
 
+/// Return the concrete-name matcher and projr 0.27.0's exact managed Git
+/// rule. The Git glob identifies an inherited rule only, never a search pattern.
+pub(crate) fn archive_pattern(text: &str) -> Option<(String, String)> {
+    let mut pattern = String::from("^");
+    let mut git = String::from("/");
+    let literal = |value: &str, pattern: &mut String, git: &mut String| {
+        pattern.push_str(&regex::escape(value));
+        for c in value.chars() {
+            if matches!(c, '[' | ']' | '?' | '*' | '\\' | ' ') {
+                git.push('\\');
+            }
+            git.push(c);
+        }
+    };
+    let mut start = 0;
+    for (at, _) in text.match_indices('@') {
+        let Some(token) = placeholder(&text[at + 1..]) else {
+            continue;
+        };
+        literal(&text[start..at], &mut pattern, &mut git);
+        match token {
+            "version" => {
+                pattern.push_str(r"v[0-9]+([.-][0-9]+)*");
+                git.push_str("v[0-9]*");
+            }
+            "branch" => {
+                pattern.push_str("[a-z0-9_-]+");
+                git.push_str("[a-z0-9_-]*");
+            }
+            _ => {
+                pattern.push_str(
+                    "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+                );
+                let hex = "[0-9a-f]";
+                git.push_str(&format!(
+                    "{}-{}-4{}-[89ab]{}-{}",
+                    hex.repeat(8),
+                    hex.repeat(4),
+                    hex.repeat(3),
+                    hex.repeat(3),
+                    hex.repeat(12)
+                ));
+            }
+        }
+        start = at + 1 + token.len();
+    }
+    if start == 0 {
+        return None;
+    }
+    literal(&text[start..], &mut pattern, &mut git);
+    pattern.push('$');
+    git.push_str("/**");
+    Some((pattern, git))
+}
+
 /// Whether expansion needs a project version, respecting placeholder boundaries.
 pub(crate) fn needs_version(text: &str) -> bool {
     text.match_indices('@')
@@ -240,6 +295,23 @@ mod tests {
         assert_eq!(t.expand("a@b@version").unwrap(), "a@bv1.2.3");
         assert_eq!(t.raw_branch().unwrap(), "feature/foo");
     }
+    #[test]
+    fn prior_archive_patterns_require_literal_text_and_complete_tokens() {
+        assert!(archive_pattern("store/@branching/@git-tag").is_none());
+        let (pattern, git) = archive_pattern("store/[team].@branching-@branch/@version").unwrap();
+        assert_eq!(git, r"/store/\[team\].@branching-[a-z0-9_-]*/v[0-9]*/**");
+        let matches = regex::Regex::new(&pattern).unwrap();
+        assert!(matches.is_match("store/[team].@branching-feature_2ffoo/v1.2.3"));
+        for path in [
+            "store/tX@branching-feature/v1.2.3",
+            "store/[team].@branching-feature/v1notes",
+            "store/[team].@branching-feature/sub/v1.2.3",
+            "other/store/[team].@branching-feature/v1.2.3",
+        ] {
+            assert!(!matches.is_match(path), "{path}");
+        }
+    }
+
     #[test]
     fn detached_and_missing_checkouts_follow_projr() {
         let sha = "a".repeat(40);
