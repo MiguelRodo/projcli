@@ -1755,8 +1755,10 @@ fn tagged_source_record_cannot_authorize_writes_in_another_profile_directory() {
     previous["files"]["data.csv"] =
         format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
     // projr .stage_digest("input") hashes the R v2 serialized string without the header.
-    previous["location"] =
-        proj::manifest_store::sha256_hex(b"\0\0\0\x10\0\0\0\x01\0\x04\0\x09\0\0\0\x05input").into();
+    assert_eq!(
+        previous["location"],
+        proj::manifest_store::sha256_hex(b"\0\0\0\x10\0\0\0\x01\0\x04\0\x09\0\0\0\x05input")
+    );
     let path = root.join(".projr/source/raw-data.json");
     fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
     fs::write(
@@ -1783,4 +1785,34 @@ fn tagged_source_record_cannot_authorize_writes_in_another_profile_directory() {
     assert_eq!(fs::read(&local).unwrap(), b"old");
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"old");
     assert_eq!(record(&root), previous);
+    success(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "error"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"new");
+    assert_eq!(fs::read(&local).unwrap(), b"old");
+}
+
+#[test]
+fn matching_manual_bytes_stay_untracked_after_repeated_source_syncs() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["old", "new"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    fs::create_dir(root.join("input")).unwrap();
+    let local = root.join("input/data.csv");
+    fs::write(&local, "old").unwrap();
+    for _ in 0..2 {
+        success(proj(
+            &root,
+            &["source", "--version", "1.2.4", "--cue", "always"],
+        ));
+        assert_eq!(record(&root)["history"]["data.csv"]["unknown"], true);
+    }
+    let error = failure(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "error"],
+    ));
+    assert!(error.contains("local changes"), "{error}");
+    assert_eq!(fs::read(local).unwrap(), b"old");
 }

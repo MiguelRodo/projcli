@@ -344,15 +344,37 @@ struct Record {
     remote: Option<String>,
     version: Option<String>,
     files: Option<Files>,
+    history: Map<String, Value>,
 }
 
 fn record_path(root: &Utf8Path, label: &str) -> Utf8PathBuf {
     root.join(".projr/source").join(format!("{label}.json"))
 }
 
+/// projr's .source_location hashes the resolved path relative to the checkout
+/// when possible. digest skips the R v2 header for this one-element string.
+fn source_location(root: &Utf8Path, directory: &Utf8Path) -> Result<String> {
+    let root = crate::path_safety::resolve_path(root.as_std_path(), false)?;
+    let path = crate::path_safety::resolve_path(directory.as_std_path(), true)?;
+    let path = path.strip_prefix(&root).unwrap_or(&path);
+    let path = Utf8Path::from_path(path).context("Non-UTF-8 source location")?;
+    let name = crate::path_safety::tool_path_text(path)?;
+    #[cfg(windows)]
+    let name = name.replace('\\', "/");
+    // STRSXP, length one, CHARSXP with the ASCII or UTF-8 encoding flag.
+    let flags = if name.is_ascii() { 0x40009 } else { 0x8009 };
+    let mut bytes = Vec::with_capacity(16 + name.len());
+    for word in [16, 1, flags, i32::try_from(name.len())?] {
+        bytes.extend_from_slice(&word.to_be_bytes());
+    }
+    bytes.extend_from_slice(name.as_bytes());
+    Ok(crate::manifest_store::sha256_hex(&bytes))
+}
+
 /// Reads a fetch record written by projr or projcli. A malformed record is an
 /// error rather than a silently missing baseline.
-fn read_record(root: &Utf8Path, label: &str, producer: &str) -> Result<Record> {
+fn read_record(context: &Planning<'_>, label: &str, producer: &str) -> Result<Record> {
+    let root = context.root;
     let path = record_path(root, label);
     if !crate::yml::configuration_entry_exists(&path)? {
         return Ok(Record::default());
@@ -361,6 +383,38 @@ fn read_record(root: &Utf8Path, label: &str, producer: &str) -> Result<Record> {
     let value: Value =
         serde_json::from_str(&text).with_context(|| format!("Invalid fetch record {path}"))?;
     let invalid = || format!("Invalid fetch record {path}");
+    if !value["location"].is_null() {
+        let saved = value["location"].as_str().with_context(invalid)?;
+        if saved != source_location(root, &context.config.get_path(root, label)?)? {
+            return Ok(Record::default());
+        }
+    }
+    let mut history = match &value["history"] {
+        Value::Object(entries) => entries.clone(),
+        Value::Null => Map::new(),
+        Value::Array(items) if items.is_empty() => Map::new(),
+        _ => anyhow::bail!(invalid()),
+    };
+    for origin in history.values() {
+        anyhow::ensure!(origin.is_object(), invalid());
+        if !origin["hash"].is_null() {
+            anyhow::ensure!(origin["unknown"].is_null(), invalid());
+            let hash = origin["hash"].as_str().with_context(invalid)?;
+            crate::manifest::digest_format(hash).with_context(invalid)?;
+        }
+    }
+    // Legacy records can identify kept files without a prior fetch hash.
+    let kept = match &value["kept"] {
+        Value::Null => &[][..],
+        Value::String(_) => std::slice::from_ref(&value["kept"]),
+        Value::Array(items) => items.as_slice(),
+        _ => anyhow::bail!(invalid()),
+    };
+    for name in kept {
+        history
+            .entry(name.as_str().with_context(invalid)?)
+            .or_insert_with(|| serde_json::json!({"unknown": true}));
+    }
     let files = match value.get("files") {
         None | Some(Value::Null) => None,
         // jsonlite writes an empty named list as [].
@@ -396,6 +450,7 @@ fn read_record(root: &Utf8Path, label: &str, producer: &str) -> Result<Record> {
             Some(_) => anyhow::bail!(invalid()),
         },
         files,
+        history,
     })
 }
 
@@ -411,6 +466,8 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
         .collect();
     let mut record = serde_json::json!({
         "label": plan.label,
+        "location": plan.location,
+        "history": plan.history,
         "remote": plan.remote,
         "version": plan.version,
         "snapshot": plan.snapshot,
@@ -466,6 +523,8 @@ struct LabelPlan {
     write: Vec<String>,
     delete: Vec<String>,
     kept: Vec<String>,
+    history: Map<String, Value>,
+    location: String,
     staging: Option<Utf8PathBuf>,
 }
 
@@ -584,6 +643,7 @@ fn plan_remote(
             label: label.to_owned(),
             from: target.from.get(label).cloned(),
             remote: id.clone(),
+            location: source_location(context.root, &path)?,
             path,
             version: None,
             previous: None,
@@ -594,6 +654,7 @@ fn plan_remote(
             write: Vec::new(),
             delete: Vec::new(),
             kept: Vec::new(),
+            history: Map::new(),
             staging: None,
         })
     };
@@ -682,7 +743,7 @@ fn plan_remote(
             // downloaded again (a Zenodo record's metadata is still read).
             let mut current = true;
             for label in &target.content {
-                let record = read_record(context.root, label, target.producer_label(label))?;
+                let record = read_record(context, label, target.producer_label(label))?;
                 let Some(files) = &record.files else {
                     current = false;
                     continue;
@@ -729,7 +790,7 @@ fn plan_remote(
         // A pinned build already in place needs no network access.
         let mut current = true;
         for label in &target.content {
-            let record = read_record(context.root, label, target.producer_label(label))?;
+            let record = read_record(context, label, target.producer_label(label))?;
             let Some(files) = &record.files else {
                 current = false;
                 break;
@@ -865,11 +926,12 @@ fn plan_label(
     let id = target.id();
     let path = context.config.get_path(context.root, label)?;
     let from = target.producer_label(label);
-    let record = read_record(context.root, label, from)?;
+    let record = read_record(context, label, from)?;
     let mut plan = LabelPlan {
         label: label.to_owned(),
         from: target.from.get(label).cloned(),
         remote: id.clone(),
+        location: source_location(context.root, &path)?,
         path,
         version: Some(version.to_owned()),
         previous: record.version.clone(),
@@ -880,6 +942,7 @@ fn plan_label(
         write: Vec::new(),
         delete: Vec::new(),
         kept: Vec::new(),
+        history: Map::new(),
         staging: None,
     };
     if settings.cue == "if-empty" {
@@ -966,9 +1029,6 @@ fn plan_label(
         }
     };
     plan.files = Some(remote.clone());
-    if settings.cue == "if-change" && settings.inspect != "none" && *local == remote {
-        return Ok((plan, None));
-    }
     let remote_map: BTreeMap<&str, &str> = remote
         .iter()
         .map(|(name, hash)| (name.as_str(), hash.as_str()))
@@ -1007,29 +1067,31 @@ fn plan_label(
         .filter(|name| local_map.contains_key(name.as_str()))
         .chain(delete.iter())
         .collect();
-    let edited: Vec<String> = match &record.files {
-        None => touched.into_iter().cloned().collect(),
-        Some(base) => {
-            let base: BTreeMap<&str, &str> = base
-                .iter()
-                .map(|(name, hash)| (name.as_str(), hash.as_str()))
-                .collect();
-            let mut edited = Vec::new();
-            for name in touched {
-                if let Some(previous) = base.get(name.as_str())
-                    && crate::manifest::matches_record(
-                        &plan.path.join(name),
-                        local_map[name.as_str()],
-                        previous,
-                    )?
-                {
-                    continue;
-                }
-                edited.push(name.clone());
-            }
-            edited
+    // The requested inventory establishes a pin. Only the last actual fetch
+    // establishes ownership of bytes retained across a sync.
+    let requested: BTreeMap<&str, &str> = record
+        .files
+        .iter()
+        .flatten()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect();
+    let mut edited = Vec::new();
+    for name in touched {
+        let previous = match record.history.get(name) {
+            Some(origin) => origin["hash"].as_str(),
+            None => requested.get(name.as_str()).copied(),
+        };
+        if let Some(previous) = previous
+            && crate::manifest::matches_record(
+                &plan.path.join(name),
+                local_map[name.as_str()],
+                previous,
+            )?
+        {
+            continue;
         }
-    };
+        edited.push(name.clone());
+    }
     let mut conflict = None;
     if !edited.is_empty() {
         match settings.conflict.as_str() {
@@ -1065,6 +1127,25 @@ fn plan_label(
     if !write.is_empty() && conflict.is_none() {
         download(&mut downloaded)?;
         plan.staging = Some(staging);
+    }
+    let replaced: std::collections::BTreeSet<_> = write.iter().chain(&delete).collect();
+    for (name, _) in local {
+        if replaced.contains(name) {
+            continue;
+        }
+        let origin = if let Some(origin) = record.history.get(name) {
+            origin.clone()
+        } else if let Some(hash) = requested.get(name.as_str()) {
+            if remote_map.get(name.as_str()) == Some(hash) {
+                continue;
+            }
+            serde_json::json!({"hash": hash, "remote": record.remote, "version": record.version})
+        } else if remote_map.contains_key(name.as_str()) {
+            serde_json::json!({"unknown": true})
+        } else {
+            continue;
+        };
+        plan.history.insert(name.clone(), origin);
     }
     plan.write = write;
     plan.delete = delete;

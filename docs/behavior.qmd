@@ -1524,7 +1524,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   digests). A file the fetch would overwrite or delete that differs from the last
-  fetch is a conflict. `conflict: error` stops; `local` keeps such files;
+  fetch is a conflict. In development source, a recorded location must match
+  the resolved consumer directory for pins and conflict checks. Legacy records
+  without locations still apply by label. Retained files use the previous
+  fetch hash or count as untracked when their origin is unknown.
+  `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
   `<type>:<title>`), `--version` (also `current`, which restores this checkout's

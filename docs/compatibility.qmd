@@ -1333,6 +1333,18 @@ causes and data-preservation checks over cosmetic rewriting.
   retain filename and duplicate checks. The loopback test
   `records_select_files_verify_md5_and_send_the_token_only_to_the_api`
   checks both files' bytes and the two-entry record. Post-fix CI is pending.
+- **Ponytail review, round 9.** CI run `51764587059` reproduced both
+  unexpected overwrites in `test_source` with `--conflict error`. Following
+  the same projr pin (`R/source-reuse.R:34–89`, `R/source.R:976–980,2049–2072`,
+  `R/stage-run.R:3–5`), compare the recorded location before pin or conflict
+  reuse. Keep requested hashes for pins and prior fetch hashes for retained
+  files. Review found that rewriting a current record could lose unknown
+  origins, so repeated syncs also preserve that history. The tests cover
+  known and unknown origins, a profile change, matching locations and legacy
+  records without locations. **Different:** projcli still uses one record
+  per label, without projr's versioned record lookup. **Unverified:** post-fix
+  CI, native R location digests and non-ASCII or external path spellings.
+  A location mismatch discards the baseline.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

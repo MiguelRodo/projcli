@@ -83,7 +83,14 @@ nonempty folders alone.
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
 differs from the record, or that the record does not list, is a local change.
-On a terminal, `proj source` lists them and asks whether to keep or replace
+In development source, the record identifies the resolved local directory.
+Changing a profile to use another directory prevents reuse of the old record,
+even if the files match. Legacy records without a location still apply by label.
+For files left in place, a known earlier fetch hash takes precedence over the
+requested inventory. A file of unknown origin remains protected even if it
+matched the source on a previous sync.
+
+On a terminal, `proj source` lists local changes and asks whether to keep or replace
 them, or cancel; otherwise `--conflict` or the configured policy decides, and
 `error` stops with the list:
 
