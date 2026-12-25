@@ -791,11 +791,26 @@ fn read_literal_input(token: &str) {
 
 #[test]
 fn empty_snapshot_overwrite_protects_current_archive_after_move() {
+    protect_current_archive("current", "current", false);
+    protect_current_archive("v1.11.0", "v1.11.0", true);
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_current_version_archive_after_move() {
+    protect_current_archive("@version", "v1.11.0", true);
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_current_uuid_archive_after_move() {
+    protect_current_archive("@uuid", "178dadd1-4036-4814-94ab-5f3a59888d88", true);
+}
+
+fn protect_current_archive(path: &str, destination: &str, recorded: bool) {
     let producer = project();
     let root = producer.path();
     let consumer = tempfile::tempdir().unwrap();
     let base = consumer.path().canonicalize().unwrap();
-    let current = base.join("current");
+    let current = base.join(destination);
     let file = current.join("raw-data/v1.11.0/new.csv");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "new input").unwrap();
@@ -804,8 +819,19 @@ fn empty_snapshot_overwrite_protects_current_archive_after_move() {
         md5::compute("new input")
     );
     fs::write(current.join("manifest.csv"), &history).unwrap();
-    let yml = json!({"directories":{"raw-data":{"path":"input"}},"remotes":{"local":{"arch":{"path":current}}}});
+    let yml = json!({
+        "directories":{"raw-data":{"path":"input"}},
+        "remotes":{"local":{"arch":{"path":base.join(path)}}}
+    });
     fs::write(root.join("_projr.yml"), yml.to_string()).unwrap();
+    if recorded {
+        fs::write(root.join("VERSION"), "v1.11.0\n").unwrap();
+        let latest = json!({
+            "version":"v1.11.0", "yml":yml,
+            "destinations":{"local":{"arch":{"title":"arch","destination":current}}}
+        });
+        fs::write(root.join(".projr/builds/v1.11.0.json"), latest.to_string()).unwrap();
+    }
     let empty = "label,fn,version,hash\nraw-data,,v1.10.0,\n";
     fs::write(root.join("manifest.csv"), empty).unwrap();
     fs::create_dir(root.join("old")).unwrap();
