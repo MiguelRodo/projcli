@@ -233,6 +233,11 @@ directory default, including generated Git rules for scripts. Checked queries
 preserve the authored values. Conflicts and invalid values fail
 before analysis, ignore synchronization or cleanup, including direct cleanup APIs.
 
+Automatic directory rules use project-relative names after resolving parent
+components. Paths that resolve outside the project get no directory rule.
+A carriage return, newline or NUL in any generated rule for an active ignore
+file stops synchronization before either file is updated.
+
 
 ## Bounded CAS integrity
 

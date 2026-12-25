@@ -109,35 +109,30 @@ pub(crate) fn update_ignores_for_generated(
         let data = label.eq_ignore_ascii_case("output-r-data");
         let scripts = crate::script_selection::is_scripts(label);
         let should_git = git.unwrap_or(!data && !scripts);
-        let should_rbuild = match rbuild {
-            Some(value) => value,
-            None if !data => {
-                let path = validated.get_path(project_root, label)?;
-                let package_source = path
-                    .strip_prefix(project_root)
-                    .ok()
-                    .and_then(|path| path.components().next())
-                    .is_some_and(|part| {
-                        ["R", "man", "inst", "src", "data", "tests", "vignettes"]
-                            .iter()
-                            .any(|name| part.as_str().eq_ignore_ascii_case(name))
-                    });
-                !(scripts && package_source)
-            }
-            None => false,
+        let anchored = project_root.join(&path);
+        let directory = if path
+            .components()
+            .any(|part| part == camino::Utf8Component::ParentDir)
+        {
+            let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
+            camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?
+        } else {
+            anchored
         };
-
+        let Ok(relative) = directory.strip_prefix(project_root) else {
+            continue;
+        };
+        let should_rbuild = rbuild.unwrap_or_else(|| {
+            let package_source = relative.components().next().is_some_and(|part| {
+                ["R", "man", "inst", "src", "data", "tests", "vignettes"]
+                    .iter()
+                    .any(|name| part.as_str().eq_ignore_ascii_case(name))
+            });
+            !(data || scripts && package_source)
+        });
         if !should_git && !should_rbuild {
             continue;
         }
-        let relative = if path.is_absolute() {
-            let Ok(relative) = path.strip_prefix(project_root) else {
-                continue;
-            };
-            relative
-        } else {
-            path.as_path()
-        };
         let path_str = relative
             .iter()
             .filter(|part| *part != ".")
@@ -290,19 +285,39 @@ pub(crate) fn update_ignores_for_generated(
             }
         }
     }
-    let gitignore_path = project_root.join(".gitignore");
-    update_ignore_file(&gitignore_path, git_dirs, git_ignores, GIT_STARTER)?;
-
+    let mut targets = vec![(
+        project_root.join(".gitignore"),
+        git_dirs,
+        git_ignores,
+        GIT_STARTER,
+    )];
     let rbuildignore_path = project_root.join(".Rbuildignore");
     if project_root.join("DESCRIPTION").exists() || rbuildignore_path.exists() {
-        update_ignore_file(
-            &rbuildignore_path,
+        targets.push((
+            rbuildignore_path,
             rbuild_dirs,
             rbuild_ignores,
             RBUILD_STARTER,
-        )?;
+        ));
+    }
+    // Validate both sets before changing either file.
+    for (_, directories, others, _) in &targets {
+        for rule in directories.iter().chain(others) {
+            validate_rule(rule)?;
+        }
+    }
+    for (path, directories, others, starter) in targets {
+        update_ignore_file(&path, directories, others, starter)?;
     }
 
+    Ok(())
+}
+
+fn validate_rule(rule: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !rule.contains(['\r', '\n', '\0']),
+        "Ignore rule contains a line break or NUL byte: {rule:?}"
+    );
     Ok(())
 }
 

@@ -38,6 +38,15 @@ claim one.
   real Git matches and generated R patterns, including nested paths. Literal
   brackets and checked query spelling have separate assertions. Post-fix CI
   and direct R execution remain unverified.
+- **Review round 2.** At `081b69e`, CI job `160023538579` failed both new
+  regressions in `tests/test_ignore_managed_block.rs`. The parent-path case
+  checks Git matching and R patterns for `work/../inputs`. Both writers now
+  resolve paths containing `..` before checking project boundaries. The Unix
+  case checks trailing LF for Git alone and CR for R alone, with both files
+  preserved. Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L182),
+  projcli rejects line breaks. It checks all generated rules for both active
+  files before writing and rejects NUL too. Post-fix execution and direct
+  projr comparison remain unverified.
 
 ## Active directory ignore scalars (development source)
 
