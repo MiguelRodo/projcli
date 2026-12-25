@@ -427,19 +427,6 @@ pub fn build_project_with_policies(
         let profile = Some(profile_text.clone());
         let build_scripts = &pipeline_plan.scripts;
         let hooks_config = pipeline_plan.hooks.clone();
-
-        // Extract hooks paths
-        let mut raw_hooks = Vec::new();
-        if let Some(pre_hooks) = &hooks_config.pre {
-            raw_hooks.extend(pre_hooks.iter().cloned());
-        }
-        if let Some(post_hooks) = &hooks_config.post {
-            raw_hooks.extend(post_hooks.iter().cloned());
-        }
-        if let Some(both_hooks) = &hooks_config.both {
-            raw_hooks.extend(both_hooks.iter().cloned());
-        }
-
         // Pre-flight Environment Verification
         let exclusions_only = |scripts: &[String]| {
             !scripts.is_empty() && scripts.iter().all(|item| item.starts_with('!'))
@@ -520,7 +507,13 @@ pub fn build_project_with_policies(
         }
 
         // Upfront check for hooks
-        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &raw_hooks, &config)?;
+        let resolved_hooks = startup_hooks(project_root, &hooks_config, &config)?;
+        let ordered_production = !is_dev && pipeline_plan.step_pipelines.is_some();
+        if ordered_production {
+            for hook in &resolved_hooks.protected {
+                check_captured_hook(project_root, hook)?;
+            }
+        }
 
         if quarto_exists
             && bookdown_exists
@@ -598,7 +591,7 @@ pub fn build_project_with_policies(
                 .context("Document rendering requires a declared docs directory")?;
         }
         let mut validation_files = resolved_files.clone();
-        validation_files.extend(resolved_hooks.clone());
+        validation_files.extend(resolved_hooks.protected.iter().cloned());
         for file in &validation_files {
             if !crate::script_selection::supported(file) {
                 anyhow::bail!(
@@ -607,6 +600,7 @@ pub fn build_project_with_policies(
             }
         }
         if resolved_hooks
+            .protected
             .iter()
             .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")))
         {
@@ -1058,6 +1052,10 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
+                    pipeline_plan
+                        .step_pipelines
+                        .as_ref()
+                        .map(|_| (project_root, resolved_files.as_slice(), &resolved_hooks)),
                     analysis_configuration,
                 ),
             );
@@ -1379,6 +1377,33 @@ pub fn build_project_with_policies(
         let mut attempt_inventory = None;
         let mut document_stage = None;
         let mut project_embedding = None;
+        let run_hooks =
+            |phase: &Option<Vec<String>>, selected: &[camino::Utf8PathBuf]| -> anyhow::Result<()> {
+                let run = |hook: &camino::Utf8Path| {
+                    execute_script(
+                        project_root,
+                        hook,
+                        profile.as_deref(),
+                        resolved_python_cmd.as_deref(),
+                        &environment,
+                        execution,
+                        None,
+                    )
+                };
+                if ordered_production {
+                    for hook in selected {
+                        check_captured_hook(project_root, hook)?;
+                        run(hook)?;
+                    }
+                } else {
+                    for entries in [phase, &hooks_config.both].into_iter().flatten() {
+                        for hook in resolve_explicit_scripts(project_root, entries, &config)? {
+                            run(&hook)?;
+                        }
+                    }
+                }
+                Ok(())
+            };
         let local_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
                 // After every read-only check, Release preparation and the recovery
@@ -1393,22 +1418,7 @@ pub fn build_project_with_policies(
                 // `R/build.R:597`); raw directories are not managed build state.
                 let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hooks in [&hooks_config.pre, &hooks_config.both]
-                    .into_iter()
-                    .flatten()
-                {
-                    for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
-                        execute_script(
-                            project_root,
-                            &hook,
-                            profile.as_deref(),
-                            resolved_python_cmd.as_deref(),
-                            &environment,
-                            execution,
-                            None,
-                        )?;
-                    }
-                }
+                run_hooks(&hooks_config.pre, &resolved_hooks.pre)?;
                 for (file, expected_target, expected_assets, expected_intermediate) in
                     &native_layouts
                 {
@@ -1797,25 +1807,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let run_end_hooks = || -> anyhow::Result<()> {
-            for hooks in [&hooks_config.post, &hooks_config.both]
-                .into_iter()
-                .flatten()
-            {
-                for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
-                    execute_script(
-                        project_root,
-                        &hook,
-                        profile.as_deref(),
-                        resolved_python_cmd.as_deref(),
-                        &environment,
-                        execution,
-                        None,
-                    )?;
-                }
-            }
-            Ok(())
-        };
+        let run_end_hooks = || run_hooks(&hooks_config.post, &resolved_hooks.post);
         let end_hooks = |transition: Option<&crate::git::DevTransition>| {
             let finish = || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
@@ -2510,26 +2502,61 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
 }
 
-/// Keep the existing startup inventory order. For steps, reject a cross-phase
-/// exclusion that would hide an executable hook from managed path protection.
+/// Recheck a selected hook at launch without discovering new glob matches.
+pub(crate) fn check_captured_hook(
+    root: &camino::Utf8Path,
+    hook: &camino::Utf8Path,
+) -> anyhow::Result<()> {
+    let path = crate::path_safety::resolve_path(hook.as_std_path(), true)?;
+    anyhow::ensure!(
+        path.starts_with(root.as_std_path()) && path.is_file(),
+        "Selected hook must be a regular file inside the project: {hook}"
+    );
+    Ok(())
+}
+
+/// The historical combined source inventory and each phase's active hooks.
+pub(crate) struct StartupHooks {
+    pub(crate) protected: Vec<camino::Utf8PathBuf>,
+    pub(crate) pre: Vec<camino::Utf8PathBuf>,
+    pub(crate) post: Vec<camino::Utf8PathBuf>,
+}
+
+/// Keep the original startup inventory order and reject exclusions that hide
+/// an executable hook from managed path protection.
 pub(crate) fn startup_hooks(
     root: &camino::Utf8Path,
-    plan: &crate::pipeline::Plan,
-    entries: &[String],
+    hooks: &crate::yml::HooksConfig,
     config: &crate::yml::ValidatedConfig,
-) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    let protected = resolve_explicit_scripts(root, entries, config)?;
-    if plan.step_pipelines.is_some() && entries.iter().any(|entry| entry.starts_with('!')) {
-        for phase in [&plan.hooks.pre, &plan.hooks.post].into_iter().flatten() {
-            for path in resolve_explicit_scripts(root, phase, config)? {
-                anyhow::ensure!(
-                    protected.contains(&path),
-                    "Hook exclusion hides an active hook from startup checks: {path}"
-                );
-            }
+) -> anyhow::Result<StartupHooks> {
+    let entries = [&hooks.pre, &hooks.post, &hooks.both]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
+    let protected = resolve_explicit_scripts(root, &entries, config)?;
+    let resolve = |entries: &Option<Vec<String>>| {
+        resolve_explicit_scripts(root, entries.as_deref().unwrap_or_default(), config)
+    };
+    let mut pre = resolve(&hooks.pre)?;
+    let mut post = resolve(&hooks.post)?;
+    let both = resolve(&hooks.both)?;
+    if entries.iter().any(|entry| entry.starts_with('!')) {
+        for path in pre.iter().chain(&post).chain(&both) {
+            anyhow::ensure!(
+                protected.contains(path),
+                "Hook exclusion hides an active hook from startup checks: {path}"
+            );
         }
     }
-    Ok(protected)
+    pre.extend_from_slice(&both);
+    post.extend(both);
+    Ok(StartupHooks {
+        protected,
+        pre,
+        post,
+    })
 }
 
 /// Resolve hook files with the active configuration and require a match for each include.
@@ -2560,8 +2587,9 @@ fn resolve_hook_patterns(
     let mut excludes = Vec::new();
 
     for script in scripts {
-        if script.starts_with('!') {
-            excludes.push(&script[1..]);
+        if let Some(exclude) = script.strip_prefix('!') {
+            anyhow::ensure!(!exclude.is_empty(), "Empty hook exclusion pattern");
+            excludes.push(exclude);
         } else {
             includes.push(script.clone());
         }
@@ -2587,11 +2615,13 @@ fn resolve_hook_patterns(
             }
             script_glob_pattern(base, suffix)?
         };
-        // Compare the same path spelling as glob(), retaining directory-only patterns.
+        // Read the directory-only ending from the original entry, before label expansion.
         let mut normalized: camino::Utf8PathBuf =
             camino::Utf8Path::new(&pattern).components().collect();
         if matches!(
-            pattern.rsplit(std::path::is_separator).next(),
+            value
+                .rsplit(|c| std::path::is_separator(c) || (reference.is_some() && c == '\\'))
+                .next(),
             Some("" | ".")
         ) {
             normalized.push("");
