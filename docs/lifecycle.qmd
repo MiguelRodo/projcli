@@ -85,7 +85,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest and archive destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -96,7 +96,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>renv conflicts with CAS stores<br/>and standalone render paths,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>renv conflicts with CAS stores<br/>and standalone render paths,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>and archive destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
@@ -160,7 +160,7 @@ flowchart TB
   archive versions (`build.restrictions.not_behind_remote`, read-only) and stop
   before recovery capture and start hooks when a proposed version is not newer.
   For push-first builds, preflight reads history and selected files under
-  one writer claim per existing local `latest` destination. It releases the
+  one writer claim per existing local `latest` or `archive` destination. It releases the
   claim before hooks. A busy claim stops preflight, and absent destinations
   stay absent. After preflight and recovery capture, just before hooks,
   missing GitHub Releases are created with a
@@ -947,7 +947,7 @@ project references during their send. This is not in any published preview.
 ```{mermaid}
 %%| label: fig-lifecycle-push-first
 %%| fig-cap: "Development source: commit, receipt and push before ordinary sends."
-%%| fig-alt: "After local success, commit and save a receipt with frozen files and local latest history and file fingerprints before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local latest history and pending files under the writer claim, skips proven completions and keeps the receipt on conflict."
+%%| fig-alt: "After local success, commit and save a receipt with frozen files and local history and file fingerprints before pushing. Send the ordinary destinations, remove the receipt, run end hooks and bump. A failed push or send keeps the commit and skips the bump. Retry checks the upstream build and local history and pending files under the writer claim, skips proven completions and keeps the receipt on conflict."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -955,19 +955,21 @@ flowchart TB
   A["[R] Local success; keep release;<br/>close managed recovery"] --> B["Seal snapshot<br/>(sends pending)"]
   B --> C["Commit build"]
   C --> D{"Push enabled?"}
-  D -->|"Yes"| L{"Receipt JSON including all expected<br/>local latest hashes fits within 1 MiB?"}
+  D -->|"Yes"| L{"Receipt JSON including all expected<br/>local history hashes fits within 1 MiB?"}
   L -->|"No"| O["Keep commit, no receipt,<br/>push, sends or bump"]
-  L -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local latest history and file fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
-  D -->|"No"| S["Send ordinary local, then GitHub<br/>Check each local history CSV and VERSION<br/>against 16 MiB before recording hashes.<br/>When pushing, send frozen files and save expected<br/>local latest fingerprints before writing history.<br/>Otherwise generate code/package artifacts first."]
+  L -->|"Yes"| R["Write .projr/pending-publications/build-uuid<br/>with frozen files, generated artifacts<br/>and local history and file fingerprints"] --> P["Push to captured upstream<br/>(with the v-version tag, atomically,<br/>when build.git.tag)"] --> S
+  D -->|"No"| S["Send ordinary local, then GitHub<br/>Check each local history CSV and VERSION<br/>against 16 MiB before recording hashes.<br/>When pushing, send frozen files and save expected<br/>local history fingerprints before writing history.<br/>Otherwise generate code/package artifacts first."]
   S --> X["Remove receipt"] --> H["End hooks"] --> N["Next-development bump"]
   P -->|"Failure"| F["Keep commit and receipt;<br/>skip bump; nothing sent"]
   S -->|"Failure"| G["Keep commit (and receipt if pushing);<br/>skip bump; partial effects remain"]
   F --> Q["With a receipt: next production<br/>build refused until it is resolved"]
   G --> Q
-  Q --> T["proj publish retry checks frozen files,<br/>upstream commit and send settings"]
-  T --> U{"Local latest under claim<br/>Pending history and files unchanged<br/>or this build completed?"}
+  Q --> V{"Receipt has groups and consistent<br/>completed local history counts?"}
+  V -->|"No"| W
+  V -->|"Yes"| T["proj publish retry checks frozen files,<br/>upstream commit and send settings"]
+  T --> U{"Local latest or archive under claim<br/>Pending history and files unchanged<br/>or this build completed?"}
   U -->|"Conflict or missing evidence"| W["Stop and keep receipt"]
-  U -->|"Yes or no local latest"| Y["Skip verified completions<br/>and send pending destinations"]
+  U -->|"Yes or no local destinations"| Y["Skip verified completions<br/>and send pending destinations"]
   Y -->|"Success"| Z["Remove receipt;<br/>no hooks or bump"]
   Y -->|"Failure"| W
 ```
