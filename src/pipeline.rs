@@ -399,44 +399,15 @@ pub struct Plan {
     /// Outer step selectors or the combined legacy script list.
     /// Only an omitted selection enables automatic discovery by default.
     pub scripts: Option<Vec<String>>,
-    /// Hooks to run. With pipeline hooks, `pre`/`post` hold the combined entries
-    /// (each once) and `both` is empty.
-    pub hooks: HooksConfig,
+    /// Inline and selected pipeline hook blocks in execution order. Each
+    /// block keeps its own pre, post and both exclusions until path resolution.
+    pub hooks: Vec<HooksConfig>,
     /// Script placement, when a pipeline is selected.
     pub scripts_placement: Option<Placement>,
     /// For steps, insert each selected pipeline after this many outer includes.
     pub step_pipelines: Option<Vec<(usize, PipelineConfig)>>,
     /// Hook placement, when pipeline hooks are selected.
     pub hooks_placement: Option<Placement>,
-}
-
-fn combined_hooks(
-    inline: &HooksConfig,
-    pipelines: &[&PipelineConfig],
-    inline_first: bool,
-) -> HooksConfig {
-    let mut groups: Vec<_> = pipelines.iter().filter_map(|p| p.hooks.as_ref()).collect();
-    if inline_first {
-        groups.insert(0, inline);
-    } else {
-        groups.push(inline);
-    }
-    let combine = |select: fn(&HooksConfig) -> &Option<Vec<String>>| {
-        let mut combined = Vec::new();
-        for hooks in &groups {
-            for entry in select(hooks).iter().chain(&hooks.both).flatten() {
-                if !combined.contains(entry) {
-                    combined.push(entry.clone());
-                }
-            }
-        }
-        Some(combined)
-    };
-    HooksConfig {
-        pre: combine(|hooks| &hooks.pre),
-        post: combine(|hooks| &hooks.post),
-        both: None,
-    }
 }
 
 /// Resolves the scripts and hooks for a build.
@@ -475,7 +446,7 @@ pub fn plan(
     if let Some(Steps(entries)) = steps {
         let explicit = !dev || config.dev.steps.is_some();
         let mut names = Vec::new();
-        let mut selected = Vec::new();
+        let mut hooks = vec![inline_hooks];
         let mut pipelines = Vec::new();
         let mut inline = Vec::new();
         let mut includes = 0;
@@ -492,7 +463,7 @@ pub fn plan(
                         }
                         let pipeline = config.pipelines.get(&name).unwrap();
                         if explicit {
-                            selected.push(pipeline);
+                            hooks.extend(pipeline.hooks.clone());
                         }
                         pipelines.push((includes, pipeline.clone()));
                         names.push(name);
@@ -505,7 +476,7 @@ pub fn plan(
             hooks_placement: (explicit && !names.is_empty()).then_some(Placement::InlineFirst),
             names,
             scripts: Some(inline),
-            hooks: combined_hooks(&inline_hooks, &selected, true),
+            hooks,
             step_pipelines: Some(pipelines),
         });
     }
@@ -521,7 +492,7 @@ pub fn plan(
         return Ok(Plan {
             names: Vec::new(),
             scripts: inline_scripts,
-            hooks: inline_hooks,
+            hooks: vec![inline_hooks],
             scripts_placement: None,
             step_pipelines: None,
             hooks_placement: None,
@@ -543,15 +514,19 @@ pub fn plan(
     } else {
         [own, inline].concat()
     };
-    let (hooks, hooks_placement) = if explicit {
+    let mut hooks = vec![inline_hooks];
+    let hooks_placement = explicit.then(|| {
         let hooks_first = inline_first("hooks", dev, layers);
-        (
-            combined_hooks(&inline_hooks, &pipelines, hooks_first),
-            Some(Placement::from_inline_first(hooks_first)),
-        )
-    } else {
-        (inline_hooks, None)
-    };
+        hooks.extend(
+            pipelines
+                .iter()
+                .filter_map(|pipeline| pipeline.hooks.clone()),
+        );
+        if !hooks_first {
+            hooks.rotate_left(1);
+        }
+        Placement::from_inline_first(hooks_first)
+    });
     Ok(Plan {
         names,
         scripts: Some(scripts),
@@ -647,7 +622,7 @@ mod tests {
         let inherited = plan(&config, &layers, true, None, None).unwrap();
         assert_eq!(inherited.names, ["p"]);
         assert_eq!(inherited.scripts.unwrap(), ["p.R", "b.R"]);
-        assert_eq!(inherited.hooks.pre.unwrap(), ["d-hook.R"]);
+        assert_eq!(inherited.hooks, [config.dev.hooks.clone().unwrap()]);
         assert_eq!(inherited.hooks_placement, None);
         let explicit = plan(
             &config,
@@ -657,9 +632,13 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(explicit.hooks.pre.unwrap(), ["d-hook.R", "p-hook.R"]);
+        let pipeline = config.pipelines.get("p").unwrap().hooks.clone().unwrap();
+        assert_eq!(
+            explicit.hooks,
+            [config.dev.hooks.clone().unwrap(), pipeline.clone()]
+        );
         let production = plan(&config, &layers, false, None, None).unwrap();
-        assert_eq!(production.hooks.pre.unwrap(), ["b-hook.R", "p-hook.R"]);
+        assert_eq!(production.hooks, [config.build.hooks.clone(), pipeline]);
         let none = plan(
             &config,
             &layers,
@@ -670,11 +649,11 @@ mod tests {
         .unwrap();
         assert!(none.names.is_empty());
         assert_eq!(none.scripts.unwrap(), ["x.R"]);
-        assert_eq!(none.hooks.pre.unwrap(), ["b-hook.R"]);
+        assert_eq!(none.hooks, [config.build.hooks]);
     }
 
     #[test]
-    fn pipeline_hooks_combine_stages_and_run_once() {
+    fn pipeline_hooks_keep_separate_selectors_in_run_order() {
         let config = config(json!({
             "pipelines": {
                 "a": {"hooks": {"pre": ["x.R"], "both": ["y.R"]}},
@@ -683,9 +662,14 @@ mod tests {
             "build": {"pipeline": ["a", "b"], "hooks": {"both": ["x.R"]}},
         }));
         let plan = plan(&config, &[], false, None, None).unwrap();
-        assert_eq!(plan.hooks.pre.unwrap(), ["x.R", "y.R", "z.R"]);
-        assert_eq!(plan.hooks.post.unwrap(), ["x.R", "y.R", "z.R"]);
-        assert_eq!(plan.hooks.both, None);
+        assert_eq!(
+            plan.hooks,
+            [
+                config.build.hooks,
+                config.pipelines.get("a").unwrap().hooks.clone().unwrap(),
+                config.pipelines.get("b").unwrap().hooks.clone().unwrap(),
+            ]
+        );
         // A pipeline without scripts and no inline scripts selects none.
         assert_eq!(plan.scripts, Some(vec![]));
     }

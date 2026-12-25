@@ -96,13 +96,13 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active steps,<br/>apply each hook list’s exclusions,<br/>reject selected links and keep<br/>the first match per phase,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)<br/>Remove private downloads"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
-  G["[R] Run configured start hooks"]
+  G["[R] Run configured start hooks<br/>Source checks each file and rejects<br/>symlinks in its path before launch"]
   T["Source: check post-only renv<br/>dependencies under recovery"]
   R["Source: pre renv snapshot<br/>if selected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
@@ -133,11 +133,11 @@ flowchart TB
   dependencies and explicitly enabled Git actions before controlled build writes.
   Development source expands [sequential steps](configuration.qmd#sequential-steps)
   before hooks. Each pipeline runs at its first reference. Outer hooks precede
-  selected pipeline hooks once per identical entry per phase. A preview inheriting
+  selected pipeline hooks once per resolved path per phase. A preview inheriting
   production steps skips pipeline hooks. Preview-only steps leave production
   hook lists unchanged. Resolve declared script labels in includes and
   exclusions before running hooks.
-  Production with `build.steps` keeps both hook lists from startup. Each
+  Production and previews keep both hook lists from startup. Each
   selected path must still name a regular project file without symbolic
   links at launch. Files created later cannot join those lists.
   Probes can have their own effects: this is not a blanket read-only/environment
@@ -183,7 +183,8 @@ flowchart TB
   Development builds fetch only with `dev.source: true` (decision D3). Not in any
   published preview.
 - Start/end refer to the existing pre/both and post/both hook sets, not new
-  hook types. Their placement follows the controlled lifecycle shown here.
+  hook types. Each inline and pipeline list applies its own exclusions before
+  paths are combined. The first match in each phase determines execution order.
 - Recovery capture must precede hooks and managed mutations. Cache/staging setup,
   supported renderer preparation and permitted metadata/ignore work finish before
   the final pre-clear gate. No new metadata/provenance record is implied here.
@@ -288,7 +289,7 @@ flowchart TB
   V["[R] Keep successful local release;<br/>close managed recovery boundary"]
   S["[R] Export configured local CAS<br/>destinations, if selected"]
   K["[R] Enabled Git commit / push"]
-  D["[R] Run configured end hooks"]
+  D["[R] Run configured end hooks<br/>Source checks each file and rejects<br/>symlinks in its path before launch"]
   E{"Output build?"}
   F["[R] Transition to next<br/>development version"]
   G["[R] Restore captured managed<br/>state; retain cache results;<br/>no VERSION publication"]

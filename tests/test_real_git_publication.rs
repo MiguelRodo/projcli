@@ -1896,7 +1896,11 @@ fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_ca
     let config = fs::read_to_string(&path)
         .unwrap()
         .replace("  cache: {path: cache}\n", "")
-        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+        // A post exclusion cannot remove a pre hook from the startup evidence.
+        .replace(
+            "  scripts:",
+            "  hooks: {pre: [prepare.py], post: ['!prepare.py']}\n  scripts:",
+        );
     fs::write(path, config).unwrap();
     let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
     fs::write(
@@ -2427,7 +2431,7 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
     );
     base.push_str(
-        "profile: {always: [shared, plain]}\npipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+        "profile: {always: [shared, plain]}\npipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py], hooks: {both: ['!start.Py']}}\n",
     );
     fs::write(&config, base).unwrap();
     fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
@@ -4454,7 +4458,7 @@ fn ignored_preview_steps_do_not_change_production_hook_counts() {
     let built = f.build(false);
     assert!(built.status.success(), "{built:?}");
     let calls = f.root.parent().unwrap().join("calls");
-    assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
     fs::remove_file(&calls).unwrap();
     let replay = f.replay("hooks", &["--version", "1.2.4"]);
     assert!(replay.status.success(), "{replay:?}");
@@ -4465,7 +4469,7 @@ fn ignored_preview_steps_do_not_change_production_hook_counts() {
             .join("hooks/_projr-local.yml")
             .exists()
     );
-    assert_eq!(fs::read_to_string(calls).unwrap(), "xxx");
+    assert_eq!(fs::read_to_string(calls).unwrap(), "xx");
 }
 
 #[test]
