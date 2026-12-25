@@ -6273,6 +6273,13 @@ main on 28 November, checked with the commits API), static source:
   preserve the damaged evidence, verify reuse of a valid list and deny
   VERSION creation after a successful DESCRIPTION update. A second injected
   failure checks the retained backup mode and original CRLF bytes on Linux.
+- **Ponytail review, round 2.** With one obsolete input and 32 sample
+  directories, the original Linux fixture counted three input directory
+  scans when the samples contained files and 35 when they were empty.
+  The installer now checks exact native spellings of existing parents
+  absent from the file inventory in one pass per containing directory.
+  `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
+  The revised scan counts await CI verification.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
