@@ -816,7 +816,8 @@ impl IgnoreConfig {
 }
 
 impl DirConfig {
-    fn resolved_ignore(&self, label: &str) -> anyhow::Result<IgnoreConfig> {
+    /// Check agreement between general and per-target rules before any starter writes.
+    pub(crate) fn resolved_ignore(&self, label: &str) -> anyhow::Result<IgnoreConfig> {
         let (git, rbuild) = self.ignore.targets()?;
         if self.ignore_git.is_none() && self.ignore_rbuild.is_none() {
             return Ok(self.ignore.clone());

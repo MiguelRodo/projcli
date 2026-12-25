@@ -264,7 +264,8 @@ gets an automatic R package exclusion.
 
 If you also set `ignore`, the settings must agree after merging active layers.
 For example, `ignore: false` agrees with `ignore-git: manual` but conflicts
-with `ignore-rbuild: true`. Conflicts stop the build before hooks run.
+with `ignore-rbuild: true`. Conflicts stop builds and previews before hooks
+run, even before writing starter files when the base configuration is absent.
 Inactive profiles do not contribute rules. The key
 `ignore-even-if-inactive` remains unsupported. See [automatic updates](cli/ignore.qmd#when-automatic-rules-are-updated)
 for when the files change.

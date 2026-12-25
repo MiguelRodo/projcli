@@ -83,6 +83,18 @@ claim one.
   `..` components. The pinned projr checkout test above does not establish
   internal link parity. Post-fix execution and package contents remain unverified.
 
+- **Review round 6, new regression coverage.** At `ed27589f` both targeted
+  tests failed locally. The Unix checkout alias fixture in
+  `tests/test_ignore_managed_block.rs` now covers a link to a sibling directory.
+  **Ponytail review (static)** found that the round 5 boundary check dropped
+  the in-package R name for that link. R rules now retain this name even when
+  Git skips the external directory. Neither file lists the external path.
+  In `tests/test_config_layout.rs`, a local-only conflict left starter files
+  behind on first preview. Builds and previews now check merged declarations
+  with the same target resolver before seeding. Null directory entries can
+  still inherit starter paths. Post-fix execution, R package contents and
+  direct projr comparison for these cases remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)

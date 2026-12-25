@@ -110,7 +110,6 @@ pub(crate) fn update_ignores_for_generated(
         let (git, rbuild) = ignore.targets()?;
         let data = label.eq_ignore_ascii_case("output-r-data");
         let scripts = crate::script_selection::is_scripts(label);
-        let should_git = git.unwrap_or(!data && !scripts);
         anyhow::ensure!(
             !path.as_str().contains('\0'),
             "NUL byte in ignore directory"
@@ -119,12 +118,18 @@ pub(crate) fn update_ignores_for_generated(
         let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
         let directory =
             camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?;
-        let Ok(relative) = directory.strip_prefix(project_root) else {
+        let physical = directory.strip_prefix(project_root).ok();
+        // R can list inputs through an in-project link even if it leads outside.
+        let alias = anchored
+            .strip_prefix(project_root)
+            .ok()
+            .filter(|name| !name.iter().any(|part| part == ".."));
+        let Some(relative) = physical.or(alias) else {
             continue;
         };
         // A script group may need native output rules even when neither
         // ignore file excludes the source directory itself.
-        if scripts && git != Some(false) {
+        if physical.is_some() && scripts && git != Some(false) {
             crate::path_safety::validate_directory_label(label)?;
             for path in generated {
                 let path = camino::Utf8Path::from_path(path)
@@ -136,6 +141,7 @@ pub(crate) fn update_ignores_for_generated(
                 }
             }
         }
+        let should_git = physical.is_some() && git.unwrap_or(!data && !scripts);
         let should_rbuild = rbuild.unwrap_or_else(|| {
             let package_source = relative.components().next().is_some_and(|part| {
                 ["R", "man", "inst", "src", "data", "tests", "vignettes"]
@@ -157,12 +163,8 @@ pub(crate) fn update_ignores_for_generated(
             git_dirs.push(format!("{literal}/**"));
         }
         if should_rbuild {
-            // R can list the same input through a directory link. Only add a
-            // configured spelling that can occur in a package file listing.
-            let alias = anchored
-                .strip_prefix(project_root)
-                .ok()
-                .filter(|&name| name != relative && !name.iter().any(|part| part == ".."))
+            let alias = alias
+                .filter(|&name| name != relative && !name.as_str().is_empty())
                 .map(|name| name.iter().collect::<Vec<_>>().join("/"));
             for name in std::iter::once(path_str).chain(alias) {
                 let literal = regex::escape(&name);

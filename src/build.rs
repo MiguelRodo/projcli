@@ -314,7 +314,7 @@ pub fn build_project_with_policies(
             Ok((combined, layers, renv))
         };
         let mut settings = read_configuration()?;
-        if crate::profile::write_starter(project_root, &environment)? {
+        if crate::profile::write_starter(project_root, &environment, &settings.0)? {
             settings = read_configuration()?;
         }
         // Null directory overrides can inherit their mappings from the starter.

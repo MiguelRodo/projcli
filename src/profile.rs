@@ -7,6 +7,7 @@
 //! (SATVILab/projr@5f915ef `R/yml.R:308-338`).
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
+use serde::Deserialize;
 use serde_json::Value;
 use std::env;
 use std::fs;
@@ -410,9 +411,18 @@ pub(crate) const STARTER: &str = "directories:\n  raw-data:\n    path: _raw_data
 pub(crate) fn write_starter(
     root: &Utf8Path,
     environment: &crate::run_environment::RunEnvironment,
+    combined: &Value,
 ) -> anyhow::Result<bool> {
     if crate::yml::base_configuration_path(root)?.is_some() {
         return Ok(false);
+    }
+    // The starter supplies paths only. Null entries inherit those paths.
+    if let Some(directories) = combined["directories"].as_object() {
+        for (label, value) in directories {
+            if !value.is_null() {
+                crate::yml::DirConfig::deserialize(value)?.resolved_ignore(label)?;
+            }
+        }
     }
     // projcli looks for `.git` in ancestors too, as its Git publication does.
     let git = if !root
