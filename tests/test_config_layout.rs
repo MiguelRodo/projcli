@@ -18,6 +18,9 @@ fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
+        .env_remove("RENV_PROFILE")
+        .env_remove("RENV_PATHS_RENV")
+        .env_remove("RENV_PATHS_LOCKFILE")
         .env_remove("QUARTO_PROFILE");
     if let Some(profile) = projr_profile {
         command.env("PROJR_PROFILE", profile);
@@ -95,7 +98,7 @@ fn profile_key_follows_projr_precedence() {
 }
 
 #[test]
-fn named_profiles_can_only_set_quarto_in_the_profile_key() {
+fn named_profiles_can_only_set_quarto_and_renv_in_the_profile_key() {
     for (file, content, message) in [
         (
             "_projr-local.yml",
@@ -129,8 +132,8 @@ fn named_profiles_can_only_set_quarto_in_the_profile_key() {
         ),
         (
             "_projr.yml",
-            "profile:\n  renv: x\n",
-            "profile.renv is not supported yet.",
+            "profile:\n  renv: [x]\n",
+            "profile.renv must be a string",
         ),
         (
             "_projr.yml",
@@ -150,12 +153,12 @@ fn named_profiles_can_only_set_quarto_in_the_profile_key() {
         (
             "_projr-named.yml",
             "profile: other\n",
-            "Only the default and local files can select projr profiles. Use profile.quarto in _projr-named.yml.",
+            "Only the default and local files can select projr profiles. Use profile.quarto or profile.renv in _projr-named.yml.",
         ),
         (
             ".projr/config/named.yml",
             "profile: other\n",
-            "Use profile.quarto in named.yml.",
+            "Use profile.quarto or profile.renv in named.yml.",
         ),
         (
             "_projr-named.yml",
@@ -169,8 +172,8 @@ fn named_profiles_can_only_set_quarto_in_the_profile_key() {
         ),
         (
             "_projr-named.yml",
-            "profile: {renv: test}",
-            "profile.renv is not supported",
+            "profile: {renv: ../test}",
+            "Invalid profile.renv",
         ),
         (
             "_projr-named.yml",
@@ -262,6 +265,134 @@ Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TES
             fs::read_to_string(root.join("seen")).unwrap(),
             format!("{expected}/{marker}")
         );
+    }
+}
+
+#[test]
+fn renv_selection_uses_active_layers_and_the_completed_child_environment() {
+    for (profiles, local, overlay, expected) in [
+        (None, "null", "", "paper"),
+        (Some("common,study"), "null", "", "shared"),
+        (Some("analysis"), "null", "", "shared"),
+        (None, "' local.v2-3 '", "", "local.v2-3"),
+        (None, "local", "RENV_PROFILE=machine", "machine"),
+        (None, "default", "RENV_PROFILE=", "default"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(
+            root,
+            "_projr.yml",
+            "profile: {projr: {default: [analysis, study], always: common}, renv: base}\nbuild: {git: false, scripts: [record.py]}\n",
+        );
+        put(root, "_projr-analysis.yml", "profile: {quarto: draft}\n");
+        put(
+            root,
+            ".projr/config/study.yml",
+            "profile: {quarto: site, renv: paper}\n",
+        );
+        put(root, "_projr-common.yml", "profile: {renv: shared}\n");
+        put(
+            root,
+            "_projr-local.yml",
+            &format!("profile: {{renv: {local}}}\n"),
+        );
+        put(root, "_environment", overlay);
+        let lock = if expected == "default" {
+            "renv.lock".to_owned()
+        } else {
+            format!("renv/profiles/{expected}/renv.lock")
+        };
+        put(root, &lock, "{}");
+        put(
+            root,
+            "record.py",
+            "import os, pathlib\npathlib.Path('seen').write_text(os.environ['RENV_PROFILE'])\n",
+        );
+        let result = proj(root, &["build-dev"], profiles);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), expected);
+        assert_eq!(fs::read_to_string(root.join(lock)).unwrap(), "{}");
+    }
+}
+
+#[test]
+fn renv_preflight_preserves_starters_and_refuses_unmanaged_snapshots() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr-study.yml",
+        "profile: {renv: paper}\nbuild: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "record.py", "open('seen','w').close()\n");
+    put(root, "renv/activate.R", "");
+    put(root, "renv.lock", "original");
+    let failed = |cmd: &str, message: &str| {
+        let result = proj(root, &[cmd], Some("study"));
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(message),
+            "{error}"
+        );
+        for name in ["_projr.yml", ".gitignore", "seen", "VERSION"] {
+            assert!(!root.join(name).exists(), "{name}");
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("renv.lock")).unwrap(),
+            "original"
+        );
+    };
+    failed("build-dev", "no lockfile");
+    fs::create_dir_all(root.join("renv/profiles/paper")).unwrap();
+    failed("build", "Named renv snapshots");
+    put(root, "VERSION", "v1.2.3\n");
+    put(
+        root,
+        "_projr-local.yml",
+        "build: {r: {renv-snapshot: false}}\n",
+    );
+    let result = proj(root, &["build"], Some("study"));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(root.join("seen").exists());
+    assert!(!root.join("renv/profiles/paper/renv.lock").exists());
+}
+
+#[test]
+fn named_lock_alone_blocks_default_snapshots_and_overlapping_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let lock = "renv/profiles/study/renv.lock";
+    put(root, lock, "{}");
+    put(root, "record.py", "open('seen','w').close()\n");
+    put(root, "_environment.local", "RENV_PROFILE=study\n");
+    for (mode, error) in [
+        ("auto", "Named renv snapshots"),
+        ("never", "overlaps selected renv state"),
+    ] {
+        put(
+            root,
+            "_projr.yml",
+            &format!(
+                "directories: {{output: {{path: renv}}}}\nbuild: {{git: false, scripts: [record.py], renv: {mode}}}\n"
+            ),
+        );
+        let result = proj(root, &["build"], None);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(error),
+            "{stderr}"
+        );
+        assert_eq!(fs::read_to_string(root.join(lock)).unwrap(), "{}");
+        assert!(!root.join("seen").exists());
     }
 }
 
