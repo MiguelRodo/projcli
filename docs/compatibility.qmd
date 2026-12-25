@@ -48,6 +48,125 @@ claim one.
   passed locally. The corrected response and R package contents remain
   unverified.
 
+## Local projr build records for restore and get (development source)
+
+- **Same, static comparison.** [projr 0.27.0 JSON writer and reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L46-L143),
+  [selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L211-L229)
+  and [legacy lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L69-L85)
+  supply exact or numerically latest JSON before searching each Markdown
+  location for a match. Restore reads recorded destinations and raw origins.
+- **Different.** Completed projcli attempts retain priority. Implicit restore
+  still checks VERSION first. Download history reads reject links, nonregular
+  files and records over 16 MiB. Named credentials come from active registration.
+- **Ponytail review (full).** The shared producer reader also serves replay
+  and source. Restricting the new lookup to restore and local get preserves
+  those callers and GitHub branch reads. Restore reuses the selected record
+  so an origin cannot silently come from a conflicting Markdown entry.
+- **Evidence.** Before the fix, four selection and
+  damage tests in `tests/test_local_build_history.rs` failed remotely and the
+  attempt control passed. Added oversized and linked record cases and a
+  loopback origin and credential case in `tests/test_source_zenodo.rs`.
+  The [Linux suite](https://github.com/MiguelRodo/projcli/actions/runs/51750014612)
+  passed all eight cases. A comparison with a native producer is pending.
+  No live service was used.
+- **Round 1, same intent by static comparison.** [Local get selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L372-L408)
+  and [recorded restore titles](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L992-L1025)
+  distinguish current named reads from historical locations. Prefer recorded
+  producer paths and exact local layouts, including removed registrations.
+  A concrete destination still takes precedence over a path template.
+- **Different.** projcli falls back per label to active mappings and guards
+  both sets against overlap. Restore rejects a selected [Zenodo publishing target](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-zenodo.R#L518-L546)
+  before GitHub access. Ordinary local copies and recorded Zenodo raw sources
+  remain separate. Historical credentials do not select a token.
+- **Ponytail review and evidence.** The [combined pre-fix CI run](https://github.com/MiguelRodo/projcli/actions/runs/51756121186/job/160000185854)
+  failed four location cases in `test_local_build_history` and the transport
+  case in `test_restore_get`. A separate GitHub-read refusal in that combined
+  tree masked the transport error and also blocked the raw-source control.
+  The loopback regression now checks default and explicit archive selection,
+  zero requests and a working local copy. Post-fix execution, integration and
+  direct comparison with a native producer remain unverified.
+- **Round 2, same intent by static comparison.** Use the [producer's version and branch](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105)
+  for lookup and overlap protection. Use the [recorded layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L403-L408)
+  for GitHub assets, even without a current registration. Ignore [publication fields](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1027-L1041)
+  when reading a recorded Zenodo origin.
+- **Different.** projcli rejects an [explicit Zenodo archive](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-restore-checked-build.R#L452-L482)
+  before GitHub access. A malformed recorded path, structure or label setting
+  fails before a default can select another archive.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51760500895/job/160014351791)
+  reproduced six failures across `test_local_build_history`, `test_restore_get`
+  and `test_source_zenodo`. An empty snapshot deleted a new producer file.
+  Lookup and protection now share the expanded paths. The fixtures also check
+  branch expansion, invalid layout fields and ignored historical credentials.
+  Post-fix runs, native comparison and live providers remain unverified.
+- **Round 3, same intent by static comparison.** [Title lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L174-L181)
+  and [discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  check recorded registrations before older inline definitions per title.
+  A present null uses defaults. Native R JSON also accepts an empty list.
+  Markdown YAML requires a mapping or null.
+- **Ponytail review.** CI snapshot 1027 failed both historical local reads
+  in `test_local_build_history`. The shared reader now checks both recorded
+  sections for lookup and discovery without admitting live inline definitions.
+  The tests also check `get local --path` with no current registration.
+- **Different.** Until the reader supports [shared Release prefixes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-prefix.R#L56-L99),
+  refuse a recorded project prefix before lookup. Check the selected definition
+  as well as its destination because a [Zenodo definition](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L642-L659)
+  can exist without a resolved upload. Protect the literal active input path
+  alongside expanded paths because projcli inventories it literally.
+- **Evidence and review.** CI snapshot 1029 reproduced all six pre-fix failures
+  across `test_local_build_history` and `test_restore_get`. It contacted the
+  mock GitHub API for a Zenodo definition and accepted another project's data.
+  The literal path case failed with a missing archive instead of an overlap
+  error. It now runs first so an existing expanded directory cannot mask the
+  overwrite. Prefix tests cover each location independently and together.
+  Post-fix runtime checks and native comparison remain unverified.
+
+- **Round 4, same intent by static comparison.** Use [projr's home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  before checking a recorded local archive against restore destinations.
+  A projcli attempt keeps its literal path. Refuse an explicit Zenodo archive
+  before deciding whether any payload is needed.
+- **Different.** projr [resolves Git tags](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L143-L153).
+  Reject `@git-tag` in producer directory and unresolved recorded local archive
+  templates until custom tags are supported. Ordinary get skips CAS/Xet in
+  discovery and refuses explicit reads instead of attempting ordinary layout.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51767732132)
+  reproduced three deletions, an ordinary CAS read and an unreadable literal
+  input across `test_local_build_history` and `test_restore_get`. The literal
+  path was protected but unavailable for reads. Reuse the verified candidate
+  search only where no recorded path overrides the label. Post-fix execution,
+  native comparison and live providers remain unverified.
+
+- **Round 5, same intent by static comparison.** Prefer the
+  [selected build's layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L264-L279)
+  and exclude [CAS from Zenodo fallback](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L444-L449).
+  Check [string selectors](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1171-L1185)
+  before applying Release defaults. Only active registrations can select a credential.
+- **Different.** Check transport offline before clearing an empty input.
+  Protect current and recorded archive locations independently of which
+  supplies bytes. Preserve a manifest-verified literal `@branch` directory
+  outside Git when history leaves the mapping unspecified.
+- **Ponytail review and evidence.** CI snapshot 1075 reproduced six failures
+  at `2eae4230` across `test_local_build_history`, `test_restore_get` and
+  `test_source_zenodo`. An older empty snapshot erased a newer archive file
+  and a recorded Zenodo destination allowed a local edit to be deleted.
+  Check the selected layout before fallback and keep the archive overlap
+  guard separate from source selection. Added a Markdown registration test
+  to distinguish invalid YAML arrays from native JSON defaults. Post-fix
+  execution, native comparison and live providers remain unverified.
+
+- **Different, local overwrite protection.** In addition to [projr's selected
+  source checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105),
+  exact `get local --path` checks the concrete destinations from the same
+  completed record an unversioned get would choose. This adds no new
+  manifest or payload source.
+- **Ponytail review and evidence.** At `db03c230` the isolated Linux run of
+  `test_local_build_history` passed 22 tests and failed both
+  `empty_snapshot_overwrite_protects_current_version_archive_after_move`
+  and `empty_snapshot_overwrite_protects_current_uuid_archive_after_move`.
+  Expanding the active template for 1.10.0 missed the 1.11.0 destination.
+  Both records now use the same path guard, retaining the distinction
+  between literal attempt paths and home-relative projr paths. Post-fix
+  execution and native comparison remain pending.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)

@@ -130,14 +130,28 @@ impl Templates {
     }
 }
 
-fn placeholder(after: &str) -> Option<&'static str> {
-    TOKENS.into_iter().find(|token| {
-        after.starts_with(token)
-            && after[token.len()..]
-                .chars()
-                .next()
-                .is_none_or(|next| matches!(next, '-' | '_' | '.' | '/' | ' ' | '\\'))
+fn starts_token(after: &str, token: &str) -> bool {
+    after.strip_prefix(token).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_none_or(|next| matches!(next, '-' | '_' | '.' | '/' | ' ' | '\\'))
     })
+}
+
+fn placeholder(after: &str) -> Option<&'static str> {
+    TOKENS.into_iter().find(|token| starts_token(after, token))
+}
+
+/// Whether a projr read would need the producing build's Git tag.
+pub(crate) fn needs_git_tag(text: &str) -> bool {
+    text.match_indices('@')
+        .any(|(at, _)| starts_token(&text[at + 1..], "git-tag"))
+}
+
+/// Whether the path needs a checkout branch, respecting placeholder boundaries.
+pub(crate) fn needs_branch(text: &str) -> bool {
+    text.match_indices('@')
+        .any(|(at, _)| placeholder(&text[at + 1..]) == Some("branch"))
 }
 
 /// Whether expansion needs a project version, respecting placeholder boundaries.
@@ -224,6 +238,8 @@ mod tests {
         let t = values("ref: refs/heads/feature/foo");
         assert!(needs_version("a@b@version/@uuid"));
         assert!(!needs_version("archive-@versioned"));
+        assert!(needs_git_tag("data/@git-tag/file"));
+        assert!(!needs_git_tag("data/@git-tagged/file"));
         assert_eq!(t.expand("archive-@version").unwrap(), "archive-v1.2.3");
         assert_eq!(
             t.expand("archive-@branch").unwrap(),
