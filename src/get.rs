@@ -326,7 +326,8 @@ pub(crate) enum Kind {
     /// A GitHub Release's flat ZIP assets.
     Github {
         client: Box<GithubReleaseClient>,
-        assets: BTreeMap<String, ReleaseAsset>,
+        tag: String,
+        assets: Vec<ReleaseAsset>,
         prefix: Option<String>,
         append: bool,
         archive: bool,
@@ -404,125 +405,10 @@ pub(crate) struct GithubTarget {
     pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
-    /// projr's project-wide prefix, independent of the payload path below.
-    pub(crate) project_prefix: Option<String>,
     pub(crate) prefix: Option<String>,
     pub(crate) append: bool,
     pub(crate) archive: bool,
     pub(crate) direct_tag: bool,
-}
-
-/// Validate an optional ordinary GitHub read prefix under projr 0.27 R/yml-check.R.
-pub(crate) fn github_prefix(configured: Option<&Value>) -> Result<Option<String>> {
-    if let Some(value) = configured.filter(|value| !value.is_null()) {
-        let prefix = value.as_str().context("GitHub prefix must be a string")?;
-        anyhow::ensure!(
-            prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
-                && prefix
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
-            "Invalid GitHub project prefix"
-        );
-        Ok(Some(prefix.to_owned()))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Select one project's logical names while retaining the actual asset IDs.
-/// projr 0.27 R/get-github-release.R gives bare metadata precedence over inference.
-fn project_assets(
-    assets: Vec<ReleaseAsset>,
-    configured: Option<&str>,
-) -> Result<BTreeMap<String, ReleaseAsset>> {
-    anyhow::ensure!(
-        !assets
-            .iter()
-            .any(|asset| asset.name == "projr-manifest.lock"),
-        "GitHub Release has a pending publication (projr-manifest.lock)"
-    );
-    let prefix = if configured.is_some() {
-        configured
-    } else if assets.iter().any(|asset| {
-        matches!(
-            asset.name.as_str(),
-            "projr.zip" | "manifest.zip" | "manifest.csv" | "VERSION.zip"
-        )
-    }) {
-        None
-    } else {
-        let mut candidates = assets.iter().filter_map(|asset| {
-            asset
-                .name
-                .strip_suffix("-projr.zip")
-                .or_else(|| asset.name.strip_suffix("-manifest.zip"))
-                .filter(|prefix| !prefix.is_empty())
-        });
-        let first = candidates.next();
-        anyhow::ensure!(
-            candidates.all(|prefix| Some(prefix) == first),
-            "GitHub Release holds several projects. Set the remote's prefix."
-        );
-        first
-    };
-    let start = prefix
-        .map(|prefix| format!("{prefix}-"))
-        .unwrap_or_default();
-    let mut selected = BTreeMap::new();
-    for asset in assets {
-        if let Some(name) = asset.name.strip_prefix(&start) {
-            anyhow::ensure!(
-                selected.insert(name.to_owned(), asset).is_none(),
-                "Ambiguous GitHub Release asset name"
-            );
-        }
-    }
-    Ok(selected)
-}
-
-/// Check metadata before extraction because the ZIP name index collapses duplicates.
-fn extract_metadata(
-    archive: &Utf8Path,
-    limit: u64,
-    members: usize,
-) -> Result<crate::github_zip::ExtractedZip> {
-    let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)?;
-    anyhow::ensure!(zip.len() <= members, "Too many GitHub metadata ZIP members");
-    zip.validate_header_consistency()?;
-    drop(zip);
-    crate::github_zip::extract_zip(archive, limit)
-}
-
-/// Keep the two nested ZIPs used by ordinary reads together in the transfer workspace.
-fn unpack_metadata_bundle(metadata: &Utf8Path) -> Result<()> {
-    let extracted = extract_metadata(&metadata.join("projr.zip"), MANIFEST_EXPANDED_LIMIT, 5)?;
-    for entry in fs::read_dir(extracted.path())? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_str().context("Invalid projr.zip member name")?;
-        anyhow::ensure!(
-            entry.file_type()?.is_file(),
-            "Expected flat projr.zip members"
-        );
-        let limit = match name {
-            "manifest.zip" => MANIFEST_ZIP_LIMIT,
-            "VERSION.zip" => METADATA_LIMIT,
-            "CHANGELOG.zip" | "VERSION-history.csv" | "BUILD-history.csv" => continue,
-            _ => anyhow::bail!("Unknown projr.zip member"),
-        };
-        anyhow::ensure!(
-            entry.metadata()?.len() <= limit,
-            "Bundled metadata exceeds byte limit"
-        );
-        fs::copy(entry.path(), metadata.join(name))?;
-    }
-    extracted.close()?;
-    anyhow::ensure!(
-        metadata.join("manifest.zip").try_exists()?,
-        "Missing manifest.zip in projr.zip"
-    );
-    Ok(())
 }
 
 /// Lists a Release and downloads its manifest metadata into the workspace.
@@ -536,42 +422,29 @@ pub(crate) fn github_source(
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
-    let assets = project_assets(assets, target.project_prefix.as_deref())?;
     let metadata = tempfile::Builder::new()
         .prefix("metadata-")
         .tempdir_in(transfer.workspace)?
         .keep();
     let metadata = Utf8PathBuf::try_from(metadata).context("Workspace path must be UTF-8")?;
-    let zip = metadata.join("manifest.zip");
-    if let Some(bundle) = assets.get("projr.zip") {
-        anyhow::ensure!(
-            target.archive || target.append || target.prefix.as_deref() != Some("projr"),
-            "projr.zip is reserved for GitHub project metadata. Choose another path for the latest payload."
-        );
-        client.download_listed(
-            transfer.workspace,
-            bundle,
-            &metadata.join("projr.zip"),
-            MANIFEST_ZIP_LIMIT,
-        )?;
-        unpack_metadata_bundle(&metadata)?;
-    } else if let Some(asset) = assets.get("manifest.zip") {
-        client.download_listed(transfer.workspace, asset, &zip, MANIFEST_ZIP_LIMIT)?;
-    } else if let Some(asset) = assets.get("manifest.csv") {
-        client.download_listed(
-            transfer.workspace,
-            asset,
-            &metadata.join("manifest.csv"),
-            MANIFEST_ZIP_LIMIT,
-        )?;
-    }
-    if zip.try_exists()? {
-        let extracted = extract_metadata(&zip, MANIFEST_EXPANDED_LIMIT, 100_000)?;
+    let limit = MANIFEST_ZIP_LIMIT;
+    if assets.iter().any(|asset| asset.name == "manifest.zip") {
+        let zip = metadata.join("manifest.zip");
+        client.download_asset(transfer.workspace, &target.tag, "manifest.zip", &zip, limit)?;
+        let extracted = crate::github_zip::extract_zip(&zip, MANIFEST_EXPANDED_LIMIT)?;
         let installed = Utf8Path::from_path(extracted.path())
             .context("Extraction path must be UTF-8")
             .and_then(|path| crate::github_zip::install_manifest_tree(path, &metadata));
         extracted.close()?;
         installed?;
+    } else if assets.iter().any(|asset| asset.name == "manifest.csv") {
+        client.download_asset(
+            transfer.workspace,
+            &target.tag,
+            "manifest.csv",
+            &metadata.join("manifest.csv"),
+            limit,
+        )?;
     }
     Ok(Some(Source {
         name: format!("github:{}@{}", target.repository, target.tag),
@@ -579,6 +452,7 @@ pub(crate) fn github_source(
         csv: metadata.join("manifest.csv"),
         kind: Kind::Github {
             client: Box::new(client),
+            tag: target.tag,
             assets,
             prefix: target.prefix,
             append: target.append,
@@ -777,6 +651,7 @@ fn fetch(
         }
         Kind::Github {
             client,
+            tag,
             assets,
             prefix,
             append,
@@ -814,7 +689,10 @@ fn fetch(
                     false,
                 )?);
             }
-            let Some(asset) = candidates.iter().find_map(|name| assets.get(name)) else {
+            let Some(name) = candidates
+                .into_iter()
+                .find(|name| assets.iter().any(|asset| &asset.name == name))
+            else {
                 return Ok(false);
             };
             let download = tempfile::Builder::new()
@@ -823,7 +701,7 @@ fn fetch(
             let zip = Utf8Path::from_path(download.path())
                 .context("Workspace path must be UTF-8")?
                 .join("asset.zip");
-            client.download_listed(transfer.workspace, asset, &zip, u64::MAX)?;
+            client.download_asset(transfer.workspace, tag, &name, &zip, u64::MAX)?;
             let extracted = crate::github_zip::extract_zip(&zip, u64::MAX)?;
             let result = (|| {
                 let root = Utf8Path::from_path(extracted.path())
@@ -1463,14 +1341,13 @@ pub(crate) fn install_with_finish(
 #[derive(Default)]
 pub(crate) struct RemoteView {
     pub(crate) path: Option<String>,
-    pub(crate) project_prefix: Option<Value>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) repo: Option<String>,
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
-    pub(crate) ordinary: bool,
+    ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1479,7 +1356,6 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
         path: text("path"),
-        project_prefix: value.get("prefix").cloned(),
         tag: text("tag"),
         title: text("title"),
         repo: text("repo"),
@@ -1502,9 +1378,9 @@ pub(crate) struct Record {
     pub(crate) github: BTreeMap<String, (Option<String>, String)>,
     /// Local title -> recorded path (relative to the project, or projr's absolute).
     pub(crate) local: BTreeMap<String, String>,
-    /// The build's merged configuration (projr history only).
+    /// The build's merged configuration (projr BUILDLOG only).
     pub(crate) yml: Option<Value>,
-    /// Each raw label's recorded source: `remote`, `version` (projr history only).
+    /// Each raw label's recorded source: `remote`, `version` (BUILDLOG only).
     pub(crate) raw_sources: Option<Value>,
 }
 
@@ -1524,15 +1400,75 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
+/// Track Markdown fences without discarding the body of a YAML block.
+fn outside_fences() -> impl FnMut(&str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    let mut list_indents = Vec::new();
+    move |line| {
+        let mut text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        // Blank lines and fenced content leave the enclosing list levels intact.
+        if fence.is_none() && !text.trim().is_empty() {
+            while list_indents.last().is_some_and(|&level| level > indent) {
+                list_indents.pop();
+            }
+        }
+        let mut list_indent = list_indents.last().copied().unwrap_or(0);
+        if fence.is_none()
+            && indent <= list_indent + 3
+            && let Some((bullet, rest)) = text.split_once([' ', '\t'])
+            && (matches!(bullet, "-" | "*" | "+")
+                || bullet.strip_suffix(['.', ')']).is_some_and(|n| {
+                    (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                }))
+        {
+            text = rest.trim_start_matches([' ', '\t']);
+            list_indent = line.len() - text.len();
+            list_indents.push(list_indent);
+        }
+        if indent <= list_indent + 3
+            && let Some(marker @ ('`' | '~')) = text.chars().next()
+        {
+            let length = text.chars().take_while(|c| *c == marker).count();
+            if length >= 3 {
+                match fence {
+                    None if marker != '`' || !text[length..].contains('`') => {
+                        fence = Some((marker, length))
+                    }
+                    Some((open, n))
+                        if open == marker && length >= n && text[length..].trim().is_empty() =>
+                    {
+                        fence = None
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+        }
+        fence.is_none()
+    }
+}
+
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut lines = text.lines().peekable();
+    let mut outside = outside_fences();
+    let mut lines = text
+        .lines()
+        .map(move |line| {
+            let version = if outside(line) {
+                buildlog_version(line)
+            } else {
+                None
+            };
+            (line, version)
+        })
+        .peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+            .find_map(|(line, version)| version.map(|v| (line, v)))?;
         let mut body = Vec::new();
-        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1544,35 +1480,23 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 }
 
 impl BuildlogEntry<'_> {
+    /// An attempt marker inside a fenced example belongs to the example.
+    pub(crate) fn has_attempt_marker(&self) -> bool {
+        let mut outside = outside_fences();
+        self.body
+            .iter()
+            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
+    }
+
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut fence: Option<(char, usize)> = None;
+        let mut outside = outside_fences();
         self.body
             .iter()
             .copied()
             .enumerate()
             .filter(move |(_, line)| {
-                let text = line.trim_start_matches(' ');
-                if line.len() - text.len() <= 3
-                    && let Some(marker @ ('`' | '~')) = text.chars().next()
-                {
-                    let length = text.chars().take_while(|c| *c == marker).count();
-                    if length >= 3 {
-                        match fence {
-                            None => fence = Some((marker, length)),
-                            Some((open, n))
-                                if open == marker
-                                    && length >= n
-                                    && text[length..].trim().is_empty() =>
-                            {
-                                fence = None
-                            }
-                            _ => {}
-                        }
-                        return false;
-                    }
-                }
-                fence.is_none() && line.starts_with("**") && line.ends_with("**")
+                outside(line) && line.starts_with("**") && line.ends_with("**")
             })
     }
 
@@ -1688,37 +1612,16 @@ fn local_buildlog_path(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
     Ok(None)
 }
 
-// projr 0.27 searches the migrated log first, then both original locations.
-fn markdown_record(
-    version: Option<&str>,
-    read: impl Fn(&str) -> Result<Option<String>>,
-) -> Result<Option<Record>> {
-    for path in [
-        ".projr/legacy/BUILDLOG.md",
-        ".projr/BUILDLOG.md",
-        "BUILDLOG.md",
-    ] {
-        if let Some(text) = read(path)?
-            && let Some(record) = buildlog_record(&text, version)?
-        {
-            return Ok(Some(record));
-        }
-    }
-    Ok(None)
-}
-
-/// Read the selected projr build log entry, including logs moved during migration.
+/// Read the selected projr build log entry. The legacy root file applies only
+/// when the project has no `.projr/BUILDLOG.md`.
 pub(crate) fn local_buildlog_record(
     root: &Utf8Path,
     version: Option<&str>,
 ) -> Result<Option<Record>> {
-    markdown_record(version, |name| {
-        let path = root.join(name);
-        if missing(&path)? {
-            return Ok(None);
-        }
-        crate::fs_utils::read_managed_text(path).map(Some)
-    })
+    let Some(path) = local_buildlog_path(root)? else {
+        return Ok(None);
+    };
+    buildlog_record(&crate::fs_utils::read_managed_text(&path)?, version)
 }
 
 /// Read the first completed release header without parsing the logged configuration.
@@ -1734,12 +1637,15 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
+    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if let Some(version) = buildlog_version(&line)
+        let content = line.trim_end_matches(['\r', '\n']);
+        if outside(content)
+            && let Some(version) = buildlog_version(content)
             && version.split('.').count() == 3
             && !version.contains('-')
         {
@@ -1750,138 +1656,9 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// jsonlite writes empty unnamed lists as [] and named lists as objects.
-fn recorded_map(value: &Value) -> Result<Option<&serde_json::Map<String, Value>>> {
-    match value {
-        Value::Null => Ok(None),
-        Value::Array(values) if values.is_empty() => Ok(None),
-        Value::Object(values) => Ok(Some(values)),
-        _ => anyhow::bail!("Expected recorded mapping"),
-    }
-}
-
-/// Read only the fields needed by local downloads. Do not echo configuration in errors.
-fn native_record(bytes: &[u8], version: &str) -> Result<Record> {
-    let mut json: Value = serde_json::from_slice(bytes)?;
-    anyhow::ensure!(
-        json["version"].as_str() == Some(version),
-        "Version mismatch"
-    );
-    let mut record = Record {
-        version: Some(version.to_owned()),
-        ..Default::default()
-    };
-    if recorded_map(&json["yml"])?.is_some() {
-        record.yml = Some(json["yml"].take());
-    }
-    if recorded_map(&json["raw_sources"])?.is_some() {
-        record.raw_sources = Some(json["raw_sources"].take());
-    }
-    let Some(providers) = recorded_map(&json["destinations"])? else {
-        return Ok(record);
-    };
-    for provider in ["local", "github"] {
-        let Some(entries) = providers.get(provider) else {
-            continue;
-        };
-        for (title, entry) in recorded_map(entries)?.into_iter().flatten() {
-            let target = entry["destination"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
-                .context("Missing destination")?
-                .to_owned();
-            if provider == "local" {
-                record.local.insert(title.clone(), target);
-            } else {
-                let repo = match &entry["repo"] {
-                    Value::Null => None,
-                    Value::String(repo) if repository_name(repo) => Some(repo.clone()),
-                    _ => anyhow::bail!("Invalid repository"),
-                };
-                record.github.insert(title.clone(), (repo, target));
-            }
-        }
-    }
-    Ok(record)
-}
-
-/// Select the highest numeric version without reading unrelated records into memory.
-fn newest_record_version(dir: &Utf8Path) -> Result<Option<String>> {
-    let mut newest = None;
-    for entry in fs::read_dir(dir)? {
-        let name = entry?.file_name();
-        let Some(version) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
-            continue;
-        };
-        if version.starts_with('v') && check_version(version).is_ok() {
-            newest = newest.max(Some((version_key(version), version.to_owned())));
-        }
-    }
-    Ok(newest.map(|(_, version)| version))
-}
-
-/// projr 0.27 reads the selected JSON first, then searches each legacy log for a match.
-fn local_history(root: &Utf8Path, version: Option<&str>) -> Result<Option<Record>> {
-    let dir = root.join(".projr/builds");
-    crate::path_safety::resolve_path(dir.as_std_path(), true)?;
-    if !missing(&dir)? {
-        let selected = match version {
-            Some(v) => Some(check_version(v)?),
-            None => newest_record_version(&dir)?,
-        };
-        if let Some(selected) = selected {
-            let path = dir.join(format!("{selected}.json"));
-            if version.is_none() || !missing(&path)? {
-                let bytes = crate::fs_utils::read_managed_bounded(&path, METADATA_LIMIT)
-                    .with_context(|| format!("Cannot read build record for {selected}"))?;
-                return native_record(&bytes, &selected)
-                    .map(Some)
-                    .map_err(|_| anyhow::anyhow!("Invalid build record for {selected}"));
-            }
-        }
-    }
-    for name in [
-        ".projr/legacy/BUILDLOG.md",
-        ".projr/BUILDLOG.md",
-        "BUILDLOG.md",
-    ] {
-        let path = root.join(name);
-        crate::path_safety::resolve_path(path.as_std_path(), true)?;
-        if !missing(&path)?
-            && let Some(record) = bounded_buildlog(&path, version)?
-        {
-            return Ok(Some(record));
-        }
-    }
-    Ok(None)
-}
-
-fn bounded_buildlog(path: &Utf8Path, version: Option<&str>) -> Result<Option<Record>> {
-    let bytes = crate::fs_utils::read_managed_bounded(path, METADATA_LIMIT)?;
-    buildlog_record(std::str::from_utf8(&bytes)?, version)
-}
-
-/// Completed projcli attempts keep origins in their own companion Markdown log.
-pub(crate) fn attempt_origins(root: &Utf8Path, version: &str) -> Result<Option<Record>> {
-    let Some(path) = local_buildlog_path(root)? else {
-        return Ok(None);
-    };
-    bounded_buildlog(&path, Some(version))
-}
-
-/// Replay and source still use the original Markdown lookup after attempts.
+/// The newest completed production build's record in a project, or `version`'s:
+/// projcli attempt records first, then a projr `.projr/BUILDLOG.md`.
 pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
-    record_with_history(root, version, local_buildlog_record)
-}
-
-/// The fallback applies only when attempts did not supply destinations.
-type HistoryReader = fn(&Utf8Path, Option<&str>) -> Result<Option<Record>>;
-
-fn record_with_history(
-    root: &Utf8Path,
-    version: Option<&str>,
-    history: HistoryReader,
-) -> Result<Record> {
     let version = match version {
         Some(version) => Some(version.to_owned()),
         None => crate::history::last_completed(root)?,
@@ -1907,18 +1684,13 @@ fn record_with_history(
         }
         return Ok(record);
     }
-    if let Some(record) = history(root, version.as_deref())? {
+    if let Some(record) = local_buildlog_record(root, version.as_deref())? {
         return Ok(record);
     }
     Ok(Record {
         version,
         ..Default::default()
     })
-}
-
-/// Read the selected local build, giving completed attempt destinations priority.
-pub(crate) fn download_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
-    record_with_history(root, version, local_history)
 }
 
 /// The checkout's VERSION when it names a completed (non-development) build.
@@ -1978,21 +1750,6 @@ struct Producer {
 
 pub(crate) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 
-// shortcut: refuse the selected JSON until its recorded configuration can be read.
-fn reject_json_record(version: &str, exists: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
-    let path = format!(".projr/builds/{}.json", check_version(version)?);
-    anyhow::ensure!(
-        !exists(&path)?,
-        "The projr build record {path} is unsupported for GitHub reads"
-    );
-    Ok(())
-}
-
-/// Prevent historical GitHub reads from silently using another project's registration.
-pub(crate) fn reject_local_json_record(root: &Utf8Path, version: &str) -> Result<()> {
-    reject_json_record(version, |path| Ok(!missing(&root.join(path))?))
-}
-
 /// Reads a producer's metadata from one commit of a GitHub repository: its
 /// configuration, BUILDLOG and the manifest indexes and snapshots for the build
 /// (SATVILab/projr@5f915ef `R/get-project.R:99-230`).
@@ -2014,34 +1771,12 @@ fn github_producer(
     };
     let commit = client.branch_commit(&branch)?;
     let read = |path: &str| client.file_at(path, &commit, METADATA_LIMIT);
-    if let Some(version) = version {
-        reject_json_record(version, |path| Ok(read(path)?.is_some()))?;
-    } else {
-        let entries = client.entries_at(".projr/builds", &commit)?;
-        anyhow::ensure!(
-            entries.len() < 1000,
-            "Cannot guarantee a complete GitHub build listing. Supply --version."
-        );
-        for entry in entries {
-            if entry.kind == "file"
-                && let Some(version) = entry.name.strip_suffix(".json")
-                && version.starts_with('v')
-                && check_version(version).is_ok()
-            {
-                anyhow::bail!(
-                    "The projr build record .projr/builds/{} is unsupported for GitHub reads",
-                    entry.name
-                );
-            }
-        }
-    }
-    let record = markdown_record(version, |path| {
-        read(path)?
-            .map(String::from_utf8)
-            .transpose()
-            .context("BUILDLOG is not UTF-8")
-    })?
-    .unwrap_or(Record {
+    let log = match read(".projr/BUILDLOG.md")? {
+        Some(bytes) => Some(bytes),
+        None => read("BUILDLOG.md")?,
+    };
+    let log = String::from_utf8(log.unwrap_or_default()).context("BUILDLOG is not UTF-8")?;
+    let record = buildlog_record(&log, version)?.unwrap_or(Record {
         version: version.map(str::to_owned),
         ..Default::default()
     });
@@ -2061,6 +1796,11 @@ fn github_producer(
             break;
         }
     }
+    let yml = config.or_else(|| record.yml.clone()).with_context(|| {
+        format!(
+            "No projr configuration in {repository} on {branch}. Supply --tag to read a release directly."
+        )
+    })?;
     let mut version = version.map(str::to_owned).or(record.version.clone());
     if version.is_none()
         && let Some(bytes) = read("VERSION")?
@@ -2075,11 +1815,6 @@ fn github_producer(
             version = Some(v_add(bare));
         }
     }
-    let yml = config.or_else(|| record.yml.clone()).with_context(|| {
-        format!(
-            "No projr configuration in {repository} on {branch}. Supply --tag to read a release directly."
-        )
-    })?;
     let mut metadata = None;
     if let Some(version) = &version {
         let base = workspace.join("producer");
@@ -2095,10 +1830,8 @@ fn github_producer(
             fs::write(store.join("FORMAT"), marker)?;
             let directories: Vec<String> = if labels.is_empty() {
                 client
-                    .entries_at(prefix, &commit)?
+                    .directories_at(prefix, &commit)?
                     .into_iter()
-                    .filter(|entry| entry.kind == "dir")
-                    .map(|entry| entry.name)
                     .filter(|name| {
                         !name.is_empty()
                             && name.bytes().all(|b| {
@@ -2153,9 +1886,8 @@ fn local_producer(
     root: &Utf8Path,
     profile: Option<&str>,
     version: Option<&str>,
-    history: HistoryReader,
 ) -> Result<Producer> {
-    let record = record_with_history(root, version, history)?;
+    let record = project_record(root, version)?;
     let version = version.or(record.version.as_deref()).map(str::to_owned);
     Ok(Producer {
         root: Some(root.to_owned()),
@@ -2193,18 +1925,23 @@ fn archive_version(text: &str) -> Option<String> {
 
 fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<String>> {
     match &source.kind {
-        Kind::Github { client, assets, .. } => {
-            let zip = source.csv.with_file_name("VERSION.zip");
-            if assets.contains_key("projr.zip") {
-                if !zip.try_exists()? {
-                    return Ok(None);
-                }
-            } else if let Some(asset) = assets.get("VERSION.zip") {
-                client.download_listed(transfer.workspace, asset, &zip, METADATA_LIMIT)?;
-            } else {
+        Kind::Github {
+            client,
+            tag,
+            assets,
+            ..
+        } => {
+            if !assets.iter().any(|asset| asset.name == "VERSION.zip") {
                 return Ok(None);
             }
-            let extracted = extract_metadata(&zip, METADATA_LIMIT, 100_000)?;
+            let download = tempfile::Builder::new()
+                .prefix("version-")
+                .tempdir_in(transfer.workspace)?;
+            let zip = Utf8Path::from_path(download.path())
+                .context("Workspace path must be UTF-8")?
+                .join("VERSION.zip");
+            client.download_asset(transfer.workspace, tag, "VERSION.zip", &zip, METADATA_LIMIT)?;
+            let extracted = crate::github_zip::extract_zip(&zip, METADATA_LIMIT)?;
             let path = Utf8Path::from_path(extracted.path())
                 .context("Extraction path must be UTF-8")?
                 .join("VERSION");
@@ -2368,17 +2105,12 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
         sources,
         version,
         labels,
-    } = resolve_with_history(
+    } = resolve(
         root,
         provider,
         request,
         &transfer,
         ReadCredentials::Registered(&RunEnvironment::inherited()),
-        if provider == Provider::Local {
-            local_history
-        } else {
-            local_buildlog_record
-        },
     )?
     .context("No published manifest found for the selected source.")?;
     anyhow::ensure!(!labels.is_empty(), "No published labels for {version}.");
@@ -2456,12 +2188,7 @@ pub(crate) fn replay_local_archives(
     branch: &str,
     profile: &str,
 ) -> Result<Vec<Source>> {
-    let mut producer = local_producer(
-        baseline,
-        Some(profile),
-        Some(version),
-        local_buildlog_record,
-    )?;
+    let mut producer = local_producer(baseline, Some(profile), Some(version))?;
     producer.head = Some(format!("ref: refs/heads/{branch}"));
     let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let mut sources = Vec::new();
@@ -2529,24 +2256,6 @@ pub(crate) fn resolve(
     transfer: &Transfer<'_>,
     credentials: ReadCredentials<'_>,
 ) -> Result<Option<Resolved>> {
-    resolve_with_history(
-        root,
-        provider,
-        request,
-        transfer,
-        credentials,
-        local_buildlog_record,
-    )
-}
-
-fn resolve_with_history(
-    root: &Utf8Path,
-    provider: Provider,
-    request: &GetRequest,
-    transfer: &Transfer<'_>,
-    credentials: ReadCredentials<'_>,
-    history: HistoryReader,
-) -> Result<Option<Resolved>> {
     let direct_flag = if provider == Provider::Local {
         "--path"
     } else {
@@ -2563,15 +2272,9 @@ fn resolve_with_history(
     check_labels(&request.labels)?;
     let version = request.version.as_deref().map(check_version).transpose()?;
     let workspace = transfer.workspace;
-    if provider == Provider::Github
-        && request.remote.is_some()
-        && let Some(version) = &version
-    {
-        reject_local_json_record(root, version)?;
-    }
     let mut producer = if request.remote.is_some() {
         let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
-        local_producer(root, Some(&profiles.join(",")), version.as_deref(), history)?
+        local_producer(root, Some(&profiles.join(",")), version.as_deref())?
     } else if provider == Provider::Local {
         let direct = request.direct.as_deref().unwrap_or_default();
         let path = Utf8PathBuf::try_from(
@@ -2582,7 +2285,7 @@ fn resolve_with_history(
             crate::ignore::root_from(&path).as_deref() == Some(path.as_path()),
             "--path must be the root of the producing projr analysis."
         );
-        let mut producer = local_producer(&path, None, version.as_deref(), history)?;
+        let mut producer = local_producer(&path, None, version.as_deref())?;
         if producer.version.is_none() {
             producer.version = completed_version_file(&path)?;
         }
@@ -2653,12 +2356,7 @@ fn resolve_with_history(
     } else {
         "github"
     };
-    let yml =
-        if provider == Provider::Github && request.remote.is_some() && request.version.is_none() {
-            &producer.yml
-        } else {
-            producer.record.yml.as_ref().unwrap_or(&producer.yml)
-        };
+    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let titles: Vec<String> = if let Some(remote) = &request.remote {
         let bare = match remote.split_once(':') {
             Some((kind, rest)) if kind == provider_key && !rest.is_empty() => rest,
@@ -2671,7 +2369,6 @@ fn resolve_with_history(
         remote_titles(yml, &producer.yml, provider_key)
     };
     let environment = credentials.environment();
-    let mut producer_archive_selected = false;
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
@@ -2684,21 +2381,6 @@ fn resolve_with_history(
             "Unknown {provider_key} remote: {title}"
         );
         if direct_source && view.as_ref().is_some_and(|view| view.disabled) {
-            continue;
-        }
-        if provider == Provider::Github && view.as_ref().is_some_and(|view| !view.ordinary) {
-            anyhow::ensure!(
-                direct_source,
-                "CAS/Xet remotes require explicit snapshot selection"
-            );
-            continue;
-        }
-        // remote_titles appends an implicit archive after all configured projects.
-        if producer_archive_selected
-            && title == "archive"
-            && view.is_none()
-            && !producer.record.github.contains_key(&title)
-        {
             continue;
         }
         let target = match &request.tag {
@@ -2735,8 +2417,10 @@ fn resolve_with_history(
                 }
             }
             Provider::Github => {
-                let repository = match recorded_repository
-                    .or(view.repo.clone())
+                let repository = match view
+                    .repo
+                    .clone()
+                    .or(recorded_repository)
                     .or(producer.repository.clone())
                 {
                     Some(repository) => repository,
@@ -2751,15 +2435,6 @@ fn resolve_with_history(
                     repository_name(&repository),
                     "Invalid GitHub repository: {repository}"
                 );
-                if direct_source
-                    && target == "archive"
-                    && producer
-                        .repository
-                        .as_ref()
-                        .is_some_and(|repo| repo.eq_ignore_ascii_case(&repository))
-                {
-                    producer_archive_selected = true;
-                }
                 let token = if matches!(credentials, ReadCredentials::Registered(_))
                     && request.remote.is_some()
                 {
@@ -2773,7 +2448,6 @@ fn resolve_with_history(
                         token,
                         repository,
                         tag: target,
-                        project_prefix: github_prefix(view.project_prefix.as_ref())?,
                         prefix: view.path.clone(),
                         append: view.append,
                         archive: view.archive,
