@@ -26,6 +26,33 @@ claim one.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
 
+## Script groups in inventory and publication (development source)
+
+- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
+  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
+  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
+  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
+  exclude these labels from publication. projcli keeps script selection and
+  startup source evidence separate from file inventory.
+- **New.** The exclusion extends to configured CAS and Xet sends. Existing
+  manifests and attempt records remain unchanged. Strict replay can refuse an
+  older development build whose policy counted script groups as hashed.
+- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
+  of scripts with omitted content, analysis execution with explicit script
+  content and acceptance of `hash: false`. The `script_groups_` cases in
+  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
+  raw and output bytes, startup evidence, one-off archives and store refusals.
+  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
+  stored snapshot. Combined CI at `db45875` passed the publication and
+  snapshot checks. The CLI rejected `hash: false` but the test expected
+  private details in its redacted error. It now checks the directory and
+  field through `merged_configuration_from` and verifies CLI redaction
+  separately. **Unverified** pending the corrected test run, paired R execution
+  and live provider testing.
+- **Ponytail review (full).** A separate startup count used the old cache-only
+  exception. It now uses the inventory selector. Review also found separate
+  legacy CAS selection, which now checks the effective publication list.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

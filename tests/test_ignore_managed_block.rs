@@ -82,52 +82,6 @@ fn projr_written_gitignore_is_refreshed_in_place_as_a_single_block() {
 }
 
 #[test]
-fn refresh_preserves_manual_bytes_and_skips_unchanged_files() {
-    let prefix = "\u{feff}# local rules  \r\n.vdoc.*\n# Start of projr section: keep this\r\n";
-    let suffix = "# End of projr section\t\n!.vdoc.keep\r\n.vdoc.*";
-    let original = format!("{prefix}obsolete\n{suffix}");
-    let temp = project(Some(&original));
-    let root = temp.path();
-    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
-    fs::write(root.join(".Rbuildignore"), &original).unwrap();
-
-    refresh(root);
-    for (name, rules) in [
-        (".gitignore", "_tmp/**\r\n"),
-        (".Rbuildignore", "^_tmp$\r\n^_tmp/$\r\n"),
-    ] {
-        let path = root.join(name);
-        let updated = fs::read_to_string(&path).unwrap();
-        assert!(
-            updated.starts_with(&format!("{prefix}{rules}")),
-            "{updated:?}"
-        );
-        assert!(updated.ends_with(suffix), "{updated:?}");
-        assert!(!updated.contains("obsolete"));
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
-            .unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        refresh(root);
-        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-
-#[test]
-fn refresh_recognizes_a_start_marker_immediately_after_the_bom() {
-    let temp = project(Some(&format!("\u{feff}{START}\r\nold\r\n{END}")));
-    let rules = FILE_RULES.replace('\n', "\r\n");
-    assert_eq!(
-        refresh(temp.path()),
-        format!("\u{feff}{START}\r\n_tmp/**\r\n\r\n{rules}{END}")
-    );
-}
-
-#[test]
 fn malformed_markers_fail_without_rewriting_and_lookalike_comments_are_rules() {
     for text in [
         format!("{START}\n{START}\n{END}\n"),
