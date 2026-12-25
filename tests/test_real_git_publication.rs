@@ -2104,6 +2104,41 @@ fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
 }
 
 #[test]
+fn replay_refuses_the_renv_profile_in_a_projr_markdown_entry_before_hooks() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories: {output: {path: released}}\nbuild: {renv: false, hooks: {pre: [early.py]}, scripts: []}\n",
+    ).unwrap();
+    fs::write(f.root.join("early.py"), "raise RuntimeError('hook ran')\n").unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        "#### v2.0.1: Completed\n\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {renv: paper}\nbuild: {renv: false}\n```\n",
+    ).unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+    fs::write(
+        f.root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,,v2.0.1,\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "Record a profile supplied by a local override",
+    ]);
+    let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
+}
+
+#[test]
 fn reproduce_requires_original_plan_and_all_recorded_raw_labels() {
     let f = Fixture::new(false);
     let ignore = f.root.join(".gitignore");
