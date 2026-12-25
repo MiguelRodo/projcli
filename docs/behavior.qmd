@@ -1461,6 +1461,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
+  After installation, projcli removes the fetch plan's private downloads.
+  Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   MD5s): a file the fetch would overwrite or delete that differs from the last

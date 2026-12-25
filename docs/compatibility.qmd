@@ -44,6 +44,14 @@ claim one.
   direct and nested temporary paths. An unrelated path still allowed a
   commit. The new real Git regression checks HEAD, index and existing output
   bytes and requires the combined source with #322.
+- **Round 4.** CI on `e8dac5e` reproduced two private copies of an ignored
+  URL input in the Git commit. The fetch plan kept the download directory
+  alive through staging. The shared installer now consumes the plan and
+  removes the downloads before start hooks. Cleanup errors stop the build
+  and leave installed inputs in place. The loopback regression in
+  `tests/test_source_url.rs` checks installed bytes and requires the hook's
+  edit to be the only file committed under the temporary and input directories.
+  Verification of the fix is pending.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.

@@ -1443,7 +1443,7 @@ pub fn build_project_with_policies(
                 }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                let sources = crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 for hooks in [&hooks_config.pre, &hooks_config.both]
                     .into_iter()
