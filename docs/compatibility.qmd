@@ -9,44 +9,35 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
-## Private child context during Git publication (development source)
+## Ordinary GitHub metadata reads (development source)
 
-- **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
-  provides the staging comparison. The temporary JSON file carrying absolute
-  paths and profiles to child processes is specific to projcli.
-- **Ponytail review (full).** The context must survive the commit for end hooks.
-  Exclude its exact repository-relative path literally. Ignoring the temporary
-  directory or matching by filename alone would miss ordinary changes.
-- **Tests.** `tests/test_real_git_publication.rs` checks a temporary directory
-  inside the project and a sibling of a nested project, adjacent changes, a
-  same-named file elsewhere, end-hook access, context cleanup and refusal
-  to commit a context already staged by analysis. On Linux the real Git,
-  run-context and run-environment suites passed 76 tests with three ignored.
-  All three separate temporary-directory probes passed, including the
-  outside-repository control. Rustdoc passed 48 examples with four ignored
-  and generated API documentation with warnings denied.
-- **Round 1.** Inherited Git settings routed a build outside the selected
-  worktree into a second local repository and changed its HEAD. Check
-  worktree membership during clean preflight and again before staging.
-  The regression compares the other repository's HEAD and index.
-  All 91 selected Linux tests passed with three ignored, including the
-  previously failing two-repository case. All three context probes passed.
-- **Round 2.** Git could see a temporary file through another path even when
-  the system temporary directory was outside the worktree. The existing
-  Git listing now also checks candidates with the generated filename. Unix
-  compares the device and inode, while other platforms compare canonical
-  paths. The real Git regression uses a same-name hard link in a sibling
-  directory and keeps an independent file with the same name.
-- **Round 3.** An output include can copy temporary files into new files
-  that Git cannot identify by inode. The include preflight in #322 rejects
-  this overlap even for an empty raw directory with `hash: false`. A local
-  probe committed three files before the guard and none with it, for both
-  direct and nested temporary paths. An unrelated path still allowed a
-  commit. The new real Git regression checks HEAD, index and existing output
-  bytes and requires the combined source with #322.
-- **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
-  hard links, other Git writers, copies made by scripts and historical
-  commits are outside this guard. Cross-platform CI remains pending.
+- **Same intent.** projr 0.27.0
+  [selects a project](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-github-release.R#L38-L83)
+  before [reading its bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-github-bundle.R#L13-L111).
+  Ordinary reads prefer the selected bundle to loose metadata. The allowlist
+  also accepts `CHANGELOG.zip`, `VERSION-history.csv` and `BUILD-history.csv`.
+  This reader does not interpret those three members.
+- **Different.** projr can list a
+  [history-only bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-bundle.R#L5-L32).
+  For data reads projcli requires a bundled manifest, even beside a legacy
+  loose CSV. This avoids combining evidence from different publications.
+  Explicit project prefixes apply to get and ordinary restore only. Build
+  and source configuration still use the existing registry schema.
+- **New regression coverage.** Both new loopback tests passed in combined
+  CI at `6471254`. The tests in
+  `tests/test_restore_get.rs` exercise a single listing, nested metadata at
+  v1.2.4, stale loose assets, missing and invalid members, inferred and
+  explicit projects, and ambiguity. No live provider, history validation,
+  split payload, publication or archive preflight parity claim follows.
+- **CI follow-up.** The registered-title restore fixture in
+  `tests/test_github_release_assets.rs` expected another tag lookup after
+  the first asset listing. CI observed a direct request for asset 2.
+  The fixture now expects that request and retains the redirect, valid
+  payload and corrupt payload checks. The corrected fixture awaits a rerun.
+- **Ponytail review (full).** Name-based downloads listed assets again and
+  could switch IDs. The shared ordinary reader now downloads the selected
+  IDs directly. The ZIP library indexes by name, so the bundle reader checks
+  header consistency before extraction to catch duplicate entries.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

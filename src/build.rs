@@ -961,7 +961,6 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
-        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -3551,7 +3550,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
+rev-parse) exit 0 ;;
 config)
  for key do :; done
  case "$key" in

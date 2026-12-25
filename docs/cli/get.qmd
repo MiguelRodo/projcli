@@ -156,6 +156,34 @@ an error. Labels, whether given or read from remote metadata, must be distinct
 directory names, as in projr: no leading `.`, no trailing `.` or space, none of
 `/\:*?"<>|`, and no two that differ only by case.
 
+### GitHub projects on a shared Release
+
+In development source, `get github` and ordinary `restore` can read projr
+0.27's `projr.zip`. The bundle supplies `manifest.zip` and, when needed,
+`VERSION.zip`. A damaged or incomplete bundle cannot borrow missing metadata
+from separate assets. Releases without a bundle still use separate files.
+Each source uses the asset IDs listed when it was selected. If an asset
+disappears, the download fails.
+
+For a Release with both `study-projr.zip` and `pilot-projr.zip`, use
+`proj get github --remote reports` with the following read configuration.
+
+```yaml
+remotes:
+  github:
+    reports: {repo: owner/analysis, tag: archive, prefix: study}
+```
+
+The study's archived raw data might be `study-raw-data-v1.2.4.zip`.
+This prefix applies to the whole project.
+The older `path` setting only changes label payload names.
+Without a prefix, unprefixed metadata takes precedence. Otherwise the reader
+infers a single prefix from `*-projr.zip` or `*-manifest.zip` and rejects
+multiple candidates. Use a registered remote for explicit selection.
+
+The build and source configuration schema still rejects an explicit GitHub
+`prefix`. This read support does not enable bundle publication or split ZIPs.
+
 ## Guarantees and limits
 
 - Every selected label is downloaded in full (a GitHub label is one ZIP), staged
