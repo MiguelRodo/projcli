@@ -329,6 +329,24 @@ claim one.
   60 cases passed. Both fixes and the new loopback check
   `github_bundle_named_get_never_inherits_an_older_markdown_tag` await CI.
 
+### GitHub archive selection after round six (development source)
+
+- **Same distinction, different support.** projr 0.27.0 [dispatches by transport](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L439-L446)
+  and [records transport on resolved destinations](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L291-L299).
+  Projcli declines Zenodo archives before GitHub Release lookup.
+  [Null registrations select defaults](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180).
+  Projcli requires a mapping or null for the selected Markdown GitHub title.
+- **Ponytail review (full).** The ordinary layout check lost transport.
+  A malformed sequence also lost the recorded prefix and allowed a different
+  project to supply the recovered manifest. Check shape before conversion
+  and transport before opening the Release.
+- **Verification.** At `2260f935`, 24 loopback bundle tests passed.
+  `github_bundle_named_zenodo_get_never_requests_a_release` requested
+  `draft-9` and `github_bundle_restore_rejects_malformed_registration_before_inferring_another_project`
+  installed pilot data. Both fixes and
+  `github_bundle_restore_rejects_zenodo_in_either_recorded_location` await
+  execution. No live provider or native R comparison.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

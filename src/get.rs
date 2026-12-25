@@ -1471,6 +1471,7 @@ pub(crate) struct RemoteView {
     pub(crate) append: bool,
     pub(crate) disabled: bool,
     pub(crate) ordinary: bool,
+    pub(crate) unsupported_transport: Option<&'static str>,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1490,11 +1491,46 @@ fn recorded_registries<'a>(record: &'a Record, provider: &str) -> [&'a Value; 2]
 }
 
 /// Prefer the recorded registration for this title before trying the older inline form.
-pub(crate) fn recorded_view(record: &Record, provider: &str, title: &str) -> Option<RemoteView> {
-    recorded_registries(record, provider)
+pub(crate) fn recorded_view(
+    record: &Record,
+    provider: &str,
+    title: &str,
+) -> Result<Option<RemoteView>> {
+    let Some(value) = recorded_registries(record, provider)
         .into_iter()
         .find_map(|registry| registry.get(title))
-        .map(remote_definition)
+    else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        provider != "github" || value.is_null() || value.is_object(),
+        "Invalid recorded GitHub definition"
+    );
+    Ok(Some(remote_definition(value)))
+}
+
+/// Never echo arbitrary transport values from producer metadata.
+pub(crate) fn unsupported_transport(entry: &Value) -> Option<&'static str> {
+    match entry.get("transport") {
+        None | Some(Value::Null) => None,
+        Some(value) if value == "github" => None,
+        Some(value) if value == "zenodo" => Some("zenodo"),
+        Some(_) => Some("unknown"),
+    }
+}
+
+/// Check both the selected registration and any resolved destination used for this read.
+pub(crate) fn check_github_transport(
+    view: &RemoteView,
+    destination: Option<(&Record, &str)>,
+) -> Result<()> {
+    if let Some(transport) = view.unsupported_transport.or_else(|| {
+        let (record, title) = destination?;
+        record.unsupported_github.get(title).copied()
+    }) {
+        anyhow::bail!("Unsupported archive transport: {transport}");
+    }
+    Ok(())
 }
 
 fn remote_definition(value: &Value) -> RemoteView {
@@ -1502,6 +1538,7 @@ fn remote_definition(value: &Value) -> RemoteView {
     RemoteView {
         path: text("path"),
         project_prefix: value.get("prefix").cloned(),
+        unsupported_transport: unsupported_transport(value),
         tag: text("tag"),
         title: text("title"),
         repo: text("repo"),
@@ -1522,6 +1559,7 @@ pub(crate) struct Record {
     pub(crate) uuid: Option<String>,
     /// GitHub title -> (repository, tag).
     pub(crate) github: BTreeMap<String, (Option<String>, String)>,
+    unsupported_github: BTreeMap<String, &'static str>,
     /// Local title -> recorded path (relative to the project, or projr's absolute).
     pub(crate) local: BTreeMap<String, String>,
     /// The build's merged configuration (projr BUILDLOG only).
@@ -1694,6 +1732,9 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
                     Ok::<_, anyhow::Error>(repo.to_owned())
                 })
                 .transpose()?;
+            if let Some(transport) = unsupported_transport(&destinations["github"][&title]) {
+                record.unsupported_github.insert(title.clone(), transport);
+            }
             record.github.insert(title, (repository, tag));
         }
         record.local.extend(recorded("local"));
@@ -2356,7 +2397,7 @@ pub(crate) fn replay_local_archives(
     producer.head = Some(format!("ref: refs/heads/{branch}"));
     let mut sources = Vec::new();
     for title in remote_titles(&producer.record, &producer.yml, "local") {
-        let view = recorded_view(&producer.record, "local", &title)
+        let view = recorded_view(&producer.record, "local", &title)?
             .or_else(|| remote_view(&producer.yml, "local", &title));
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
@@ -2546,7 +2587,7 @@ pub(crate) fn resolve(
         } else if active_github {
             remote_view(&producer.yml, provider_key, &title)
         } else {
-            recorded_view(&producer.record, provider_key, &title)
+            recorded_view(&producer.record, provider_key, &title)?
                 .or_else(|| remote_view(&producer.yml, provider_key, &title))
         };
         anyhow::ensure!(
@@ -2605,6 +2646,11 @@ pub(crate) fn resolve(
                 }
             }
             Provider::Github => {
+                let use_destination = !active_github || request.tag.is_none();
+                check_github_transport(
+                    &view,
+                    use_destination.then_some((&producer.record, title.as_str())),
+                )?;
                 let repository = match producer
                     .record
                     .github
@@ -2639,7 +2685,12 @@ pub(crate) fn resolve(
                     && request.remote.is_some()
                 {
                     let active = &producer.yml["remotes"][provider_key][&title];
-                    crate::git::configured_token_name(active)?.map(str::to_owned)
+                    let token = crate::git::configured_token_name(active)?;
+                    anyhow::ensure!(
+                        token.is_none() || unsupported_transport(active).is_none(),
+                        "Unsupported archive transport for the configured GitHub credential"
+                    );
+                    token.map(str::to_owned)
                 } else {
                     None
                 };

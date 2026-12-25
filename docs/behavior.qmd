@@ -1479,6 +1479,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   for the project prefix and payload layout. They look up each title in the
   recorded `remotes.github`, then the recorded `build.github`, then the
   active registry. Live inline archive declarations remain unsupported.
+  A selected Markdown GitHub definition must be a mapping or null. A scalar
+  or sequence stops the read before project inference. Selected registrations
+  and resolved destinations using Zenodo or another unsupported transport
+  stop before GitHub Release lookup.
   When a selected version has a
   `.projr/builds/v<version>.json` record, versioned registered GitHub get,
   producer branch lookup and restore needing GitHub data stop before Release

@@ -217,6 +217,14 @@ older inline form. The recorded destination takes precedence. If the log records
 the remote definition, restore uses its repository and expands its tag
 template even if the registration has since changed or disappeared.
 
+In Markdown history, a GitHub title can have a mapping or a null value
+(default settings). A scalar or sequence fails before the reader can infer
+a different project from the Release. Ordinary GitHub reads accept an
+omitted or null transport or `transport: github`. If the selected registration
+or resolved destination specifies `transport: zenodo` or another unsupported
+transport, the command stops before requesting that Release. This leaves
+restore from recorded Zenodo raw-input sources unchanged.
+
 If the selected version has a projr JSON build record such as
 `.projr/builds/v1.2.4.json`, a versioned registered get, producer branch
 lookup or restore needing GitHub data stops before reading the Release.

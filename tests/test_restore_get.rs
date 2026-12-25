@@ -1705,6 +1705,29 @@ fn github_bundle_registered_get_selects_prefix_by_requested_version() {
 }
 
 #[test]
+fn github_bundle_restore_rejects_zenodo_in_either_recorded_location() {
+    for field in ["prefix: study", "destination: archive"] {
+        let (_temp, root) = changed_registration();
+        let log = root.join(".projr/BUILDLOG.md");
+        let history = fs::read_to_string(&log).unwrap();
+        fs::write(
+            log,
+            history.replace(field, &format!("{field}, transport: zenodo")),
+        )
+        .unwrap();
+        let server = Server::start(study_release());
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports"],
+        );
+        assert!(server.finish().is_empty());
+        let error = failure(result);
+        assert!(error.contains("zenodo"), "{error}");
+    }
+}
+
+#[test]
 fn github_bundle_restore_rejects_malformed_registration_before_inferring_another_project() {
     let (_temp, root) = changed_registration();
     let log = root.join(".projr/BUILDLOG.md");

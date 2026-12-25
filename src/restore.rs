@@ -691,7 +691,7 @@ pub(crate) fn archive_source(
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let active = crate::get::remote_view(raw, "github", title);
-    let recorded = crate::get::recorded_view(record, "github", title);
+    let recorded = crate::get::recorded_view(record, "github", title)?;
     for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
         anyhow::ensure!(
             view.ordinary,
@@ -706,10 +706,15 @@ pub(crate) fn archive_source(
         archive: true,
         ..Default::default()
     });
+    crate::get::check_github_transport(&view, Some((record, title)))?;
     let token = if let Some(mut value) = registered("github", title) {
         // Validate only the active registration against the local publication schema.
+        let github = crate::get::unsupported_transport(&value).is_none();
         if let Some(fields) = value.as_object_mut() {
             fields.remove("prefix");
+            if github {
+                fields.remove("transport");
+            }
         }
         let definition = definition(&value)?;
         match credentials {
