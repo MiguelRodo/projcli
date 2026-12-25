@@ -756,37 +756,21 @@ pub fn build_project_with_policies(
         } else {
             crate::template::Templates::validation()
         };
+        let archive_ignores = if is_dev {
+            Vec::new()
+        } else {
+            crate::publication::ignore_paths(project_root, &destinations, &config, &templates)?
+        };
         let mut ordinary = crate::publication::configured(
             project_root,
             destinations.local.as_ref(),
             &config,
             &templates,
         )?;
-        // projr Git-ignores every local destination the build sends to, including
-        // the one-off archive, even when it sends nothing this build
-        // (`.ignore_auto_dest_local`). A destination inside the project is then
-        // never left untracked after a commit-first build sends to it.
-        let mut archive_ignores = one_off
-            .iter()
-            .filter(|(provider, _)| *provider == "local")
-            .map(|(_, value)| {
-                crate::publication::local_base(
-                    project_root,
-                    value.get("path").and_then(serde_json::Value::as_str),
-                    &templates,
-                )
-                .map(|(_, base)| base)
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        for target in &ordinary {
-            // History capture can claim a latest destination before the later collision checks.
-            if renv_profile.is_some() {
+        // History capture can claim a latest destination before the later collision checks.
+        if renv_profile.is_some() {
+            for target in &ordinary {
                 managed_destination(&target.base)?;
-            }
-            let (_, base) =
-                crate::publication::local_base(project_root, Some(&target.path), &templates)?;
-            if !archive_ignores.contains(&base) {
-                archive_ignores.push(base);
             }
         }
         let github_specs = crate::github_publication::validate(
