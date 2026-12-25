@@ -2433,6 +2433,8 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
     fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
     fs::write(f.root.join("_projr-shared.yml"), "parameters: {seed: 42}\n").unwrap();
     fs::write(f.root.join("start.Py"), r#"import json, os, subprocess
+with open(os.environ['PROJ_RUN_CONTEXT'], encoding='utf-8') as stream:
+    assert json.load(stream)['quarto_profiles'] == ['print']
 # The build selects plain first, but an explicit reset keeps shared first.
 config = json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], 'yml', 'get', '--profile', 'default']))
 assert config['parameters']['seed'] == 42, config
@@ -2448,7 +2450,7 @@ print('replay start hook')
     let profile = f.root.join(".projr/config/plain.yml");
     fs::write(
         &profile,
-        "parameters: {seed: 7}\nbuild:\n  r: {readme: false}\n  cite: {cff: true}\n",
+        "profile: {quarto: print}\nparameters: {seed: 7}\nbuild:\n  r: {readme: false}\n  cite: {cff: true}\n",
     )
     .unwrap();
     f.git(&["add", "-A"]);
