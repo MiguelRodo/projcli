@@ -254,8 +254,14 @@ pub fn capture_directory(
         .collect()
 }
 
-fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&str, bool)> {
+/// Inventory selection shared by capture, temporary-directory checks and startup evidence.
+pub(crate) fn build_labels(
+    config: &crate::yml::ValidatedConfig,
+) -> impl Iterator<Item = (&str, bool)> {
     config.directories.iter().filter_map(|(label, directory)| {
+        if crate::script_selection::is_scripts(label) {
+            return None;
+        }
         let cache = label.to_ascii_lowercase().starts_with("cache");
         directory
             .hash

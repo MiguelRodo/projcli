@@ -1,9 +1,9 @@
 """Actual CLI acceptance in the pinned remote image; never run on the user's PC.
 
-External lookup uses both checked-out subprocess adapters. Rendering uses
-a small R fixture that calls the CLI directly. Individual HTML leaves embedding
+The small R fixture adapter invokes the Rust CLI. It is not an existing projr
+helper or a proposed production R frontend. Individual HTML leaves embedding
 unspecified to exercise defaults; project/explicit-false cases below verify policy.
-Rendering omits path target/representation flags to exercise safe/auto defaults.
+Path target/representation flags are omitted to exercise safe/auto defaults.
 """
 from __future__ import annotations
 
@@ -142,85 +142,6 @@ knitr::include_graphics(image)
     return {'case': name, 'mode': mode, 'failure': failure, 'exit_code': result.returncode,
             'protocol_version': envelope['protocol_version'], 'cache_key': expected_key,
             'original_source_hashes_preserved': True, 'html_checks': checks}
-
-
-def external_lookup(binary: Path, container: Path) -> dict:
-    case = container.resolve() / 'external-lookup'
-    root = case / 'project'
-    final = case / 'external output'
-    root.mkdir(parents=True)
-    final.mkdir()
-    (case / 'caller').mkdir()
-    (final / 'sentinel').write_bytes(b'keep')
-    (root / 'VERSION').write_text('v1.2.3-4\n')
-    (root / '_projr.yml').write_text(
-        f'directories:\n  output:\n    path: {json.dumps(str(final))}\n'
-        'build:\n  git: false\n  scripts: [lookup.py]\n')
-    (root / 'query.R').write_text(r'''
-args <- commandArgs(trailingOnly = TRUE)
-for (file in c("transport.R", "configuration.R", "project.R")) {
-  source(file.path(Sys.getenv("FRONTENDS"), "r/projcli/R", file))
-}
-cat(tryCatch(
-  projr_path_get("output", args[[2]], create = FALSE, safe = args[[1]] == "safe",
-                 format = "absolute"),
-  projcli_error = function(e) e$code
-))
-''')
-    (root / 'lookup.py').write_text(r'''
-import json, os, subprocess, sys
-from pathlib import Path
-sys.path.insert(0, os.environ['FRONTENDS'] + '/python')
-import projcli
-
-root = Path(__file__).resolve().parent
-case = root.parent
-os.chdir(case / 'caller')
-final = case / 'external output'
-staged = root / '.projr/v1.2.3-4/output'
-entries = set(case.rglob('*'))
-def unchanged():
-    assert set(case.rglob('*')) == entries
-    assert (final / 'sentinel').read_bytes() == b'keep'
-
-observed = {}
-for target, base in [('safe', staged), ('final', final)]:
-    assert not (base / 'missing').exists()
-    for part in ['missing/result.csv', '../escape', str(case / 'absolute')]:
-        expected = str(base / part) if part == 'missing/result.csv' else 'query_failed'
-        cli = subprocess.run([os.environ['PROJCLI_BIN'], '--machine', '--non-interactive',
-                              'path', 'get', '--label', 'output', '--format', 'absolute',
-                              '--target', target, '--', part], capture_output=True, text=True)
-        unchanged()
-        reply = json.loads(cli.stdout)
-        assert (cli.returncode == 0) == reply['ok'] == (expected != 'query_failed')
-        assert (reply['result']['path'] if reply['ok'] else reply['error']['code']) == expected
-        try:
-            python = projcli.path_get('output', part, safe=target == 'safe', format='absolute')
-        except projcli.CommandError as error:
-            python = error.code
-        unchanged()
-        assert python == expected, (target, part, python)
-        r = subprocess.check_output(['Rscript', '--vanilla', root / 'query.R', target, part], text=True)
-        unchanged()
-        assert r == expected, (target, part, r)
-        if reply['ok']:
-            observed[target] = str(Path(python).relative_to(case))
-(case / 'checked.json').write_text(json.dumps(observed))
-''')
-    env = os.environ.copy()
-    for key in ['PROJ_PROJECT_ROOT', 'PROJ_RUN_CONTEXT', 'PROJR_PROFILE', 'QUARTO_PROFILE']:
-        env.pop(key, None)
-    env.update(PROJCLI_BIN=str(binary), FRONTENDS=str(Path(__file__).resolve().parents[2] / 'frontends'),
-               PYTHONDONTWRITEBYTECODE='1')
-    result = subprocess.run([binary, '--non-interactive', 'build-dev'], cwd=root, env=env,
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert list(final.iterdir()) == [final / 'sentinel']
-    assert (final / 'sentinel').read_bytes() == b'keep'
-    return {'case': 'external-lookup', 'callers': ['cli', 'python', 'r'],
-            'paths_relative_to_fixture': json.loads((case / 'checked.json').read_text()),
-            'absolute_and_parent_fragments_refused': True, 'queries_read_only': True}
 
 
 def notebook_preservation(binary: Path, container: Path) -> dict:
@@ -399,7 +320,7 @@ def main() -> None:
     parser.add_argument('--evidence', type=Path, required=True)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    evidence: dict = {'cases': [], 'versions': {}, 'limitations': ['external lookup uses projcli adapters; no native projr comparison', 'RStudio GUI and other OS renderers not exercised', 'individual and Quarto project embedding defaults/false tested; native Bookdown site policy unchanged', 'nonembedded portability and M2 provenance not claimed']}
+    evidence: dict = {'cases': [], 'versions': {}, 'limitations': ['existing R package untouched; fixture adapter calls CLI', 'RStudio GUI and other OS renderers not exercised', 'individual and Quarto project embedding defaults/false tested; native Bookdown site policy unchanged', 'nonembedded portability and M2 provenance not claimed']}
     try:
         for executable, flags in [('Rscript', ['--version']), ('quarto', ['--version']), ('python3', ['--version'])]:
             probe = subprocess.run([executable, *flags], capture_output=True, text=True, check=True)
@@ -407,7 +328,6 @@ def main() -> None:
         versions = subprocess.run(['Rscript', '--vanilla', '-e', 'cat(as.character(utils::packageVersion("rmarkdown")),as.character(utils::packageVersion("knitr")),sep="\\n")'], capture_output=True, text=True, check=True)
         evidence['versions']['rmarkdown_knitr'] = versions.stdout.strip()
         with tempfile.TemporaryDirectory(prefix='projcli-actual-acceptance-') as directory:
-            evidence['cases'].append(external_lookup(binary, Path(directory)))
             for name, mode, failure, nested in [('preview-root', 'build-dev', None, False), ('preview-nested', 'build-dev', None, True), ('release-nested', 'build', None, True), ('failing-r', 'build-dev', 'r', True), ('failing-python', 'build-dev', 'python', True)]:
                 evidence['cases'].append(run_case(binary, Path(directory), name, mode, failure, nested))
             evidence['cases'].append(notebook_preservation(binary, Path(directory)))

@@ -125,8 +125,7 @@ impl ConfigurationEvidence {
             "rscript_configured":config.config.r.rscript.is_some(),
             "git_commit":config.git.commit,"git_push":config.git.push,
             "declared_directories":config.directories.len(),"cache_selected":cache_selected,
-            "hashed_directories":config.directories.iter().filter(|(label,directory)|
-                directory.hash.unwrap_or(!label.to_ascii_lowercase().starts_with("cache"))).count()
+            "hashed_directories":crate::manifest::build_labels(config).count()
         });
         let policy_blake3 = blake3::hash(&serde_json::to_vec(&policy).unwrap())
             .to_hex()

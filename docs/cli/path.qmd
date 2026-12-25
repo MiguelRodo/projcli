@@ -76,24 +76,6 @@ Queries do not create directories. Unknown labels, malformed existing version fi
 directory mappings stay mandatory; `output-model` does not imply an `output` alias.
 Path representation and native execution cwd remain separate policies.
 
-For example, suppose a preview of `/work/project` uses version `v1.2.3-4`,
-the default staging directory and `directories.output.path: /work/released`.
-After a script changes directory, it can still ask for the absolute path of a
-file that does not exist yet.
-
-```bash
-proj path get --label output --target safe --format absolute missing/result.csv
-# /work/project/.projr/v1.2.3-4/output/missing/result.csv
-proj path get --label output --target final --format absolute missing/result.csv
-# /work/released/missing/result.csv
-```
-
-The projcli Python `path_get` and R `projr_path_get` adapters use
-`safe=True` (R `TRUE`) for staged lookup and `safe=False` (R `FALSE`) for final
-lookup. Pass `format="absolute"` in either adapter. The external root belongs
-in the mapping. Passing `/work/released` or `../released` as a fragment fails
-for both targets. Looking up a path grants no permission to write there.
-
 
 ## Representation and explicit renderer context
 

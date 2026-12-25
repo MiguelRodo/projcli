@@ -9,27 +9,28 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
-## External output lookup from a preview child
+## Script groups in inventory and publication (development source)
 
-- **Same intent, static comparison.** [projr 0.27.0 directory lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L49-L83)
-  distinguishes staged and final paths. Compare with `create = FALSE` and
-  `format = "absolute"`. projcli spells the staged target `safe` and always
-  performs a read-only lookup.
-- **Different.** [projr file lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L145-L175)
-  joins and normalizes the last part. Its [directory join](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/path.R#L76-L90)
-  uses `file.path`. projcli accepts a configured absolute external root and
-  rejects absolute and parent fragments to keep each lookup under its label.
-- **New fixture, remote run pending.** `tests/acceptance/path_contract.py`
-  adds `external-lookup` to the pinned Linux evidence. A preview child changes
-  cwd and checks both absolute targets and both refusals through the CLI and
-  the checked-out Python and R subprocess adapters. Static review only.
-- **Ponytail review (full).** Preview recovery could hide a modified sentinel.
-  Check its bytes and the fixture entries immediately after every query.
-  Record the two matching paths relative to the disposable fixture.
-- **Unverified.** Native projr joins by platform, `projr_path_get_staging()`,
-  `projr_path_get_staging_dir()`, `projr_path_get_files()`, shared caches
-  across checkouts or branches and producer previews remain separate comparisons.
-  This fixture makes no change to managed write approvals or cleanup.
+- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
+  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
+  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
+  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
+  exclude these labels from publication. projcli keeps script selection and
+  startup source evidence separate from file inventory.
+- **New.** The exclusion extends to configured CAS and Xet sends. Existing
+  manifests and attempt records remain unchanged. Strict replay can refuse an
+  older development build whose policy counted script groups as hashed.
+- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
+  of scripts with omitted content, analysis execution with explicit script
+  content and acceptance of `hash: false`. The `script_groups_` cases in
+  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
+  raw and output bytes, startup evidence, one-off archives and store refusals.
+  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
+  stored snapshot. **Unverified** pending corrected CI, paired R execution
+  and live provider testing.
+- **Ponytail review (full).** A separate startup count used the old cache-only
+  exception. It now uses the inventory selector. Review also found separate
+  legacy CAS selection, which now checks the effective publication list.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
