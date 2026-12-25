@@ -50,13 +50,21 @@ values, so do not publish their output as a diagnostic log.
 ~~~bash
 proj --machine yml get --check
 proj --machine yml get --profile team
+proj --machine yml parameter
 proj --machine yml parameter model seed
 proj --machine yml parameter -- --literal-key
 ~~~
 
-The result keys are configuration and value respectively. Empty parameter selectors
-return the whole parameter value; absent keys return null. Keys are literal mapping
-keys, not R expressions, dotted-path evaluation or array indexes. Existing four
+The result keys are `configuration` and `value` respectively.
+Without selector keys, `yml parameter` returns the whole merged parameter value.
+In development source, omitting parameters from every selected layer gives
+`null`. With only a base file, `parameters: {}` gives `{}` and
+`parameters: []` gives `[]`. An empty mapping in a local override keeps
+inherited keys. For example, if the base file contains `parameters: {seed: 42}`
+and the local file contains `parameters: {}`, the result is `{"seed":42}`.
+
+An absent key also gives `null`. Selectors use literal mapping keys and
+do not evaluate R expressions, dotted paths or array indexes. Existing four
 shared parameter aliases normalize per layer before merging. Parameter queries
 apply runtime validation; get applies it only with --check. Unchecked get still
 requires a mapping and rejects malformed or conflicting aliases.

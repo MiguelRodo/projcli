@@ -1474,7 +1474,7 @@ pub fn merged_configuration_from(
 ///
 /// Selectors are literal strings: no R expressions, dotted-path evaluation or
 /// array indexing is performed. Empty selectors return the whole parameter value;
-/// a missing key returns JSON null. Existing runtime validation and parameter
+/// an omitted block or a missing key returns JSON null. Runtime validation and parameter
 /// aliases apply. No files, ignore rules, directories or dependencies are changed.
 pub fn parameter_value_from(
     root: &Utf8Path,
@@ -1483,9 +1483,14 @@ pub fn parameter_value_from(
 ) -> anyhow::Result<Value> {
     let profiles = crate::run_context::configuration_profiles_from(root, profile)?;
     let combined = get_combined_yml(Some(&profiles.join(",")), root)?;
+    // Decoding supplies an empty map for builds, even when every layer omitted it.
+    let has_parameters = combined.get("parameters").is_some();
     let config: ProjConfig =
         serde_json::from_value(combined).context("Cannot decode selected runtime configuration")?;
     let validated = config.validate_and_resolve(root, false)?;
+    if !has_parameters {
+        return Ok(Value::Null);
+    }
     let keys: Vec<_> = keys.iter().map(String::as_str).collect();
     match get_parameter(&validated, &keys) {
         Some(value) => {
