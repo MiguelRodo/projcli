@@ -2371,12 +2371,6 @@ fn restore_does_not_substitute_bare_release_assets_for_a_recorded_project() {
     let (_temp, root) = github_project(&[("file.txt", "team")]);
     fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
     fs::create_dir_all(root.join(".projr/builds")).unwrap();
-    let build = serde_json::json!({
-        "version":"v1.2.4",
-        "yml":{"remotes":{"github":{"archive":{"prefix":"team-a"}}}},
-        "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive","prefix":"team-a"}}}
-    });
-    fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
     let bytes = |content| {
         let payload = tempfile::tempdir().unwrap();
         fs::write(payload.path().join("file.txt"), content).unwrap();
@@ -2391,12 +2385,22 @@ fn restore_does_not_substitute_bare_release_assets_for_a_recorded_project() {
             ("team-a-raw-data-v1.2.4.zip", bytes("team")),
         ],
     ));
-    let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
-    server.finish();
-    let error = failure(result);
-    assert!(error.to_lowercase().contains("prefix"), "{error}");
-    assert!(!root.join("input").exists());
-    assert!(!root.join(".projr/manifests").exists());
+    let prefix = Some("team-a");
+    for (definition, destination) in [(prefix, prefix), (prefix, None), (None, prefix)] {
+        let build = serde_json::json!({
+            "version":"v1.2.4",
+            "yml":{"remotes":{"github":{"archive":{"prefix":definition}}}},
+            "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive","prefix":destination}}}
+        });
+        fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+        let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
+        let error = failure(result);
+        assert!(error.to_lowercase().contains("prefix"), "{error}");
+        assert!(!root.join("input").exists());
+        assert!(!root.join(".projr/manifests").exists());
+    }
+    let requests = server.finish();
+    assert!(requests.is_empty(), "{requests:?}");
 }
 
 #[test]
@@ -2408,7 +2412,7 @@ fn restore_accepts_default_github_registrations_in_json_history() {
         let build = serde_json::json!({
             "version":"v1.2.4",
             "yml":{"remotes":{"github":{"archive":definition}}},
-            "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive"}}}
+            "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive","transport":"github","prefix":null}}}
         });
         fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
         let payload = tempfile::tempdir().unwrap();

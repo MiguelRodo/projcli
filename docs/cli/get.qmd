@@ -21,6 +21,12 @@ These history files must be regular files without symbolic links, at most
 16 MiB each. A damaged selected record stops the download before replacement.
 These commands leave the build history unchanged.
 
+For each local or GitHub title, the reader checks the build's recorded
+`remotes` first. If the title is missing there, it also checks older
+`build.local` or `build.github` definitions in the same record. A registered
+`null` or `[]` selects the defaults, including archive layout. Keep current
+definitions under `remotes`.
+
 ## proj restore
 
 ```bash
@@ -80,9 +86,12 @@ Other labels come from the destination:
   without downloading files. For a changed directory, the selected local
   title must resolve even when no payload is needed.
 
-In development source, if a selected JSON archive uses an unsupported transport
-such as Zenodo, restore stops before contacting GitHub. This also applies to
-an explicit `--destination zenodo:<title>`. Select a different
+In development source, restore stops before contacting GitHub if the selected
+recorded definition or destination specifies a project `prefix` or an
+unsupported transport such as Zenodo. The check also applies when no upload
+was recorded. A shared Release can hold different projects' files under the
+same label and version. Restore cannot yet read prefixed assets safely.
+An explicit `--destination zenodo:<title>` also fails. Select a local
 destination to use an ordinary local copy of the same build.
 
 Without `--destination`, a raw label whose build fetched it from a Zenodo
@@ -164,8 +173,9 @@ Without `--label`, the labels recorded for the build are copied. Without
   recorded destinations. In development source, each producer directory uses
   its recorded path when available, otherwise its current path. Both paths
   expand `@version` to the selected version and `@branch` to the producer's
-  checkout branch. Keep downloads outside both locations, including directories
-  outside the producer's root. This protection applies even to empty snapshots.
+  checkout branch. Keep downloads clear of both locations and the literal
+  active path, such as a folder named `@version`. This protection applies
+  outside the producer's root and even to empty snapshots.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.

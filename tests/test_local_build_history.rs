@@ -432,6 +432,26 @@ fn check_exact_reads_without_active_registration(root: &Path) {
         "directories:\n  raw-data: {path: input}\n",
     )
     .unwrap();
+    let consumer = tempfile::tempdir().unwrap();
+    installed(
+        run(
+            consumer.path(),
+            &[
+                "get",
+                "local",
+                "--path",
+                root.to_str().unwrap(),
+                "--version",
+                "1.10.0",
+                "--label",
+                "raw-data",
+                "--out",
+                "out",
+            ],
+        ),
+        &consumer.path().join("out/raw-data/file.txt"),
+        "v1.10.0",
+    );
     installed(
         run(
             root,
@@ -545,7 +565,8 @@ fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
         serde_json::to_string(&build["yml"]).unwrap(),
     )
     .unwrap();
-    for directory in ["v1.10.0", "@version"] {
+    // Keep the expanded path absent during the literal case so the empty list matches.
+    for directory in ["@version", "v1.10.0"] {
         let file = base.join(directory).join("raw-data/new.txt");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "new input").unwrap();
@@ -579,6 +600,7 @@ fn invalid_recorded_local_path_cannot_select_the_default_archive() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "edited").unwrap();
     for remote in [
+        json!([{}]),
         json!({"path":["broken"]}),
         json!({"structure":"broken"}),
         json!({"path-append-label":1}),

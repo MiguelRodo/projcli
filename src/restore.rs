@@ -399,10 +399,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 !destination.starts_with("zenodo:"),
                 "Unsupported recorded archive transport: zenodo"
             );
-            let title = destination.strip_prefix("github:").unwrap_or(destination);
-            if let Some(kind) = record.unsupported_github.get(title) {
-                anyhow::bail!("Unsupported recorded archive transport: {kind}");
-            }
         }
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
@@ -433,6 +429,10 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
+        if covered {
+            // Raw origins may cover an unavailable default archive, never an invalid one.
+            crate::get::recorded_view(&record, "github", "archive")?;
+        }
         match remote_source(root, &raw, &record, request, &transfer) {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {

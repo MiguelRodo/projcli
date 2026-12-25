@@ -1352,9 +1352,18 @@ pub(crate) struct RemoteView {
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
 pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<RemoteView> {
-    let value = yml.get("remotes")?.get(provider)?.get(title)?;
+    yml["remotes"][provider].get(title).map(remote_definition)
+}
+
+// Inline definitions are historical only. A registered title wins even when null.
+fn recorded_registries<'a>(record: &'a Record, provider: &str) -> [&'a Value; 2] {
+    let yml = record.yml.as_ref().unwrap_or(&Value::Null);
+    [&yml["remotes"][provider], &yml["build"][provider]]
+}
+
+fn remote_definition(value: &Value) -> RemoteView {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    Some(RemoteView {
+    RemoteView {
         path: text("path"),
         tag: text("tag"),
         title: text("title"),
@@ -1366,7 +1375,20 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .unwrap_or(true),
         ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
-    })
+    }
+}
+
+// Keep diagnostics independent of arbitrary values from the producer.
+fn unsupported_github(entry: &Value) -> Option<&'static str> {
+    if entry["transport"] == "zenodo" {
+        Some("Unsupported recorded archive transport: zenodo")
+    } else if !entry["transport"].is_null() && entry["transport"] != "github" {
+        Some("Unsupported recorded archive transport: unknown")
+    } else if !entry["prefix"].is_null() {
+        Some("Unsupported recorded GitHub project prefix")
+    } else {
+        None
+    }
 }
 
 /// Check the selected historical layout before applying any missing-field defaults.
@@ -1375,14 +1397,23 @@ pub(crate) fn recorded_view(
     provider: &str,
     title: &str,
 ) -> Result<Option<RemoteView>> {
-    let Some(yml) = &record.yml else {
-        return Ok(None);
-    };
-    let Some(value) = yml["remotes"][provider].get(title) else {
+    let definition = recorded_registries(record, provider)
+        .into_iter()
+        .find_map(|registry| registry.get(title));
+    if provider == "github"
+        && let Some(reason) = record
+            .unsupported_github
+            .get(title)
+            .copied()
+            .or_else(|| definition.and_then(unsupported_github))
+    {
+        anyhow::bail!("{reason}");
+    }
+    let Some(value) = definition else {
         return Ok(None);
     };
     anyhow::ensure!(
-        value.is_object()
+        recorded_map(value).is_ok()
             && value.get("path").is_none_or(|path| {
                 path.as_str()
                     .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
@@ -1393,7 +1424,7 @@ pub(crate) fn recorded_view(
             && value.get("path-append-label").is_none_or(Value::is_boolean),
         "Invalid recorded {provider} layout"
     );
-    Ok(remote_view(yml, provider, title))
+    Ok(Some(remote_definition(value)))
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
@@ -1403,8 +1434,8 @@ pub(crate) struct Record {
     pub(crate) uuid: Option<String>,
     /// GitHub title -> (repository, tag).
     pub(crate) github: BTreeMap<String, (Option<String>, String)>,
-    /// Non-Release targets filed under destinations.github by projr.
-    pub(crate) unsupported_github: BTreeMap<String, &'static str>,
+    /// Selected destinations that cannot safely use the ordinary Release reader.
+    unsupported_github: BTreeMap<String, &'static str>,
     /// Local title -> recorded path (relative to the project, or projr's absolute).
     pub(crate) local: BTreeMap<String, String>,
     /// The build's merged configuration (projr history only).
@@ -1567,6 +1598,10 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
                 .collect()
         };
         for (title, tag) in recorded("github") {
+            if let Some(reason) = unsupported_github(&destinations["github"][&title]) {
+                record.unsupported_github.insert(title, reason);
+                continue;
+            }
             let repository = destinations["github"][&title]
                 .get("repo")
                 .map(|value| {
@@ -1677,14 +1712,8 @@ fn native_record(bytes: &[u8], version: &str) -> Result<Record> {
             if provider == "local" {
                 record.local.insert(title.clone(), target);
             } else {
-                if !entry["transport"].is_null() && entry["transport"] != "github" {
-                    // Never echo arbitrary historical metadata in diagnostics.
-                    let kind = if entry["transport"] == "zenodo" {
-                        "zenodo"
-                    } else {
-                        "unknown"
-                    };
-                    record.unsupported_github.insert(title.clone(), kind);
+                if let Some(reason) = unsupported_github(entry) {
+                    record.unsupported_github.insert(title.clone(), reason);
                     continue;
                 }
                 let repo = match &entry["repo"] {
@@ -2296,16 +2325,11 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
-fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+fn remote_titles(record: &Record, current: &Value, provider_key: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
-    for value in [yml, current] {
-        for title in value
-            .get("remotes")
-            .and_then(|v| v.get(provider_key))
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|map| map.keys())
-        {
+    let [registered, inline] = recorded_registries(record, provider_key);
+    for value in [registered, inline, &current["remotes"][provider_key]] {
+        for title in value.as_object().into_iter().flat_map(|map| map.keys()) {
             if !titles.contains(title) {
                 titles.push(title.clone());
             }
@@ -2334,10 +2358,9 @@ pub(crate) fn replay_local_archives(
         local_buildlog_record,
     )?;
     producer.head = Some(format!("ref: refs/heads/{branch}"));
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let mut sources = Vec::new();
-    for title in remote_titles(yml, &producer.yml, "local") {
-        let view = remote_view(yml, "local", &title)
+    for title in remote_titles(&producer.record, &producer.yml, "local") {
+        let view = recorded_view(&producer.record, "local", &title)?
             .or_else(|| remote_view(&producer.yml, "local", &title));
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
@@ -2504,10 +2527,16 @@ fn resolve_with_history(
             Ok(producer_root.join(expand_home(&templates.expand(path.as_str())?)))
         };
         let mut dirs = BTreeMap::new();
-        for (label, directory) in config.directories {
-            dirs.insert(label, producer_path(&directory.path)?);
-        }
         let mut protected = vec![producer_root.clone()];
+        for (label, directory) in &config.directories {
+            let expanded = producer_path(&directory.path)?;
+            // The build inventories the active path literally, even with placeholders.
+            let literal = config.get_path(producer_root, label)?;
+            if literal != expanded {
+                protected.push(literal);
+            }
+            dirs.insert(label.clone(), expanded);
+        }
         if let Some(yml) = &producer.record.yml
             && let Some(recorded) = recorded_map(&yml["directories"])?
         {
@@ -2548,7 +2577,6 @@ fn resolve_with_history(
     } else {
         "github"
     };
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let titles: Vec<String> = if let Some(remote) = &request.remote {
         let bare = match remote.split_once(':') {
             Some((kind, rest)) if kind == provider_key && !rest.is_empty() => rest,
@@ -2558,7 +2586,7 @@ fn resolve_with_history(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        remote_titles(yml, &producer.yml, provider_key)
+        remote_titles(&producer.record, &producer.yml, provider_key)
     };
     let environment = credentials.environment();
     for title in titles {

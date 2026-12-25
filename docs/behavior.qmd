@@ -1411,14 +1411,21 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   placement. A recorded concrete destination takes priority over templates.
   A named local restore can use a recorded definition removed from the current
   configuration. Unknown titles still fail when a source must be resolved.
+- Historical lookup checks each local or GitHub title in recorded `remotes`
+  first, then in the recorded `build` section. A registered `null` or `[]`
+  uses defaults and takes precedence over an older inline definition.
+  Live configuration still requires the registry.
 - For `get local --path`, recorded directory paths override current paths
   by label. Lookup and overlap protection expand both sets of paths with
-  the selected version and the producer's checkout branch. Invalid recorded
+  the selected version and the producer's checkout branch. Protection also
+  covers literal active paths because builds inventory them. Invalid recorded
   path or layout fields stop the read before replacement.
 - Restore uses the recorded GitHub layout even after registration changes or
   removal. Only an active registration can name a credential. Restore refuses
-  unsupported JSON archive transports and explicit `zenodo:<title>` archive
-  requests before contacting GitHub. Publication fields on a recorded Zenodo
+  unsupported transports and project prefixes in either the selected recorded
+  definition or its resolved destination, even if only one exists. Explicit
+  `zenodo:<title>` archive requests also fail before contacting GitHub.
+  Publication fields on a recorded Zenodo
   raw source do not affect which inputs restore fetches.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses

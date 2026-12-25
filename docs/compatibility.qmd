@@ -98,6 +98,26 @@ claim one.
   Lookup and protection now share the expanded paths. The fixtures also check
   branch expansion, invalid layout fields and ignored historical credentials.
   Post-fix runs, native comparison and live providers remain unverified.
+- **Round 3, same intent by static comparison.** [Title lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L174-L181)
+  and [discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  check recorded registrations before older inline definitions per title.
+  A present null or empty list uses defaults. Nonempty arrays fail validation.
+- **Ponytail review.** CI snapshot 1027 failed both historical local reads
+  in `test_local_build_history`. The shared reader now checks both recorded
+  sections for lookup and discovery without admitting live inline definitions.
+  The tests also check `get local --path` with no current registration.
+- **Different.** Until the reader supports [shared Release prefixes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-prefix.R#L56-L99),
+  refuse a recorded project prefix before lookup. Check the selected definition
+  as well as its destination because a [Zenodo definition](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L642-L659)
+  can exist without a resolved upload. Protect the literal active input path
+  alongside expanded paths because projcli inventories it literally.
+- **Evidence and review.** CI snapshot 1029 reproduced all six pre-fix failures
+  across `test_local_build_history` and `test_restore_get`. It contacted the
+  mock GitHub API for a Zenodo definition and accepted another project's data.
+  The literal path case failed with a missing archive instead of an overlap
+  error. It now runs first so an existing expanded directory cannot mask the
+  overwrite. Prefix tests cover each location independently and together.
+  Post-fix runtime checks and native comparison remain unverified.
 
 ## Checkout ownership during a nested build (development source)
 
