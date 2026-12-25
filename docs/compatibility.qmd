@@ -9,22 +9,52 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
-## Checkout ownership during a nested build (development source)
+## Private child context during Git publication (development source)
 
-- **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
-  and `src/attempt.rs` require a fresh claim for each build and leave a rewritten
-  claim in place on exit. The [upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-lock.R#L1-L135)
-  cover both replacement and a script handling a nested build refusal.
-- **Different.** projr includes process and host details. projcli stores only
-  the opaque attempt ID and compares the exact claim bytes at release.
-- **Ponytail review (full).** The existing competing process test clears the
-  run context. The new preview script in `tests/test_attempt_writer.rs` inherits
-  it, catches the refusal, checks unchanged ownership and reads the preview
-  version. Separate scripts prevent recursion and both child calls have timeouts.
-  A second test checks the exact replacement bytes after exit. The existing
-  stale claim test remains separate.
-- **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
-  checkout and do not exercise R parallel workers or cross-tool contention.
+- **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
+  provides the staging comparison. The temporary JSON file carrying absolute
+  paths and profiles to child processes is specific to projcli.
+- **Ponytail review (full).** The context must survive the commit for end hooks.
+  Exclude its exact repository-relative path literally. Ignoring the temporary
+  directory or matching by filename alone would miss ordinary changes.
+- **Tests.** `tests/test_real_git_publication.rs` checks a temporary directory
+  inside the project and a sibling of a nested project, adjacent changes, a
+  same-named file elsewhere, end-hook access, context cleanup and refusal
+  to commit a context already staged by analysis. On Linux the real Git,
+  run-context and run-environment suites passed 76 tests with three ignored.
+  All three separate temporary-directory probes passed, including the
+  outside-repository control. Rustdoc passed 48 examples with four ignored
+  and generated API documentation with warnings denied.
+- **Round 1.** Inherited Git settings routed a build outside the selected
+  worktree into a second local repository and changed its HEAD. Check
+  worktree membership during clean preflight and again before staging.
+  The regression compares the other repository's HEAD and index.
+  All 91 selected Linux tests passed with three ignored, including the
+  previously failing two-repository case. All three context probes passed.
+- **Round 2.** Git could see a temporary file through another path even when
+  the system temporary directory was outside the worktree. The existing
+  Git listing now also checks candidates with the generated filename. Unix
+  compares the device and inode, while other platforms compare canonical
+  paths. The real Git regression uses a same-name hard link in a sibling
+  directory and keeps an independent file with the same name.
+- **Round 3.** An output include can copy temporary files into new files
+  that Git cannot identify by inode. The include preflight in #322 rejects
+  this overlap even for an empty raw directory with `hash: false`. A local
+  probe committed three files before the guard and none with it, for both
+  direct and nested temporary paths. An unrelated path still allowed a
+  commit. The new real Git regression checks HEAD, index and existing output
+  bytes and requires the combined source with #322.
+- **Round 4.** CI on `e8dac5e` reproduced two private copies of an ignored
+  URL input in the Git commit. The fetch plan kept the download directory
+  alive through staging. The shared installer now consumes the plan and
+  removes the downloads before start hooks. Cleanup errors stop the build
+  and leave installed inputs in place. The loopback regression in
+  `tests/test_source_url.rs` checks installed bytes and requires the hook's
+  edit to be the only file committed under the temporary and input directories.
+  Verification of the fix is pending.
+- **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
+  hard links, other Git writers, copies made by scripts and historical
+  commits are outside this guard. Cross-platform CI remains pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
@@ -5666,6 +5696,54 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named Quarto settings (development source)
+
+- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
+  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
+  resolve Quarto settings independently from projr layer selection.
+  The first non-null setting wins. This supersedes the older restriction
+  on named files described in the 0.9 comparison.
+- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
+  also permits renv in projr. Projcli still refuses it.
+- **Ponytail review (full).** Resolving only the merged `profile` key could
+  lose a lower Quarto setting when a higher layer contains projr shorthand.
+  Inspect the ordered layers and freeze the selection once for the environment
+  files, run context and renderer. Replay resolves the recorded active list.
+- **Ponytail review follow-up.** At `8837d30`, three of five disposable
+  Python builds read the wrong marker. A local override still loaded draft
+  values and explicit `local` and `default` fell through to projr names.
+  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
+  by choosing files once after `_environment.local`. Parse Quarto names
+  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
+  `test_config_layout` checks the context, final variable and marker together.
+  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
+  narrower ASCII letter, digit, underscore and hyphen rule for these names.
+- **Ponytail review, round 2.** The earlier CLI failed all twelve root and
+  nested comparisons before analysis. At `075a17d` the CLI passed all twelve
+  and five environment checks. A separate probe
+  loaded draft values for a space in `QUARTO_PROFILE`, and an inherited test
+  marker masked the selected file. Clear that marker in the fixture.
+  Follow projr's raw nonempty check for both [file selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L103-L109)
+  and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
+  `test_config_layout` and the fake renderer in `test_engine_order`
+  distinguish an empty value from a single space.
+- **Ponytail review, round 3.** At `e8bf1c6`, one of eight disposable Python
+  builds chose draft because an inherited empty `QUARTO_PROFILE` blocked
+  `_environment.local`. Follow [projr's empty-value check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L197-L204)
+  for this key alone, after platform key normalization. Keep protected keys
+  excluded. Extend `test_config_layout` with local and late assignments and
+  a single-space override against a local assignment.
+- **Ponytail review, round 4.** The new `test_config_layout` case
+  `empty_quarto_file_assignment_leaves_an_unset_override_absent` failed on
+  `37f094e`. An empty assignment in `_environment-draft` gave the script
+  `draft//draft` instead of `draft/-/draft`. Follow [projr's assignment check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L151-L155)
+  for `QUARTO_PROFILE` before inserting an absent key. Preserve inherited
+  empty values and the existing rules for other variables.
+- **Unverified after round 4.** `test_config_layout` covers priority, clearing,
+  inherited overrides and invalid named selections. `test_real_git_publication`
+  checks the same Quarto names during a build and Git replay. Post-change
+  runtime and platform verification pending.
+
 ## Default and always profiles (development source)
 
 - **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
@@ -5695,8 +5773,9 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Different.** Named profile files still cannot select Quarto or renv in
-  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Historical difference.** This earlier slice rejected both Quarto and renv
+  in named files. The named Quarto settings change above allows Quarto.
+  Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded

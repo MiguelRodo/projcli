@@ -291,11 +291,7 @@ pub fn build_project_with_policies(
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
         // A first build writes projr's starter configuration (user decision, 25 November).
         crate::profile::write_starter(project_root, &environment)?;
-        let quarto_profiles = crate::run_context::select_quarto_profiles(
-            environment.text("QUARTO_PROFILE"),
-            project_root,
-        )?;
-        environment.set_quarto_profiles(&quarto_profiles);
+        let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
@@ -961,6 +957,7 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -1442,7 +1439,7 @@ pub fn build_project_with_policies(
                 }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                let sources = crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 for hooks in [&hooks_config.pre, &hooks_config.both]
                     .into_iter()
@@ -3550,7 +3547,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) exit 0 ;;
+rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
 config)
  for key do :; done
  case "$key" in

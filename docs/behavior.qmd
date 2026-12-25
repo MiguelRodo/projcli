@@ -249,7 +249,8 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits. The project must
+be inside the selected Git worktree at preflight and staging. No-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -318,15 +319,27 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named profile files cannot set `profile`. QUARTO_PROFILE no longer selects
-projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
-files before the projr profiles, as in projr. When projcli loads `_environment`,
+Named layers can set only `quarto` under `profile`. They cannot select
+projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+the first non-null field in local, active profiles (including always layers)
+and base order. An empty list clears it. Replay uses the recorded active
+order for the checkout. Projcli reads `_environment.local` before selecting
+environment files once. Inherited values take priority, except that a file
+can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
+variable unchanged, including when it is absent. A nonempty comma-separated
+`QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
+overrides YAML and reaches Quarto unchanged
+but selects no Quarto environment files.
+Quarto names (including `local` and `default`) select `_environment-<profile>`
+files before the projr names and never select projr layers. A profile file
+or the final `_environment` may fill an unset or empty `QUARTO_PROFILE` for
+rendering without reselecting files. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API
 destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,
 `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
 `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION`, `PROJR_BUILD_*`), as in projr
 0.16.0; Quarto's own loading of these files for the code it renders is unchanged. The key's `quarto` entry is frozen into the run context when
-QUARTO_PROFILE is unset and passed to every Quarto command (not to scripts or hooks),
+QUARTO_PROFILE is unset or empty and passed to every Quarto command (not to scripts or hooks),
 with `--output-dir` for project renders whenever a Quarto profile applies.
 The private per-run PROJ_RUN_CONTEXT snapshot carries only root, effective profiles,
 validated final directory mappings, active version and mode. Child path/version
@@ -606,9 +619,13 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes only reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
-existing whole-repository staging scope. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging.
+The build also excludes its exact temporary child context from whole-repository
+staging, including when the temporary directory is beside a nested project.
+Unix builds also exclude paths with the same generated filename, device and
+inode, including a second mount of the temporary directory. Other platforms
+compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -1474,6 +1491,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
+  After installation, projcli removes the fetch plan's private downloads.
+  Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   MD5s): a file the fetch would overwrite or delete that differs from the last
