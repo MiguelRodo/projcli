@@ -79,7 +79,7 @@ pub struct ProjConfig {
     #[serde(default)]
     pub metadata: Option<Value>,
     /// Only base and local files select projr profiles. Named files may set
-    /// `profile.quarto`. Each layer is validated when read.
+    /// `profile.quarto` and `profile.renv`. Each layer is validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -320,8 +320,6 @@ pub struct BuildConfig {
     pub source: Option<Value>,
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
-    /// Ordered script selectors and pipeline references. An empty list disables discovery.
-    pub steps: Option<crate::pipeline::Steps>,
     #[serde(default)]
     pub hooks: HooksConfig,
     /// projr `build.pipeline`: names or globs under `pipelines`, or `false`.
@@ -401,25 +399,9 @@ pub struct CiteFiles {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HooksConfig {
-    #[serde(default, deserialize_with = "hook_list")]
     pub pre: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "hook_list")]
     pub post: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "hook_list")]
     pub both: Option<Vec<String>>,
-}
-
-// Preserve literal hook paths in existing lists, including leading spaces.
-fn hook_list<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<String>>, D::Error> {
-    match Option::<Value>::deserialize(deserializer)? {
-        None => Ok(None),
-        Some(Value::String(path)) => Ok(Some(vec![path])),
-        Some(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(serde::de::Error::custom),
-    }
 }
 
 /// Production-build restrictions using projr's `build.restrictions` keys.
@@ -570,7 +552,7 @@ where
         .map(Some)
 }
 
-pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
+fn script_entry(entry: Value) -> Result<String, &'static str> {
     match entry {
         // projr trims entries (`.scripts_get_final`).
         Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
@@ -592,8 +574,6 @@ pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
 pub struct DevConfig {
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
-    /// Ordered script selectors and pipeline references. An empty list disables discovery.
-    pub steps: Option<crate::pipeline::Steps>,
     pub hooks: Option<HooksConfig>,
     /// projr `dev.pipeline`; when omitted, development builds inherit
     /// `build.pipeline`'s scripts but not its hooks.
@@ -1302,7 +1282,7 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named files may set `profile.quarto`. Only base and local files may select
+/// Named files may set `profile.quarto` and `profile.renv`. Only base and local files may select
 /// projr profiles. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
@@ -1363,10 +1343,15 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none_or(|key| key
-                    .as_object()
-                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
-                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
+                layer
+                    .get("profile")
+                    .is_none_or(
+                        |key| key.as_object().is_some_and(|fields| !fields.is_empty()
+                            && fields
+                                .keys()
+                                .all(|name| matches!(name.as_str(), "quarto" | "renv")))
+                    ),
+                "Only the default and local files can select projr profiles. Use profile.quarto or profile.renv in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1756,13 +1741,6 @@ build:
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn scalar_and_list_hooks_preserve_literal_paths() {
-        let hooks: HooksConfig = serde_yaml::from_str("pre: ' a.py'\npost: [' a.py']").unwrap();
-        assert_eq!(hooks.pre, Some(vec![" a.py".to_string()]));
-        assert_eq!(hooks.post, hooks.pre);
     }
 
     #[test]

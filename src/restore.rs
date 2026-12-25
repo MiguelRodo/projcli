@@ -293,7 +293,7 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// SATVILab/projr@5f915ef `R/restore-build.R:27-170`).
 ///
 /// The checkout's `.projr/manifests` (or a projr-written legacy `manifest.csv`)
-/// names each label's files and digests at the build version. Directories that
+/// names each label's files and MD5s at the build version. Directories that
 /// already match are left alone and need no network access; recorded empty
 /// directories need none either. Other labels come from the selected remote:
 /// GitHub `archive` by default, a registered GitHub title (its destination as
@@ -378,7 +378,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         let matches = match files {
             Some(files) => {
                 paths[index].is_dir()
-                    && crate::get::hash_dir_like(&paths[index], &labels[index], files)? == *files
+                    && crate::get::hash_dir(&paths[index], &labels[index])? == *files
             }
             None => false,
         };
@@ -445,9 +445,25 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         }
         sources.extend(origins);
     }
-    // Collect snapshots recovered from the remote in the checkout's manifest store.
+    let selected: Vec<usize> = (0..labels.len()).filter(|i| todo[*i]).collect();
+    let mut installed = Vec::new();
+    if !selected.is_empty() {
+        let chosen_labels: Vec<String> = selected.iter().map(|i| labels[*i].clone()).collect();
+        let chosen_paths: Vec<Utf8PathBuf> = selected.iter().map(|i| paths[*i].clone()).collect();
+        installed = crate::get::install(
+            crate::get::Install {
+                sources: &sources,
+                labels: &chosen_labels,
+                paths: &chosen_paths,
+                version: &version,
+                overwrite: request.clear,
+                option: "--clear",
+            },
+            &transfer,
+        )?;
+    }
+    // Record snapshots recovered from the remote in the checkout's manifest store.
     let mut recovered = Vec::new();
-    let mut repairs = Vec::new();
     if let Some(at) = archive {
         let remote = &sources[at];
         let project = &sources[0];
@@ -456,13 +472,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.files.is_some());
             if !release[index] || known {
-                continue;
-            }
-            if let Some(id) = snapshots[index].as_ref().and_then(|s| s.id.as_deref()) {
-                let label = &labels[index];
-                if let Some(files) = crate::get::matching_files(remote, label, id)? {
-                    repairs.push((&remote.store, label, id, files));
-                }
                 continue;
             }
             let Some(snapshot) =
@@ -483,52 +492,14 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             recovered.extend(snapshot.rows);
         }
     }
-    let selected: Vec<usize> = (0..labels.len()).filter(|i| todo[*i]).collect();
-    let chosen_labels: Vec<String> = selected.iter().map(|i| labels[*i].clone()).collect();
-    let chosen_paths: Vec<Utf8PathBuf> = selected.iter().map(|i| paths[*i].clone()).collect();
-    // Even an empty install may need to seed VERSION.
-    let mut installed = crate::get::install_with_finish(
-        crate::get::Install {
-            sources: &sources,
-            labels: &chosen_labels,
-            paths: &chosen_paths,
-            version: &version,
-            overwrite: request.clear,
-            option: "--clear",
-        },
-        &transfer,
-        || {
-            let write_version = || {
-                if let Some(missing) = missing_version
-                    && !version_path.try_exists()?
-                {
-                    crate::version::version_set_at_with_sync(root, &missing, sync)?;
-                }
-                Ok(())
-            };
-            if recovered.is_empty() && repairs.is_empty() {
-                return write_version();
-            }
-            let store = &sources[0].store;
-            let backup = crate::manifest_store::capture_project_write(
-                root,
-                &recovered,
-                repairs
-                    .iter()
-                    .map(|(_, label, id, _)| (label.as_str(), *id)),
-            )?;
-            let finish = || {
-                for (archive, label, id, files) in repairs {
-                    crate::manifest_store::repair_snapshot(store, archive, label, id, &files)?;
-                }
-                if !recovered.is_empty() {
-                    crate::manifest_store::write_project(root, &recovered)?;
-                }
-                write_version()
-            };
-            finish().map_err(|error| backup.restore_changed(error, &[]))
-        },
-    )?;
+    if !recovered.is_empty() {
+        crate::manifest_store::write_project(root, &recovered)?;
+    }
+    if let Some(missing) = missing_version
+        && !version_path.try_exists()?
+    {
+        crate::version::version_set_at_with_sync(root, &missing, sync)?;
+    }
     let mut outcomes = Vec::new();
     for (index, label) in labels.iter().enumerate() {
         match installed.iter().position(|item| item.label == *label) {

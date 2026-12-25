@@ -2,13 +2,13 @@
 //!
 //! Follows SATVILab/projr@5f915ef `R/get.R`, `R/get-install.R`,
 //! `R/get-project.R` and `R/restore-build.R`. Every selected label's files are
-//! checked against a build's `.projr/manifests` snapshot (recorded file digest) before
+//! checked against a build's `.projr/manifests` snapshot (MD5 per file) before
 //! any destination changes. Each label is staged beside its destination and all
 //! labels are staged before the first changes. A changed destination is then
 //! updated file by file: only new or changed files move in and only files the
 //! snapshot lacks are removed (when allowed), so unchanged files keep their
 //! inode, timestamps and hard links. Each overwritten or deleted file is first
-//! moved aside; if installation fails every change is undone, and an original
+//! moved aside; if a later step fails every change is undone, and an original
 //! that cannot be moved back is kept and its path reported. This is not crash
 //! atomic: an interrupted process can leave a label partly updated.
 //!
@@ -25,12 +25,9 @@ use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    fs,
-};
+use std::{collections::BTreeMap, fs};
 
-/// A snapshot's files: sorted `(path, digest)` pairs.
+/// A snapshot's files: sorted `(path, md5)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
 
 /// One label's recorded file list at one build version.
@@ -89,7 +86,7 @@ fn sort_versions(versions: &mut Vec<String>) {
 }
 
 /// projr's `.restore_build_files`: a lone blank row is an empty directory;
-/// otherwise paths must be unique, relative and normalized, hashes valid.
+/// otherwise paths must be unique, relative and normalized, hashes lowercase MD5.
 pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
     if rows.len() == 1 && rows[0].r#fn.is_empty() && rows[0].hash.is_empty() {
         return Ok(Vec::new());
@@ -105,7 +102,11 @@ pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
                 && !name.ends_with('/')
                 && name.as_bytes().get(1) != Some(&b':')
                 && name.split('/').all(|part| part != "." && part != "..")
-                && crate::manifest::digest_format(&row.hash).is_ok(),
+                && row.hash.len() == 32
+                && row
+                    .hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "Invalid file list in build snapshot."
         );
         files.push((name.clone(), row.hash.clone()));
@@ -243,19 +244,6 @@ pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<O
     Ok(None)
 }
 
-/// Find the first archived list matching the project's snapshot identity.
-pub(crate) fn matching_archive_files(
-    sources: &[Source],
-    label: &str,
-    id: &str,
-) -> Result<Option<Files>> {
-    sources
-        .iter()
-        .filter(|source| matches!(source.kind, Kind::Local { .. } | Kind::Github { .. }))
-        .find_map(|source| matching_files(source, label, id).transpose())
-        .transpose()
-}
-
 /// Versions in a store's index sharing `id`; a later upload can repair an archive.
 fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
@@ -275,19 +263,10 @@ fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<
 /// A cache label's framework-owned `projr/` subdirectory is excluded, as projr's
 /// `.build_label_get_dir_exc` does.
 pub(crate) fn hash_dir(path: &Utf8Path, label: &str) -> Result<Files> {
-    hash_dir_like(path, label, &[])
-}
-
-/// Recompute local digests with each file's recorded format in a sorted snapshot.
-pub(crate) fn hash_dir_like(
-    path: &Utf8Path,
-    label: &str,
-    expected: &[(String, String)],
-) -> Result<Files> {
     if missing(path)? {
         return Ok(Vec::new());
     }
-    crate::manifest::inventory(path, is_cache(label), true, expected)
+    crate::manifest::inventory_directory(path, is_cache(label))
 }
 
 /// projr's label class tests strip `-` and `_` and ignore case (`R/dir.R:162-165`).
@@ -390,10 +369,9 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = crate::path_safety::private_directory(
-        &fs::canonicalize(std::env::temp_dir())?,
-        "projr-get-",
-    )?;
+    let directory = tempfile::Builder::new()
+        .prefix("projr-get-")
+        .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -504,7 +482,7 @@ pub(crate) fn metadata_source(root: &Utf8Path) -> Source {
     }
 }
 
-/// Copy a guarded directory and verify its staged inventory.
+/// Copy a guarded directory and verify its staged MD5 inventory.
 pub(crate) fn copy_verified(
     source: &Utf8Path,
     dest: &Utf8Path,
@@ -516,7 +494,7 @@ pub(crate) fn copy_verified(
     if is_cache(label) && fs::symlink_metadata(dest.join("projr")).is_ok() {
         fs::remove_dir_all(dest.join("projr"))?;
     }
-    if hash_dir_like(dest, label, expected)? == *expected {
+    if hash_dir(dest, label)? == *expected {
         return Ok(true);
     }
     for entry in fs::read_dir(dest)? {
@@ -532,7 +510,11 @@ pub(crate) fn copy_verified(
 
 /// SHA-256 of the canonical sorted file list, including an empty snapshot.
 pub(crate) fn snapshot_id(files: &Files) -> String {
-    manifest_store::sha256_hex(&manifest_store::encode_list(files))
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
 }
 
 fn same_names(left: &Files, right: &Files) -> bool {
@@ -897,7 +879,9 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
+            directory: tempfile::Builder::new()
+                .prefix(".projr-get-")
+                .tempdir_in(parent)?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -909,6 +893,21 @@ impl Stage {
         Utf8PathBuf::try_from(self.directory.path().join("new"))
             .context("Staging path must be UTF-8")
     }
+}
+
+/// Removes the empty directories left above `relative` inside `root`, never
+/// `root` itself.
+fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
+    let mut current = Utf8Path::new(relative).parent();
+    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
+        let path = root.join(directory);
+        if fs::read_dir(&path)?.next().is_some() {
+            break;
+        }
+        fs::remove_dir(&path)?;
+        current = directory.parent();
+    }
+    Ok(())
 }
 
 /// One local change made by [`commit`], undone in reverse order on failure.
@@ -966,76 +965,9 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         });
         Ok(())
     };
-    // Keep parents needed by incoming files, even when deletion of the
-    // last old file temporarily leaves a private directory empty.
-    let parents: HashSet<_> = stage
-        .write
-        .iter()
-        .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
-        .collect();
-    if !stage.delete.is_empty() && !parents.is_empty() {
-        // The rechecked inventory already supplies exact native spellings.
-        let known: HashSet<_> = stage
-            .existing
-            .iter()
-            .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
-            .collect();
-        // Every ancestor is already in parents. Check each unknown existing
-        // component against one listing shared by all its siblings.
-        let mut siblings = HashMap::<_, HashSet<_>>::new();
-        for parent in parents.difference(&known) {
-            let Some(name) = parent.file_name() else {
-                continue;
-            };
-            let mut target = path.join(parent);
-            // A missing parent cannot alias a native entry. Mirror writes
-            // may also replace a file blocking this path.
-            match fs::symlink_metadata(&target) {
-                Ok(_) => {
-                    target.pop();
-                    siblings.entry(target).or_default().insert(name);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => {
-                    return Err(error).with_context(|| format!("Cannot inspect {target}"));
-                }
-            }
-        }
-        for (directory, mut names) in siblings {
-            for entry in fs::read_dir(&directory)
-                .with_context(|| format!("Cannot inspect native names at {directory}"))?
-            {
-                let entry =
-                    entry.with_context(|| format!("Cannot read native name at {directory}"))?;
-                if let Some(name) = entry.file_name().to_str() {
-                    names.remove(name);
-                }
-            }
-            if let Some(alias) = names.into_iter().next() {
-                anyhow::bail!(
-                    "Ambiguous native filesystem alias in store destination: {}",
-                    directory.join(alias)
-                );
-            }
-        }
-    }
     for name in &stage.delete {
         set_aside(name, changes)?;
-        // Move empty parents too. Recreating them on rollback can expose
-        // previously private files through the default directory mode.
-        for parent in Utf8Path::new(name).ancestors().skip(1) {
-            if parent.as_str().is_empty()
-                || parents.contains(parent)
-                || fs::read_dir(path.join(parent))?.next().is_some()
-            {
-                break;
-            }
-            set_aside(parent.as_str(), changes)?;
-        }
+        prune_empty(path, name)?;
     }
     let new = base.join("new");
     for name in &stage.write {
@@ -1056,25 +988,15 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// changed since it was staged. Only the stages' new or changed files move in
 /// and only their deletions are removed; unchanged files are not touched. Each
 /// overwritten or deleted local file is first moved aside beside its
-/// destination. If installation fails, every change is undone in reverse order;
+/// destination. If a later step fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated. A cleanup warning leaves the completed installation in place.
+/// updated.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
-    commit_with_finish(stages, labels, paths, || Ok(()))
-}
-
-/// Keep destination originals until the caller's final metadata writes succeed.
-fn commit_with_finish(
-    stages: Vec<Stage>,
-    labels: &[String],
-    paths: &[Utf8PathBuf],
-    finish: impl FnOnce() -> Result<()>,
-) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
-            hash_dir_like(path, &labels[stage.index], &stage.existing)? == stage.existing,
+            hash_dir(path, &labels[stage.index])? == stage.existing,
             "{path} changed while restoring; nothing was replaced"
         );
         // Deletions run first, so a write onto a directory is safe only when
@@ -1098,8 +1020,7 @@ fn commit_with_finish(
     let result = stages.iter().enumerate().try_for_each(|(position, stage)| {
         apply(position, stage, &paths[stage.index], &mut changes)
     });
-    let applied = result.is_ok();
-    let Err(failure) = result.and_then(|()| finish()) else {
+    let Err(failure) = result else {
         // Removing the stages discards the set-aside originals.
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
@@ -1124,8 +1045,11 @@ fn commit_with_finish(
                 }
             }
             Change::Aside { stage, path, aside } => {
-                // Parents roll back first. Never recreate a missing one with default permissions.
-                if fs::rename(&aside, &path).is_err() {
+                let restored = path
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::rename(&aside, &path));
+                if restored.is_err() {
                     kept.insert(stage);
                 }
             }
@@ -1137,10 +1061,7 @@ fn commit_with_finish(
         failure = failure.context(format!("Could not remove installed {}", left.join(", ")));
     }
     if kept.is_empty() {
-        return Err(if left.is_empty() && applied {
-            // Metadata recovery reports its own failures separately.
-            failure.context("Every destination change was undone")
-        } else if left.is_empty() {
+        return Err(if left.is_empty() {
             failure.context("Every local change was undone")
         } else {
             failure
@@ -1168,7 +1089,7 @@ impl std::fmt::Display for NoMatchingFiles {
 
 impl std::error::Error for NoMatchingFiles {}
 
-/// Stages every label beside its destination, verifying each file's digest against
+/// Stages every label beside its destination, verifying each file's MD5 against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
 /// Matching directories are left untouched. Without `overwrite`, local files that
@@ -1176,25 +1097,17 @@ impl std::error::Error for NoMatchingFiles {}
 /// are kept. Sources are tried in order, metadata first. Two sources with
 /// different snapshots for one label are an error.
 pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<Vec<Installed>> {
-    install_with_finish(request, transfer, || Ok(()))
-}
-
-/// Keep destination originals until the caller's final metadata writes succeed.
-pub(crate) fn install_with_finish(
-    request: Install<'_>,
-    transfer: &Transfer<'_>,
-    finish: impl FnOnce() -> Result<()>,
-) -> Result<Vec<Installed>> {
     let mut stages: Vec<Stage> = Vec::new();
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
         let path = &request.paths[index];
+        let existing = hash_dir(path, label)?;
         let present = !missing(path)?;
         let mut expected: Option<Files> = None;
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        let mut snapshots = request
+        let snapshots = request
             .sources
             .iter()
             .map(|source| snapshot(&source.store, &source.csv, label, request.version))
@@ -1210,20 +1123,6 @@ pub(crate) fn install_with_finish(
                 request.version
             );
         }
-        // Only an ID recorded by the project can fill a missing exact-version list.
-        if snapshots.iter().flatten().all(|snap| snap.files.is_none())
-            && request.sources.first().is_some_and(Source::metadata_like)
-            && let Some(Some(project)) = snapshots.first_mut()
-            && let Some(id) = &project.id
-        {
-            project.files = matching_archive_files(request.sources, label, id)?;
-        }
-        let formats = snapshots
-            .iter()
-            .flatten()
-            .find_map(|s| s.files.as_deref())
-            .unwrap_or_default();
-        let existing = hash_dir_like(path, label, formats)?;
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
             if let Kind::Zenodo { label: own, .. } = &source.kind
                 && own != label
@@ -1355,7 +1254,7 @@ pub(crate) fn install_with_finish(
         }
     }
     // Every label is staged and verified; nothing local has changed yet.
-    commit_with_finish(stages, request.labels, request.paths, finish)?;
+    commit(stages, request.labels, request.paths)?;
     Ok(outcomes)
 }
 
@@ -1423,52 +1322,15 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
-/// Track Markdown fences without discarding the body of a YAML block.
-fn outside_fences() -> impl FnMut(&str) -> bool {
-    let mut fence: Option<(char, usize)> = None;
-    move |line| {
-        let text = line.trim_start_matches(' ');
-        if line.len() - text.len() <= 3
-            && let Some(marker @ ('`' | '~')) = text.chars().next()
-        {
-            let length = text.chars().take_while(|c| *c == marker).count();
-            if length >= 3 {
-                match fence {
-                    None => fence = Some((marker, length)),
-                    Some((open, n))
-                        if open == marker && length >= n && text[length..].trim().is_empty() =>
-                    {
-                        fence = None
-                    }
-                    _ => {}
-                }
-                return false;
-            }
-        }
-        fence.is_none()
-    }
-}
-
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut outside = outside_fences();
-    let mut lines = text
-        .lines()
-        .map(move |line| {
-            let version = if outside(line) {
-                buildlog_version(line)
-            } else {
-                None
-            };
-            (line, version)
-        })
-        .peekable();
+    let mut lines = text.lines().peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|(line, version)| version.map(|v| (line, v)))?;
+            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
         let mut body = Vec::new();
-        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
+        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1482,13 +1344,33 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 impl BuildlogEntry<'_> {
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut outside = outside_fences();
+        let mut fence: Option<(char, usize)> = None;
         self.body
             .iter()
             .copied()
             .enumerate()
             .filter(move |(_, line)| {
-                outside(line) && line.starts_with("**") && line.ends_with("**")
+                let text = line.trim_start_matches(' ');
+                if line.len() - text.len() <= 3
+                    && let Some(marker @ ('`' | '~')) = text.chars().next()
+                {
+                    let length = text.chars().take_while(|c| *c == marker).count();
+                    if length >= 3 {
+                        match fence {
+                            None => fence = Some((marker, length)),
+                            Some((open, n))
+                                if open == marker
+                                    && length >= n
+                                    && text[length..].trim().is_empty() =>
+                            {
+                                fence = None
+                            }
+                            _ => {}
+                        }
+                        return false;
+                    }
+                }
+                fence.is_none() && line.starts_with("**") && line.ends_with("**")
             })
     }
 
@@ -1629,14 +1511,12 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
-    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if outside(&line)
-            && let Some(version) = buildlog_version(&line)
+        if let Some(version) = buildlog_version(&line)
             && version.split('.').count() == 3
             && !version.contains('-')
         {

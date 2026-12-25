@@ -419,7 +419,7 @@ pub(crate) fn version_set_at_with_sync(
     })();
     match result {
         Ok(()) => Ok(()),
-        Err(error) => Err(backup.restore_changed(error, &[])),
+        Err(error) => Err(backup.restore(error)),
     }
 }
 

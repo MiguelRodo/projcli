@@ -32,15 +32,6 @@ An **output build** means the production `proj build` path. A **preview** means
 `proj build-dev`. Clearing here means final-output clearing, not arbitrary
 deletion of project files or preparation of a fresh cache.
 
-In development source, [`proj restore`](cli/get.qmd) runs separately from
-these build stages. It keeps displaced inputs until it finishes recording
-recovered snapshots, repairing missing lists and writing any missing
-`VERSION` and synchronized `DESCRIPTION`. A failure during those writes
-rolls back the inputs and
-affected metadata while leaving unrelated manifest entries in place.
-This includes errors inspecting provisional indexes or verifying existing
-snapshot lists. Only a successful metadata write releases the originals.
-
 ## The three stages
 
 ```{mermaid}
@@ -86,7 +77,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -97,17 +88,19 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
+  Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
   T["Source: check post-only renv<br/>dependencies under recovery"]
   R["Source: pre renv snapshot<br/>if selected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
-  A --> B --> S --> C --> D --> E --> Q --> F --> T --> P --> O --> R --> I --> G --> H
+  N["Current source: check selected renv<br/>markers and snapshot support"]
+  N -->|"Missing profile or unsupported snapshot"| REFUSE["Stop before starter files or hooks"]
+  A --> B --> N --> S --> C --> D --> E --> Q --> F --> T --> P --> O --> R --> I --> G --> H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
   classDef main fill:#e7effa,stroke:#315b89,color:#183954
   classDef target fill:#fff3d8,stroke:#8a5b00,color:#342600
@@ -132,14 +125,6 @@ flowchart TB
   version throughout the run and leaves the subsequent dev1 only on success.
 - Validate declared paths, ordered source groups/globs, script/hook exclusions, supported renderer plans,
   dependencies and explicitly enabled Git actions before controlled build writes.
-  Development source expands [sequential steps](configuration.qmd#sequential-steps)
-  before hooks. A one-off `--steps` list or ordered-project `--pipeline`
-  selection replaces the complete configured list for that run.
-  Each pipeline runs at its first reference. Outer hooks precede
-  selected pipeline hooks once per identical entry per phase. A preview inheriting
-  production steps skips pipeline hooks. Preview-only steps leave production
-  hook lists unchanged. Resolve declared script labels in includes and
-  exclusions before running hooks.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;
@@ -167,13 +152,11 @@ flowchart TB
   distribution restores the file's exact bytes. The frozen plan is not reread.
 - Development source (projr 0.9 `build.source` slice): after the archive version
   check, production builds plan their `build.source` fetches (projr
-  `R/build.R:563-566`). Before staging, projcli checks temporary storage against
-  the selected build trees and fetch destinations. It rejects input destinations
+  `R/build.R:563-566`). Before staging, projcli rejects input destinations
   that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
   directories those links need to traverse before `..`.
   Remote metadata is read and needed files are downloaded
-  into private staging. Each file is verified using its recorded digest.
-  Under the default conflict policy, local edits that would be overwritten
+  and MD5-verified into private staging, and local edits since the last fetch
   stop the build there. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw
   directories are not managed state, so a later failure keeps them, as in projr.
@@ -233,14 +216,10 @@ rejects such lists before clearing. With no script list and no selected
 pipeline, a Quarto or Bookdown project renders even without top-level
 scripts and follows the analysis branch.
 
-For upload-only builds in development source, set `build.steps: []`.
-With legacy configuration, set `build.scripts: []`
+For upload-only builds in development source, set `build.scripts: []`
 and run `proj build --pipeline false`.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.
-
-In development source, replay also skips clearing and copying generated
-outputs when analysis is empty. End hooks can read tracked results.
 
 On preview.6, use `build.scripts: []` explicitly because empty discovery
 can still clear results or promote old staged files.
@@ -307,7 +286,8 @@ Production builds run selected R maintenance at H before recording outputs.
 In source, `build.renv` defaults to `pre-and-post` and also accepts `pre`, `post`
 and `never`. The selected phases run in a production output build with a root
 lockfile or activation script. With `post`, the dependency check still runs
-before start hooks. Previews skip both phases. Preview.6 requires explicit
+before start hooks. A selected non-default renv profile requires snapshots
+to be disabled in production output builds. Previews skip both phases. Preview.6 requires explicit
 snapshot selection.
 
 The end-hook/next-dev adjacency is approved. The released implementation places
@@ -481,19 +461,15 @@ capture, choose sealing points or complete the unfinished build-record work.
 
 CSV capture is released in preview.3. Released diagrams above
 retain their status. Production with output_run enabled adds these points without
-changing clear/analysis adjacency. Previews and builds with output disabled
-skip CSV capture but still check the temporary directory against their include
-sources and reserved destinations before hooks. These modes copy raw inputs
-and staged managed sources into staged results.
+changing clear/analysis adjacency; preview skips CSV capture.
 
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
 %%| fig-cap: "Current source: production CSV capture within managed recovery."
-%%| fig-alt: "Check temporary storage and validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
+%%| fig-alt: "Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  T["Check system temporary directory<br/>against include sources and destinations,<br/>fetch destinations, inventory, promotion, CAS/Xet<br/>and active local stores"] --> A["Validate existing CSV history"]
-  A --> B["Start hooks and preparation"]
+  A["Validate existing CSV history"] --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]

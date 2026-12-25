@@ -411,10 +411,11 @@ pub fn extract_zip(archive: &Utf8Path, max_bytes: u64) -> anyhow::Result<Extract
     let mut zip = zip::ZipArchive::new(input)?;
     anyhow::ensure!(zip.len() <= 100000, "ZIP exceeds member limit");
     let output = ExtractedZip {
-        directory: Some(crate::path_safety::private_directory(
-            &fs::canonicalize(std::env::temp_dir())?,
-            "proj-unzip-",
-        )?),
+        directory: Some(
+            tempfile::Builder::new()
+                .prefix("proj-unzip-")
+                .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?,
+        ),
     };
     let root = Utf8Path::from_path(output.path()).context("ZIP temporary path must be UTF-8")?;
     let result = (|| -> anyhow::Result<()> {
