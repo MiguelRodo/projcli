@@ -7293,6 +7293,22 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   checks ran locally. Runtime verification remains pending. The scanner
   handles the tested Markdown forms without claiming full Markdown support.
 
+## Sequential YAML review, round 7 (25 December 2026)
+
+- **Same selection intent.** [projr 0.27.0 records steps even without a named pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  After a nested list, the BUILDLOG scanner restores the outer item's
+  indentation so a fenced example closes before Metadata and Pipeline.
+  The streaming release lookup strips line endings before using the same
+  scanner. Missing and null steps keep the earlier replay behavior.
+- **Ponytail review.** Tests from `3a9ccb3` on combined `e5d6e8a` in Actions
+  job `159975204432` reproduced the early hook running despite empty steps
+  and the missed development version repair in `test_real_git_publication`.
+  The recursive exclusion test in `test_script_groups` passed. The guide
+  now shows why hooks need a file pattern to skip a directory's contents.
+- **Pending.** Local checks cover formatting and the diff only. Runtime
+  verification of both scanner fixes awaits CI. Full Markdown parsing
+  remains outside this change.
+
 ## One-off sequential CLI steps in development source (25 December 2026)
 
 - **Same as projr 0.27.0.** A one-off sequence takes precedence over the

@@ -2611,7 +2611,7 @@ fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         fs::write(
             f.root.join(".projr/BUILDLOG.md"),
-            "~~~markdown\n## v9.9.9: example\n~~~\n## v1.2.3: release\n",
+            "~~~markdown\n## v9.9.9: example\n~~~\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n## v1.2.3: release\n",
         )
         .unwrap();
         let release = format!("Version: v1.2.3{}\n", " ".repeat(5000));
@@ -4277,7 +4277,7 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         .unwrap();
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         let list_example = if configured.is_empty() && recorded == "steps: []" {
-            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n"
+            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n- Example\n  - Detail\n\n  ~~~text\n  sample\n    ~~~\n\n"
         } else if recorded == "steps: [other.py]" {
             "12. ~~~text\n    example\n    ~~~\n\n"
         } else {

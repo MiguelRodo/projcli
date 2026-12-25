@@ -1294,7 +1294,9 @@ lists. Directory roots stay literal and inside the project. Excluding an
 existing analysis directory removes every descendant, including hidden
 files. Each analysis include sorts matches by the UTF-8 bytes of the full
 relative path with `/` separators. Existing hook files match literally.
-A single `*` in a hook exclusion stays within a directory, as in an include.
+Hook exclusions match file paths. Excluding a directory alone leaves
+its hooks selected. Use `'!@scripts/draft/**/*.py'` to exclude Python hooks
+throughout that subtree. A single `*` stays within a directory, as in an include.
 Both ignore redundant path separators and current-directory components.
 
 Independent documents below scripts-l1 go to the one docs destination's l1
