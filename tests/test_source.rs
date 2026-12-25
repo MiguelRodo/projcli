@@ -1816,3 +1816,85 @@ fn matching_manual_bytes_stay_untracked_after_repeated_source_syncs() {
     assert!(error.contains("local changes"), "{error}");
     assert_eq!(fs::read(local).unwrap(), b"old");
 }
+
+#[test]
+fn reverted_edits_sync_after_keeping_files_with_equal_and_changed_requested_hashes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &["old", "new"]);
+    fs::write(producer.join("input/sub/notes.txt"), "updated").unwrap();
+    success(proj(&producer, &["build"]));
+
+    let root = consumer(&base, &store, "  source: arch\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let first = record(&root);
+    let notes = root.join("input/sub/notes.txt");
+    let data = root.join("input/data.csv");
+    fs::write(&notes, "edited notes").unwrap();
+    fs::write(&data, "edited data").unwrap();
+    success(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "local"],
+    ));
+    let kept = record(&root);
+    assert_eq!(kept["version"], "v1.2.5");
+    assert_eq!(fs::read(&notes).unwrap(), b"edited notes");
+    assert_eq!(fs::read(&data).unwrap(), b"edited data");
+    assert_eq!(
+        kept["files"]["sub/notes.txt"],
+        first["files"]["sub/notes.txt"]
+    );
+    assert_ne!(kept["files"]["data.csv"], first["files"]["data.csv"]);
+
+    fs::write(&notes, "nested").unwrap();
+    fs::write(&data, "old").unwrap();
+    success(proj(
+        &root,
+        &["source", "--version", "1.2.6", "--conflict", "error"],
+    ));
+    assert_eq!(fs::read(notes).unwrap(), b"updated");
+    assert_eq!(fs::read(data).unwrap(), b"new");
+    assert_eq!(record(&root)["history"], serde_json::json!({}));
+}
+
+#[test]
+fn unchanged_source_bytes_keep_their_origin_when_version_remote_or_identity_changes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["old", "new"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let first = record(&root);
+    let args = ["source", "--version", "1.2.5", "--cue", "always"];
+    success(proj(&root, &args));
+    let second = record(&root);
+    assert_eq!(second["version"], "v1.2.5");
+    assert!(second["history"]["data.csv"].is_null());
+
+    let origin = &second["history"]["sub/notes.txt"];
+    assert_eq!(origin["version"], first["version"]);
+    assert_eq!(origin["hash"], first["files"]["sub/notes.txt"]);
+
+    let path = root.join(".projr/source/raw-data.json");
+    let mut unchanged = second;
+    unchanged["history"] = serde_json::json!({});
+    let identity = proj::manifest_store::sha256_hex(b"previous producer");
+    for (field, value) in [
+        ("remote", "local:previous"),
+        ("identity", identity.as_str()),
+    ] {
+        let mut previous = unchanged.clone();
+        previous[field] = value.into();
+        fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+        success(proj(&root, &args));
+        let current = record(&root);
+        let origin = &current["history"]["sub/notes.txt"];
+        for key in ["remote", "version", "identity"] {
+            assert_eq!(origin[key], previous[key], "changed {field}, lost {key}");
+        }
+        assert_eq!(origin["hash"], previous["files"]["sub/notes.txt"]);
+    }
+    fs::write(path, serde_json::to_vec(&unchanged).unwrap()).unwrap();
+    success(proj(&root, &args));
+    assert_eq!(record(&root)["history"], serde_json::json!({}));
+}
