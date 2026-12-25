@@ -7766,3 +7766,9 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   legacy control still expects the new hook to run without the override.
   Both paths use the shared production hook runner. Rustfmt and diff checks
   passed. Runtime confirmation remains pending.
+- **PR #339, Ponytail review round 1.** Short repeats left the 256 occurrence
+  limit untested. `one_off_replay_limit_counts_repeated_script_occurrences`
+  uses one observed file. It requires all 256 runs to replay and the 257th
+  to leave the entire `step_order` absent from JSON. Replay must then refuse
+  the selection at the same pre-hook check exercised by the real Git
+  redacted-source test. The new in-memory test awaits runtime verification.

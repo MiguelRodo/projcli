@@ -419,6 +419,37 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_off_replay_limit_counts_repeated_script_occurrences() {
+        let root = Utf8Path::new("project");
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "captured_at": "", "stage": "before_start_hooks",
+            "source_scope": "selected_scripts_and_hooks_only", "source_state": "git_not_queried",
+            "selected_sources": [{
+                "name": "fit.py", "outside_project": false, "name_redacted": false,
+                "status": "observed"
+            }],
+            "selected_sources_omitted": 0, "implicit_renderer_project": false,
+            "dependency_scope": "", "dependencies": [], "runner_scope": "", "runners": [],
+            "configuration": {"scope": "", "policy": {}, "policy_blake3": ""}
+        }))
+        .unwrap();
+
+        let mut scripts = vec![root.join("fit.py"); 256];
+        let mut at_limit = snapshot.clone();
+        at_limit.record_step_order(&scripts);
+        assert_eq!(at_limit.step_order, Some(vec![0; 256]));
+        assert_eq!(at_limit.replay_steps(root).unwrap(), scripts);
+
+        scripts.push(root.join("fit.py"));
+        let mut over_limit = snapshot;
+        over_limit.record_step_order(&scripts);
+        let record = serde_json::to_value(&over_limit).unwrap();
+        assert!(record.get("step_order").is_none());
+        assert!(over_limit.replay_steps(root).is_err());
+    }
+
     fn probe(bytes: Vec<u8>) -> Output {
         #[cfg(unix)]
         let status = {
