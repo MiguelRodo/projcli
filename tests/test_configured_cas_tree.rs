@@ -601,6 +601,37 @@ fn legacy_name_list_and_mapping_subset_preserve_existing_flat_ids_and_label_spel
     assert!(!store.join("trees").exists());
     assert!(!root.join(".projr/remotes").exists());
 }
+
+#[test]
+fn legacy_cas_rejects_retained_sources_before_hooks_and_output_clearing() {
+    let (_temp, root, mut config) = setup("auto");
+    let retained = "old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output";
+    fs::create_dir_all(root.join(retained)).unwrap();
+    fs::write(root.join(retained).join("failed.csv"), b"discarded").unwrap();
+    config["directories"]["raw"] = json!({"path":retained,"hash":false});
+    config["remotes"]["local"]["snapshots"] =
+        json!({"path":"../store","structure":"cas","content":["raw"],"inspect":"file"});
+    config["build"]["scripts"] = json!(["analysis.py"]);
+    config["build"]["hooks"] = json!({"pre":["start.py"]});
+    config["build"]["clear-output"] = json!("pre");
+    fs::write(root.join("analysis.py"), "pass").unwrap();
+    fs::write(root.join("start.py"), "open('started', 'w').close()").unwrap();
+    save(&root, &config);
+
+    let previous = files(&root.join("results"));
+    let output = command(&root).arg("build").output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{error}");
+    assert!(
+        error.contains("Cannot publish a retained attempt"),
+        "{error}"
+    );
+    assert_eq!(files(&root.join("results")), previous);
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+    assert!(!root.join("started").exists());
+    assert!(files(&root.join("../store")).is_empty());
+}
+
 #[test]
 fn unsupported_or_overlapping_targets_fail_before_hooks_and_preserve_exact_version() {
     for (key, value) in [
