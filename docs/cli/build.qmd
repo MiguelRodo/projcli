@@ -26,12 +26,11 @@ Unknown script labels stop the build before hooks.
 Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
 such as `!@scripts_alt/scratch.py` stops the build before hooks.
 
-With `build.steps`, production selects start and end hooks at startup.
+Production and previews select start and end hooks at startup.
 For example, if analysis creates `hooks/02.py`, a post hook pattern of
 `hooks/*.py` runs only files already selected at startup. Each selected
 hook must still be a regular file inside the project, with no symbolic
-links in its path, when it runs. The file contents can change. Previews
-and production without `build.steps` still resolve hooks at each phase.
+links in its path, when it runs. The file contents can change.
 
 ## Arguments & Flags
 
@@ -237,7 +236,51 @@ that recovery. See the [lifecycle reference](../lifecycle.qmd) for ordering and 
 
 
 Explicit script/hook include patterns must match at least one file. Unmatched
-includes return an error. See [explicit empty script lists](#explicit-empty-script-lists)
+includes return an error before any hook runs. With only `hook1.py` and
+`hook2.py`, `'hook?.py'` selects both. Existing hook names match literally.
+Only legacy hooks without a directory label accept `'hook[12].py'` as
+an include when that literal file is absent.
+Current source resolves `pre`, `post` and `both` separately. Each pipeline has
+its own lists. Ordered steps reject an exclusion that matches a hook still
+selected in another list. With legacy selectors, an exclusion in `post` or
+`both` leaves `pre` unchanged. Within a list, exclusions apply
+to every spelling of the same file. For example, with an existing `hooks/`
+directory, `pre: ['hook[12].py', 'hooks/../hook1.py', '!hook1.py']` runs only
+`hook2.py`. Using `!hooks/../hook1.py` instead has the same effect.
+A literal such as `!HOOK1.py` also excludes `hook1.py` when both names
+resolve to the same path on that filesystem.
+Hook includes and exclusions accept absolute paths. Brackets in the project
+root stay literal even with extra separators or `./` in that root. For example,
+`!/tmp/./project [1]/own.py` excludes `own.py` in `/tmp/project [1]`.
+A trailing `/` or `/.` requires a directory. On Windows, a canonical
+drive or UNC path can start with `\\?\`. The question mark in that prefix
+belongs to the path. Wildcards such as `?` in `!hooks/run?.py` still match
+a single character.
+
+With `pre: ['hooks/*.py', '!hooks/old.py']`, an excluded `old.py` symlink
+does not prevent a regular `run.py` from running, even if the link points
+to `run.py`. If `hooks/alias` links to `hooks/` and `hooks/nested/` exists,
+`!hooks/alias/run.py` also excludes `hooks/alias/nested/../run.py`.
+The wildcard exclusion `!hooks/alias/../hooks/[r]un.py` reaches the same
+file through the same link, so it also excludes `hooks/alias/run.py`.
+Both exclusions leave `hooks/run.py` and paths through other links alone. Preflight
+checks every remaining path for symlinks before removing duplicates.
+
+Hook exclusions match the selected paths without searching the tree again.
+For example, `!hooks/nested/../**/skip.py` excludes selected copies of
+`skip.py` under `hooks/` when `nested/` is an ordinary directory.
+A missing `nested/` leaves the selection unchanged, including on Windows.
+An existing directory named `[hooks]` in `![hooks]/../skip.py` is literal
+when the path leads to an existing file. Put any `..` before
+the first wildcard. A hook exclusion such as `!hooks/*/../skip.py`
+fails preflight.
+
+If `pre` and `both` select the same file, it runs once at the start and once
+at the end. Files newly matched after an input fetch or an earlier hook do
+not join the run. Before starting each hook,
+build and replay check that it is still a regular file and that neither the file
+nor a parent directory is a symlink. This check does not freeze file contents
+or prevent concurrent changes. See [explicit empty script lists](#explicit-empty-script-lists)
 to disable inline and pipeline analysis.
 
 Current source reports directory-enumeration and entry-inspection errors instead
