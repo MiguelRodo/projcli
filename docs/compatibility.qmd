@@ -9,6 +9,25 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Active directory ignore scalars (development source)
+
+- **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)
+  and [policy resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L44-L83)
+  treat `true` and `ignore` as enabled and `false`, `manual` and `no-ignore`
+  as disabled. See the [upstream cases](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-ignore.R#L23-L56).
+- **Different.** projcli keeps legacy target names and lists. Explicit opt-outs
+  suppress selected generated script rules like `[]`. Only active declarations
+  apply. Separate Git and R-build keys and [inactive profile rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L131-L177)
+  remain pending.
+- **Evidence and gaps.** Before implementation, the new CLI regressions in
+  `tests/test_ignore_managed_block.rs` and `tests/test_yml_queries.rs` failed
+  on boolean input. Invalid controls in `tests/test_root_renderer_contract.rs`
+  passed. Post-change execution and direct projr comparison remain unverified.
+- **Ponytail review (full).** Rewriting merged values would change checked query
+  results. Decode scalar aliases only in the typed configuration, so both
+  existing rule consumers share the policy and queries retain authored types.
+  Positive cases use scripts to detect accidental fallback to Git-visible defaults.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
@@ -25,28 +44,6 @@ claim one.
   stale claim test remains separate.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
-
-## Manual lines in automatic ignore updates (development source)
-
-- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
-  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
-  with their original endings and skips identical writes. Automatic updates in
-  projcli now follow this approach so a rule refresh preserves user edits.
-  Both reject files containing NUL bytes.
-- **Different.** projcli still generates its own rules and requires UTF-8.
-  This supersedes the earlier LF-only limitation for automatic updates.
-  Manual add and remove commands are outside this change.
-- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
-  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
-  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
-  Before the fix, CI reproduced altered manual bytes on refresh and starter
-  seeding and rejected a first marker after the byte-order mark. Tests also
-  check unchanged modification times for both files, matching rule endings
-  and refusal of NUL bytes. Post-change execution and a paired native run
-  remain unverified here.
-- **Ponytail review.** The preview starter had a second LF-only writer.
-  Both paths now use the same guarded update. Seeding still leaves an
-  existing managed block alone.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

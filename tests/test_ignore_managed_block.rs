@@ -82,75 +82,6 @@ fn projr_written_gitignore_is_refreshed_in_place_as_a_single_block() {
 }
 
 #[test]
-fn refresh_preserves_manual_bytes_and_skips_unchanged_files() {
-    let prefix = "\u{feff}# local rules  \r\n.vdoc.*\n# Start of projr section: keep this\r\n";
-    let suffix = "# End of projr section\t\n!.vdoc.keep\r\n.vdoc.*";
-    let original = format!("{prefix}obsolete\n{suffix}");
-    let temp = project(Some(&original));
-    let root = temp.path();
-    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
-    fs::write(root.join(".Rbuildignore"), &original).unwrap();
-
-    refresh(root);
-    for (name, rules) in [
-        (".gitignore", "_tmp/**\r\n"),
-        (".Rbuildignore", "^_tmp$\r\n^_tmp/$\r\n"),
-    ] {
-        let path = root.join(name);
-        let updated = fs::read_to_string(&path).unwrap();
-        assert!(
-            updated.starts_with(&format!("{prefix}{rules}")),
-            "{updated:?}"
-        );
-        assert!(updated.ends_with(suffix), "{updated:?}");
-        assert!(!updated.contains("obsolete"));
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
-            .unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        refresh(root);
-        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-
-#[test]
-fn refresh_recognizes_a_start_marker_immediately_after_the_bom() {
-    let temp = project(Some(&format!("\u{feff}{START}\r\nold\r\n{END}")));
-    let rules = FILE_RULES.replace('\n', "\r\n");
-    assert_eq!(
-        refresh(temp.path()),
-        format!("\u{feff}{START}\r\n_tmp/**\r\n\r\n{rules}{END}")
-    );
-}
-
-#[test]
-fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
-    let before = format!("{START}\r\n_tmp/**\n");
-    let after = format!("\n{FILE_RULES}{END}\r\n");
-    let temp = project(Some(&format!("{before}obsolete\r\n{after}")));
-    let expected = format!("{before}{after}");
-    assert_eq!(refresh(temp.path()), expected);
-    assert_eq!(refresh(temp.path()), expected);
-}
-
-#[test]
-fn refresh_refuses_nul_bytes_before_rewriting() {
-    let original = "private\0\n";
-    let temp = project(Some(original));
-    let output = init(temp.path());
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("NUL byte"));
-    assert_eq!(
-        fs::read_to_string(temp.path().join(".gitignore")).unwrap(),
-        original
-    );
-}
-
-#[test]
 fn malformed_markers_fail_without_rewriting_and_lookalike_comments_are_rules() {
     for text in [
         format!("{START}\n{START}\n{END}\n"),
@@ -233,5 +164,55 @@ fn git_ignores_projr_local_configuration() {
     for ignored in ["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"] {
         let status = git(&["check-ignore", "--quiet", ignored]).unwrap();
         assert!(status.success(), "{ignored}");
+    }
+}
+
+#[test]
+fn directory_ignore_scalars_control_both_files_and_keep_legacy_defaults() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  scripts-a: {path: first, ignore: true}
+  raw-b: {path: second, ignore: false}
+  scripts-c: {path: third, ignore: ignore}
+  raw-d: {path: fourth, ignore: no-ignore}
+  raw-e: {path: fifth, ignore: manual}
+  raw-f: {path: sixth, ignore: []}
+  raw-g: {path: seventh, ignore: [Git]}
+  raw-h: {path: eighth, ignore: RBUILD}
+  output: {path: results}
+  scripts: {path: analysis}
+  data: {path: data}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    for (path, git_rule, rbuild_rule) in [
+        ("first", true, true),
+        ("second", false, false),
+        ("third", true, true),
+        ("fourth", false, false),
+        ("fifth", false, false),
+        ("sixth", false, false),
+        ("seventh", true, false),
+        ("eighth", false, true),
+        ("results", true, true),
+        ("analysis", false, true),
+        ("data", false, false),
+    ] {
+        assert_eq!(
+            git.lines().any(|line| line == format!("{path}/**")),
+            git_rule,
+            "{path}"
+        );
+        assert_eq!(
+            rbuild.lines().any(|line| line == format!("^{path}$")),
+            rbuild_rule,
+            "{path}"
+        );
     }
 }

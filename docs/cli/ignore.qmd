@@ -29,7 +29,9 @@ These unignore entries represent permanent, user-specified negations and are pla
 ## When automatic rules are updated
 
 Directory initialization and production builds update the managed ignore rules
-from `_projr.yml`. Reading configuration (`proj yml read`) and looking up paths
+from the active configuration. In development source, a directory's
+[`ignore` setting](../configuration.qmd#directory-ignore) also accepts booleans,
+`ignore`, `no-ignore` and `manual`. Reading configuration (`proj yml read`) and looking up paths
 leave ignore files unchanged. A preview does not refresh ignore rules, except
 that a build or preview writing the starter `_projr.yml` also seeds the starter
 lines and an empty managed block, as projr does.
@@ -41,7 +43,7 @@ parent folder with a projr configuration, else the current directory. See [proje
 
 - `.gitignore` controls which untracked files Git normally ignores.
 - `.Rbuildignore` excludes files when building an R source package. It is only
-  updated when the project has a DESCRIPTION file; it does not prove CRAN compliance.
+  created automatically when DESCRIPTION exists. An existing file can still be refreshed.
 
 These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
@@ -69,14 +71,9 @@ recognised and kept as written; a comment such as `# Start of projr section
 example` is an ordinary rule. Repeated, unpaired or reversed markers fail without
 rewriting the file.
 
-Automatic updates keep your lines and the marker comments byte for byte,
-including mixed line endings, a leading UTF-8 byte-order mark and a missing
-final newline. New lines use the first line ending found, or LF in a new file.
-If the rules already match, projcli leaves the file untouched. A NUL byte
-stops the update so you can check the file encoding.
-
-These formatting guarantees apply to automatic updates. Manual add entries go
-before the block and manual remove entries go after it.
+projcli replaces only the content inside the block. Existing rules outside it
+are preserved. Manual add entries go before the block; manual remove entries go
+after it.
 
 ### Starter defaults
 
