@@ -545,6 +545,49 @@ fn restore_accepts_a_recorded_local_title_removed_from_current_configuration() {
 }
 
 #[test]
+fn named_get_protects_current_archive_after_move() {
+    protect_named_archive(false);
+}
+
+#[test]
+fn local_restore_protects_current_archive_after_move() {
+    protect_named_archive(true);
+}
+
+fn protect_named_archive(restoring: bool) {
+    for archive in ["moved", "archives/v1.11.0"] {
+        let temp = project();
+        let root = temp.path();
+        record(root, "v1.10.0");
+        record(root, "v1.11.0");
+        let file = root.join(archive).join("raw-data/v1.11.0/new.csv");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "new input").unwrap();
+        let result = if restoring {
+            let yml = json!({
+                "directories":{"raw-data":{"path":archive}},
+                "remotes":{"local":{"arch":{"path":"moved"}}}
+            });
+            fs::write(root.join("_projr.yml"), yml.to_string()).unwrap();
+            restore(root, &["--version", "1.10.0"])
+        } else {
+            named_overwrite(root, archive)
+        };
+        assert_eq!(fs::read(&file).unwrap(), b"new input", "{archive}");
+        assert!(!root.join(archive).join("raw-data/file.txt").exists());
+        assert!(!root.join(archive).join("file.txt").exists());
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("overlaps the source"), "{archive}: {error}");
+    }
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_current_versioned_producer_inputs() {
+    protect_producer_inputs("@version", &["v1.11.0"], "overlaps the source");
+}
+
+#[test]
 fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
     protect_producer_inputs("@version", &["@version", "v1.10.0"], "overlaps the source");
 }
@@ -574,6 +617,8 @@ fn protect_producer_inputs(token: &str, outputs: &[&str], reason: &str) {
         serde_json::to_string(&build["yml"]).unwrap(),
     )
     .unwrap();
+    let current = json!({"version":"v1.11.0", "yml":build["yml"]});
+    fs::write(root.join(".projr/builds/v1.11.0.json"), current.to_string()).unwrap();
     // Keep the expanded path absent during the literal case so the empty list matches.
     for &directory in outputs {
         let file = base.join(directory).join("raw-data/new.txt");
@@ -586,6 +631,8 @@ fn protect_producer_inputs(token: &str, outputs: &[&str], reason: &str) {
                 "local",
                 "--path",
                 root.to_str().unwrap(),
+                "--version",
+                "1.10.0",
                 "--label",
                 "raw-data",
                 "--out",
@@ -618,13 +665,23 @@ fn markdown_registration_cannot_use_json_empty_array_defaults() {
 }
 
 #[test]
+fn invalid_recorded_provider_map_cannot_select_the_active_archive() {
+    let temp = project();
+    let root = temp.path();
+    fs::rename(root.join("archives/v1.10.0"), root.join("moved")).unwrap();
+    let build = json!({
+        "version":"v1.10.0","destinations":[],
+        "yml":{"remotes":{"local":[{"arch":{"path":"old"}}]}}
+    });
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    assert_named_overwrite_refused(root);
+}
+
+#[test]
 fn invalid_recorded_local_path_cannot_select_the_default_archive() {
     let temp = project();
     let root = temp.path();
     fs::rename(root.join("archives/v1.10.0"), root.join("_archive")).unwrap();
-    let file = root.join("out/raw-data/file.txt");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "edited").unwrap();
     for remote in [
         json!([{}]),
         json!({"path":["broken"]}),
@@ -636,25 +693,36 @@ fn invalid_recorded_local_path_cannot_select_the_default_archive() {
             "yml":{"remotes":{"local":{"arch":remote}}}
         });
         fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
-        let result = run(
-            root,
-            &[
-                "get",
-                "local",
-                "--remote",
-                "arch",
-                "--version",
-                "1.10.0",
-                "--out",
-                "out",
-                "--label",
-                "raw-data",
-                "--overwrite",
-            ],
-        );
-        assert_eq!(fs::read(&file).unwrap(), b"edited");
-        assert!(!result.status.success());
+        assert_named_overwrite_refused(root);
     }
+}
+
+fn assert_named_overwrite_refused(root: &Path) {
+    let file = root.join("out/raw-data/file.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "edited").unwrap();
+    let result = named_overwrite(root, "out");
+    assert_eq!(fs::read(&file).unwrap(), b"edited");
+    assert!(!result.status.success());
+}
+
+fn named_overwrite(root: &Path, out: &str) -> Output {
+    run(
+        root,
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--version",
+            "1.10.0",
+            "--out",
+            out,
+            "--label",
+            "raw-data",
+            "--overwrite",
+        ],
+    )
 }
 
 #[test]
@@ -744,6 +812,11 @@ fn get_local_reads_manifest_verified_literal_producer_input() {
 #[test]
 fn get_local_reads_literal_branch_input_outside_git() {
     read_literal_input("@branch");
+}
+
+#[test]
+fn get_local_reads_literal_uuid_input_without_attempt() {
+    read_literal_input("@uuid");
 }
 
 fn read_literal_input(token: &str) {

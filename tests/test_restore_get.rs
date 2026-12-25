@@ -2450,15 +2450,20 @@ fn restore_accepts_default_github_registrations_in_json_history() {
 
 #[test]
 fn empty_restore_refuses_explicit_zenodo_without_requests_or_clearing() {
-    refuse_empty_zenodo("zenodo:archive");
+    refuse_empty_restore("zenodo:archive", &["zenodo", "transport"]);
 }
 
 #[test]
 fn empty_restore_refuses_recorded_zenodo_without_requests_or_clearing() {
-    refuse_empty_zenodo("github:archive");
+    refuse_empty_restore("github:archive", &["zenodo", "transport"]);
 }
 
-fn refuse_empty_zenodo(destination: &str) {
+#[test]
+fn empty_restore_refuses_unknown_github_title_without_requests_or_clearing() {
+    refuse_empty_restore("github:missing", &["unknown github remote", "missing"]);
+}
+
+fn refuse_empty_restore(destination: &str, expected: &[&str]) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::write(
@@ -2492,14 +2497,35 @@ fn refuse_empty_zenodo(destination: &str) {
     assert!(server.finish().is_empty());
     assert_eq!(fs::read(file).unwrap(), b"edited");
     let error = failure(result).to_lowercase();
-    assert!(
-        error.contains("zenodo") && error.contains("transport"),
-        "{error}"
+    for &message in expected {
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn restore_refuses_unresolved_git_tag_before_release_lookup() {
+    refuse_recorded_release(
+        &[serde_json::json!({"repo":"owner/repo","tag":"team-@git-tag"})],
+        "@git-tag",
     );
 }
 
 #[test]
 fn restore_refuses_malformed_recorded_release_selectors_before_fallback() {
+    refuse_recorded_release(
+        &[
+            serde_json::json!({"repo":"owner/repo","tag":["team-a"]}),
+            serde_json::json!({"repo":"owner/repo","title":false}),
+            serde_json::json!({"repo":["owner/repo"]}),
+            serde_json::json!({"repo":"owner/repo","tag":" "}),
+            serde_json::json!({"repo":"owner/repo","title":"team\na"}),
+            serde_json::json!({"repo":"owner/repo/extra"}),
+        ],
+        "recorded",
+    );
+}
+
+fn refuse_recorded_release(definitions: &[serde_json::Value], expected: &str) {
     let (_temp, root) = github_project(&[("file.txt", "team")]);
     fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
     fs::create_dir_all(root.join(".projr/builds")).unwrap();
@@ -2518,14 +2544,7 @@ fn restore_refuses_malformed_recorded_release_selectors_before_fallback() {
             ),
         ],
     ));
-    for definition in [
-        serde_json::json!({"repo":"owner/repo","tag":["team-a"]}),
-        serde_json::json!({"repo":"owner/repo","title":false}),
-        serde_json::json!({"repo":["owner/repo"]}),
-        serde_json::json!({"repo":"owner/repo","tag":" "}),
-        serde_json::json!({"repo":"owner/repo","title":"team\na"}),
-        serde_json::json!({"repo":"owner/repo/extra"}),
-    ] {
+    for definition in definitions {
         let build = serde_json::json!({
             "version":"v1.2.4",
             "yml":{"remotes":{"github":{"archive":definition}}},
@@ -2536,7 +2555,7 @@ fn restore_refuses_malformed_recorded_release_selectors_before_fallback() {
         assert_eq!(fs::read(&file).unwrap(), b"edited", "{definition}");
         assert!(!root.join(".projr/manifests").exists());
         let error = failure(result);
-        assert!(error.to_lowercase().contains("recorded"), "{error}");
+        assert!(error.to_lowercase().contains(expected), "{error}");
     }
     let requests = server.finish();
     assert!(requests.is_empty(), "{requests:?}");
