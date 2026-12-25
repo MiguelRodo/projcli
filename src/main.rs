@@ -192,13 +192,8 @@ pub enum Commands {
         /// Clear final output immediately before/after analysis; preview never clears it.
         #[arg(long, value_parser = ["none", "pre", "post"])]
         output_clear_stage: Option<String>,
-        /// Replace the whole sequence with a JSON array of script paths, globs,
-        /// !exclusions, exclude or pipeline objects. [] keeps only outer hooks.
-        #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with = "pipeline")]
-        steps: Option<proj::pipeline::Steps>,
-        /// Comma-separated pipeline names or globs. With YAML steps, replace
-        /// the sequence and run pipeline hooks. Without YAML steps,
-        /// false selects no pipelines.
+        /// Pipelines to run (comma-separated names or globs under `pipelines`), or
+        /// `false` for none; replaces build.pipeline for this build.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Also send directories to the GitHub Release `archive` without selecting
@@ -234,19 +229,13 @@ pub enum Commands {
         /// Clear final output immediately before/after analysis; preview never clears it.
         #[arg(long, value_parser = ["none", "pre", "post"])]
         output_clear_stage: Option<String>,
-        /// Replace the whole sequence with a JSON array of script paths, globs,
-        /// !exclusions, exclude or pipeline objects. [] keeps only outer hooks.
-        #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with_all = ["pipeline", "scripts"])]
-        steps: Option<proj::pipeline::Steps>,
-        /// Comma-separated pipeline names or globs. With YAML steps, replace
-        /// the sequence and run pipeline hooks. Without YAML steps,
-        /// false selects no pipelines.
+        /// Pipelines to run (comma-separated names or globs under `pipelines`), or
+        /// `false` for none; replaces dev.pipeline and also runs the pipelines' hooks.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Scripts (paths, globs or `!exclusions`) in place of dev.scripts and
         /// build.scripts; they still combine with a selected pipeline. `--scripts`
         /// with no value runs no scripts.
-        /// Cannot be combined with YAML steps.
         #[arg(long, num_args = 0.., value_name = "SCRIPT")]
         scripts: Option<Vec<String>>,
         /// Renderer options per engine as a JSON object, like projr's args_engine:
@@ -329,13 +318,6 @@ fn parse_args_engine(text: &str) -> Result<serde_json::Value, String> {
     } else {
         Err("expected a JSON object".to_owned())
     }
-}
-
-fn parse_steps(text: &str) -> Result<proj::pipeline::Steps, String> {
-    // Use the configuration mapping visitor to reject duplicate JSON keys.
-    let entries: Vec<serde_yaml::Value> = serde_json::from_str(text)
-        .map_err(|error| format!("--steps requires a JSON array: {error}"))?;
-    serde_yaml::from_value(serde_yaml::Value::Sequence(entries)).map_err(|error| error.to_string())
 }
 
 fn parse_pipeline(text: &str) -> Result<proj::pipeline::Selection, String> {
@@ -679,7 +661,11 @@ pub enum IgnoreCommands {
         #[arg(long, value_enum, default_value_t = proj::IgnoreType::All)]
         r#type: proj::IgnoreType,
     },
-    /// Manually force paths to be tracked by removing them from ignores via negation
+    /// Append ! patterns. Only Git treats them as exceptions
+    ///
+    /// Use --type git for Git exceptions. Include excluded parent directories too.
+    /// In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to
+    /// include a file in an R package.
     Remove {
         /// One or more raw file or directory paths
         #[arg(required = true)]
@@ -1055,7 +1041,6 @@ fn main() {
             description,
             execution_dir,
             output_clear_stage,
-            steps,
             pipeline,
             archive_github,
             archive_local,
@@ -1113,7 +1098,6 @@ fn main() {
                         .transpose()
                         .expect("clap validates clear stage"),
                     &proj::BuildSelection {
-                        steps: steps.clone(),
                         pipeline: pipeline.clone(),
                         scripts: None,
                         archive: proj::one_off_archive::OneOffArchives {
@@ -1136,7 +1120,6 @@ fn main() {
             profile,
             execution_dir,
             output_clear_stage,
-            steps,
             pipeline,
             scripts,
             args_engine,
@@ -1154,7 +1137,6 @@ fn main() {
                         .transpose()
                         .expect("clap validates clear stage"),
                     &proj::BuildSelection {
-                        steps: steps.clone(),
                         pipeline: pipeline.clone(),
                         // projr trims entries and drops empty ones.
                         scripts: scripts.as_ref().map(|scripts| {
@@ -1198,8 +1180,12 @@ fn main() {
                 if let Some(root) = proj::root() {
                     if let Err(e) = proj::remove_manual_ignores(&root, paths, r#type.clone()) {
                         fail(format_args!("Error removing ignores: {}", e));
-                    } else {
+                    } else if matches!(r#type, proj::IgnoreType::Git) {
                         println!("Successfully removed paths from ignores");
+                    } else {
+                        println!(
+                            "In .Rbuildignore, ! is literal. Narrow or remove matching exclusions to include a path."
+                        );
                     }
                 } else {
                     fail(format_args!("Error finding project root"));

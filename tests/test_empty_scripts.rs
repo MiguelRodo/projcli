@@ -189,14 +189,7 @@ fn absent_dev_scripts_still_fall_back_to_build_scripts() {
 
 #[test]
 fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
-    for case in [
-        "discovery",
-        "hooks-only",
-        "explicit",
-        "excluded",
-        "steps",
-        "steps-excluded",
-    ] {
+    for case in ["discovery", "hooks-only", "explicit", "excluded"] {
         for clear in ["pre", "post", "never"] {
             let project = tempfile::tempdir().unwrap();
             let root = project.path();
@@ -207,8 +200,6 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
             fs::create_dir_all(&stage).unwrap();
             fs::write(stage.join("staged.csv"), b"unpublished").unwrap();
             let scripts = match case {
-                "steps" => "  steps: []\n",
-                "steps-excluded" => "  steps: ['!skip.py']\n",
                 "explicit" => "  scripts: []\n",
                 "excluded" => "  scripts: ['!skip.py']\n",
                 _ => "",
@@ -263,7 +254,7 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
 }
 
 #[test]
-fn a_pipeline_alone_runs_its_steps_unless_overridden_by_empty_steps() {
+fn an_empty_inline_list_still_runs_selected_pipeline_scripts_unless_disabled() {
     for (selection, disabled) in [
         ("analysis.py", false),
         ("analysis.py", true),
@@ -281,10 +272,11 @@ fn a_pipeline_alone_runs_its_steps_unless_overridden_by_empty_steps() {
                 r#"directories:
   output: {{path: results}}
 pipelines:
-  analyze: {{steps: [{selection}], hooks: {{pre: [prepare.py]}}}}
+  analyze: {{scripts: [{selection}], hooks: {{pre: [prepare.py]}}}}
 build:
   git: false
-  steps: [{{pipeline: analyze}}]
+  scripts: []
+  pipeline: analyze
   clear-output: pre
 "#
             ),
@@ -300,7 +292,7 @@ build:
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
         command.args(["build", "--non-interactive"]);
         if disabled {
-            command.args(["--steps", "[]"]);
+            command.args(["--pipeline", "false"]);
         }
         let result = command
             .current_dir(root)
