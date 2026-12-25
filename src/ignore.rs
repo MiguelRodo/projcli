@@ -105,82 +105,60 @@ pub(crate) fn update_ignores_for_generated(
         .map(|(label, dir)| (dir.path.clone(), dir.ignore.clone(), label.clone()));
     for (path, ignore, label) in directories.chain(destinations) {
         let label = &label;
-        crate::yml::validate_ignore(&ignore)?;
-        // Collect ignores based on the ignore config
-        let (should_git, should_rbuild) = match &ignore {
-            IgnoreConfig::Unspecified if label.eq_ignore_ascii_case("output-r-data") => {
-                (false, false)
-            }
-            IgnoreConfig::Unspecified => {
-                let scripts = crate::script_selection::is_scripts(label);
-                let path = validated.get_path(project_root, label)?;
-                let package_source = path
-                    .strip_prefix(project_root)
-                    .ok()
-                    .and_then(|path| path.components().next())
-                    .is_some_and(|part| {
-                        ["R", "man", "inst", "src", "data", "tests", "vignettes"]
-                            .iter()
-                            .any(|name| part.as_str().eq_ignore_ascii_case(name))
-                    });
-                (!scripts, !(scripts && package_source))
-            }
-            IgnoreConfig::Single(s) => {
-                let s = s.to_lowercase();
-                (s == "all" || s == "git", s == "all" || s == "rbuild")
-            }
-            IgnoreConfig::Multiple(vec) => {
-                let lower_vec: Vec<String> = vec.iter().map(|s| s.to_lowercase()).collect();
-                (
-                    lower_vec.contains(&"all".to_string())
-                        || lower_vec.contains(&"git".to_string()),
-                    lower_vec.contains(&"all".to_string())
-                        || lower_vec.contains(&"rbuild".to_string()),
-                )
-            }
+        let (git, rbuild) = ignore.targets()?;
+        let data = label.eq_ignore_ascii_case("output-r-data");
+        let scripts = crate::script_selection::is_scripts(label);
+        let should_git = git.unwrap_or(!data && !scripts);
+        let anchored = project_root.join(&path);
+        let directory = if path
+            .components()
+            .any(|part| part == camino::Utf8Component::ParentDir)
+        {
+            let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
+            camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?
+        } else {
+            anchored
         };
-
-        if should_git || should_rbuild {
-            let path_str_opt = if path.is_absolute() {
-                // Only process if it is within the project root
-                if let Ok(rel_path) = path.strip_prefix(project_root) {
-                    Some(rel_path.as_str().to_string())
-                } else {
-                    None
-                }
-            } else {
-                Some(path.as_str().to_string())
-            };
-
-            if let Some(path_str) = path_str_opt {
-                let path_str = if cfg!(windows) {
-                    path_str.replace('\\', "/")
-                } else {
-                    path_str
-                };
-                if should_git {
-                    let literal = path_str
-                        .chars()
-                        .flat_map(|character| {
-                            if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                                vec!['\\', character]
-                            } else {
-                                vec![character]
-                            }
-                        })
-                        .collect::<String>();
-                    let git_pattern = format!("{}/**", literal.trim_end_matches('/'));
-                    git_dirs.push(git_pattern);
-                }
-                if should_rbuild {
-                    let rbuild_pattern =
-                        format!("^{}/$", regex::escape(path_str.trim_end_matches('/')));
-                    rbuild_dirs.push(rbuild_pattern);
-                    let rbuild_pattern_2 =
-                        format!("^{}$", regex::escape(path_str.trim_end_matches('/')));
-                    rbuild_dirs.push(rbuild_pattern_2);
-                }
-            }
+        let Ok(relative) = directory.strip_prefix(project_root) else {
+            continue;
+        };
+        let should_rbuild = rbuild.unwrap_or_else(|| {
+            let package_source = relative.components().next().is_some_and(|part| {
+                ["R", "man", "inst", "src", "data", "tests", "vignettes"]
+                    .iter()
+                    .any(|name| part.as_str().eq_ignore_ascii_case(name))
+            });
+            !(data || scripts && package_source)
+        });
+        if !should_git && !should_rbuild {
+            continue;
+        }
+        let path_str = relative
+            .iter()
+            .filter(|part| *part != ".")
+            .collect::<Vec<_>>()
+            .join("/");
+        // A root-only mapping must never produce a catch-all Git rule.
+        if path_str.is_empty() {
+            continue;
+        }
+        if should_git {
+            let literal = path_str
+                .chars()
+                .flat_map(|character| {
+                    if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
+                        vec!['\\', character]
+                    } else {
+                        vec![character]
+                    }
+                })
+                .collect::<String>();
+            git_dirs.push(format!("{literal}/**"));
+        }
+        if should_rbuild {
+            let literal = regex::escape(&path_str);
+            rbuild_dirs.push(format!("^{literal}/$"));
+            rbuild_dirs.push(format!("^{literal}$"));
         }
     }
 
@@ -278,18 +256,8 @@ pub(crate) fn update_ignores_for_generated(
         if !crate::script_selection::is_scripts(label) {
             continue;
         }
-        let auto_git = match &directory.ignore {
-            IgnoreConfig::Unspecified => true,
-            IgnoreConfig::Single(value) => ["all", "git"]
-                .iter()
-                .any(|allowed| value.eq_ignore_ascii_case(allowed)),
-            IgnoreConfig::Multiple(values) => values.iter().any(|value| {
-                ["all", "git"]
-                    .iter()
-                    .any(|allowed| value.eq_ignore_ascii_case(allowed))
-            }),
-        };
-        if !auto_git {
+        let (git, _) = directory.ignore.targets()?;
+        if git == Some(false) {
             continue;
         }
         let source = validated.get_path(project_root, label)?;
@@ -317,19 +285,39 @@ pub(crate) fn update_ignores_for_generated(
             }
         }
     }
-    let gitignore_path = project_root.join(".gitignore");
-    update_ignore_file(&gitignore_path, git_dirs, git_ignores, GIT_STARTER)?;
-
+    let mut targets = vec![(
+        project_root.join(".gitignore"),
+        git_dirs,
+        git_ignores,
+        GIT_STARTER,
+    )];
     let rbuildignore_path = project_root.join(".Rbuildignore");
     if project_root.join("DESCRIPTION").exists() || rbuildignore_path.exists() {
-        update_ignore_file(
-            &rbuildignore_path,
+        targets.push((
+            rbuildignore_path,
             rbuild_dirs,
             rbuild_ignores,
             RBUILD_STARTER,
-        )?;
+        ));
+    }
+    // Validate both sets before changing either file.
+    for (_, directories, others, _) in &targets {
+        for rule in directories.iter().chain(others) {
+            validate_rule(rule)?;
+        }
+    }
+    for (path, directories, others, starter) in targets {
+        update_ignore_file(&path, directories, others, starter)?;
     }
 
+    Ok(())
+}
+
+fn validate_rule(rule: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !rule.contains(['\r', '\n', '\0']),
+        "Ignore rule contains a line break or NUL byte: {rule:?}"
+    );
     Ok(())
 }
 
