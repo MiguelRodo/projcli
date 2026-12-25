@@ -715,7 +715,7 @@ Figure&nbsp;1: Released overview. Open the stage details below for conditions an
 <div aria-describedby="fig-lifecycle-pre-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
 
-<pre class="mermaid mermaid-js" data-fig-alt="Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation." data-label="fig-lifecycle-pre">%%{init: {"htmlLabels": false}}%%
+<pre class="mermaid mermaid-js" data-fig-alt="Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation." data-label="fig-lifecycle-pre">%%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
@@ -729,7 +729,7 @@ flowchart TB
   P["Source: create missing GitHub&lt;br/&gt;Releases (pending note)"]
   O["Source: register one-off archives&lt;br/&gt;under remotes in base _projr.yml&lt;br/&gt;(restored on failure)"]
   Q["Source: protect version metadata&lt;br/&gt;Check temporary storage against&lt;br/&gt;build trees and fetch destinations&lt;br/&gt;Plan verified build.source downloads&lt;br/&gt;Local edits stop the build"]
-  I["Source: install fetched raw inputs&lt;br/&gt;(kept if the build later fails)"]
+  I["Source: install fetched raw inputs&lt;br/&gt;(kept if the build later fails)&lt;br/&gt;Remove private downloads"]
   F["Source: repair preview VERSION&lt;br/&gt;if it matches the last BUILDLOG release;&lt;br/&gt;[R] enumerate and capture managed&lt;br/&gt;recovery state before controlled&lt;br/&gt;writes"]
   G["[R] Run configured start hooks"]
   T["Source: check post-only renv&lt;br/&gt;dependencies under recovery"]
@@ -759,7 +759,7 @@ Figure&nbsp;2: Released pre-build order.
 <li>In current source, preflight rejects a system temporary directory at or under the project root when generating <code>package</code> without a Git commit. R reads the live project while recovery copies still exist.</li>
 <li>Development source (projr 0.9 remotes slice): destination placeholders resolve once with the run version and are frozen; production builds then check selected archive versions (<code>build.restrictions.not_behind_remote</code>, read-only) and stop before recovery capture and start hooks when a proposed version is not newer. For push-first builds, preflight reads history and selected files under one writer claim per existing local <code>latest</code> destination. It releases the claim before hooks. A busy claim stops preflight, and absent destinations stay absent. After preflight and recovery capture, just before hooks, missing GitHub Releases are created with a pending note (projr 0.9 order); a later failure keeps them, possibly empty, and successful publication replaces the note. This is not in any published preview.</li>
 <li>Development source (projr 0.9 one-off archives): <code>--archive-local</code> and <code>--archive-github</code> add the title <code>archive</code> to the selected destinations during configuration validation, so placeholders, the archive version check and Release creation treat it like any <code>build.dest</code> selection. After Release creation and inside the recovery scope, <code>remotes.&lt;type&gt;.archive</code> is registered in the base <code>_projr.yml</code> (projr <code>.build_pre_register_archives</code>); a failure before distribution restores the file’s exact bytes. The frozen plan is not reread.</li>
-<li>Development source (projr 0.9 <code>build.source</code> slice): after the archive version check, production builds plan their <code>build.source</code> fetches (projr <code>R/build.R:563-566</code>). Before staging, projcli checks temporary storage against the selected build trees and fetch destinations. It rejects input destinations that overlap the targets of <code>VERSION</code> or <code>DESCRIPTION</code> links or contain directories those links need to traverse before <code>..</code>. Remote metadata is read and needed files are downloaded and MD5-verified into private staging, and local edits since the last fetch stop the build there. The fetched inputs are installed after the optional R snapshot and immediately before start hooks (projr <code>R/build.R:597</code>); raw directories are not managed state, so a later failure keeps them, as in projr. Development builds fetch only with <code>dev.source: true</code> (decision D3). Not in any published preview.</li>
+<li>Development source (projr 0.9 <code>build.source</code> slice): after the archive version check, production builds plan their <code>build.source</code> fetches (projr <code>R/build.R:563-566</code>). Before staging, projcli checks temporary storage against the selected build trees and fetch destinations. It rejects input destinations that overlap the targets of <code>VERSION</code> or <code>DESCRIPTION</code> links or contain directories those links need to traverse before <code>..</code>. Remote metadata is read and needed files are downloaded and MD5-verified into private staging, and local edits since the last fetch stop the build there. The fetched inputs are installed after the optional R snapshot (projr <code>R/build.R:597</code>). The build removes the private downloads before start hooks. Cleanup failure stops the build. Installed raw inputs survive this and later failures because recovery excludes raw directories. Development builds fetch only with <code>dev.source: true</code> (decision D3). Not in any published preview.</li>
 <li>Start/end refer to the existing pre/both and post/both hook sets, not new hook types. Their placement follows the controlled lifecycle shown here.</li>
 <li>Recovery capture must precede hooks and managed mutations. Cache/staging setup, supported renderer preparation and permitted metadata/ignore work finish before the final pre-clear gate. No new metadata/provenance record is implied here.</li>
 <li>A script’s working directory is separate from project identity. Native cwd with an explicit project override, safe resource targets and render-context path presentation are included in preview.2.</li>
@@ -1164,11 +1164,13 @@ Figure&nbsp;9: Preview.4 ownership surrounds the existing lifecycle.
 <div aria-describedby="fig-lifecycle-local-diagnostics-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
 
-<pre class="mermaid mermaid-js" data-fig-alt="After an owned production failure, possible distribution keeps ordinary Git evidence. Earlier failures retain a local-only diagnostic after recovery." data-label="fig-lifecycle-local-diagnostics">%%{init: {"htmlLabels": false}}%%
+<pre class="mermaid mermaid-js" data-fig-alt="At publication, failures keep ordinary attempt evidence. A cleanup error after local completion keeps the single completed record. Earlier failures retain a local diagnostic after recovery." data-label="fig-lifecycle-local-diagnostics">%%{init: {"htmlLabels": false}}%%
 flowchart TB
-  A["Owned production attempt fails"] --&gt; B{"Distribution may have started?"}
-  B --&gt;|"Yes"| C["Preserve ordinary attempt / Git receipt evidence"]
-  B --&gt;|"No"| D["Restore captured managed state before action entry"]
+  A["Owned production attempt fails"] --&gt; B{"Publication boundary reached?"}
+  B --&gt;|"Yes"| C["Preserve local release and attempt evidence&lt;br/&gt;even if backup cleanup failed before staging or sending"]
+  B --&gt;|"No"| L{"Local completion already recorded?"}
+  L --&gt;|"Yes"| K["Report cleanup error and keep one completed local record"]
+  L --&gt;|"No"| D["Restore captured managed state before action entry"]
   D --&gt; E["Retain local-only diagnostic; no successful release claim"]
   E --&gt; F["History: failed, local_only; Git excludes only diagnostics"]
 </pre>
@@ -1181,6 +1183,7 @@ Figure&nbsp;10: Development source: production failure evidence follows the exis
 </div>
 </div>
 </div>
+<p>At the publication boundary, the build removes its private recovery copy before staging or sending. Cleanup may remove only part of the backup. If it fails, the build stops there and preserves the local release. This branch does not prove that a commit or transfer took place.</p>
 <p>Diagnostics use opaque IDs and coarse stages, never copied exception text or credentials. Rejected ownership creates no competing log. Previews are unchanged. Successful and distributed-failure Git history stays enabled as agreed. No automatic pruning, stronger hook enforcement or crash recovery is introduced. The integrated M2 driver checks visible local diagnostics and exact last-good state; real repository tests check Git exclusion and successful-record tracking.</p>
 </section>
 <section id="development-source-registry-overlay" class="level2">
