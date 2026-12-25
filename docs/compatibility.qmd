@@ -84,6 +84,12 @@ claim one.
   guard leaves Git staging unchanged. All 129 selected Linux tests passed,
   including the unselected raw control. All six staging and CAS probes and
   six include probes passed, along with 48 Rustdoc examples (four ignored).
+- **Round 3.** Six of twelve Linux controls copied private files into staged
+  results on `82eee69`. Inventory selection alone missed includes in previews
+  and builds with output disabled. Check the physical sources in the frozen
+  include plan before creating private files. The regression covers configured
+  raw inputs, staged output and docs, and successful sibling controls in both
+  modes.
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
   The guard compares canonical paths. It cannot detect another mount of a
   subdirectory under a different path or control temporary files created by

@@ -457,7 +457,10 @@ capture, choose sealing points or complete the unfinished build-record work.
 
 CSV capture is released in preview.3. Released diagrams above
 retain their status. Production with output_run enabled adds these points without
-changing clear/analysis adjacency; preview skips CSV capture.
+changing clear/analysis adjacency. Previews and builds with output disabled
+skip CSV capture but still check the temporary directory against their include
+sources before hooks. These modes copy raw inputs and staged managed sources
+into staged results.
 
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
@@ -465,7 +468,7 @@ changing clear/analysis adjacency; preview skips CSV capture.
 %%| fig-alt: "Check temporary storage and validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  T["Check system temporary directory<br/>against inventory, includes,<br/>promotion and CAS/Xet sources"] --> A["Validate existing CSV history"]
+  T["Check system temporary directory<br/>against planned include sources,<br/>inventory, promotion and CAS/Xet"] --> A["Validate existing CSV history"]
   A --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]

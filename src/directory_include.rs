@@ -240,6 +240,13 @@ impl Includes {
         Ok(())
     }
 
+    /// Physical source trees selected for copying in this build mode.
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &Utf8Path> {
+        self.reserved
+            .iter()
+            .filter_map(|entry| entry.source.as_deref())
+    }
+
     /// Restrict rollback to production ownership records; safe results survive previews and failures.
     pub(crate) fn manages_final(&self) -> bool {
         self.reserved

@@ -346,10 +346,13 @@ Choose a system temporary directory **outside the Git worktree and all
 input, staging and publication trees**. For example, use a private temporary
 directory under your home folder if it lies outside those trees.
 
-On the development branch, production builds stop before hooks if the
-temporary directory is inside a directory selected for inventory, an output
-include, staged output promotion or CAS/Xet publication. An included or
-published source can be copied even with `hash: false`. Keep other mounts of
+On the development branch, builds and previews stop before hooks if the
+temporary directory is inside a source selected for an output include.
+Previews and builds with `output_run: false` copy raw inputs from their
+configured paths and managed outputs and docs from the selected version’s
+staging tree. Production builds also check sources selected for inventory,
+promotion or CAS/Xet publication. An included or published source can be
+copied even with `hash: false`. Keep other mounts of
 the same temporary directory outside those trees too. This check leaves
 Git staging rules unchanged. Existing cache and output safeguards still apply.
 

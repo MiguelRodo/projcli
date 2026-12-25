@@ -234,10 +234,15 @@ build: {scripts: [], git: false, hooks: {pre: [start.py]}}
         let output = build.output().unwrap();
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
-        assert!(
-            error.contains(&format!("inventoried or included directory '{label}'")),
-            "{error}"
-        );
+        assert!(error.contains("temporary directory overlaps"), "{error}");
+        if include {
+            assert!(error.contains("directory include source"), "{error}");
+        } else {
+            assert!(
+                error.contains(&format!("inventoried directory '{label}'")),
+                "{error}"
+            );
+        }
         assert!(!root.join("ran").exists());
         assert!(!root.join(".projr/manifests").exists());
         assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-4\n");
@@ -246,6 +251,49 @@ build: {scripts: [], git: false, hooks: {pre: [start.py]}}
             fs::read(root.join("released/result.csv")).unwrap(),
             b"hello"
         );
+    }
+}
+
+#[test]
+fn staged_includes_check_only_the_selected_sources_before_private_writes() {
+    for (mode, version) in [("build", "v1.2.4"), ("build-dev", "v1.2.3-4")] {
+        for label in ["raw", "output-data", "docs"] {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().canonicalize().unwrap();
+            fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
+            fs::write(root.join("_projr.yml"), format!(
+                "directories:\n  {label}: {{path: input}}\n  output: {{path: final, include: {label}}}\nbuild: {{scripts: [], git: false, output_run: false}}\ndev: {{scripts: []}}\n"
+            )).unwrap();
+            let stage = root.join(".projr").join(version);
+            let source = if label == "raw" {
+                root.join("input")
+            } else {
+                stage.join(label)
+            };
+            let scratch = source.join("work");
+            fs::create_dir_all(&scratch).unwrap();
+            fs::write(source.join("sample"), b"ordinary").unwrap();
+            let run = |temp: &Path| {
+                command(&root, mode)
+                    .env("TMPDIR", temp)
+                    .env("TMP", temp)
+                    .env("TEMP", temp)
+                    .output()
+                    .unwrap()
+            };
+            let rejected = run(&scratch);
+            let error = String::from_utf8_lossy(&rejected.stderr);
+            assert!(!rejected.status.success());
+            assert!(error.contains("directory include source"), "{error}");
+            let dest = stage.join("output").join(label);
+            assert!(!dest.exists());
+            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-4\n");
+            let sibling = root.join("scratch");
+            fs::create_dir(&sibling).unwrap();
+            success(run(&sibling));
+            assert_eq!(fs::read(dest.join("sample")).unwrap(), b"ordinary");
+            assert!(!root.join("final").exists());
+        }
     }
 }
 

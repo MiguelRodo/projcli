@@ -264,11 +264,12 @@ fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&
     })
 }
 
-/// Reject private storage under any tree the production build inventories or copies.
+/// Reject private storage under any tree the build inventories or copies.
 pub(crate) fn validate_temporary_directory<'a>(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
-    include_order: &[(String, Vec<String>)],
+    includes: &crate::directory_include::Includes,
+    is_dev: bool,
     transfer_sources: impl Iterator<Item = &'a camino::Utf8PathBuf>,
 ) -> anyhow::Result<()> {
     let temporary = fs::canonicalize(std::env::temp_dir())
@@ -281,15 +282,17 @@ pub(crate) fn validate_temporary_directory<'a>(
         );
         Ok(())
     };
+    // Includes still copy into staging during previews and output-disabled builds.
+    for source in includes.sources() {
+        check(source).with_context(|| format!("Cannot use directory include source {source}"))?;
+    }
+    if is_dev {
+        return Ok(());
+    }
     if config.output_run.unwrap_or(true) {
-        // Includes copy entire source trees even when both labels disable hashing.
-        let included = include_order
-            .iter()
-            .flat_map(|(_, sources)| sources.iter().map(String::as_str));
-        for label in build_labels(config).map(|(label, _)| label).chain(included) {
-            check(&config.get_path(root, label)?).with_context(|| {
-                format!("Cannot use inventoried or included directory '{label}'")
-            })?;
+        for (label, _) in build_labels(config) {
+            check(&config.get_path(root, label)?)
+                .with_context(|| format!("Cannot use inventoried directory '{label}'"))?;
         }
     }
     // Legacy local CAS uses configured content directly, without a tree plan.

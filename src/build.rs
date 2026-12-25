@@ -921,23 +921,29 @@ pub fn build_project_with_policies(
                 staged_outputs.push((staged, config.get_path(project_root, label)?));
             }
         }
-        if !is_dev {
-            let publication_sources = cas_trees
+        let includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            &version_stage,
+            output_build,
+        )?;
+        let publication_sources = cas_trees
+            .iter()
+            .flat_map(|target| &target.labels)
+            .chain(github_cas.iter().flat_map(|target| &target.sources))
+            .chain(xet.iter().flat_map(|target| &target.sources))
+            .chain(github_xet.iter().flat_map(|target| &target.sources));
+        crate::manifest::validate_temporary_directory(
+            project_root,
+            &config,
+            &includes,
+            is_dev,
+            staged_outputs
                 .iter()
-                .flat_map(|target| &target.labels)
-                .chain(github_cas.iter().flat_map(|target| &target.sources))
-                .chain(xet.iter().flat_map(|target| &target.sources))
-                .chain(github_xet.iter().flat_map(|target| &target.sources));
-            crate::manifest::validate_temporary_directory(
-                project_root,
-                &config,
-                &include_order,
-                staged_outputs
-                    .iter()
-                    .map(|(staged, _)| staged)
-                    .chain(publication_sources.map(|(_, source)| source)),
-            )?;
-        }
+                .map(|(staged, _)| staged)
+                .chain(publication_sources.map(|(_, source)| source)),
+        )?;
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
@@ -1023,13 +1029,6 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
-        let includes = crate::directory_include::Includes::capture(
-            project_root,
-            &config,
-            include_order,
-            &version_stage,
-            output_build,
-        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
