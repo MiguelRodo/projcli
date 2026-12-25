@@ -833,13 +833,18 @@ Validation errors: a remote not under `remotes`, an ambiguous title (use
 per-remote entry, unquoted or malformed versions, values outside the table, a
 `content` label that is not a declared raw directory, and CAS or Xet stores. A
 label supplied by two remotes, or two overlapping directories, fails when the
-fetch is planned. A profile or local layer's `build.source` replaces the lower
-value whole.
+fetch is planned. Keep every selected raw directory outside every selected
+local archive and keep the archives outside the raw directories. This includes
+archives supplying other labels. A profile or local layer's `build.source`
+replaces the lower value whole.
 
 Production builds fetch before start hooks; development builds only with
 `dev.source: true`. The last fetch of each label is recorded in the Git-ignored
-`.projr/source/<label>.json`, projr's format; a file changed locally since then
-is a conflict. See [proj source](cli/source.qmd).
+`.projr/source/<label>.json`. A local edit the fetch would overwrite or remove
+is a conflict. Development source adds a `source_id` digest to archive and
+download records. With `if-change`, changing the resolved archive or selected
+Zenodo ZIPs requires a fresh check even at the same version. Older pins need
+one successful check before offline reuse. See [proj source](cli/source.qmd).
 
 Local development sources use `remotes.project.<title>` with `path`, optional
 producer `profile`, `stage: dev` and ordinary `get` settings. Select them by

@@ -911,6 +911,13 @@ pub fn build_project_with_policies(
             !version_stage.try_exists()? || version_stage.is_dir(),
             "Build staging path is not a directory: {version_stage}"
         );
+        // Recovery can replace managed outputs even in a preview.
+        let managed_outputs = config
+            .directories
+            .keys()
+            .filter(|label| crate::paths::is_managed_output(label))
+            .map(|label| config.get_path(project_root, label))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let mut staged_outputs = Vec::new();
         if output_build && run_analysis {
             for label in config
@@ -960,6 +967,7 @@ pub fn build_project_with_policies(
             &config,
             Some(&profile_text),
             &source_targets,
+            managed_outputs.iter().chain([&version_stage]).cloned(),
             crate::get::ReadCredentials::Registered(&environment),
         )?;
         let run_context = crate::run_context::ContextFile::capture(
@@ -1196,11 +1204,11 @@ pub fn build_project_with_policies(
                 managed.push(entry.path());
             }
         }
-        for (label, _) in &config.directories {
-            if crate::paths::is_managed_output(label) {
-                managed.push(config.get_path(project_root, label)?.into_std_path_buf());
-            }
-        }
+        managed.extend(
+            managed_outputs
+                .into_iter()
+                .map(camino::Utf8PathBuf::into_std_path_buf),
+        );
         let root_identity = crate::path_safety::resolve_path(project_root.as_std_path(), false)?;
         for input in &selected_sources {
             // Reject links along the original path before canonicalizing its namespace.
