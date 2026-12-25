@@ -88,6 +88,7 @@ impl Definition {
         let files = match map.get("files") {
             None | Some(Value::Null) => None,
             Some(Value::String(name)) => Some(vec![name.clone()]),
+            Some(Value::Array(names)) if names.is_empty() => None,
             Some(Value::Array(names)) => Some(
                 names
                     .iter()

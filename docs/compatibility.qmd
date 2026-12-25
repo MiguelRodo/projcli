@@ -1325,6 +1325,14 @@ causes and data-preservation checks over cosmetic rewriting.
   test assumed a switch discarded the previous producer's files. It now
   checks both files' bytes in both directions and retains its lookup,
   offline pin, record and BUILDLOG assertions. Post-fix CI is pending.
+- **Ponytail review, round 8.** CI run `51760385460` on `f3a2d0f` showed
+  that `files: []` let Zenodo sync delete an unchanged `data.csv` after a
+  tagged one-file fetch. Following projr 0.27.0 at the pin above
+  (`R/remote-download.R:71–81`), the shared parser now treats an empty list
+  like omitted or null `files`, selecting every listed file. Nonempty lists
+  retain filename and duplicate checks. The loopback test
+  `records_select_files_verify_md5_and_send_the_token_only_to_the_api`
+  checks both files' bytes and the two-entry record. Post-fix CI is pending.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the
