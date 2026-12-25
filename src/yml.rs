@@ -78,8 +78,7 @@ pub struct ProjConfig {
     pub parameters: serde_yaml::Value,
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// Only base and local files select projr profiles. Named files may set
-    /// `profile.quarto`. Each layer is validated when read.
+    /// projr `profile` key (default and local files only); validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -320,8 +319,6 @@ pub struct BuildConfig {
     pub source: Option<Value>,
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
-    /// Ordered script selectors and pipeline references. An empty list disables discovery.
-    pub steps: Option<crate::pipeline::Steps>,
     #[serde(default)]
     pub hooks: HooksConfig,
     /// projr `build.pipeline`: names or globs under `pipelines`, or `false`.
@@ -401,25 +398,9 @@ pub struct CiteFiles {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HooksConfig {
-    #[serde(default, deserialize_with = "hook_list")]
     pub pre: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "hook_list")]
     pub post: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "hook_list")]
     pub both: Option<Vec<String>>,
-}
-
-// Preserve literal hook paths in existing lists, including leading spaces.
-fn hook_list<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<String>>, D::Error> {
-    match Option::<Value>::deserialize(deserializer)? {
-        None => Ok(None),
-        Some(Value::String(path)) => Ok(Some(vec![path])),
-        Some(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(serde::de::Error::custom),
-    }
 }
 
 /// Production-build restrictions using projr's `build.restrictions` keys.
@@ -570,7 +551,7 @@ where
         .map(Some)
 }
 
-pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
+fn script_entry(entry: Value) -> Result<String, &'static str> {
     match entry {
         // projr trims entries (`.scripts_get_final`).
         Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
@@ -592,8 +573,6 @@ pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
 pub struct DevConfig {
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
-    /// Ordered script selectors and pipeline references. An empty list disables discovery.
-    pub steps: Option<crate::pipeline::Steps>,
     pub hooks: Option<HooksConfig>,
     /// projr `dev.pipeline`; when omitted, development builds inherit
     /// `build.pipeline`'s scripts but not its hooks.
@@ -829,28 +808,8 @@ impl ProjConfig {
         project_root: &Utf8Path,
         is_dev: bool,
     ) -> anyhow::Result<ValidatedConfig> {
-        self.resolve_configuration(project_root, is_dev, true)
-    }
-
-    /// Resolve selection settings without inspecting executables or publication stores.
-    pub(crate) fn selection_config(
-        &self,
-        root: &Utf8Path,
-        is_dev: bool,
-    ) -> anyhow::Result<ValidatedConfig> {
-        self.resolve_configuration(root, is_dev, false)
-    }
-
-    fn resolve_configuration(
-        &self,
-        project_root: &Utf8Path,
-        is_dev: bool,
-        preflight: bool,
-    ) -> anyhow::Result<ValidatedConfig> {
         validate_clear_output(self.build.clear_output.as_deref())?;
-        if preflight {
-            self.config.r.executable(project_root)?;
-        }
+        self.config.r.executable(project_root)?;
         let mut resolved = HashMap::new();
         crate::path_safety::validate_directory_labels(self.directories.keys().map(String::as_str))?;
         crate::paths::selected_cache(
@@ -997,9 +956,6 @@ impl ProjConfig {
             old_dev_remove: self.dev.old_dev_remove,
             parameters: self.parameters.clone(),
         };
-        if !preflight {
-            return Ok(validated);
-        }
         let ordinary = crate::publication::configured(
             project_root,
             destinations.local.as_ref(),
@@ -1325,8 +1281,7 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named files may set `profile.quarto`. Only base and local files may select
-/// projr profiles. Reading never modifies project files.
+/// Named profile files cannot set the `profile` key. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
@@ -1341,24 +1296,7 @@ pub fn get_combined_layers(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
 ) -> anyhow::Result<(Value, Vec<Value>)> {
-    checked_layers(explicit_profile, base_dir, base_layer(base_dir)?)
-}
-
-/// Read the existing base, distinguishing absence from an empty file.
-pub(crate) fn base_layer(base_dir: &Utf8Path) -> anyhow::Result<Option<Value>> {
-    base_configuration_path(base_dir)?
-        .as_deref()
-        .map(read_configuration_file)
-        .transpose()
-}
-
-/// Merge and validate the selected layers over a disk or in-memory base.
-pub(crate) fn checked_layers(
-    explicit_profile: Option<&str>,
-    base_dir: &Utf8Path,
-    base: Option<Value>,
-) -> anyhow::Result<(Value, Vec<Value>)> {
-    let (merged, layers) = load_layers(explicit_profile, base_dir, base)?;
+    let (merged, layers) = load_layers(explicit_profile, base_dir)?;
     for layer in &layers {
         if let Some(policy) = layer.pointer("/build/clear-output") {
             validate_clear_output(Some(
@@ -1375,10 +1313,12 @@ pub(crate) fn checked_layers(
 fn load_layers(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
-    base: Option<Value>,
 ) -> anyhow::Result<(Value, Vec<Value>)> {
     let mut layers = Vec::new();
-    let mut base_val = base.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let mut base_val = match base_configuration_path(base_dir)? {
+        Some(path) => read_configuration_file(&path)?,
+        None => Value::Object(serde_json::Map::new()),
+    };
     layers.push(base_val.clone());
     let profiles = if let Some(explicit) = explicit_profile {
         explicit
@@ -1401,10 +1341,8 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none_or(|key| key
-                    .as_object()
-                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
-                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
+                layer.get("profile").is_none(),
+                "The profile key is read only from the default and local files, not from {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1418,23 +1356,6 @@ fn load_layers(
     }
     layers.reverse();
     Ok((base_val, layers))
-}
-
-/// Read Quarto settings independently of projr selection, in active layer order.
-/// A null inherits, while an explicit empty list clears lower-priority settings.
-pub(crate) fn configured_quarto_profiles(
-    root: &Utf8Path,
-    active: &str,
-) -> anyhow::Result<Vec<String>> {
-    let (_, layers) = load_layers(Some(active), root, base_layer(root)?)?;
-    for layer in layers {
-        if let Some(key) = layer.get("profile")
-            && key.get("quarto").is_some_and(|value| !value.is_null())
-        {
-            return Ok(crate::profile::parse_profile_key(key)?.quarto);
-        }
-    }
-    Ok(Vec::new())
 }
 
 /// Returns the selected merged configuration without creating files or directories.
@@ -1456,7 +1377,7 @@ pub fn merged_configuration_from(
     let (combined, _) = if check {
         get_combined_layers(Some(&profiles), root)?
     } else {
-        load_layers(Some(&profiles), root, base_layer(root)?)?
+        load_layers(Some(&profiles), root)?
     };
     anyhow::ensure!(
         combined.is_object(),
@@ -1794,13 +1715,6 @@ build:
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn scalar_and_list_hooks_preserve_literal_paths() {
-        let hooks: HooksConfig = serde_yaml::from_str("pre: ' a.py'\npost: [' a.py']").unwrap();
-        assert_eq!(hooks.pre, Some(vec![" a.py".to_string()]));
-        assert_eq!(hooks.post, hooks.pre);
     }
 
     #[test]

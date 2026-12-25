@@ -44,14 +44,6 @@ A failed publication can follow successful local analysis. `command_failed` is
 not a rollback or retry instruction: inspect local state/diagnostics before retrying.
 No analysis-free publication retry or successful release record is invented here.
 
-## Offline build selection
-
-Development source advertises `build-plan` in `machine_commands` and maps
-it to `plan` in `queries`. For example, `proj --machine build-plan --dev`
-returns the [offline build plan](cli/build.qmd#offline-build-plan) in
-`result.plan`. Selection failures use `query_failed`. The query runs
-directly without launching a build worker.
-
 ## Read-only local remote versions
 
 Current source adds remote versions to capability negotiation, independently of

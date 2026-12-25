@@ -189,14 +189,7 @@ fn absent_dev_scripts_still_fall_back_to_build_scripts() {
 
 #[test]
 fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
-    for case in [
-        "discovery",
-        "hooks-only",
-        "explicit",
-        "excluded",
-        "steps",
-        "steps-excluded",
-    ] {
+    for case in ["discovery", "hooks-only", "explicit", "excluded"] {
         for clear in ["pre", "post", "never"] {
             let project = tempfile::tempdir().unwrap();
             let root = project.path();
@@ -207,8 +200,6 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
             fs::create_dir_all(&stage).unwrap();
             fs::write(stage.join("staged.csv"), b"unpublished").unwrap();
             let scripts = match case {
-                "steps" => "  steps: []\n",
-                "steps-excluded" => "  steps: ['!skip.py']\n",
                 "explicit" => "  scripts: []\n",
                 "excluded" => "  scripts: ['!skip.py']\n",
                 _ => "",

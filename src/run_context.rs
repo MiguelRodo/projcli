@@ -21,7 +21,7 @@ struct RunContext {
     profiles: Vec<String>,
     #[serde(default)]
     always_profiles: Vec<String>,
-    /// Configured Quarto render profiles frozen before hooks (empty for nonempty QUARTO_PROFILE).
+    /// Configured Quarto render profiles frozen before hooks (empty when QUARTO_PROFILE is set).
     #[serde(default)]
     quarto_profiles: Vec<String>,
     directories: BTreeMap<String, Utf8PathBuf>,
@@ -386,6 +386,25 @@ pub(crate) fn build_profiles(
         active: with_always(&selected, &always)?,
         always,
     })
+}
+
+/// Quarto profiles from the configuration `profile` key, used only when the
+/// run environment sets no `QUARTO_PROFILE` (Quarto reads that itself).
+pub(crate) fn select_quarto_profiles(
+    quarto_env: Option<&str>,
+    root: &Utf8Path,
+) -> anyhow::Result<Vec<String>> {
+    if quarto_env.is_some_and(|value| !value.trim().is_empty()) {
+        return Ok(Vec::new());
+    }
+    let configured = crate::profile::configured_profiles(root)?.quarto;
+    anyhow::ensure!(
+        configured
+            .iter()
+            .all(|name| !name.contains(['\n', '\r', '\0'])),
+        "Invalid profile.quarto name"
+    );
+    Ok(configured)
 }
 
 /// Validate an exact profile list without adding any layers from disk.
