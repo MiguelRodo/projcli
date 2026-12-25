@@ -31,6 +31,58 @@ pub struct Cli {
     command: Commands,
 }
 
+/// Local selection overrides shared by ordinary and machine build-plan queries.
+#[derive(clap::Args)]
+pub struct BuildPlanOptions {
+    /// Inspect development selection instead of production.
+    #[arg(long)]
+    dev: bool,
+    /// Plan a major release.
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    major: bool,
+    /// Plan a minor release.
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    minor: bool,
+    /// Plan a patch release (the production default).
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    patch: bool,
+    /// Override the active projr profiles, as for build.
+    #[arg(long)]
+    profile: Option<String>,
+    /// Replace the sequence with a JSON array. [] keeps only outer hooks.
+    #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with = "pipeline")]
+    steps: Option<proj::pipeline::Steps>,
+    /// Comma-separated names or globs. Legacy projects also accept false.
+    #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
+    pipeline: Option<proj::pipeline::Selection>,
+}
+
+fn production_mode(major: bool, minor: bool) -> proj::BuildMode {
+    if major {
+        proj::BuildMode::ProdMajor
+    } else if minor {
+        proj::BuildMode::ProdMinor
+    } else {
+        proj::BuildMode::ProdPatch
+    }
+}
+
+impl BuildPlanOptions {
+    fn inspect(&self, root: &camino::Utf8Path) -> anyhow::Result<serde_json::Value> {
+        proj::build_plan::inspect_mode(
+            root,
+            if self.dev {
+                proj::BuildMode::Dev
+            } else {
+                production_mode(self.major, self.minor)
+            },
+            self.profile.as_deref(),
+            self.steps.as_ref(),
+            self.pipeline.as_ref(),
+        )
+    }
+}
+
 /// The top-level commands available in the `proj` CLI.
 ///
 /// This enum routes execution to specific domain logic such as YAML validation,
@@ -165,6 +217,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: IgnoreCommands,
     },
+    /// Inspect steps, hooks, versions and output paths as JSON without starting a build.
+    BuildPlan(BuildPlanOptions),
     /// Build operations
     Build {
         /// Build a major version
@@ -192,8 +246,13 @@ pub enum Commands {
         /// Clear final output immediately before/after analysis; preview never clears it.
         #[arg(long, value_parser = ["none", "pre", "post"])]
         output_clear_stage: Option<String>,
-        /// Pipelines to run (comma-separated names or globs under `pipelines`), or
-        /// `false` for none; replaces build.pipeline for this build.
+        /// Replace the whole sequence with a JSON array of script paths, globs,
+        /// !exclusions, exclude or pipeline objects. [] keeps only outer hooks.
+        #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with = "pipeline")]
+        steps: Option<proj::pipeline::Steps>,
+        /// Comma-separated pipeline names or globs. With YAML steps, replace
+        /// the sequence and run pipeline hooks. Legacy projects replace
+        /// build.pipeline and also accept false for none.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Also send directories to the GitHub Release `archive` without selecting
@@ -229,13 +288,19 @@ pub enum Commands {
         /// Clear final output immediately before/after analysis; preview never clears it.
         #[arg(long, value_parser = ["none", "pre", "post"])]
         output_clear_stage: Option<String>,
-        /// Pipelines to run (comma-separated names or globs under `pipelines`), or
-        /// `false` for none; replaces dev.pipeline and also runs the pipelines' hooks.
+        /// Replace the whole sequence with a JSON array of script paths, globs,
+        /// !exclusions, exclude or pipeline objects. [] keeps only outer hooks.
+        #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with_all = ["pipeline", "scripts"])]
+        steps: Option<proj::pipeline::Steps>,
+        /// Comma-separated pipeline names or globs. With YAML steps, replace
+        /// the sequence and run pipeline hooks. Legacy projects replace
+        /// dev.pipeline and also accept false for none.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Scripts (paths, globs or `!exclusions`) in place of dev.scripts and
         /// build.scripts; they still combine with a selected pipeline. `--scripts`
         /// with no value runs no scripts.
+        /// Cannot be combined with YAML steps.
         #[arg(long, num_args = 0.., value_name = "SCRIPT")]
         scripts: Option<Vec<String>>,
         /// Renderer options per engine as a JSON object, like projr's args_engine:
@@ -318,6 +383,13 @@ fn parse_args_engine(text: &str) -> Result<serde_json::Value, String> {
     } else {
         Err("expected a JSON object".to_owned())
     }
+}
+
+fn parse_steps(text: &str) -> Result<proj::pipeline::Steps, String> {
+    // Use the configuration mapping visitor to reject duplicate JSON keys.
+    let entries: Vec<serde_yaml::Value> = serde_json::from_str(text)
+        .map_err(|error| format!("--steps requires a JSON array: {error}"))?;
+    serde_yaml::from_value(serde_yaml::Value::Sequence(entries)).map_err(|error| error.to_string())
 }
 
 fn parse_pipeline(text: &str) -> Result<proj::pipeline::Selection, String> {
@@ -1029,6 +1101,12 @@ fn main() {
                 }
             }
         },
+        Commands::BuildPlan(options) => match options.inspect(&root) {
+            Ok(plan) => println!("{plan:#}"),
+            Err(_) => fail(format_args!(
+                "Cannot plan this build. Check configuration, profiles, steps and hook matches."
+            )),
+        },
         Commands::Build {
             major,
             minor,
@@ -1037,6 +1115,7 @@ fn main() {
             description,
             execution_dir,
             output_clear_stage,
+            steps,
             pipeline,
             archive_github,
             archive_local,
@@ -1053,13 +1132,7 @@ fn main() {
                         }
                     })
                 };
-                let mode = if *major {
-                    proj::BuildMode::ProdMajor
-                } else if *minor {
-                    proj::BuildMode::ProdMinor
-                } else {
-                    proj::BuildMode::ProdPatch
-                };
+                let mode = production_mode(*major, *minor);
 
                 let mut desc = description.clone();
                 if desc.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
@@ -1094,6 +1167,7 @@ fn main() {
                         .transpose()
                         .expect("clap validates clear stage"),
                     &proj::BuildSelection {
+                        steps: steps.clone(),
                         pipeline: pipeline.clone(),
                         scripts: None,
                         archive: proj::one_off_archive::OneOffArchives {
@@ -1116,6 +1190,7 @@ fn main() {
             profile,
             execution_dir,
             output_clear_stage,
+            steps,
             pipeline,
             scripts,
             args_engine,
@@ -1133,6 +1208,7 @@ fn main() {
                         .transpose()
                         .expect("clap validates clear stage"),
                     &proj::BuildSelection {
+                        steps: steps.clone(),
                         pipeline: pipeline.clone(),
                         // projr trims entries and drops empty ones.
                         scripts: scripts.as_ref().map(|scripts| {

@@ -96,7 +96,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
@@ -131,6 +131,18 @@ flowchart TB
   version throughout the run and leaves the subsequent dev1 only on success.
 - Validate declared paths, ordered source groups/globs, script/hook exclusions, supported renderer plans,
   dependencies and explicitly enabled Git actions before controlled build writes.
+  Development source expands [sequential steps](configuration.qmd#sequential-steps)
+  before hooks. A one-off `--steps` list or ordered-project `--pipeline`
+  selection replaces the complete configured list for that run.
+  Each pipeline runs at its first reference. Outer hooks precede
+  selected pipeline hooks once per identical entry per phase. A preview inheriting
+  production steps skips pipeline hooks. Preview-only steps leave production
+  hook lists unchanged. Resolve declared script labels in includes and
+  exclusions before running hooks.
+  Ordered production keeps both hook lists from startup for YAML and CLI
+  selections alike. Each selected path must still name a regular project
+  file without symbolic
+  links at launch. Files created later cannot join those lists.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;
@@ -203,7 +215,7 @@ flowchart TB
   E{"Output build, promotion enabled<br/>and clear stage post?"}
   F["Check include collisions and post-clear<br/>final outputs; development source preserves package data"]
   G["Continue to post-build"]
-  N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
+  N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution. Replay also keeps<br/>tracked staged results."]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
   A -->|"Source: no steps after discovery or selection"| N --> G
@@ -226,10 +238,15 @@ rejects such lists before clearing. With no script list and no selected
 pipeline, a Quarto or Bookdown project renders even without top-level
 scripts and follows the analysis branch.
 
-For upload-only builds in development source, set `build.scripts: []`
+For upload-only builds in development source, set `build.steps: []`.
+With legacy configuration, set `build.scripts: []`
 and run `proj build --pipeline false`.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.
+
+In development source, replay also skips clearing and copying generated
+outputs when analysis is empty. Hooks can read tracked results in both the
+version cache and final directories.
 
 On preview.6, use `build.scripts: []` explicitly because empty discovery
 can still clear results or promote old staged files.
