@@ -39,6 +39,26 @@ claim one.
   IDs directly. The ZIP library indexes by name, so the bundle reader checks
   header consistency before extraction to catch duplicate entries.
 
+### Ordinary reads after review (development source)
+
+- **Same intent.** Follow [projr 0.27.0 registered get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  for active versus versioned definitions and its
+  [pending publication check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-recovery.R#L260-L281)
+  before downloading assets. Restore pairs the recorded destination with
+  its recorded project prefix when available. Credentials stay local.
+- **Different from earlier projcli reads.** A legacy latest payload named
+  `projr.zip` now receives a reserved-name error. Publication is unchanged.
+- **Ponytail review (full).** The implicit archive lookup could reopen a
+  selected Release without its prefix. Skip that fallback while keeping
+  separate registered projects. Exclude CAS and Xet from ordinary reads.
+  Checking only the outer ZIP missed duplicate nested names, so apply
+  header checks to the manifest and version archives when opening them.
+- **Unverified corrections.** Combined CI at `0aee014` reproduced all
+  seven failures from `61fb2d4` in the `github_bundle_` loopback cases in
+  `tests/test_restore_get.rs`. The other 38 tests in that suite passed.
+  The corrected source awaits CI. No live GitHub or native R comparison
+  was run for these corrections.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

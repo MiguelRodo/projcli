@@ -681,7 +681,26 @@ pub(crate) fn archive_source(
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let target = match registered("github", title) {
+    let active = registered("github", title);
+    let recorded = record
+        .yml
+        .as_ref()
+        .and_then(|yml| yml["remotes"]["github"].get(title));
+    for value in [recorded, active.as_ref()].into_iter().flatten() {
+        anyhow::ensure!(
+            !matches!(
+                value.get("structure").and_then(Value::as_str),
+                Some("cas" | "xet")
+            ),
+            "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
+        );
+    }
+    let project_prefix = crate::get::github_prefix(
+        recorded
+            .or(active.as_ref())
+            .and_then(|value| value.get("prefix")),
+    )?;
+    let target = match active {
         None if record.github.contains_key(title) => {
             let (repository, tag) = record.github[title].clone();
             crate::get::GithubTarget {
@@ -691,7 +710,7 @@ pub(crate) fn archive_source(
                 },
                 tag,
                 token: None,
-                project_prefix: None,
+                project_prefix,
                 prefix: None,
                 append: true,
                 archive: true,
@@ -699,20 +718,10 @@ pub(crate) fn archive_source(
             }
         }
         Some(mut value) => {
-            anyhow::ensure!(
-                !matches!(
-                    value.get("structure").and_then(Value::as_str),
-                    Some("cas" | "xet")
-                ),
-                "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
-            );
-            // The ordinary reader supports project prefixes independently of publication.
-            let project_prefix = crate::get::github_prefix(
-                value
-                    .as_object_mut()
-                    .and_then(|fields| fields.remove("prefix"))
-                    .as_ref(),
-            )?;
+            // Keep credentials local. The publication schema has no project prefix.
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("prefix");
+            }
             let definition = definition(&value)?;
             let (repository, tag) = match record.github.get(title) {
                 Some((repository, tag)) => (repository.clone(), tag.clone()),
