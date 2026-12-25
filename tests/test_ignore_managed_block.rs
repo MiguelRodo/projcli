@@ -526,3 +526,17 @@ fn manual_edits_refuse_incomplete_and_duplicate_rbuild_markers() {
         }
     }
 }
+
+#[test]
+fn manual_add_cannot_duplicate_a_git_marker() {
+    let original = format!("{START}\n{END}\n");
+    let temp = project(Some(&original));
+    for marker in [START, END] {
+        let output = run(temp.path(), &["ignore", "add", "--type", "git", marker]);
+        assert!(!output.status.success(), "{marker}");
+        assert_eq!(
+            fs::read(temp.path().join(".gitignore")).unwrap(),
+            original.as_bytes()
+        );
+    }
+}

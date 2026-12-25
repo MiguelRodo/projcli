@@ -7,7 +7,10 @@ user-written rules are preserved outside the managed block.
 
 Manually appends one or more raw file or directory paths to the project ignore files.
 
-Unlike automatic configurations driven by `_projr.yml`, these manual entries represent permanent, user-specified exclusions and are placed strictly *above* the managed `# Start of projr section` line.
+The command places exclusions above `# Start of projr section`. It skips a
+rule already present above that marker. If the rule appears only inside the
+block, adding it creates a manual copy that survives the next refresh.
+The command rejects Git rules that would create another managed marker.
 
 ### Arguments & Flags
 
@@ -83,8 +86,8 @@ Inside the block, configured directory rules come first, then a blank line, then
 other automatic rules (project metadata and planned render outputs). Any start
 line beginning `# Start of projr section` followed by `:` and optional text is
 recognised and kept as written; a comment such as `# Start of projr section
-example` is an ordinary rule. Repeated, unpaired or reversed markers fail without
-rewriting the file.
+example` is an ordinary rule. Automatic refresh and both manual commands
+reject repeated, unpaired or reversed markers without rewriting that file.
 
 Automatic updates keep your lines and the marker comments byte for byte,
 including mixed line endings, a leading UTF-8 byte-order mark and a missing

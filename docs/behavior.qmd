@@ -1383,6 +1383,9 @@ before updating either file. Manual add and remove reject the same characters
 in supplied paths before trimming. They read the same logical lines, including
 bare CR in `.Rbuildignore`, reject bare CR in `.gitignore` and reject NUL in
 either file. Manual edits retain a leading byte-order mark and use LF on write.
+Both manual commands check marker pairing before editing each file. Manual add
+checks for duplicates only above the start marker so a managed rule can also
+be kept permanently outside the block.
 
 
 Production builds and directory initialization refresh the managed Git ignore

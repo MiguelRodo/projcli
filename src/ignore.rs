@@ -735,17 +735,25 @@ fn format_unignore_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String
     }
 }
 
-fn manual_lines(path: &camino::Utf8Path) -> anyhow::Result<(bool, Vec<String>)> {
+/// A manual edit keeps the byte-order mark and uses only validated marker positions.
+#[derive(Default)]
+struct ManualLines {
+    has_bom: bool,
+    lines: Vec<String>,
+    block: Option<(usize, usize)>,
+}
+
+fn manual_lines(path: &camino::Utf8Path) -> anyhow::Result<ManualLines> {
     if !path.exists() {
-        return Ok((false, Vec::new()));
+        return Ok(ManualLines::default());
     }
     let original = crate::fs_utils::read_managed_text(path)?;
     let parsed = ignore_lines(path, &original)?;
-    let has_bom = parsed.text.len() != original.len();
-    Ok((
-        has_bom,
-        parsed.lines.into_iter().map(str::to_owned).collect(),
-    ))
+    Ok(ManualLines {
+        has_bom: parsed.text.len() != original.len(),
+        block: managed_block(&parsed.lines, path)?,
+        lines: parsed.lines.into_iter().map(str::to_owned).collect(),
+    })
 }
 
 fn write_manual_lines(
@@ -772,61 +780,35 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
         return Ok(());
     }
 
-    let (has_bom, content_lines) = manual_lines(path)?;
-
-    let start_idx = content_lines.iter().position(|line| is_start_marker(line));
-
-    let mut new_lines = Vec::new();
-    let mut added_any = false;
-
-    match start_idx {
-        Some(idx) => {
-            new_lines.extend_from_slice(&content_lines[..idx]);
-            // Remove trailing empty lines before the block
-            while let Some(last) = new_lines.last() {
-                if last.trim().is_empty() {
-                    new_lines.pop();
-                } else {
-                    break;
-                }
-            }
-
-            for ignore in ignores {
-                if !new_lines.contains(ignore) && !content_lines[idx..].contains(ignore) {
-                    new_lines.push(ignore.clone());
-                    added_any = true;
-                }
-            }
-            if added_any && !new_lines.is_empty() {
-                new_lines.push("".to_string());
-            }
-            new_lines.extend_from_slice(&content_lines[idx..]);
-        }
-        None => {
-            new_lines.extend(content_lines.clone());
-            // Remove trailing empty lines at end of file
-            while let Some(last) = new_lines.last() {
-                if last.trim().is_empty() {
-                    new_lines.pop();
-                } else {
-                    break;
-                }
-            }
-
-            for ignore in ignores {
-                if !new_lines.contains(ignore) {
-                    new_lines.push(ignore.clone());
-                    added_any = true;
-                }
-            }
+    let ManualLines {
+        has_bom,
+        mut lines,
+        block,
+    } = manual_lines(path)?;
+    // A matching rule inside the block can disappear on the next refresh.
+    let tail = block.map(|(start, _)| lines.split_off(start));
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let before = lines.len();
+    for ignore in ignores {
+        let rule = ignore.trim_start_matches('\u{feff}');
+        anyhow::ensure!(
+            !is_start_marker(rule) && !is_end_marker(rule),
+            "Cannot add a managed marker as an ignore rule in {path}"
+        );
+        if !lines.contains(ignore) {
+            lines.push(ignore.clone());
         }
     }
-
-    if !added_any {
+    if lines.len() == before {
         return Ok(());
     }
-
-    write_manual_lines(path, has_bom, &new_lines)
+    if let Some(tail) = tail {
+        lines.push(String::new());
+        lines.extend(tail);
+    }
+    write_manual_lines(path, has_bom, &lines)
 }
 
 /// Appends manual `remove` entries below the managed block, creating it if absent.
@@ -835,15 +817,16 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
         return Ok(());
     }
 
-    let (has_bom, content_lines) = manual_lines(path)?;
-
+    let ManualLines {
+        has_bom,
+        lines: content_lines,
+        block,
+    } = manual_lines(path)?;
     let mut new_lines = Vec::new();
-    let end_idx = content_lines.iter().position(|line| is_end_marker(line));
-
     let mut added_any = false;
 
-    match end_idx {
-        Some(idx) => {
+    match block {
+        Some((_, idx)) => {
             new_lines.extend_from_slice(&content_lines[..=idx]);
 
             // Check what lines exist below the end marker
@@ -902,7 +885,8 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
     write_manual_lines(path, has_bom, &new_lines)
 }
 
-/// Adds raw paths to tracking ignores manually outside the managed block.
+/// Adds exclusions above the managed block. Only a matching entry above
+/// the block prevents insertion, so automatic refresh cannot remove the rule.
 ///
 /// Converts a list of raw string paths into properly formatted regular expressions
 /// or pattern rules, and injects them into `.gitignore` or `.Rbuildignore` accordingly.
@@ -913,7 +897,7 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
 /// # Errors
 ///
 /// Rejects paths containing CR, LF or NUL before updating either file.
-/// Returns an error if an ignore file cannot be read or written.
+/// Returns an error for malformed managed markers or a file read or write failure.
 ///
 /// ```rust
 /// use std::fs;
@@ -987,7 +971,7 @@ pub fn add_manual_ignores(
 ///
 /// Leading `!` characters are stripped before formatting each pattern.
 /// Rejects paths containing CR, LF or NUL before updating either file.
-/// Returns an error if an ignore file cannot be read or written.
+/// Returns an error for malformed managed markers or a file read or write failure.
 ///
 /// ```rust
 /// use std::fs;

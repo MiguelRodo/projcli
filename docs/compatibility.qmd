@@ -206,6 +206,15 @@ claim one.
   refresh reader and all incoming rules reject NUL. Tests also cover manual
   addition after a byte-order mark and unchanged files for invalid manual
   paths. Verification of the fixes remains pending.
+- **Round 3 review.** CI run `51764471979` reproduced loss of an added
+  exclusion on refresh and manual edits to files with malformed markers.
+  Like [projr 0.27.0 manual add](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-manual.R),
+  add checks for duplicates only above the block. Both commands reuse
+  the marker pair validated by the refresh parser. The regressions check
+  adding twice before refresh and unchanged bytes after rejected edits.
+  A Git rule matching a marker could now duplicate it, so manual add
+  rejects those rules and a test covers both marker lines.
+  Verification of the fixes remains pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
