@@ -65,6 +65,10 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   startup evidence binds `build.steps` and the resolved script order, including
   repeats, and both resolved hook sequences. Same-commit replay checks these
   sequences before hooks when the record includes them.
+  Production with `build.steps` and its replay use the startup hook paths.
+  Each must still be a regular project file without symbolic links at launch.
+  New matches are ignored. File contents can still change. Legacy production
+  and previews continue resolving hook patterns at each phase.
   Only steps active in
   the selected mode trigger this hook merge. Legacy selectors cannot
   be mixed with steps. Parallel groups and stages remain unsupported.
@@ -1285,7 +1289,9 @@ lists. Directory roots stay literal and inside the project. Excluding an
 existing analysis directory removes every descendant, including hidden
 files. Each analysis include sorts matches by the UTF-8 bytes of the full
 relative path with `/` separators. Existing hook files match literally.
-A single `*` in a hook exclusion stays within a directory, as in an include.
+Hook exclusions match file paths. Excluding a directory alone leaves
+its hooks selected. Use `'!@scripts/draft/**/*.py'` to exclude Python hooks
+throughout that subtree. A single `*` stays within a directory, as in an include.
 Both ignore redundant path separators and current-directory components.
 
 Independent documents below scripts-l1 go to the one docs destination's l1
@@ -1598,7 +1604,7 @@ replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. For these histories, development source refuses execution when the
 checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
 `steps`, including `[]`. Release headings inside fenced examples, including
-fences opened by a list marker, cannot select
+fences in list items and their continuation lines, cannot select
 a version or split an entry. Attempt markers in fenced examples do not
 disqualify the surrounding entry. Inline code leaves subsequent metadata
 visible. Checkout without execution remains available.

@@ -330,3 +330,37 @@ fn preview_only_steps_cannot_hide_a_production_hook_from_output_protection() {
         );
     }
 }
+
+#[test]
+fn ordered_production_rechecks_each_hook_before_launch() {
+    let (_temp, root) = project(
+        "directories: {output: {path: released}}\nbuild: {git: false, steps: [], hooks: {pre: [p-hook.py, q-hook.py]}}\n",
+    );
+    fs::write(
+        root.join("p-hook.py"),
+        "from pathlib import Path\nPath('q-hook.py').unlink()\n",
+    )
+    .unwrap();
+    let result = build(&root, &["build"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Selected hook must be a regular file"),
+        "{result:?}"
+    );
+    assert!(order(&root).is_empty());
+}
+
+#[test]
+fn legacy_production_still_resolves_post_hooks_after_analysis() {
+    let (_temp, root) = project(
+        "directories: {output: {path: released}}\nbuild: {git: false, scripts: [own.py], hooks: {post: ['p-*.py']}}\n",
+    );
+    fs::write(
+        root.join("own.py"),
+        "from pathlib import Path\nPath('p-late.py').write_bytes(Path('q-hook.py').read_bytes())\n",
+    )
+    .unwrap();
+    let result = build(&root, &["build"]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(order(&root), ["p-hook", "q-hook"]);
+}

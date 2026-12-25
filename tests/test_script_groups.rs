@@ -428,6 +428,7 @@ fn bad_label_references_fail_before_even_the_first_hook() {
     for selection in [
         "scripts: ['!@scripts-missing/*.py']",
         "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts_l1/skip.py'}]",
         "steps: ['@scripts-l1/../outside.py']",
         "steps: ['@scripts-l1//outside.py']",
         "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
@@ -536,5 +537,26 @@ fn directory_only_hook_includes_cannot_run_regular_files() {
             "{result:?}"
         );
         assert!(!root.join("cache/order").exists());
+    }
+}
+
+#[test]
+fn hook_directory_exclusions_need_a_recursive_file_pattern() {
+    for (exclude, expected) in [
+        ("!@scripts/draft", vec!["a", "skip", "nested/b"]),
+        ("!@scripts/draft/**/*.py", vec!["a"]),
+    ] {
+        let temp = fixture("[]");
+        let group = temp.path().join("source with spaces");
+        fs::create_dir(group.join("draft")).unwrap();
+        fs::rename(group.join("skip.py"), group.join("draft/scratch.py")).unwrap();
+        fs::rename(group.join("nested"), group.join("draft/nested")).unwrap();
+        preview_order(
+            temp.path(),
+            &format!(
+                "  steps: []\ndev:\n  hooks: {{pre: ['@scripts/a.py', '@scripts/draft/scratch.py', '@scripts/draft/nested/b.py', '{exclude}']}}"
+            ),
+            &expected,
+        );
     }
 }

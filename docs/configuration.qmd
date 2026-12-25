@@ -1533,9 +1533,14 @@ group. A referenced script label must be declared even in an exclusion.
 Keep the group inside the project and use relative paths without `..`.
 Declaring a group alone leaves automatic discovery unchanged.
 
-Excluding an existing directory such as `'!@scripts-l1/draft'` removes
-all scripts below it, including hidden files. For actual script globs,
-a wildcard skips a leading dot. Hook lists treat an existing filename
+For analysis, excluding an existing directory such as `'!@scripts-l1/draft'`
+removes all scripts below it, including hidden files. In an analysis glob,
+a wildcard skips a leading dot.
+
+Hook exclusions match complete file paths. With the unsuffixed group,
+use `pre: ['@scripts/**/*.py', '!@scripts/draft/**/*.py']` to skip Python
+hooks directly under `draft` and in its subdirectories. A bare
+`'!@scripts/draft'` leaves those hooks selected. Hook lists treat an existing filename
 such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
 Hook includes and exclusions ignore repeated separators and `./` path
 components. For example, `'!./lessons/l1/scratch.py'` excludes the same
