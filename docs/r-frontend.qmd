@@ -18,6 +18,7 @@ separate package from the existing projr package.
 | M4 R helpers and complete CLI queries/session controls | Included in published preview.6 and merged source. |
 | Optional R setup/maintenance below | Included in published preview.6 and merged source. |
 | Named initialization helpers and DESCRIPTION synchronization | Included in preview.6 with the matching R source package. |
+| One-off `steps` | Requires the development R package and a CLI with `--steps`. |
 | Published command download | [Preview.6](install.qmd); installing the R package does not replace it. |
 
 Use preview.6 or a matching newer source command for the supported API. Preview.4
@@ -117,6 +118,26 @@ Expected: one value,42. The preview keeps the project version and does not publi
 final outputs. The patch build promotes successful output. Git is disabled and no
 upload target is configured in this example. Paths are explicit; lookup itself
 does not create directories. Your analysis still controls its own writes.
+
+## Choose steps for one run
+
+With the development CLI, supply `steps` by name to a preview or any
+production build helper. Omit it or use `NULL` to keep the configured
+selection. A character vector or unnamed list replaces the whole selection
+for this run. For a project with a pipeline named `analysis`, try
+
+~~~r
+projr_build_dev(steps = list("before.R", list(pipeline = "analysis"), "after.R"))
+projr_build_dev(steps = list("*.R", list(exclude = "draft.R")))
+projr_build_dev(steps = c("prepare.R", "fit.R", "fit.R"))
+~~~
+
+The adapter sends one [JSON array](cli/build.qmd#one-off-steps) to the CLI.
+The CLI expands pipeline names and globs, runs each pipeline once, and
+keeps repeated literal scripts. Pipeline hooks surround the entire sequence.
+Use `character()` or `list()` to skip analysis. Outer hooks still run and a
+production build can still bump the version and publish. Leave `pipeline`
+and `scripts` unset when passing `steps`.
 
 ## Read settings and parameters
 

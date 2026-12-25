@@ -129,6 +129,28 @@ class NativeIntegration(unittest.TestCase):
         (self.decoy / "VERSION").write_text("v8.8.8\n")
         self.options = {"project": self.project, "binary": self.binary}
 
+    def test_one_off_steps(self):
+        (self.project / "_projr.yml").write_text(
+            "directories: {output: {path: released}}\n"
+            "pipelines: {model: {steps: [fit.py]}}\n"
+            "build: {git: false, steps: [skip.py]}\n"
+        )
+        (self.project / "VERSION").write_text("v1.2.3\n")
+        (self.project / "skip.py").write_text("raise SystemExit(1)\n")
+        for name in ("fit", "before"):
+            (self.project / f"{name}.py").write_text(
+                f'with open("events", "a") as f: print("{name}", file=f)\n'
+            )
+        options = dict(self.options, execution_dir="project")
+        events = self.project / "events"
+        for build in (projcli.build_dev, projcli.build_patch):
+            self.assertTrue(build(steps=[], **options))
+            self.assertFalse(events.exists())
+            steps = ["before.py", {"pipeline": "model"}, "before.py"]
+            self.assertTrue(build(steps=steps, **options))
+            self.assertEqual(events.read_text().splitlines(), ["before", "fit", "before"])
+            events.unlink()
+
     def test_round_trip(self):
         options = self.options
         cap = projcli.cli(binary=self.binary)

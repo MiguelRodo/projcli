@@ -7712,3 +7712,120 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
+- **Integration with `6c01e7a`.** Ponytail review found that the YAML
+  regression did not exercise a production CLI override of legacy scripts.
+  Extended the real Git test to require both production and replay to
+  ignore a new post hook created by analysis with `--steps`. The existing
+  legacy control still expects the new hook to run without the override.
+  Both paths use the shared production hook runner. Rustfmt and diff checks
+  passed. Runtime confirmation remains pending.
+
+## One-off sequential steps from R in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** Preview and production accept a character
+  vector or a list of sequential entries. Omitting `steps` or passing
+  `NULL` leaves the configured selection in place. An empty selection
+  skips analysis. A pipeline selection and a steps override conflict.
+  See [the public arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L37-L45),
+  [the conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L50-L110).
+- **Different.** The adapter keeps the older positional arguments,
+  including preview `scripts`, which also conflicts with `steps`. It sends
+  one JSON array to the development CLI. The CLI owns expansion and
+  execution. Parallel groups and stages remain unsupported.
+- **Ponytail review.** Automatic JSON unboxing would turn one script
+  into a scalar. Convert character vectors to lists before serialization.
+  Quote already supplied production values in `do.call` so a language
+  object cannot execute during option matching. Recorder tests check
+  exact arguments, callbacks and rejection before any CLI query.
+- **Earlier local evidence.** Before integration with the current CLI,
+  a Linux R subprocess probe passed 20 of 20 preview and patch cases, up from 8 of 20. It covered
+  configured defaults, empty selections, repeated scripts and pipelines,
+  exclusions, shorthand, conflicts and malformed mappings.
+  `frontends/r/projcli/tests/parity.R` also checked actual R script and
+  hook order and empty overrides in both modes. Rustdoc passed with warnings
+  denied and 48 examples passed with four ignored.
+- **Integration review.** The adapter preserves mapped exclusions such as
+  `list(exclude = "@scripts/scratch.R")` in the array. Both CLI commands
+  pass them to the shared script resolver. Static review confirmed that
+  `NULL` omits the flag and `list()` sends `--steps=[]`. Runtime checks
+  against the current CLI are pending. Windows, published binaries and
+  live providers were outside the earlier check.
+
+## One-off steps from Python in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A supplied sequence replaces the configured
+  selection, including when empty. Explicit pipelines contribute hooks in
+  previews and production. See the pinned [build arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **New Python API.** `build`, the three bump helpers and `build_dev` accept
+  `steps` as a list or tuple. Python validates the shape and sends one JSON
+  array so the CLI owns glob matching, pipeline expansion and execution.
+  Omitting `steps` or passing `None` preserves existing arguments.
+- **Ponytail review (local).** Truth-value checks would miss combinations
+  with `pipeline=False` or `scripts=[]`. Explicit presence checks reject
+  both before the capabilities query. The fake CLI checks that empty,
+  singleton and mixed selections each produce exactly one array argument.
+- **Earlier Linux evidence.** The same YAML probe improved from 8/20 to 20/20
+  across previews and patch builds. Traces cover inheritance, empty and
+  singleton overrides, repeats, pipeline hooks, exclusions and pipeline
+  shorthand. Conflicting selectors and malformed mappings ran no scripts.
+  The Python suite passed 31 tests, including real CLI preview and patch
+  runs with a failing configured script replaced by empty or interleaved
+  selections. One Windows launcher test was skipped. Ruff 0.8.4 passed
+  lint and format checks across the frontend. Rustdoc passed 48 examples
+  with four ignored and API docs built with warnings denied.
+- **Integration review.** The current CLI parses the array in both modes,
+  normalizes mapped exclusions and preserves repeated literal scripts.
+  The adapter omits the flag for `None` and retains CLI error handling.
+- **Unverified.** The earlier checks used the source package and an earlier
+  development CLI. Runtime checks on the combined branch, Windows, packaged
+  installation and independent review remain pending. No release or live
+  publication was exercised.
