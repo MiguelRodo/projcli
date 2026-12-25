@@ -301,3 +301,124 @@ fn linked_record_cannot_supply_an_archive_or_fall_through_to_markdown() {
     assert!(!root.join("input").exists());
     assert!(!root.join("VERSION").exists());
 }
+
+#[test]
+fn unversioned_local_remote_uses_active_path_unless_the_build_recorded_a_destination() {
+    let temp = project();
+    let root = temp.path();
+    for version in ["v1.9.0", "v1.10.0"] {
+        fs::write(root.join(format!("archives/{version}/VERSION")), version).unwrap();
+    }
+    fs::rename(root.join("archives/v1.10.0"), root.join("moved")).unwrap();
+    let path = root.join(".projr/builds/v1.9.0.json");
+    let previous = json!({
+        "version":"v1.9.0", "destinations":[],
+        "yml":{"remotes":{"local":{"arch":{"path":"archives/v1.9.0"}}}}
+    });
+    fs::write(path, previous.to_string()).unwrap();
+    let get = || {
+        run(
+            root,
+            &[
+                "get",
+                "local",
+                "--remote",
+                "arch",
+                "--out",
+                "out",
+                "--label",
+                "raw-data",
+                "--overwrite",
+            ],
+        )
+    };
+    let file = root.join("out/raw-data/file.txt");
+    installed(get(), &file, "v1.10.0");
+    record(root, "v1.9.0");
+    installed(get(), &file, "v1.9.0");
+}
+
+#[test]
+fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
+    let producer = project();
+    let root = producer.path();
+    let consumer = tempfile::tempdir().unwrap();
+    let base = consumer.path().canonicalize().unwrap();
+    // Outside the producer root so both mappings need their own overlap guard.
+    let recorded = base.join("inputs");
+    let active = base.join("reconfigured-inputs");
+    for (dir, bytes) in [(&recorded, "v1.10.0"), (&active, "edited")] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("file.txt"), bytes).unwrap();
+    }
+    fs::write(
+        root.join("_projr.yml"),
+        json!({
+            "directories":{"raw-data":{"path":active}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".projr/builds/v1.10.0.json"),
+        json!({
+            "version":"v1.10.0","yml":{"directories":{"raw-data":{"path":recorded}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let get = |out: &str| {
+        run(
+            &base,
+            &[
+                "get",
+                "local",
+                "--path",
+                root.to_str().unwrap(),
+                "--label",
+                "raw-data",
+                "--out",
+                out,
+                "--overwrite",
+            ],
+        )
+    };
+    installed(get("out"), &base.join("out/raw-data/file.txt"), "v1.10.0");
+    for out in ["inputs", "reconfigured-inputs"] {
+        let result = get(out);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("overlaps the source"), "{error}");
+        assert!(!base.join(out).join("raw-data").exists());
+    }
+}
+
+#[test]
+fn exact_restore_uses_recorded_local_layout_and_label_setting() {
+    for (layout, append, payload) in [("latest", true, "raw-data"), ("archive", false, "v1.10.0")] {
+        let temp = project();
+        let root = temp.path();
+        let store = root.join("store");
+        let data = store.join(payload);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("file.txt"), "v1.10.0").unwrap();
+        fs::copy(
+            root.join("archives/v1.10.0/manifest.csv"),
+            store.join("manifest.csv"),
+        )
+        .unwrap();
+        let build = json!({
+            "version":"v1.10.0",
+            "yml":{"remotes":{"local":{"arch":{
+                "path":"store","structure":layout,"path-append-label":append
+            }}}},
+            "destinations":{"local":{"arch":{"destination":"store"}}}
+        });
+        fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+        installed(
+            restore(root, &["--version", "1.10.0"]),
+            &root.join("input/file.txt"),
+            "v1.10.0",
+        );
+    }
+}
