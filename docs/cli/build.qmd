@@ -2,8 +2,10 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
-for automatic discovery. `proj build` is a production build: it can change
+In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
+in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
+sequence for a preview. Omit both for automatic discovery. Legacy
+configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -15,7 +17,26 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
+In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
+in YAML includes and exclusions. With `directories.scripts.path: analysis`,
+`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
+scratch script. An excluded directory also skips its hidden files.
+Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
+Unknown script labels stop the build before hooks.
+Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
+such as `!@scripts_alt/scratch.py` stops the build before hooks.
+
+With `build.steps`, production selects start and end hooks at startup.
+For example, if analysis creates `hooks/02.py`, a post hook pattern of
+`hooks/*.py` runs only files already selected at startup. Each selected
+hook must still be a regular file inside the project, with no symbolic
+links in its path, when it runs. The file contents can change. Previews
+and production without `build.steps` still resolve hooks at each phase.
+
 ## Arguments & Flags
+
+The selection flags `--pipeline` and `--scripts` apply only to legacy
+configurations. Combining either with YAML `steps` fails before hooks.
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
 - `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
@@ -148,6 +169,11 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
+
+In development source, `build.steps: []` skips the entire analysis and all
+pipeline hooks. This allows upload of existing results. `dev.steps: []`
+selects only the outer development hooks. The following combination rules
+apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
