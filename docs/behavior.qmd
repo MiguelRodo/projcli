@@ -250,7 +250,10 @@ preserve the authored values. Conflicts and invalid values fail
 before analysis, ignore synchronization or cleanup, including direct cleanup APIs.
 
 Automatic directory rules use project-relative names after resolving parent
-components. Paths that resolve outside the project get no directory rule.
+components. Absolute paths outside the checkout by spelling are checked
+against the resolved root using their existing prefix. Paths that resolve
+outside the project get no directory rule. Generated native output rules
+use the same script directory even if the group itself stays included.
 A carriage return, newline or NUL in any generated rule for an active ignore
 file stops synchronization before either file is updated.
 

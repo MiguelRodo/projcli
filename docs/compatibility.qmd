@@ -48,6 +48,21 @@ claim one.
   files before writing and rejects NUL too. Post-fix execution and direct
   projr comparison remain unverified.
 
+- **Review round 3, same intent and new regression coverage.** Both
+  `targeted_ignore_` cases added at `a389d193` failed in
+  [remote run 1045](https://github.com/MiguelRodo/projcli/actions/runs/51767772683).
+  As in [projr 0.27.0’s checkout alias test](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-ignore.R#L86-L103),
+  an absolute path through a linked checkout resolves before the project
+  boundary check. The Unix initialization case in `test_ignore_managed_block.rs`
+  covers absent inputs and a genuinely external directory. The fake renderer
+  in `test_engine_order.rs` and the native `tests/acceptance/script_groups.py`
+  fixture cover a parent component and an explicit Git opt-out.
+  **Ponytail review (static)** found that skipping directory rules early
+  also risks skipping a script group's generated reports when only R rules
+  are disabled. The writer now matches planned reports against the same
+  resolved directory before that skip and shares Git escaping. Lifecycle
+  timing is unchanged. Post-fix CI and native comparison remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)

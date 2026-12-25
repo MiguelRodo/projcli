@@ -88,6 +88,7 @@ pub(crate) fn update_ignores_for_generated(
     destinations: &[camino::Utf8PathBuf],
 ) -> anyhow::Result<()> {
     let mut git_dirs = Vec::new();
+    let mut git_ignores = Vec::new();
     let mut rbuild_dirs = Vec::new();
 
     // Local archive destinations inside the project are ignored by both surfaces
@@ -110,9 +111,10 @@ pub(crate) fn update_ignores_for_generated(
         let scripts = crate::script_selection::is_scripts(label);
         let should_git = git.unwrap_or(!data && !scripts);
         let anchored = project_root.join(&path);
-        let directory = if path
-            .components()
-            .any(|part| part == camino::Utf8Component::ParentDir)
+        let directory = if !anchored.starts_with(project_root)
+            || path
+                .components()
+                .any(|part| part == camino::Utf8Component::ParentDir)
         {
             let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
             camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?
@@ -122,6 +124,20 @@ pub(crate) fn update_ignores_for_generated(
         let Ok(relative) = directory.strip_prefix(project_root) else {
             continue;
         };
+        // A script group may need native output rules even when neither
+        // ignore file excludes the source directory itself.
+        if scripts && git != Some(false) {
+            crate::path_safety::validate_directory_label(label)?;
+            for path in generated {
+                let path = camino::Utf8Path::from_path(path)
+                    .ok_or_else(|| anyhow::anyhow!("Generated path must be UTF-8"))?;
+                if path.starts_with(&directory) {
+                    let relative = path.strip_prefix(project_root)?;
+                    let value = relative.iter().collect::<Vec<_>>().join("/");
+                    git_ignores.push(format!("/{}", git_literal(&value)));
+                }
+            }
+        }
         let should_rbuild = rbuild.unwrap_or_else(|| {
             let package_source = relative.components().next().is_some_and(|part| {
                 ["R", "man", "inst", "src", "data", "tests", "vignettes"]
@@ -143,16 +159,7 @@ pub(crate) fn update_ignores_for_generated(
             continue;
         }
         if should_git {
-            let literal = path_str
-                .chars()
-                .flat_map(|character| {
-                    if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                        vec!['\\', character]
-                    } else {
-                        vec![character]
-                    }
-                })
-                .collect::<String>();
+            let literal = git_literal(&path_str);
             git_dirs.push(format!("{literal}/**"));
         }
         if should_rbuild {
@@ -163,7 +170,6 @@ pub(crate) fn update_ignores_for_generated(
     }
 
     // Automatic metadata ignores share the same conditional Rbuild policy.
-    let mut git_ignores = Vec::new();
     let mut rbuild_ignores = Vec::new();
     if project_root.join("_environment.local").exists() {
         git_ignores.push("/_environment.local".to_owned());
@@ -251,40 +257,6 @@ pub(crate) fn update_ignores_for_generated(
             .map(str::to_owned),
         );
     }
-    // Frozen native outputs only: never all HTML/assets or final docs.
-    for (label, directory) in &validated.directories {
-        if !crate::script_selection::is_scripts(label) {
-            continue;
-        }
-        let (git, _) = directory.ignore.targets()?;
-        if git == Some(false) {
-            continue;
-        }
-        let source = validated.get_path(project_root, label)?;
-        for path in generated {
-            let path = camino::Utf8Path::from_path(path)
-                .ok_or_else(|| anyhow::anyhow!("Generated path must be UTF-8"))?;
-            if path.starts_with(&source) {
-                let relative = path.strip_prefix(project_root)?;
-                let value = if cfg!(windows) {
-                    relative.as_str().replace('\\', "/")
-                } else {
-                    relative.to_string()
-                };
-                let escaped = value
-                    .chars()
-                    .flat_map(|c| {
-                        if matches!(c, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                            vec!['\\', c]
-                        } else {
-                            vec![c]
-                        }
-                    })
-                    .collect::<String>();
-                git_ignores.push(format!("/{escaped}"));
-            }
-        }
-    }
     let mut targets = vec![(
         project_root.join(".gitignore"),
         git_dirs,
@@ -311,6 +283,17 @@ pub(crate) fn update_ignores_for_generated(
     }
 
     Ok(())
+}
+
+fn git_literal(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
 }
 
 fn validate_rule(rule: &str) -> anyhow::Result<()> {

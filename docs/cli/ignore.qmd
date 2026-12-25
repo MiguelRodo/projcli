@@ -65,7 +65,16 @@ These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
 Automatic directory rules skip `.` and resolve `..` from the project root.
 For example, `./inputs` and `work/../inputs` both produce rules for `inputs`.
-Directories outside the project receive no rule. Checked configuration queries
+If an absolute path uses a symlink to the checkout, projcli resolves the
+existing prefix even when the input directory has yet to be created.
+Directories outside the project receive no rule.
+
+For a script group at `work/../source/l1`, a planned native report under
+`source/l1/unit` gets a Git rule such as `/source/l1/unit/report.html`.
+Setting `ignore-rbuild: false` keeps this Git default. Use `ignore-git: false`
+to suppress the group’s generated Git rules.
+
+Checked configuration queries
 keep the original spelling. If a generated rule contains a carriage return,
 newline or NUL byte, the refresh stops before updating either ignore file.
 
