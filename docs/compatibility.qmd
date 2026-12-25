@@ -5973,6 +5973,77 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named renv selection (development source)
+
+- **Same intent.** Follow projr 0.27.0
+  [tool selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421),
+  [marker checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/misc.R#L374-L393)
+  and [child selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-renv-library.R#L1-L57).
+  Build children receive the resolved name. Null inherits across ordered layers.
+- **Different.** The CLI checks `_environment.required` before adding
+  the YAML-selected `RENV_PROFILE` to the child environment. A missing key
+  stops the build. [projr warns at this point](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L208-L230).
+  This comparison follows the call order in the two implementations.
+- **Different.** Require portable names, regular project-local markers and
+  no renv state or lockfile redirection. The root recovery set cannot restore a
+  named lockfile. Refuse non-default production snapshots before starter writes.
+  Library placement, package restoration and named snapshots from
+  [the upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile-renv.R#L50-L263)
+  remain outside this change. Dependency evidence still covers root declarations.
+- **Ponytail review (full).** An ignored local selector can disappear on
+  checkout. Bind the effective name by digest in startup policy and refuse
+  replay on recorded or current selection. An environment-only choice absent
+  from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
+  cannot be inferred. Keep managed destinations away from selected renv state.
+- **Different.** [projr validates an inherited name](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L391-L410)
+  before checking project markers. Projcli deliberately skips this validation
+  in unrelated projects so a shell setting such as `RENV_PROFILE=_work`
+  cannot prevent a Python preview. As in projr, only a directory counts
+  for the `renv/profiles` marker.
+- **Ponytail review, round 1.** At `3a8907c`, five new `test_config_layout`
+  cases failed. Check marker applicability before inherited names, distinguish
+  plain files from profile directories, validate activation even with a lock,
+  protect every local CAS store captured by preview recovery and deserialize
+  directory mappings after starter inheritance. The required-key order control
+  passed for missing and file-supplied `RENV_PROFILE`. Verification of the
+  corrections is pending.
+- **Ponytail review, round 2.** The combined CI run failed
+  two `test_config_layout` cases from `e35193c`. Production reached a hook
+  with a selected legacy CAS store inside the profile and `output_run: false`.
+  Preview reached the Quarto probe with the profile as its asset directory.
+  Both path override refusals passed. Check every preview store and each
+  selected production store before probing tools. Reuse one document plan
+  for temporary targets, assets, notebook intermediates and final collisions.
+  Static review confirmed the legacy CAS send runs outside the output gate.
+  Post-fix CI is pending.
+- **Ponytail review, round 3.** The `test_config_layout` regression from
+  `ffc35cc` failed in CI. An empty `RENV_PROFILE` could block selection
+  and skip the overlap checks. Follow [projr’s environment loading](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L149-L205)
+  by sharing the Quarto rule. Ignore empty file assignments and let files
+  fill an empty inherited value. Static review traced both cases through
+  profile selection and confirmed that nonempty overrides still win.
+  Post-fix CI is pending.
+- **Ponytail review, round 4.** CI run `51764308833` reached `early.py`
+  in the `test_real_git_publication` Markdown fixture despite a recorded
+  `profile.renv`. Read [projr’s merged configuration](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L557-L563)
+  from the selected entry. Apply the same replay refusal as for native
+  startup evidence when the field is present and non-null. Static review
+  confirmed that absent and null selections leave checkout checks active.
+  Post-fix CI is pending.
+- **Ponytail review, round 5.** Remote run 1051 at `033ad5c6` failed both
+  new `test_real_git_publication` cases. A foreign claim inside the selected
+  profile exposed an early lock attempt. Check all ordinary local bases
+  before history capture. An unfinished description example hid the recorded
+  configuration and replay reached the early hook. Apply the Pipeline fence
+  check to the configuration too, retaining a closed example as a control.
+  These are local safeguards for the same pinned profile selection above.
+  Static review traced both paths. Post-fix CI is pending.
+- **Evidence.** At `8837d30` a disposable Python preview rejected both valid
+  and missing profiles during parsing. Added `test_config_layout` cases for
+  selection, missing markers, activation, snapshot policy and output overlap.
+  `test_real_git_publication` covers replay without a local override.
+  Post-change runtime and platform verification pending.
+
 ## Named Quarto settings (development source)
 
 - **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
@@ -5981,7 +6052,7 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   The first non-null setting wins. This supersedes the older restriction
   on named files described in the 0.9 comparison.
 - **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
+  also permits renv in projr. See the separate renv selection comparison above.
 - **Ponytail review (full).** Resolving only the merged `profile` key could
   lose a lower Quarto setting when a higher layer contains projr shorthand.
   Inspect the ordered layers and freeze the selection once for the environment
