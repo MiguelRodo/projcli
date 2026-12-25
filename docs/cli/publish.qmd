@@ -124,8 +124,10 @@ or detect later damage to their data or manifest files.
 
 ## Shared GitHub latest destinations
 
-For an ordinary GitHub `latest` destination, the build saves a fingerprint of
-the Release ID and every asset's ID, name and size before hooks. Retry checks
+For an ordinary GitHub `latest` destination, a push-first build saves a fingerprint
+of the Release ID and every asset's ID, name and size before checking archive
+versions. If the Release is absent, only this build's own creation can supply
+the new ID and empty inventory. Retry checks
 this fingerprint before sending. Both the first send and retry check it under
 the `projr-manifest.lock` writer claim, excluding the claim itself. Even with
 `inspect: none`, another checkout replacing an asset stops the older send.

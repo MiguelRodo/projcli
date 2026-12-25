@@ -76,6 +76,26 @@ impl Target {
         }
         value
     }
+    /// Freeze the push-first latest catalog before checking archive versions.
+    /// A missing Release stays absent until this build creates it after recovery capture.
+    pub(crate) fn capture_generation(&mut self) -> anyhow::Result<()> {
+        if self.spec.latest
+            && let Some((id, _)) = self.client.release_note(&self.tag)?
+        {
+            let mut assets = self.unclaimed_assets(id)?;
+            self.generation = Some(generation(id, &mut assets)?);
+        }
+        Ok(())
+    }
+    fn unclaimed_assets(&self, id: u64) -> anyhow::Result<Vec<ReleaseAsset>> {
+        let assets = self.client.assets_for_release(id)?;
+        anyhow::ensure!(
+            !assets.iter().any(|asset| asset.name == MANIFEST_LOCK),
+            "GitHub latest Release {} is busy",
+            self.tag
+        );
+        Ok(assets)
+    }
     /// Original latest generation, when this build saves a retry receipt.
     pub(crate) fn generation(&self) -> Option<String> {
         self.generation.clone()
@@ -395,8 +415,8 @@ fn pending_note(version: &str) -> String {
 /// existing Release still carrying a pending note (from an earlier failed build) is
 /// also marked, so the next successful publication replaces that note. Every
 /// Release to create must have a token before the first is created. Created tags are
-/// appended to `created` as each one succeeds. Push-first builds record the
-/// starting latest catalog. Retry verifies that catalog before any creation.
+/// appended to `created` as each one succeeds. Push-first builds and retries
+/// verify the original latest catalog before any creation.
 pub(crate) fn prepare_releases(
     targets: &mut [Target],
     version: &str,
@@ -416,17 +436,13 @@ pub(crate) fn prepare_releases(
             }
             Some((id, note)) => {
                 if target.spec.latest && (push_first || target.generation.is_some()) {
-                    let mut assets = target.client.assets_for_release(id)?;
                     anyhow::ensure!(
-                        !assets.iter().any(|a| a.name == MANIFEST_LOCK),
-                        "GitHub latest Release {} is busy",
+                        target.generation.is_some(),
+                        "GitHub latest Release {} appeared after preflight",
                         target.tag
                     );
-                    if push_first {
-                        target.generation = Some(generation(id, &mut assets)?);
-                    } else {
-                        target.check_generation(id, &mut assets)?;
-                    }
+                    let mut assets = target.unclaimed_assets(id)?;
+                    target.check_generation(id, &mut assets)?;
                 }
                 if note.starts_with(PENDING_NOTE) {
                     target.created = Some(id);
@@ -724,7 +740,7 @@ pub(crate) fn publish(
                         "Missing GitHub latest writer claim on {}", target.tag
                     );
                 }
-                assets.retain(|asset| asset.name != MANIFEST_LOCK);
+                assets.retain(|asset| asset.name != MANIFEST_LOCK || Some(asset.id) != claim);
                 target.check_generation(id, &mut assets)?;
                 assets
             } else {

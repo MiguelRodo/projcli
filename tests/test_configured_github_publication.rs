@@ -18,6 +18,7 @@ type Assets = BTreeMap<String, (u64, Vec<u8>)>;
 #[derive(Default)]
 struct State {
     exists: bool,
+    appear_after_lookup: bool,
     next: u64,
     assets: Assets,
     publish_after_version: Option<Assets>,
@@ -100,6 +101,7 @@ impl Server {
                     if data.exists {
                         json!({"id":1,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
                     } else {
+                        data.exists = data.appear_after_lookup;
                         status = 404;
                         b"{}".to_vec()
                     }
@@ -2015,6 +2017,30 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
         assert_eq!(revision(&root, "HEAD"), build);
         server.finish();
     }
+}
+
+#[test]
+fn github_latest_does_not_adopt_a_release_created_after_preflight() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    let _remote = push_fixture(&root);
+    let original = revision(&root, "HEAD");
+    server.state.lock().unwrap().appear_after_lookup = true;
+    let output = invoke(&server, &root, &["build", "--non-interactive"]);
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("appeared after preflight"),
+        "{diagnostic}"
+    );
+    assert_eq!(revision(&root, "HEAD"), original);
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.exists && state.assets.is_empty());
+        assert!(state.notes.is_empty() && state.locks.is_empty());
+    }
+    server.finish();
 }
 
 #[test]

@@ -707,7 +707,10 @@ A conflict or missing evidence keeps the receipt. Completed sends are checked
 by their publication records only.
 
 For ordinary GitHub `latest`, a push-first build records the Release ID and a
-fingerprint of the asset list before hooks. Retry checks the same evidence
+fingerprint of the asset list, or the Release's absence, before checking archive
+versions. After recovery capture it verifies that state before creating any
+missing Releases. Each new Release supplies its own ID and an empty asset
+list for the send. Retry checks the same evidence
 before sending. Both sends verify it under the manifest writer claim before
 changing data or metadata. A changed or missing Release, changed asset list
 or missing evidence stops retry and preserves the receipt. A partial send
