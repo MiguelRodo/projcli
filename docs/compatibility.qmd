@@ -7018,3 +7018,27 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   build modes now set it alongside the private run context, using the CLI's
   dotted version text. The cache key would give a different preview spelling.
   Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
+
+## Nested project discovery with broken configuration paths
+
+- **Same layout.** The nearest configured ancestor owns the build. Configuration
+  directories belong to the surrounding project. See
+  [projr root detection](https://github.com/SATVILab/projr/blob/5f915ef/R/path.R#L260-L288)
+  and [file precedence](https://github.com/SATVILab/projr/blob/5f915ef/R/yml.R#L308-L338).
+- **New safeguard in development source.** Only a missing base allows ascent.
+  Failed inspection and invalid marker types stop automatic selection before
+  an enclosing project's analysis or cleanup. Explicit and inherited roots
+  bypass discovery. The public optional lookups return `None` on inspection
+  errors. Native projr failure behavior and Windows links remain unverified.
+- **Local verification.** An unprivileged Linux build probe passed 24 of 24
+  cases across three base locations, up from 15. A separate five-case probe
+  confirmed that an inaccessible configuration directory also preserves parent
+  output. The library and nine integration suites passed 208 tests, including
+  `test_root_markers` checks for unchanged parent output and VERSION, no script
+  execution and no starter creation. Rustdoc passed 48 examples with four
+  ignored and generated the API reference with warnings denied.
+- **Ponytail review (full).** Checking only the final entry misses a dangling
+  link to a configuration directory because the OS reports the child file as
+  absent. Discovery checks directory components before ascending and reuses
+  the profile reader's precedence. The regression covers both directory
+  levels. Concurrent replacement during inspection remains outside this check.

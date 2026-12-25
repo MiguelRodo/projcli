@@ -23,6 +23,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   (VERSION, README, VCS, R-package/RStudio/renv/Quarto, Python/Julia metadata)
   no longer identify roots, so a configured ancestor beats them (user decision,
   27 November 2026). Discovery does not search downward for projects.
+  In development source, automatic discovery stops if it cannot inspect a
+  candidate base path or the selected marker fails to resolve to a regular
+  file. Only a missing base permits continuing to an enclosing project.
 - `_projr.yml` is the only base configuration name (approved 26 November 2026,
   issues#910; projcli's earlier `_proj.yml` is no longer read). Each layer is read
   from the root, else `.projr/config/`, else `_projr/config/`, where the short

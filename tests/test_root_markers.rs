@@ -222,3 +222,72 @@ fn unconfigured_discovery_falls_back_to_the_starting_directory() {
         Some(path.canonicalize_utf8().unwrap())
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn broken_child_configuration_stops_before_parent_analysis_or_cleanup() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    for (name, kind) in [
+        ("_projr.yml", "dangling"),
+        (".projr/config/default.yml", "loop"),
+        ("_projr/config/_projr.yml", "directory"),
+        ("_projr/config", "dangling"),
+        (".projr", "dangling"),
+        (".projr/config", "denied"),
+    ] {
+        let (parent, child) = nearest_root_fixture();
+        let root = parent.path();
+        fs::write(root.join("_projr.yml"), "directories: {output: {path: released}}\nbuild: {git: false, scripts: [parent.py], clear-output: pre}\n").unwrap();
+        fs::write(
+            root.join("parent.py"),
+            "from pathlib import Path\nPath(__file__).with_name('ran').touch()\n",
+        )
+        .unwrap();
+        fs::create_dir(root.join("released")).unwrap();
+        fs::write(root.join("released/old"), b"preserve").unwrap();
+        let start = child.join("work");
+        fs::create_dir(&start).unwrap();
+        let marker = child.join(name);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        let mut original = None;
+        match kind {
+            "dangling" => symlink("missing", &marker).unwrap(),
+            "loop" => symlink(marker.file_name().unwrap(), &marker).unwrap(),
+            "directory" => fs::create_dir(&marker).unwrap(),
+            "denied" => {
+                fs::create_dir(&marker).unwrap();
+                fs::write(marker.join("default.yml"), "build: {}").unwrap();
+                original = Some(fs::metadata(&marker).unwrap().permissions());
+                fs::set_permissions(&marker, fs::Permissions::from_mode(0)).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let selected = proj::root_from(camino::Utf8Path::from_path(&start).unwrap());
+        let output = Command::new(env!("CARGO_BIN_EXE_proj"))
+            .args(["--non-interactive", "build", "--patch"])
+            .current_dir(&start)
+            .env_remove(proj::PROJECT_ROOT_ENV)
+            .env_remove(proj::RUN_CONTEXT_ENV)
+            .env_remove("PROJR_PROFILE")
+            .env_remove("PROJR_CLEAR_OUTPUT")
+            .output();
+        if let Some(mode) = original {
+            let denied = fs::metadata(marker.join("default.yml")).is_err();
+            fs::set_permissions(&marker, mode).unwrap();
+            assert!(denied, "fixture requires an unprivileged Unix user");
+        }
+        let output = output.unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(selected, None, "{name} {kind}");
+        assert!(!output.status.success(), "{name} {kind}");
+        assert!(
+            error.contains("Project selection failed") && error.contains(name),
+            "{error}"
+        );
+        assert!(!root.join("ran").exists());
+        assert_eq!(fs::read(root.join("released/old")).unwrap(), b"preserve");
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v9.0.0");
+        assert!(!start.join("_projr.yml").exists());
+    }
+}
