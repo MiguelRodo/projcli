@@ -312,29 +312,8 @@ fn analysis(
             "Replay of ordered steps from a projr BUILDLOG requires the recorded step list"
         ),
     };
-    // Only the selected pipeline names are needed to reconstruct hooks. The
-    // override's resolved scripts are literal sources, never globs to expand again.
-    let one_off = match &checkout.pipeline {
-        PipelineRecord::Projcli(Some(p))
-            if p.scripts_placement == crate::pipeline::Placement::StepsOverride.as_str() =>
-        {
-            ensure!(
-                checkout.code_commit == checkout.build_commit,
-                "One-off steps require replay at the recorded build commit"
-            );
-            Some(crate::pipeline::Steps::pipelines(p.names.clone()))
-        }
-        _ => None,
-    };
-    let argument = selection.as_ref().filter(|_| !ordered && one_off.is_none());
-    let plan = crate::pipeline::plan_with_steps(
-        &project,
-        &layers,
-        false,
-        argument,
-        None,
-        one_off.as_ref(),
-    )?;
+    let argument = selection.as_ref().filter(|_| !ordered);
+    let plan = crate::pipeline::plan(&project, &layers, false, argument, None)?;
     if ordered && matches!(selection, Some(crate::pipeline::Selection::None)) {
         ensure!(
             plan.names.is_empty(),
@@ -360,17 +339,9 @@ fn analysis(
         );
     }
     let all_hooks = crate::pipeline::hook_groups(&project);
-    let mut scripts = if one_off.is_some() {
-        checkout
-            .startup
-            .as_ref()
-            .context("One-off steps require startup evidence")?
-            .replay_steps(root)?
-    } else {
-        crate::script_selection::resolve(root, &plan, &cfg, || {
-            build::resolve_fallback_scripts(root, &all_hooks, &cfg)
-        })?
-    };
+    let mut scripts = crate::script_selection::resolve(root, &plan, &cfg, || {
+        build::resolve_fallback_scripts(root, &all_hooks, &cfg)
+    })?;
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();

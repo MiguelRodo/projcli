@@ -127,7 +127,7 @@ pub enum HashingApproach {
     Legacy,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputClearStage {
     None,
@@ -857,28 +857,8 @@ impl ProjConfig {
         project_root: &Utf8Path,
         is_dev: bool,
     ) -> anyhow::Result<ValidatedConfig> {
-        self.resolve_configuration(project_root, is_dev, true)
-    }
-
-    /// Resolve selection settings without inspecting executables or publication stores.
-    pub(crate) fn selection_config(
-        &self,
-        root: &Utf8Path,
-        is_dev: bool,
-    ) -> anyhow::Result<ValidatedConfig> {
-        self.resolve_configuration(root, is_dev, false)
-    }
-
-    fn resolve_configuration(
-        &self,
-        project_root: &Utf8Path,
-        is_dev: bool,
-        preflight: bool,
-    ) -> anyhow::Result<ValidatedConfig> {
         validate_clear_output(self.build.clear_output.as_deref())?;
-        if preflight {
-            self.config.r.executable(project_root)?;
-        }
+        self.config.r.executable(project_root)?;
         let mut resolved = HashMap::new();
         crate::path_safety::validate_directory_labels(self.directories.keys().map(String::as_str))?;
         crate::paths::selected_cache(
@@ -1025,9 +1005,6 @@ impl ProjConfig {
             old_dev_remove: self.dev.old_dev_remove,
             parameters: self.parameters.clone(),
         };
-        if !preflight {
-            return Ok(validated);
-        }
         let ordinary = crate::publication::configured(
             project_root,
             destinations.local.as_ref(),
@@ -1369,24 +1346,7 @@ pub fn get_combined_layers(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
 ) -> anyhow::Result<(Value, Vec<Value>)> {
-    checked_layers(explicit_profile, base_dir, base_layer(base_dir)?)
-}
-
-/// Read the existing base, distinguishing absence from an empty file.
-pub(crate) fn base_layer(base_dir: &Utf8Path) -> anyhow::Result<Option<Value>> {
-    base_configuration_path(base_dir)?
-        .as_deref()
-        .map(read_configuration_file)
-        .transpose()
-}
-
-/// Merge and validate the selected layers over a disk or in-memory base.
-pub(crate) fn checked_layers(
-    explicit_profile: Option<&str>,
-    base_dir: &Utf8Path,
-    base: Option<Value>,
-) -> anyhow::Result<(Value, Vec<Value>)> {
-    let (merged, layers) = load_layers(explicit_profile, base_dir, base)?;
+    let (merged, layers) = load_layers(explicit_profile, base_dir)?;
     for layer in &layers {
         if let Some(policy) = layer.pointer("/build/clear-output") {
             validate_clear_output(Some(
@@ -1403,10 +1363,12 @@ pub(crate) fn checked_layers(
 fn load_layers(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
-    base: Option<Value>,
 ) -> anyhow::Result<(Value, Vec<Value>)> {
     let mut layers = Vec::new();
-    let mut base_val = base.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let mut base_val = match base_configuration_path(base_dir)? {
+        Some(path) => read_configuration_file(&path)?,
+        None => Value::Object(serde_json::Map::new()),
+    };
     layers.push(base_val.clone());
     let profiles = if let Some(explicit) = explicit_profile {
         explicit
@@ -1454,7 +1416,7 @@ pub(crate) fn configured_quarto_profiles(
     root: &Utf8Path,
     active: &str,
 ) -> anyhow::Result<Vec<String>> {
-    let (_, layers) = load_layers(Some(active), root, base_layer(root)?)?;
+    let (_, layers) = load_layers(Some(active), root)?;
     for layer in layers {
         if let Some(key) = layer.get("profile")
             && key.get("quarto").is_some_and(|value| !value.is_null())
@@ -1484,7 +1446,7 @@ pub fn merged_configuration_from(
     let (combined, _) = if check {
         get_combined_layers(Some(&profiles), root)?
     } else {
-        load_layers(Some(&profiles), root, base_layer(root)?)?
+        load_layers(Some(&profiles), root)?
     };
     anyhow::ensure!(
         combined.is_object(),

@@ -315,12 +315,7 @@ fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecor
             .collect::<Result<Vec<_>>>()?,
         _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
     };
-    if block.get("steps").is_some_and(|steps| !steps.is_null())
-        || block
-            .get("scripts_placement")
-            .and_then(serde_json::Value::as_str)
-            == Some(crate::pipeline::Placement::StepsOverride.as_str())
-    {
+    if block.get("steps").is_some_and(|steps| !steps.is_null()) {
         return Ok(PipelineRecord::ProjrSteps);
     }
     Ok(PipelineRecord::Projr(Some(if names.is_empty() {

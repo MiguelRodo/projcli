@@ -594,11 +594,9 @@ build:
 
 Keep one selection syntax throughout the merged configuration. With `steps`,
 the CLI rejects legacy `scripts`, `build.pipeline`, `dev.pipeline`,
-and `--scripts`. A [one-off CLI selection](cli/build.qmd#one-off-steps)
-takes precedence over the configured sequence. For the example above,
-`proj build-dev --pipeline analysis` runs only `prepare.R` and `fit.R`.
-Parallel groups and stages remain unsupported. Published preview.6 uses
-the older syntax below.
+`--pipeline` and `--scripts`. Parallel groups, stages and a one-off
+`--steps` override are outside this version. Published preview.6 uses the
+older syntax below.
 
 ### Legacy scripts and pipeline selection
 
