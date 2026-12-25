@@ -175,44 +175,43 @@ pub(crate) fn snapshot(
     label: &str,
     version: &str,
 ) -> Result<Option<Snapshot>> {
-    let (rows, id, mut versions) = if manifest_store::ready(store)? {
+    let (files, id, mut versions) = if manifest_store::ready(store)? {
         let index = manifest_store::read_index(store, Some(label))?;
         let Some(hit) = index.iter().find(|entry| entry.version == version) else {
             return Ok(None);
         };
-        if missing(&store.join(manifest_store::snapshot_path(hit)))? {
-            return Ok(Some(Snapshot {
-                id: Some(hit.snapshot.clone()),
-                ..Default::default()
-            }));
-        }
+        let files = if missing(&store.join(manifest_store::snapshot_path(hit)))? {
+            None
+        } else {
+            let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
+            Some(files_of(&rows)?)
+        };
         let versions = index
             .iter()
             .filter(|entry| entry.snapshot == hit.snapshot)
             .map(|entry| entry.version.clone())
             .collect();
-        let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
-        (rows, hit.snapshot.clone(), versions)
+        (files, hit.snapshot.clone(), versions)
     } else {
         let groups = legacy_groups(csv, label)?;
-        let Some(rows) = groups.get(version).cloned() else {
+        let Some(rows) = groups.get(version) else {
             return Ok(None);
         };
-        let files = files_of(&rows)?;
+        let files = files_of(rows)?;
         let id = snapshot_id(&files);
         let versions = groups
             .into_iter()
             .filter(|(_, group)| files_of(group).is_ok_and(|other| other == files))
             .map(|(version, _)| version)
             .collect();
-        (rows, id, versions)
+        (Some(files), id, versions)
     };
     sort_versions(&mut versions);
     if let Some(position) = versions.iter().position(|v| v == version) {
         versions.truncate(position + 1);
     }
     Ok(Some(Snapshot {
-        files: Some(files_of(&rows)?),
+        files,
         versions,
         id: Some(id),
     }))

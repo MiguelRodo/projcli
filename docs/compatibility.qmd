@@ -1072,6 +1072,16 @@ causes and data-preservation checks over cosmetic rewriting.
   still precedes fallback. The tests also cover offline repeats and
   a denied VERSION write. Post-fix verification and equivalent native
   behavior on these edge cases remain pending against the 0.27.0 pin above.
+- **Round 5 review (new regression).** Ubuntu run `159957263376` on
+  `0b304fd` reproduced a failure in `test_restore_get` only when the
+  checkout lacked its shared list. The archive supplied the v1.2.3 list
+  but only the checkout linked that ID to the v1.2.2 data. The shared reader
+  now retains matching index versions through the requested version even
+  without a list. Ponytail review confirmed that both cases use the same
+  ordering and cutoff, with exact source agreement still checked before
+  recovery. The fixture checks restored data, unchanged manifest bytes and
+  an offline repeat. Post-fix tests and native parity for this split with
+  projr 0.27.0 at the pin above remain unverified.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

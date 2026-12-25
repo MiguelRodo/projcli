@@ -99,8 +99,10 @@ ID, including line endings, so the same archive can supply lost files again.
 For a legacy `manifest.csv`, restore can use another version's files when
 its canonical list has the checkout's snapshot ID.
 If the checkout has the ID but lacks the file list, restore can recover the
-exact CSV from another archive version with that ID. The checkout keeps its
-existing version history. A repeat restore can verify the files offline.
+exact CSV from an archive with that ID. If the archive supplies the list for
+v1.2.3 but stores the data only under v1.2.2, restore can use those files
+when the checkout records the same ID for both versions. The checkout keeps
+its existing version history. A repeat restore can verify the files offline.
 Restore writes a missing `VERSION` and by default updates the Version field of
 an existing `DESCRIPTION`. In development source the selected `--profile` applies
 to this write too. Set `settings.sync-description-version` to `false` to leave
