@@ -23,6 +23,16 @@ in YAML includes and exclusions. With `directories.scripts.path: analysis`,
 scratch script. An excluded directory also skips its hidden files.
 Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
 Unknown script labels stop the build before hooks.
+Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
+such as `!@scripts_alt/scratch.py` stops the build before hooks.
+
+Production selects start and end hooks at startup for `build.steps`,
+`--steps` and the ordered-project `--pipeline` shorthand.
+For example, if analysis creates `hooks/02.py`, a post hook pattern of
+`hooks/*.py` runs only files already selected at startup. Each selected
+hook must still be a regular file inside the project, with no symbolic
+links in its path, when it runs. The file contents can change. Previews
+and legacy production without an override still resolve hooks at each phase.
 
 ## Offline build plan
 

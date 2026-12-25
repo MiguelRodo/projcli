@@ -1324,33 +1324,40 @@ pub(crate) struct BuildlogEntry<'a> {
 
 /// Track Markdown fences without discarding the body of a YAML block.
 fn outside_fences() -> impl FnMut(&str) -> bool {
-    let mut fence: Option<(char, usize, usize)> = None;
+    let mut fence: Option<(char, usize)> = None;
+    let mut list_indents = Vec::new();
     move |line| {
         let mut text = line.trim_start_matches(' ');
         let indent = line.len() - text.len();
-        let mut max_indent = fence.map_or(3, |(_, _, limit)| limit);
+        // Blank lines and fenced content leave the enclosing list levels intact.
+        if fence.is_none() && !text.trim().is_empty() {
+            while list_indents.last().is_some_and(|&level| level > indent) {
+                list_indents.pop();
+            }
+        }
+        let mut list_indent = list_indents.last().copied().unwrap_or(0);
         if fence.is_none()
-            && indent <= 3
+            && indent <= list_indent + 3
             && let Some((bullet, rest)) = text.split_once([' ', '\t'])
             && (matches!(bullet, "-" | "*" | "+")
                 || bullet.strip_suffix(['.', ')']).is_some_and(|n| {
                     (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
                 }))
         {
-            // Closing fences can be indented relative to the list item's content.
             text = rest.trim_start_matches([' ', '\t']);
-            max_indent += line.len() - text.len();
+            list_indent = line.len() - text.len();
+            list_indents.push(list_indent);
         }
-        if indent <= max_indent
+        if indent <= list_indent + 3
             && let Some(marker @ ('`' | '~')) = text.chars().next()
         {
             let length = text.chars().take_while(|c| *c == marker).count();
             if length >= 3 {
                 match fence {
                     None if marker != '`' || !text[length..].contains('`') => {
-                        fence = Some((marker, length, max_indent))
+                        fence = Some((marker, length))
                     }
-                    Some((open, n, _))
+                    Some((open, n))
                         if open == marker && length >= n && text[length..].trim().is_empty() =>
                     {
                         fence = None
@@ -1558,8 +1565,9 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if outside(&line)
-            && let Some(version) = buildlog_version(&line)
+        let content = line.trim_end_matches(['\r', '\n']);
+        if outside(content)
+            && let Some(version) = buildlog_version(content)
             && version.split('.').count() == 3
             && !version.contains('-')
         {
