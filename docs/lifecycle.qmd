@@ -88,7 +88,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
@@ -131,6 +131,10 @@ flowchart TB
   production steps skips pipeline hooks. Preview-only steps leave production
   hook lists unchanged. Resolve declared script labels in includes and
   exclusions before running hooks.
+  Ordered production keeps both hook lists from startup for YAML and CLI
+  selections alike. Each selected path must still name a regular project
+  file without symbolic
+  links at launch. Files created later cannot join those lists.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;

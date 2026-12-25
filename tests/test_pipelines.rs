@@ -291,6 +291,22 @@ fn ordered_hook_exclusions_cannot_hide_an_active_hook_from_startup() {
 }
 
 #[test]
+fn empty_hook_exclusion_fails_before_the_first_hook() {
+    for post in ["'!'", "['!']"] {
+        let (_temp, root) = project(&format!(
+            "build: {{git: false, steps: [], hooks: {{pre: p-hook.py, post: {post}}}}}\n"
+        ));
+        let result = build(&root, &["build"]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Empty hook exclusion"),
+            "{result:?}"
+        );
+        assert!(order(&root).is_empty());
+    }
+}
+
+#[test]
 fn one_off_steps_replace_the_sequence_and_select_only_their_hooks() {
     for (args, expected) in [
         (vec!["build", "--steps", "[]"], vec!["b-hook", "b-hook"]),
@@ -352,4 +368,63 @@ fn invalid_one_off_steps_never_start_hooks() {
         assert!(!output.status.success(), "{args:?}");
         assert!(order(&root).is_empty(), "{args:?}");
     }
+}
+
+#[test]
+fn preview_only_steps_cannot_hide_a_production_hook_from_output_protection() {
+    for phase in ["pre", "both"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories: {{output: {{path: released}}}}\ndev: {{steps: []}}\nbuild: {{git: false, clear-output: pre, hooks: {{{phase}: released/start.py, post: '!released/start.py'}}}}\n"
+        )).unwrap();
+        fs::write(root.join("analysis.py"), "pass\n").unwrap();
+        fs::create_dir(root.join("released")).unwrap();
+        let hook = root.join("released/start.py");
+        let original = "with open('order.txt', 'a') as f: f.write('start')\n";
+        fs::write(&hook, original).unwrap();
+        let result = build(root, &["build"]);
+        assert!(
+            !result.status.success()
+                && order(root).is_empty()
+                && fs::read_to_string(&hook).as_deref().ok() == Some(original),
+            "{phase}: {result:?}, calls {:?}, hook exists {}",
+            order(root),
+            hook.exists()
+        );
+    }
+}
+
+#[test]
+fn ordered_production_rechecks_each_hook_before_launch() {
+    let (_temp, root) = project(
+        "directories: {output: {path: released}}\nbuild: {git: false, steps: [], hooks: {pre: [p-hook.py, q-hook.py]}}\n",
+    );
+    fs::write(
+        root.join("p-hook.py"),
+        "from pathlib import Path\nPath('q-hook.py').unlink()\n",
+    )
+    .unwrap();
+    let result = build(&root, &["build"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Selected hook must be a regular file"),
+        "{result:?}"
+    );
+    assert!(order(&root).is_empty());
+}
+
+#[test]
+fn legacy_production_still_resolves_post_hooks_after_analysis() {
+    let (_temp, root) = project(
+        "directories: {output: {path: released}}\nbuild: {git: false, scripts: [own.py], hooks: {post: ['p-*.py']}}\n",
+    );
+    fs::write(
+        root.join("own.py"),
+        "from pathlib import Path\nPath('p-late.py').write_bytes(Path('q-hook.py').read_bytes())\n",
+    )
+    .unwrap();
+    let result = build(&root, &["build"]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(order(&root), ["p-hook", "q-hook"]);
 }

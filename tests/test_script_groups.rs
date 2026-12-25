@@ -38,7 +38,9 @@ fn preview_order(root: &std::path::Path, selection: &str, expected: &[&str]) {
     assert!(output.status.success(), "{selection} {output:?}");
     assert_eq!(
         fs::read_to_string(root.join("cache/order"))
-            .unwrap()
+            .unwrap_or_else(|error| panic!(
+                "{selection}: missing cache/order ({error}), CLI {output:?}"
+            ))
             .lines()
             .collect::<Vec<_>>(),
         expected,
@@ -426,6 +428,7 @@ fn bad_label_references_fail_before_even_the_first_hook() {
     for selection in [
         "scripts: ['!@scripts-missing/*.py']",
         "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts_l1/skip.py'}]",
         "steps: ['@scripts-l1/../outside.py']",
         "steps: ['@scripts-l1//outside.py']",
         "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
@@ -474,6 +477,12 @@ fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
         ("['@scripts/*.py', '!./source with spaces/check1.py']", "a"),
         ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
         ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
+        ("['@scripts/check1.py', '!@scripts/check1.py/']", "skip"),
+        #[cfg(windows)]
+        (
+            r"['@scripts/check1.py', '!.\source with spaces\check1.py\']",
+            "skip",
+        ),
         (
             "['@scripts/check1.py', '!./source with spaces/check1.py/']",
             "skip",
@@ -507,4 +516,47 @@ fn discovery_skips_the_literal_hook_and_runs_its_neighbour_as_analysis() {
     )
     .unwrap();
     preview_order(root, "dev:\n  hooks: {pre: 'check[1].py'}", &["a", "skip"]);
+}
+
+#[test]
+fn directory_only_hook_includes_cannot_run_regular_files() {
+    for path in [
+        "source with spaces/a.py/",
+        "@scripts/a.py/",
+        "@scripts/a.py/.",
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories: {{scripts: {{path: 'source with spaces'}}, cache: {{path: cache}}}}\nbuild: {{git: false, steps: [], hooks: {{pre: ['@scripts/skip.py', '{path}']}}}}\n"
+        )).unwrap();
+        let result = run(root, &["build"]);
+        assert!(!result.status.success(), "{path}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(path),
+            "{result:?}"
+        );
+        assert!(!root.join("cache/order").exists());
+    }
+}
+
+#[test]
+fn hook_directory_exclusions_need_a_recursive_file_pattern() {
+    for (exclude, expected) in [
+        ("!@scripts/draft", vec!["a", "skip", "nested/b"]),
+        ("!@scripts/draft/**/*.py", vec!["a"]),
+    ] {
+        let temp = fixture("[]");
+        let group = temp.path().join("source with spaces");
+        fs::create_dir(group.join("draft")).unwrap();
+        fs::rename(group.join("skip.py"), group.join("draft/scratch.py")).unwrap();
+        fs::rename(group.join("nested"), group.join("draft/nested")).unwrap();
+        preview_order(
+            temp.path(),
+            &format!(
+                "  steps: []\ndev:\n  hooks: {{pre: ['@scripts/a.py', '@scripts/draft/scratch.py', '@scripts/draft/nested/b.py', '{exclude}']}}"
+            ),
+            &expected,
+        );
+    }
 }
