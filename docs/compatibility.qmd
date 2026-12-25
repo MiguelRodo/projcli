@@ -162,6 +162,125 @@ claim one.
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
+## Script groups in inventory and publication (development source)
+
+- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
+  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
+  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
+  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
+  exclude these labels from publication. projcli keeps script selection and
+  startup source evidence separate from file inventory.
+- **New.** The exclusion extends to configured CAS and Xet sends. Existing
+  manifests and attempt records remain unchanged. Strict replay can refuse an
+  older development build whose policy counted script groups as hashed.
+- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
+  of scripts with omitted content, analysis execution with explicit script
+  content and acceptance of `hash: false`. The `script_groups_` cases in
+  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
+  raw and output bytes, startup evidence, one-off archives and store refusals.
+  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
+  stored snapshot. Combined CI at `db45875` passed the publication and
+  snapshot checks. The CLI rejected `hash: false` but the test expected
+  private details in its redacted error. It now checks the directory and
+  field through `merged_configuration_from` and verifies CLI redaction
+  separately. Combined CI at `30d0a9b` passed that corrected test.
+- **Ponytail review round 1.** Two additional regressions failed at `30d0a9b`.
+  The archive history listed both script labels, and checked configuration
+  accepted `scripts-extra` for local Xet. Following
+  [projr's eligible labels](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication.R#L570-L576),
+  local sends and retries now skip script labels when adding `not_published`
+  rows. Existing rows remain readable. Snapshot checks validate effective
+  content after applying the destination subset. The test covers local Xet
+  and GitHub CAS/Xet with a raw-only control. The configuration guide now
+  explains why files under a published raw directory still appear there.
+  **Unverified** pending the corrected regressions, paired R execution and
+  live provider testing.
+- **Ponytail review round 2.** Excluding scripts from inventory also removed
+  the temporary storage check that kept the private run context out of Git
+  in those directories. The real-Git regression from `c29e150` failed in
+  combined CI at `6f4ea79` because the build succeeded. Committing builds now
+  check all declared script directories separately before hooks. Self-review
+  confirmed that Git can still commit with output disabled, so this check
+  also runs in that case. Verification of the refusal, unchanged HEAD and
+  index, and successful sibling control is pending.
+- **Ponytail review round 3, new for projcli stores.** Combined CI at
+  `973c796` reproduced the failure in
+  `a_retry_resends_the_frozen_code_archive_when_automatic_cas_skips_scripts`.
+  The push succeeded but retry rejected unchanged settings because it
+  counted an empty CAS selection. Retry now uses the build's label selector
+  for local and GitHub CAS and Xet. The real-Git tests also check that
+  adding local Xet with explicit `output` or GitHub CAS with automatic
+  `output` stops retry before any send. Post-change execution and live
+  provider behavior remain unverified.
+- **Ponytail review (full).** A separate startup count used the old cache-only
+  exception. It now uses the inventory selector. Review also found separate
+  legacy CAS selection, which now checks the effective publication list.
+- **Round 5, same for ordinary local archives.** [projr 0.27.0
+  ignore-auto.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L503-L531)
+  applies directory rules by selected local title. [CI run 1046](https://github.com/MiguelRodo/projcli/actions/runs/51767867990)
+  reproduced a previously ignored fixture file entering the commit when only
+  scripts were declared, for both ordinary and CAS destinations. Production
+  now resolves the selected paths before filtering content, including one-off
+  archives. No empty send is added.
+- **Ponytail review, new for snapshot stores.** The ordinary list omits CAS
+  and Xet. Both now use literal store paths, including selected legacy CAS
+  paths. Rejecting the project root avoids generating a project-wide ignore.
+  The `scripts_only_build_keeps_` tests in `tests/test_real_git_publication.rs`
+  check the full committed tree, Git ignore state and preserved bytes. The
+  corrected runs, Xet and legacy CAS cases remain unverified. Lifecycle order
+  and publication eligibility are unchanged.
+- **Different for rotating local paths.** [projr 0.27.0
+  dir-ignore.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L224)
+  emits template patterns. On `c4b64b08`, a disposable second Git build
+  committed ten files from the previous archive with either `@version` or
+  `@uuid`. A fixed path added none. To avoid hiding unrelated siblings
+  such as `store/v1notes` with a Git glob, projcli carries forward exact
+  managed Git directory rules matching the selected ordinary templates,
+  then regenerates the applicable Git and R rules. Self-review identified
+  that snapshot paths and `@branching` must stay literal. Git rules must
+  round-trip with literal escaping. The match does not establish who created
+  a rule or infer missing or deselected rules. Each distinct
+  retained directory adds a rule, including previous UUIDs.
+  `rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings`
+  checks two commits, branch changes, escaped literals, sibling inclusion
+  and R rules. `prior_archive_patterns_require_literal_text_and_complete_tokens`
+  checks matching boundaries. Both await CI. Native R execution is unverified.
+- **Round 6, same newline restriction and additional safeguards.** CI run
+  1079 reproduced both `empty_local_destinations_cannot_` failures and both
+  `inherited_projr_` failures from `85472cb6` in
+  `tests/test_real_git_publication.rs`. Empty destinations could hide attempt
+  records or introduce a second Git rule. Selected local ignore paths now
+  use the existing project control guard before hooks. Directory rules
+  reject CR and LF as in [projr dir-ignore.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L182).
+- **Different on migration.** A second build committed previous archive
+  files after replacing concrete Git rules with projr's version or UUID
+  pattern. The reader now recognises only the exact managed Git spelling
+  [projr generates for selected local paths](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L503-L531).
+  It follows the active template one directory level per component and
+  writes concrete Git and applicable R rules for matching directories.
+  Self-review kept the broader Git glob out of filesystem matching and
+  added the sibling check with `git check-ignore --no-index`. Matching
+  directories may be unrelated to a build. Links, arbitrary globs,
+  R-only rules and missing history supply no paths. The corrected cases
+  await CI. The fixtures substitute pinned rules without running R.
+- **Round 7, different from the template patterns above.** The isolated
+  local Git test at `77ec13c3`,
+  `output_disabled_build_keeps_prior_archives_without_ignoring_the_validation_branch`,
+  found an empty committed `store` tree despite a hook writing
+  `store/branch/new.txt`. With `output_run: false`, the planner now validates
+  the placeholder path but omits that expansion from both ignore files.
+  Ponytail review kept validation for protected paths and line breaks, prior
+  template matching and literal store rules. The regression also checks
+  preserved archive bytes and zero recorded sends. Post-fix execution and
+  native R comparison remain unverified.
+- **Integration with #335.** At `4e66be50` the isolated Git build returned
+  `command_failed` with a UTF-8 BOM immediately before the first managed
+  marker. Review found that prior archive lookup still used `str::lines`.
+  It now shares the writer's BOM handling, line validation and borrowed
+  lines. Rerun `cargo test --test test_real_git_publication rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block`
+  to check both commits exclude archive payloads and preserve the manual
+  rules. Post-fix execution is pending.
+
 ## Manual lines in automatic ignore updates (development source)
 
 - **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)

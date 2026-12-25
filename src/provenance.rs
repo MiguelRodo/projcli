@@ -153,8 +153,7 @@ impl ConfigurationEvidence {
             "rscript_configured":config.config.r.rscript.is_some(),
             "git_commit":config.git.commit,"git_push":config.git.push,
             "declared_directories":config.directories.len(),"cache_selected":cache_selected,
-            "hashed_directories":config.directories.iter().filter(|(label,directory)|
-                directory.hash.unwrap_or(!label.to_ascii_lowercase().starts_with("cache"))).count()
+            "hashed_directories":crate::manifest::build_labels(config).count()
         });
         // Include local and environment overrides without retaining their names.
         if let Some(name) = renv_profile {
