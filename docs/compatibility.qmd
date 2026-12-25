@@ -7240,6 +7240,14 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
 - **Pending.** Regressions in `test_real_git_publication`, `test_script_groups`
   and `test_pipelines` cover these cases. Only formatting and diff checks
   were run on this change locally. Runtime and CI verification remain pending.
+- **Windows follow-up.** Job `159867861865` on `e20dde2` passed 15 of 16
+  script group tests. The hook test saw a successful preview without
+  `cache/order`. The log omitted the selector. The direct directory-only
+  exclusion fits this failure. Joining its path to a canonical Windows
+  verbatim root can remove the final slash before the literal file check.
+  Since `d3dd53f` the matcher reads the ending from the original selector.
+  The test now covers a native Windows separator and reports the selection
+  and CLI output if the marker is missing. Windows confirmation is pending.
 
 ## One-off sequential CLI steps in development source (25 December 2026)
 
