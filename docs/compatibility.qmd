@@ -7068,6 +7068,19 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   of `test_path_safety` (102 passed, three ignored), 48 doctests (four ignored)
   and warnings-as-errors rustdoc. Case-insensitive volumes and native projr
   remain unverified.
+- **Round 6 review (projcli extension).** On `eb50259`, the Unix
+  `test_pipelines` fixture rejected `hooks/alias/nested/../run.py` after
+  `!hooks/alias/run.py` had excluded that route. The resolver now compares
+  the canonical file and the sequence of links used to reach it. The direct
+  hook runs once. The fixture also checks the reverse spelling, two links
+  in either order, missing parents and directory-only patterns. Ponytail
+  review found that comparing globs with the canonical file alone could
+  hide a selected link. Glob matching now removes ordinary directory and
+  parent pairs from selected paths while retaining links. Automatic
+  discovery reuses the canonical file. Lifecycle order is unchanged.
+  The round 5 suites passed again on Linux (102 passed, three ignored),
+  along with 48 doctests (four ignored) and warnings-as-errors rustdoc.
+  Windows, case-insensitive volumes and native projr remain unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

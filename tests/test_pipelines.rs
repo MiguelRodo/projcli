@@ -200,6 +200,38 @@ fn hook_exclusions_remove_links_without_hiding_their_targets() {
             "hooks/run.py, hooks/alias/run.py, '!hooks/alias/run.py'",
             true,
         ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/alias/run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/nested/../run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../second/nested/../run.py, '!hooks/alias/second/run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/second/run.py, '!hooks/second/alias/run.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/second/run.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/missing/../run.py', '!hooks/alias/run.py/'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/../hooks/run.py, '!hooks/[r]un.py'",
+            false,
+        ),
         ("hooks/run.py, hooks/alias/run.py", false),
         ("hooks/run.py, hooks/old.py", false),
         ("hooks/run.py, hooks/old.py, '!hooks/run.py'", false),
@@ -214,7 +246,9 @@ fn hook_exclusions_remove_links_without_hiding_their_targets() {
         fs::copy(root.join("other.py"), &outside).unwrap();
         std::os::unix::fs::symlink(outside, hooks.join("outside.py")).unwrap();
         std::os::unix::fs::symlink("run.py", hooks.join("old.py")).unwrap();
+        fs::create_dir(hooks.join("nested")).unwrap();
         std::os::unix::fs::symlink(".", hooks.join("alias")).unwrap();
+        std::os::unix::fs::symlink(".", hooks.join("second")).unwrap();
         let output = build(&root, &["build", "--patch"]);
         assert_eq!(output.status.success(), allowed, "{pre}: {output:?}");
         if allowed {

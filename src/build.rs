@@ -2528,21 +2528,65 @@ pub(crate) fn resolve_hooks(
     })
 }
 
-// Native file identity and the original spelling to use for execution.
-type HookMatch = (std::path::PathBuf, camino::Utf8PathBuf);
+/// Keep each route through links distinct from the direct hook and other routes.
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct HookIdentity {
+    target: std::path::PathBuf,
+    #[cfg(unix)]
+    links: Vec<(u64, u64)>,
+    #[cfg(not(unix))]
+    links: Vec<std::path::PathBuf>,
+}
 
-// Keep a link separate from its target, including links in parent directories.
-// Only the prefix before the first link can safely participate in alias matching.
-fn hook_identity(path: &Path) -> anyhow::Result<std::path::PathBuf> {
-    let mut prefix = path;
+type HookMatch = (HookIdentity, camino::Utf8PathBuf);
+
+fn hook_identity(path: &Path) -> anyhow::Result<HookIdentity> {
+    let mut links = Vec::new();
     for part in path.ancestors() {
-        if part.symlink_metadata()?.is_symlink() {
-            prefix = part.parent().context("Missing hook link parent")?;
+        let metadata = part.symlink_metadata()?;
+        if metadata.is_symlink() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                links.push((metadata.dev(), metadata.ino()));
+            }
+            #[cfg(not(unix))]
+            {
+                let parent = part.parent().context("Missing hook link parent")?;
+                links.push(
+                    parent
+                        .canonicalize()?
+                        .join(part.file_name().context("Missing hook link name")?),
+                );
+            }
         }
     }
-    let mut identity = prefix.canonicalize()?;
-    identity.extend(path.strip_prefix(prefix)?.components());
-    Ok(identity)
+    Ok(HookIdentity {
+        target: path.canonicalize()?,
+        links,
+    })
+}
+
+// Match globs against existing selections without walking linked directories.
+// A parent step can cancel an ordinary directory, never a link.
+fn hook_glob_path(identity: &HookIdentity, file: &camino::Utf8Path) -> anyhow::Result<String> {
+    if identity.links.is_empty() {
+        let native =
+            camino::Utf8Path::from_path(&identity.target).context("Non-UTF-8 hook path")?;
+        return crate::path_safety::tool_path_text(native);
+    }
+    let mut route = camino::Utf8PathBuf::new();
+    for part in file.components() {
+        if part == camino::Utf8Component::ParentDir
+            && route.file_name().is_some()
+            && !route.symlink_metadata()?.is_symlink()
+        {
+            route.pop();
+        } else {
+            route.push(part.as_str());
+        }
+    }
+    crate::path_safety::tool_path_text(&route)
 }
 
 fn resolve_hook_patterns(
@@ -2635,8 +2679,7 @@ fn resolve_hook_patterns(
         }
     }
     for (identity, file) in &matched_files {
-        let native = camino::Utf8Path::from_path(identity).context("Non-UTF-8 hook path")?;
-        let resolved = crate::path_safety::tool_path_text(native)?;
+        let resolved = hook_glob_path(identity, file)?;
         if patterns.iter().any(|(pattern, _)| {
             pattern.matches_path(file.as_std_path()) || pattern.matches(&resolved)
         }) {
@@ -2872,12 +2915,9 @@ pub(crate) fn resolve_fallback_scripts(
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        for (_, path) in resolve_hook_patterns(project_root, group, false)? {
+        for (identity, _) in resolve_hook_patterns(project_root, group, false)? {
             // Even an inactive hook reached through a link is not analysis.
-            hook_files.insert(
-                fs::canonicalize(&path)
-                    .with_context(|| format!("Cannot identify configured hook {path}"))?,
-            );
+            hook_files.insert(identity.target);
         }
     }
     let mut files = Vec::new();
