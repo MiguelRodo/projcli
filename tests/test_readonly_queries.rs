@@ -328,18 +328,23 @@ dev: {hooks: {pre: preview.py}}
 fn build_plan_matches_an_executed_preview() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
-    fs::write(root.join("_projr.yml"), "build: {git: false, steps: [analysis.py, analysis.py]}\ndev: {hooks: {pre: start.py, post: end.py}}\n").unwrap();
+    fs::write(root.join("_projr.yml"), "profile: {quarto: draft}\nbuild: {git: false, steps: [analysis.py, analysis.py]}\ndev: {hooks: {pre: start.py, post: end.py}}\n").unwrap();
+    fs::write(root.join("_projr-ignored.yml"), "profile: {quarto: null}").unwrap();
+    fs::write(root.join("_environment-draft"), "TEST_PLAN_RENDER=draft\n").unwrap();
     for name in ["start.py", "analysis.py", "end.py"] {
         fs::write(
             root.join(name),
-            format!("with open('events', 'a') as f: f.write('{name}\\n')\n"),
+            format!("import os\nassert os.environ['TEST_PLAN_RENDER'] == 'draft'\nwith open('events', 'a') as f: f.write('{name}\\n')\n"),
         )
         .unwrap();
     }
     let plan = inspect_build(root, &["--dev"], true);
+    assert_eq!(plan["profiles"], serde_json::json!(["ignored"]));
     let output = Command::new(env!("CARGO_BIN_EXE_proj"))
         .current_dir(root)
         .args(["--non-interactive", "build-dev"])
+        .env_remove("QUARTO_PROFILE")
+        .env_remove("TEST_PLAN_RENDER")
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env("PROJR_PROFILE", "ignored")
