@@ -511,6 +511,34 @@ fn required_renv_profile_must_come_from_the_environment_before_yaml_selection() 
 }
 
 #[test]
+fn empty_renv_overrides_allow_a_nonempty_environment_file_profile() {
+    for inherited in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        paper_project(root, "");
+        put(
+            root,
+            "_projr.yml",
+            "build: {git: false, scripts: [record.py]}\n",
+        );
+        put(root, "_environment", "RENV_PROFILE=paper\n");
+        let mut command = proj_command(root, &["build-dev"]);
+        if inherited {
+            command.env("RENV_PROFILE", "");
+        } else {
+            put(root, "_environment.local", "RENV_PROFILE=\n");
+        }
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), "paper");
+    }
+}
+
+#[test]
 fn renv_selection_uses_active_layers_and_the_completed_child_environment() {
     for (profiles, local, overlay, expected) in [
         (None, "null", "", "paper"),
