@@ -29,10 +29,54 @@ fn fixture(selection: &str) -> tempfile::TempDir {
     fs::write(temp.path().join("source with spaces/data.csv"), "data").unwrap();
     temp
 }
+
+fn preview_order(root: &std::path::Path, selection: &str, expected: &[&str]) {
+    fs::write(root.join("_projr.yml"), format!(
+        "directories: {{scripts: {{path: 'source with spaces'}}, cache: {{path: cache}}}}\nbuild:\n  git: false\n{selection}\n"
+    )).unwrap();
+    let output = run(root, &["build-dev"]);
+    assert!(output.status.success(), "{selection} {output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("cache/order"))
+            .unwrap_or_else(|error| panic!(
+                "{selection}: missing cache/order ({error}), CLI {output:?}"
+            ))
+            .lines()
+            .collect::<Vec<_>>(),
+        expected,
+        "{selection}"
+    );
+}
+
+#[test]
+fn each_include_sorts_full_slash_separated_names() {
+    let temp = fixture("[]");
+    for name in ["model", "model0", "model.Z", "model-prep"] {
+        let dir = temp.path().join("source with spaces").join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("run.py"),
+            format!("with open('cache/order', 'a') as f: f.write('{name}\\n')\n"),
+        )
+        .unwrap();
+    }
+    preview_order(
+        temp.path(),
+        "  steps: ['@scripts/skip.py', '@scripts/*/run.py']",
+        &["skip", "model-prep", "model.Z", "model", "model0"],
+    );
+}
+
 #[test]
 fn directory_references_and_globs_keep_order_filter_assets_and_use_zero_depth_double_star() {
     for (selection, expected) in [
         ("[scripts-l1]", vec!["a", "nested/b", "skip"]),
+        ("['@scripts-l1']", vec!["a", "nested/b", "skip"]),
+        (
+            "['source with spaces/*.py', '!@scripts-l1/skip.py']",
+            vec!["a"],
+        ),
+        ("['@scripts-l1', '!@scripts-l1/nested']", vec!["a", "skip"]),
         ("['source with spaces/*.py']", vec!["a", "skip"]),
         (
             "['source with spaces/**/*.py','!source with spaces/skip*']",
@@ -343,97 +387,176 @@ fn metadata_directory_names_follow_windows_case_rules() {
 }
 
 #[test]
-fn targeted_ignore_settings_preserve_each_unspecified_directory_default() {
-    let temp = tempfile::tempdir().unwrap();
+fn label_globs_keep_the_directory_literal_across_steps_and_hooks() {
+    let temp = fixture("[]");
     let root = temp.path();
-    fs::write(root.join(".Rbuildignore"), "^manual$\n").unwrap();
+    fs::rename(root.join("source with spaces"), root.join("source [1]")).unwrap();
+    fs::create_dir(root.join("source 1")).unwrap();
+    fs::write(root.join("source 1/wrong.py"), "raise AssertionError").unwrap();
     fs::write(
         root.join("_projr.yml"),
-        "directories:
-  raw-a: {path: first, ignore-git: false, ignore-rbuild: ignore}
-  raw-b: {path: second, ignore-git: ignore, ignore-rbuild: false}
-  raw-c: {path: third, ignore-git: manual}
-  raw-d: {path: fourth, ignore-rbuild: no-ignore}
-  scripts: {path: analysis, ignore-git: true}
-  scripts-alt: {path: other, ignore-rbuild: true}
-  scripts-pkg: {path: R, ignore-git: true}
-  data: {path: data, ignore-rbuild: true}
-  output: {path: results, ignore: [Git], ignore-rbuild: manual}
-",
+        r#"
+directories:
+  scripts: {path: 'source [1]'}
+  scripts-side: {path: 'source [1]/nested'}
+  cache: {path: cache}
+build:
+  git: false
+  steps: [{pipeline: normal}]
+pipelines:
+  normal:
+    steps: ['@scripts/*.py', {exclude: '@scripts/sk*.py'}]
+dev:
+  hooks:
+    pre: ['@scripts-side/*.py', '@scripts/skip.py', '!@scripts/sk*.py']
+"#,
     )
     .unwrap();
-    let output = run(root, &["init", "directories"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let output = run(root, &["build-dev"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("cache/order"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["nested/b", "a"]
     );
-    let git = fs::read_to_string(root.join(".gitignore")).unwrap();
-    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
-    for (path, git_rule, rbuild_rule) in [
-        ("first", false, true),
-        ("second", true, false),
-        ("third", false, true),
-        ("fourth", true, false),
-        ("analysis", true, true),
-        ("other", false, true),
-        ("R", true, false),
-        ("data", false, true),
-        ("results", true, false),
+}
+
+#[test]
+fn bad_label_references_fail_before_even_the_first_hook() {
+    for selection in [
+        "scripts: ['!@scripts-missing/*.py']",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts_l1/skip.py'}]",
+        "steps: ['@scripts-l1/../outside.py']",
+        "steps: ['@scripts-l1//outside.py']",
+        "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
+        "hooks: {pre: outside.py, post: ['!@scripts-missing/*.py']}",
     ] {
-        assert_eq!(
-            git.lines().any(|line| line == format!("{path}/**")),
-            git_rule,
-            "{path}"
-        );
-        assert_eq!(
-            rbuild.lines().any(|line| line == format!("^{path}$")),
-            rbuild_rule,
-            "{path}"
+        let temp = fixture("[]");
+        let root = temp.path();
+        fs::write(root.join("outside.py"), "open('ran', 'w').close()").unwrap();
+        let hook = if selection.starts_with("hooks:") {
+            ""
+        } else {
+            "hooks: {pre: outside.py}"
+        };
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  scripts-l1: {{path: 'source with spaces'}}\n  cache: {{path: cache}}\nbuild:\n  git: false\ndev:\n  {hook}\n  {selection}\n"
+        )).unwrap();
+        let output = run(root, &["build-dev"]);
+        assert!(!output.status.success(), "{selection} {output:?}");
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("cache/order").exists());
+    }
+}
+
+#[test]
+fn excluding_a_directory_skips_hidden_scripts_but_keeps_siblings() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::write(
+        root.join("source with spaces/nested/.scratch.py"),
+        "raise AssertionError('excluded scratch script')\n",
+    )
+    .unwrap();
+    preview_order(
+        root,
+        "  steps: ['@scripts', '!@scripts/nested']",
+        &["a", "skip"],
+    );
+}
+
+#[test]
+fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
+    for (hooks, expected) in [
+        ("['@scripts/check[1].py']", "a"),
+        ("['@scripts/check*.py', '!@scripts/check[1].py']", "skip"),
+        ("['@scripts/**/*.py', '!@scripts/*.py']", "nested/b"),
+        ("['@scripts/*.py', '!./source with spaces/check1.py']", "a"),
+        ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
+        ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
+        ("['@scripts/check1.py', '!@scripts/check1.py/']", "skip"),
+        #[cfg(windows)]
+        (
+            r"['@scripts/check1.py', '!.\source with spaces\check1.py\']",
+            "skip",
+        ),
+        (
+            "['@scripts/check1.py', '!./source with spaces/check1.py/']",
+            "skip",
+        ),
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        let group = root.join("source with spaces");
+        fs::rename(group.join("a.py"), group.join("check[1].py")).unwrap();
+        fs::rename(group.join("skip.py"), group.join("check1.py")).unwrap();
+        preview_order(
+            root,
+            &format!("  steps: []\ndev:\n  hooks: {{pre: {hooks}}}"),
+            &[expected],
         );
     }
 }
 
 #[test]
-fn targeted_ignore_conflicts_and_invalid_values_stop_before_hooks_and_writes() {
-    for (general, specific, valid) in [
-        ("ignore", "ignore-git: false", false),
-        ("false", "ignore-rbuild: ignore", false),
-        ("true", "ignore-git: 'true'", false),
-        ("false", "ignore-rbuild: Manual", false),
-        ("true", "ignore-git: [git]", false),
-        ("true", "ignore-rbuild: all", false),
-        (
-            "false",
-            "ignore-git: manual, ignore-rbuild: no-ignore",
-            true,
-        ),
+fn discovery_skips_the_literal_hook_and_runs_its_neighbour_as_analysis() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::rename(
+        root.join("source with spaces/a.py"),
+        root.join("check[1].py"),
+    )
+    .unwrap();
+    fs::rename(
+        root.join("source with spaces/skip.py"),
+        root.join("check1.py"),
+    )
+    .unwrap();
+    preview_order(root, "dev:\n  hooks: {pre: 'check[1].py'}", &["a", "skip"]);
+}
+
+#[test]
+fn directory_only_hook_includes_cannot_run_regular_files() {
+    for path in [
+        "source with spaces/a.py/",
+        "@scripts/a.py/",
+        "@scripts/a.py/.",
     ] {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = fixture("[]");
         let root = temp.path();
-        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
-        fs::write(root.join("hook.py"), "open('hook-ran', 'w').close()\n").unwrap();
         fs::write(root.join("_projr.yml"), format!(
-            "directories:\n  output: {{path: results, ignore: {general}}}\nbuild: {{git: false, scripts: [], hooks: {{pre: [hook.py]}}}}\n"
+            "directories: {{scripts: {{path: 'source with spaces'}}, cache: {{path: cache}}}}\nbuild: {{git: false, steps: [], hooks: {{pre: ['@scripts/skip.py', '{path}']}}}}\n"
         )).unwrap();
-        fs::write(
-            root.join("_projr-local.yml"),
-            format!("directories:\n  output: {{{specific}}}\n"),
-        )
-        .unwrap();
-        let output = run(root, &["build", "--patch"]);
-        assert_eq!(
-            output.status.success(),
-            valid,
-            "{specific}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        let result = run(root, &["build"]);
+        assert!(!result.status.success(), "{path}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(path),
+            "{result:?}"
         );
-        assert_eq!(root.join("hook-ran").exists(), valid, "{specific}");
-        if !valid {
-            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
-            for name in [".gitignore", ".Rbuildignore", "results"] {
-                assert!(!root.join(name).exists(), "{specific}: created {name}");
-            }
-        }
+        assert!(!root.join("cache/order").exists());
+    }
+}
+
+#[test]
+fn hook_directory_exclusions_need_a_recursive_file_pattern() {
+    for (exclude, expected) in [
+        ("!@scripts/draft", vec!["a", "skip", "nested/b"]),
+        ("!@scripts/draft/**/*.py", vec!["a"]),
+    ] {
+        let temp = fixture("[]");
+        let group = temp.path().join("source with spaces");
+        fs::create_dir(group.join("draft")).unwrap();
+        fs::rename(group.join("skip.py"), group.join("draft/scratch.py")).unwrap();
+        fs::rename(group.join("nested"), group.join("draft/nested")).unwrap();
+        preview_order(
+            temp.path(),
+            &format!(
+                "  steps: []\ndev:\n  hooks: {{pre: ['@scripts/a.py', '@scripts/draft/scratch.py', '@scripts/draft/nested/b.py', '{exclude}']}}"
+            ),
+            &expected,
+        );
     }
 }
