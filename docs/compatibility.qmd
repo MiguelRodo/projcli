@@ -31,7 +31,14 @@ claim one.
   The regression compares the other repository's HEAD and index.
   All 91 selected Linux tests passed with three ignored, including the
   previously failing two-repository case. All three context probes passed.
-- **Unverified.** Other Git writers, copies made by scripts and historical
+- **Round 2.** Git could see a temporary file through another path even when
+  the system temporary directory was outside the worktree. The existing
+  Git listing now also checks candidates with the generated filename. Unix
+  compares the device and inode, while other platforms compare canonical
+  paths. The real Git regression uses a same-name hard link in a sibling
+  directory and keeps an independent file with the same name.
+- **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
+  hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
 ## Publication retry with Git line endings (audit 8, development source)

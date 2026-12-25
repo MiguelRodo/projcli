@@ -946,7 +946,15 @@ fn build_refuses_git_routed_to_another_worktree_before_analysis() {
 
 #[test]
 fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
-    for (nested, staged) in [(false, false), (true, false), (true, true)] {
+    for (nested, staged, alias) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        #[cfg(unix)]
+        (true, false, true),
+        #[cfg(unix)]
+        (true, true, true),
+    ] {
         let fixture = if nested {
             nested_fixture()
         } else {
@@ -959,6 +967,11 @@ fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
         };
         let scratch = repository.join("scratch [1]");
         fs::create_dir(&scratch).unwrap();
+        let temp = if alias {
+            repository.parent().unwrap()
+        } else {
+            &scratch
+        };
         let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
         fs::write(
             fixture.root.join("_projr.yml"),
@@ -971,7 +984,10 @@ fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
 from pathlib import Path
 context = Path(os.environ['PROJ_RUN_CONTEXT'])
 assert context.parent.samefile(os.environ['TMPDIR'])
-context.with_name('.tmp-user').write_bytes(b'ordinary')
+scratch = Path(os.environ['SCRATCH'])
+if not scratch.samefile(context.parent):
+    os.link(context, scratch / context.name)
+(scratch / '.tmp-user').write_bytes(b'ordinary')
 Path(context.name).write_bytes(b'same name elsewhere')
 if os.environ['STAGE_CONTEXT'] == '1':
     subprocess.check_call(['git', 'add', '--', ':(top,literal)scratch [1]'])
@@ -993,9 +1009,10 @@ assert json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8
             .command(env!("CARGO_BIN_EXE_proj"))
             .args(["--non-interactive", "build", "--patch"])
             .env("STAGE_CONTEXT", if staged { "1" } else { "0" })
-            .env("TMPDIR", &scratch)
-            .env("TEMP", &scratch)
-            .env("TMP", &scratch)
+            .env("SCRATCH", &scratch)
+            .env("TMPDIR", temp)
+            .env("TEMP", temp)
+            .env("TMP", temp)
             .output()
             .unwrap();
         if staged {
@@ -1023,7 +1040,10 @@ assert json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8
             |path| path.split('/').next_back().unwrap().starts_with(".tmp")
                 && !path.starts_with("scratch [1]/")
         ));
-        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(&scratch).unwrap().count(),
+            if alias { 2 } else { 1 }
+        );
     }
 }
 
