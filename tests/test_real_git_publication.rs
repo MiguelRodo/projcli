@@ -4756,48 +4756,97 @@ fn ignored_preview_hook_cannot_add_a_repeat_during_replay() {
     assert_eq!(fs::read_to_string(calls).unwrap(), "x");
 }
 
+fn assert_ignored_literal_stops_replay(selection: &str, expected: &str) {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("scripts: [analysis.py]", selection);
+    fs::write(path, config).unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\ncheck?1?.py\n").unwrap();
+    fs::write(f.root.join("check[1].py"), "pass\n").unwrap();
+    for (file, event) in [("check1.py", "x"), ("analysis.py", "a")] {
+        fs::write(
+            f.root.join(file),
+            format!("with open('../calls', 'a') as f: f.write('{event}')\n"),
+        )
+        .unwrap();
+    }
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "exclude a local literal hook"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let calls = f.root.parent().unwrap().join("calls");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), expected);
+    let replay = f.replay("hook-role", &["--version", "1.2.4"]);
+    assert!(
+        !f.root
+            .parent()
+            .unwrap()
+            .join("hook-role/check[1].py")
+            .exists()
+    );
+    assert_eq!(
+        fs::read_to_string(calls).unwrap(),
+        expected,
+        "{selection}: {replay:?}"
+    );
+    assert!(!replay.status.success(), "{replay:?}");
+    assert!(
+        String::from_utf8_lossy(&replay.stderr).contains("Selected scripts or hooks differ"),
+        "{replay:?}"
+    );
+}
+
 #[test]
 fn replay_checks_hooks_even_when_the_same_file_runs_as_analysis() {
     for phase in ["pre", "post"] {
-        let f = Fixture::new(false);
-        let path = f.root.join("_projr.yml");
-        let config = fs::read_to_string(&path).unwrap().replace(
-            "scripts: [analysis.py]",
+        assert_ignored_literal_stops_replay(
             &format!("steps: [check1.py]\n  hooks: {{{phase}: [check1.py, '!check[1].py']}}"),
-        );
-        fs::write(path, config).unwrap();
-        fs::write(f.root.join(".gitignore"), "cache/\ncheck?1?.py\n").unwrap();
-        fs::write(f.root.join("check[1].py"), "pass\n").unwrap();
-        fs::write(
-            f.root.join("check1.py"),
-            "with open('../calls', 'a') as f: f.write('x')\n",
-        )
-        .unwrap();
-        f.git(&["add", "-A"]);
-        f.git(&["commit", "-m", "exclude a local literal hook"]);
-        let built = f.build(false);
-        assert!(built.status.success(), "{built:?}");
-        let calls = f.root.parent().unwrap().join("calls");
-        assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
-        let replay = f.replay("hook-role", &["--version", "1.2.4"]);
-        assert!(
-            !f.root
-                .parent()
-                .unwrap()
-                .join("hook-role/check[1].py")
-                .exists()
-        );
-        assert_eq!(
-            fs::read_to_string(calls).unwrap(),
             "xx",
-            "{phase}: {replay:?}"
-        );
-        assert!(!replay.status.success(), "{replay:?}");
-        assert!(
-            String::from_utf8_lossy(&replay.stderr).contains("Selected scripts or hooks differ"),
-            "{replay:?}"
         );
     }
+}
+
+#[test]
+fn replay_rejects_a_missing_legacy_pre_hook_still_selected_for_post() {
+    assert_ignored_literal_stops_replay(
+        "scripts: [analysis.py]\n  hooks: {pre: [check1.py, '!check[1].py'], post: [check1.py]}",
+        "xax",
+    );
+}
+
+#[test]
+fn replay_preserves_the_inline_steps_hook_inventory_from_main() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "scripts: [analysis.py]",
+        "steps: [analysis.py]\n  hooks: {both: [shared.py], post: [finish.py]}",
+    );
+    fs::write(path, config).unwrap();
+    for file in ["shared.py", "finish.py"] {
+        fs::write(f.root.join(file), "pass\n").unwrap();
+    }
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "inline steps with both and post hooks"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let (_, receipt) = f.pending_receipt();
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&f.git(&["show", &format!("HEAD:./.projr/attempts/{id}.json")]))
+            .unwrap();
+    // 34443137 recorded inline steps in combined phase order, even without a pipeline.
+    let names = snapshot["startup_provenance"]["selected_sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["analysis.py", "shared.py", "finish.py"]);
+    let replay = f.replay("inline-steps", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
 }
 
 #[test]
