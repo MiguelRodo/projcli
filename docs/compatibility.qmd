@@ -263,6 +263,16 @@ claim one.
   directories may be unrelated to a build. Links, arbitrary globs,
   R-only rules and missing history supply no paths. The corrected cases
   await CI. The fixtures substitute pinned rules without running R.
+- **Round 7, different from the template patterns above.** The isolated
+  local Git test at `77ec13c3`,
+  `output_disabled_build_keeps_prior_archives_without_ignoring_the_validation_branch`,
+  found an empty committed `store` tree despite a hook writing
+  `store/branch/new.txt`. With `output_run: false`, the planner now validates
+  the placeholder path but omits that expansion from both ignore files.
+  Ponytail review kept validation for protected paths and line breaks, prior
+  template matching and literal store rules. The regression also checks
+  preserved archive bytes and zero recorded sends. Post-fix execution and
+  native R comparison remain unverified.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

@@ -479,6 +479,9 @@ the selected template. For example, when the block contains
 It retains `v1.2.4` and leaves `v1notes` visible. It skips links and does not
 read archive contents to make that decision. A matching name alone cannot
 prove that a directory is an archive.
+With `build.output_run: false`, literal paths and matching prior rules still
+apply. A path like `store/@branch` adds no new branch directory rule, so a
+hook can create `store/branch/new.txt` without a validation value hiding it.
 
 Missing rules and arbitrary globs do not supply prior paths. If you change
 or deselect the template, protect old archives with manual rules outside

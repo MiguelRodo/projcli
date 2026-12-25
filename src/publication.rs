@@ -245,10 +245,17 @@ pub(crate) fn ignore_paths(
         let (expanded, base) = local_base(root, path, templates)?;
         if let Some(path) = path
             && expanded != path
-            && base.starts_with(root)
-            && let Ok(relative) = identity(&root.join(path))?.strip_prefix(root)
         {
-            archive_templates.push(relative.iter().collect::<Vec<_>>().join("/"));
+            if base.starts_with(root)
+                && let Ok(relative) = identity(&root.join(path))?.strip_prefix(root)
+            {
+                archive_templates.push(relative.iter().collect::<Vec<_>>().join("/"));
+            }
+            // Keep prior rules, but never write the validation-only expansion.
+            if config.output_run == Some(false) {
+                validate_ignore_path(root, &base)?;
+                continue;
+            }
         }
         paths.push(base);
     }
@@ -273,13 +280,18 @@ pub(crate) fn ignore_paths(
         paths.extend(crate::ignore::prior_archives(root, &archive_templates)?);
     }
     for path in &paths {
-        if let Ok(relative) = path.strip_prefix(root) {
-            crate::ignore::validate_directory(relative)?;
-            crate::cas_tree::project_target(root, path, false)
-                .context("Local ignore path overlaps protected project state")?;
-        }
+        validate_ignore_path(root, path)?;
     }
     Ok(paths)
+}
+
+fn validate_ignore_path(root: &Utf8Path, path: &Utf8Path) -> anyhow::Result<()> {
+    if let Ok(relative) = path.strip_prefix(root) {
+        crate::ignore::validate_directory(relative)?;
+        crate::cas_tree::project_target(root, path, false)
+            .context("Local ignore path overlaps protected project state")?;
+    }
+    Ok(())
 }
 
 /// Parse selected build.local definitions and preflight every selected namespace.

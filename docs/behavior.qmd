@@ -1458,6 +1458,8 @@ from the previous managed Git block on both applicable surfaces. An exact
 projr 0.27.0 Git pattern for the active template also supplies matching existing
 directories. The build writes concrete rules and regenerates unrelated managed
 rules from the current configuration.
+With `output_run: false`, production still keeps literal destinations and
+matching prior rules but adds no fresh expansion of a path template.
 
 Known gaps (the `profile` key, short `.projr/config/` names, pipelines, restore
 from recorded destinations and `build.source` fetching are implemented):
