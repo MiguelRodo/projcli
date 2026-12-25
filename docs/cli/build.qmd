@@ -388,6 +388,9 @@ On the development branch, builds and previews stop before hooks if the
 temporary directory equals or lies inside an output include source, a reserved
 include destination or a selected `build.source` fetch destination. This includes
 destinations retained from an earlier preview and inputs with `hash: false`.
+If the build commits to Git, it also checks every declared `scripts` and
+`scripts-<name>` directory, even with an empty script list or disabled output.
+This prevents Git from staging the private run context there.
 When generating `package` without a Git commit, keep temporary storage outside
 the entire project. R reads the live project while recovery copies still exist.
 Previews and builds with `output_run: false` copy raw inputs from their
