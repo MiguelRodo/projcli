@@ -698,3 +698,90 @@ fn late_special_source_fails_before_cas_entry_and_restores_exact_development_ver
     // The arbitrary analysis script owns this input mutation; no script sandbox is promised.
     fs::remove_file(root.join("input/late-fifo")).unwrap();
 }
+
+#[test]
+fn cache_snapshots_exclude_failed_results_but_keep_clean_and_unrelated_files() {
+    for style in ["tree", "flat", "legacy"] {
+        let (_temp, root, mut config) = setup("remote");
+        config["directories"]["cache"] = json!({"path":"scratch","projr":true,"hash":true});
+        config["build"]["scripts"] = json!(["analysis.py"]);
+        config["build"]["dest"]["snapshots"]["content"] = json!(["cache"]);
+        let remote = &mut config["remotes"]["local"]["snapshots"];
+        if style == "legacy" {
+            *remote =
+                json!({"path":"../store","structure":"cas","content":["cache"],"inspect":"file"});
+        } else {
+            remote["manifest-style"] = json!(style);
+        }
+        save(&root, &config);
+        let script = root.join("analysis.py");
+        let write = |value: &str, status| {
+            fs::write(&script, format!("from pathlib import Path\np = Path('scratch/projr/v1.2.4/output/result.csv')\np.parent.mkdir(parents=True, exist_ok=True)\np.write_bytes(b'{value}')\nraise SystemExit({status})\n")).unwrap();
+        };
+        write("discarded", 1);
+        assert!(
+            !command(&root)
+                .arg("build")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let cache = root.join("scratch");
+        assert_eq!(
+            fs::read(cache.join("projr/v1.2.4/output/result.csv")).unwrap(),
+            b"discarded"
+        );
+        fs::write(cache.join("keep"), "unrelated").unwrap();
+        write("clean", 0);
+        success(command(&root).arg("build").output().unwrap());
+        assert!(
+            files(&cache)
+                .iter()
+                .any(|(path, bytes)| path.contains("/.previous-attempt-") && bytes == b"discarded")
+        );
+        let store = root.parent().unwrap().join("store");
+        let objects = files(&store.join("objects"));
+        for expected in ["clean", "unrelated"] {
+            assert!(objects.values().any(|bytes| bytes == expected.as_bytes()));
+        }
+        assert!(
+            !objects.values().any(|bytes| bytes == b"discarded"),
+            "{style} persisted failed bytes"
+        );
+        let explicit = root.parent().unwrap().join("explicit");
+        match style {
+            "tree" => {
+                cas_tree::ingest_directory(
+                    upath(&root),
+                    upath(&explicit),
+                    upath(&explicit),
+                    upath(&cache),
+                )
+                .unwrap();
+            }
+            "flat" => {
+                cas_tree::ingest_flat_directory(
+                    upath(&root),
+                    upath(&explicit),
+                    upath(&cache),
+                    "cache",
+                )
+                .unwrap();
+            }
+            _ => proj::cas::ingest_directory(
+                upath(&root),
+                upath(&explicit),
+                "cache",
+                upath(&cache),
+                "v1.2.4",
+            )
+            .unwrap(),
+        }
+        assert!(
+            files(&explicit.join("objects"))
+                .values()
+                .any(|bytes| bytes == b"discarded")
+        );
+    }
+}
