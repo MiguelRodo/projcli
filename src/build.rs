@@ -250,6 +250,7 @@ pub fn build_project_with_clear_stage(
 }
 
 /// Applies explicit command overrides above merged runtime settings.
+/// An explicitly empty profile is invalid. Omit it to use the configured selection.
 pub fn build_project_with_policies(
     project_root: &camino::Utf8Path,
     mode: BuildMode,
@@ -282,6 +283,7 @@ pub fn build_project_with_policies(
         // STEP A: Resolve Per-Run Environment
         // ==========================================
         // Configuration errors preserve project inputs; owned production failures retain local diagnostics.
+        anyhow::ensure!(cli_profile != Some(""), "Build profile must not be empty");
         let profiles = crate::run_context::build_profiles(cli_profile, project_root)?;
         let profile_text = profiles.active.join(",");
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)

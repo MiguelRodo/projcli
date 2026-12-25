@@ -125,6 +125,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             proj::PROJECT_ROOT_ENV,
             proj::RUN_CONTEXT_ENV,
             "PROJR_PROFILE",
+            "STUDY_MODE",
             "QUARTO_PROFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
@@ -4085,4 +4086,31 @@ fn retry_conversion_preserves_a_latin1_attributes_comment() {
         String::from_utf8_lossy(&retried.stderr)
     );
     assert!(delivery.join("output/v1.2.4/results.csv").is_file());
+}
+
+#[test]
+fn retry_loads_required_environment_from_always_profile() {
+    let fixture = Fixture::new(true);
+    let root = &fixture.root;
+    fs::write(root.join("_projr-local.yml"), "profile: {always: shared}\n").unwrap();
+    fs::write(root.join("_environment.required"), "STUDY_MODE\n").unwrap();
+    fs::write(root.join("_environment-shared"), "STUDY_MODE=local\n").unwrap();
+    let (delivery, _) = pending_text_build(&fixture);
+    // The probe can see a new profile. The saved send must still use only shared.
+    fs::write(
+        root.join("_projr-local.yml"),
+        "profile: {always: [shared, late]}\n",
+    )
+    .unwrap();
+    fs::write(root.join("_projr-late.yml"), "build: {dest: []}\n").unwrap();
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
 }

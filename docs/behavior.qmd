@@ -303,6 +303,10 @@ files. A CLI selection takes priority over nonempty `PROJR_PROFILE`, then
 `profile.projr.default`. Append `profile.projr.always` in every case and retain
 the first occurrence of each name (projr c9c7fc6d `R/profile.R:331-510`).
 Local overrides for the two fields are independent. Empty lists clear a field.
+Null inherits the base value. Empty YAML strings, including list members,
+are invalid. Both build commands reject an explicitly empty profile argument.
+For `init renv` and the initial `publish retry` Git checks, environment files
+follow the active profiles. Retry uses the saved list exactly for the send.
 Earlier profiles win and local configuration has highest priority.
 An empty environment value uses defaults. Whitespace alone overrides them
 with no selected names before `always`. The YAML profile `required` is valid

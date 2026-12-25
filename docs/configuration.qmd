@@ -64,7 +64,8 @@ skips `_environment-required`.
 In YAML, `profile: fast`, `profile: [fast]` and
 `profile: {projr: fast}` all set the default list. You can also put `default`
 and `always` directly under `profile` if you omit `projr` in that file.
-Each accepts a name or a list of names.
+Each accepts a name or a list of names. An empty string is invalid,
+including within a list.
 
 The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted

@@ -98,6 +98,16 @@ fn profile_key_follows_projr_precedence() {
 fn profile_key_is_validated_and_forbidden_in_named_profiles() {
     for (file, content, message) in [
         (
+            "_projr-local.yml",
+            r#"profile: {always: ""}"#,
+            "profile.projr.always cannot contain empty strings",
+        ),
+        (
+            "_projr.yml",
+            r#"profile: {default: [fast, ""]}"#,
+            "profile.projr.default cannot contain empty strings",
+        ),
+        (
             "_projr.yml",
             "profile: {projr: fast, always: batch}",
             "either directly or under profile.projr",
@@ -653,4 +663,26 @@ fn required_is_a_yaml_profile_but_never_an_environment_overlay() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn empty_profile_argument_stops_both_build_modes_before_analysis() {
+    for mode in ["build-dev", "build"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(
+            root,
+            "_projr.yml",
+            "profile: {default: fast, always: shared}\nbuild: {git: false, scripts: [record.py]}\n",
+        );
+        put(root, "record.py", "open('ran', 'w').close()\n");
+        let output = proj(root, &[mode, "--profile", ""], None);
+        assert!(!root.join("ran").exists(), "{mode}");
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("profile must not be empty"),
+            "{mode}: {error}"
+        );
+    }
 }

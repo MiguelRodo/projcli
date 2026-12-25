@@ -197,7 +197,7 @@ pub struct ProfileKey {
 ///
 /// # Errors
 ///
-/// Fails for `profile.renv`, unknown mapping keys and non-string entries.
+/// Fails for `profile.renv`, unknown mapping keys, empty strings and non-string entries.
 ///
 /// ```rust
 /// use proj::profile::parse_profile_key;
@@ -224,6 +224,10 @@ fn apply_profile_key(key: &mut ProfileKey, value: &Value) -> anyhow::Result<()> 
                 .collect::<anyhow::Result<_>>()?,
             _ => return Err(invalid()),
         };
+        anyhow::ensure!(
+            target.iter().all(|name| !name.is_empty()),
+            "{name} cannot contain empty strings"
+        );
         Ok(())
     }
     let Value::Object(map) = value else {

@@ -5601,6 +5601,20 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `test_real_git_publication`. `test_config_layout` covers malformed mappings,
   independent empty lists, recursion rejection and a script that rewrites the
   base before querying again with and without an explicit override.
+- **Same input checks as projr 0.27.0.** Reject zero-length strings before
+  splitting [YAML names](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L437-L461)
+  and validate an explicit [build argument](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L438-L442)
+  before selecting layers. `test_config_layout` covers empty scalar and list
+  entries, `[]`, null and rejection before analysis in both build modes.
+- **Ponytail review (full).** A missing profile list bypassed the
+  [environment overlays](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L76-L101)
+  for configured shared profiles. Resolve current names in the common loader
+  only when the caller supplies no list. An explicit saved list stays exact,
+  even when empty. With a required key only in `_environment-shared`,
+  `test_real_git_publication` retries after a successful Git push and a failed local send
+  with a new always profile that would disable the destination.
+  `test_r_housekeeping` exercises `init renv` with an Rscript stub.
+  These are CLI regressions. Native R setup and live publication remain untested here.
 
 ## projr 0.9 configuration layout and profiles (26 November 2026)
 
