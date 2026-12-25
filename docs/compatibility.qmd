@@ -396,9 +396,11 @@ claim one.
   interrupted send. Either stops retry. A completed group stays complete,
   but an unfinished group lacks evidence to skip individual completed
   destinations safely. Older receipts without this evidence are refused.
-- **Evidence.** Remote run 1058 reproduced the stale overwrite at
-  `e7856b31` in `tests/test_configured_github_publication.rs`. The test
-  uses two disposable Git upstreams and one loopback Release. It checks
+- **Evidence.** The first two runs stopped before the retry because
+  the fixture expected a star on the first successful upload. Since the
+  failed request left no asset, the new upload correctly advertised an
+  unstarred version. The corrected `test_configured_github_publication`
+  case uses two disposable Git upstreams and one loopback Release. It checks
   v1.2.5 data, advertised version, all asset identities and bytes and
   preservation of the failed v1.2.4 receipt. Controls cover unchanged
   latest and archive retries. A second regression replaces an asset with
