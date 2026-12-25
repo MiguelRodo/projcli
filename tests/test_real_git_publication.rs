@@ -984,6 +984,83 @@ build:
     assert!(error.contains("temporary directory overlaps"), "{error}");
 }
 
+#[cfg(unix)]
+#[test]
+fn git_keeps_sibling_edit_without_read_only_config_recovery_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A failing build may leave a read-only copy in the disposable scratch tree.
+    fn restore_writable_dirs(root: &Path) {
+        for entry in fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o700)).unwrap();
+                restore_writable_dirs(&entry.path());
+            }
+        }
+    }
+
+    let fixture = Fixture::new(false);
+    let config = fixture.root.join(".projr/config");
+    let scratch = fixture.root.join("scratch");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir(&scratch).unwrap();
+    fs::write(scratch.join("notes"), b"before").unwrap();
+    fs::write(fixture.root.join(".gitignore"), "cache/\n/.projr/config/\n").unwrap();
+    let local = config.join("local.yml");
+    let settings = b"build:\n  scripts: [edit.py]\n";
+    fs::write(&local, settings).unwrap();
+    fs::write(
+        fixture.root.join("edit.py"),
+        "from pathlib import Path\nPath('scratch/notes').write_bytes(b'after')\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "Track ordinary scratch edit target"]);
+    fixture.git(&["check-ignore", "-q", ".projr/config/local.yml"]);
+
+    let original = fs::metadata(&config).unwrap().permissions();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = fs::write(config.join("write-probe"), b"");
+    let result = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .output();
+    let mode = fs::metadata(&config).map(|meta| meta.permissions().mode() & 0o777);
+    fs::set_permissions(&config, original).unwrap();
+    restore_writable_dirs(&scratch);
+
+    assert_eq!(
+        probe.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let output = result.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(mode.unwrap(), 0o555);
+    assert_eq!(fs::read(local).unwrap(), settings);
+    assert_eq!(fixture.git(&["show", "HEAD:scratch/notes"]), b"after");
+    assert_eq!(
+        fixture.text(&[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "scratch",
+            ".projr/config"
+        ]),
+        "scratch/notes"
+    );
+    assert_eq!(fs::read_dir(scratch).unwrap().count(), 1);
+}
+
 #[test]
 fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
     for (nested, staged, alias) in [
