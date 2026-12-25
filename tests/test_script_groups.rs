@@ -38,7 +38,9 @@ fn preview_order(root: &std::path::Path, selection: &str, expected: &[&str]) {
     assert!(output.status.success(), "{selection} {output:?}");
     assert_eq!(
         fs::read_to_string(root.join("cache/order"))
-            .unwrap()
+            .unwrap_or_else(|error| panic!(
+                "{selection}: missing cache/order ({error}), CLI {output:?}"
+            ))
             .lines()
             .collect::<Vec<_>>(),
         expected,
@@ -475,6 +477,11 @@ fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
         ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
         ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
         ("['@scripts/check1.py', '!@scripts/check1.py/']", "skip"),
+        #[cfg(windows)]
+        (
+            r"['@scripts/check1.py', '!.\source with spaces\check1.py\']",
+            "skip",
+        ),
         (
             "['@scripts/check1.py', '!./source with spaces/check1.py/']",
             "skip",
