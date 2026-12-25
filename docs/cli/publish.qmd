@@ -52,7 +52,8 @@ it:
    the build pushed a `build.git.tag` version tag, requires the upstream tag
    to name that commit);
 7. checks each local `latest` destination in an unfinished group under its
-   writer claim, using the history and file inventory observed before analysis;
+   writer claim, using the history and file inventory observed before analysis,
+   and checks pending GitHub `latest` Releases against their saved catalogs;
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
 
@@ -121,10 +122,27 @@ skip, retry stops and keeps the receipt.
 The completion check uses publication records. It does not rehash completed destinations
 or detect later damage to their data or manifest files.
 
+## Shared GitHub latest destinations
+
+For an ordinary GitHub `latest` destination, a push-first build saves a fingerprint
+of the Release ID and every asset's ID, name and size before checking archive
+versions. If the Release is absent, only this build's own creation can supply
+the new ID and empty inventory. Retry checks
+this fingerprint before sending. Both the first send and retry check it under
+the `projr-manifest.lock` writer claim, excluding the claim itself. Even with
+`inspect: none`, another checkout replacing an asset stops the older send.
+The check uses GitHub's catalog without downloading all assets for comparison.
+
+If the Release is missing, the catalog has changed or an old receipt lacks
+this evidence, retry stops and keeps the receipt. Inspect the Release and the
+frozen files before deciding how to finish the send. Even an unrelated asset
+change or a partial upload by this build can stop retry. A finished GitHub
+group is skipped. Within an unfinished group the catalog alone cannot prove
+which uploads succeeded. The claim coordinates cooperating writers only.
+
 ## Other limits
 
-- GitHub and local `archive` retries lack this check. A GitHub `latest` retry
-  can still replace a newer publication. In a mixed local group, retrying an
+- GitHub and local `archive` retries lack this check. In a mixed local group, retrying an
   already completed `archive` can fail on its duplicate build ID before a
   pending `latest` send.
 - The receipt's own attempt evidence (`.projr/attempts/<id>.git.json`) is not

@@ -495,7 +495,8 @@ impl GithubReleaseClient {
         );
         Ok(release)
     }
-    fn assets_for_release(&self, release: u64) -> anyhow::Result<Vec<ReleaseAsset>> {
+    /// Lists all pages for a Release ID obtained from the exact tag lookup.
+    pub(crate) fn assets_for_release(&self, release: u64) -> anyhow::Result<Vec<ReleaseAsset>> {
         let mut assets = Vec::new();
         let mut ids = BTreeSet::new();
         for page in 1..=1000 {

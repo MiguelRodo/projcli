@@ -341,7 +341,11 @@ what it publishes and fingerprints of local `latest` history and selected
 destination files observed before analysis. Preflight briefly takes the
 writer claim on each existing local `latest` destination to read both.
 A busy destination stops the build before hooks or a push. Missing destinations
-stay absent until publication. Before pushing, the build checks that
+stay absent until publication. For ordinary GitHub `latest`, the build
+records the Release ID and asset inventory or the absence of a Release
+before checking archive versions. If another checkout changes that state
+before Release preparation, the build stops before hooks. A Release created
+by this build starts with its new ID and an empty inventory. Before pushing, the build checks that
 `publication.json` fits within 1 MiB with all expected local `latest` history
 hashes. If it would exceed that limit, the build keeps the local commit and
 stops before installing the receipt. After the push succeeds it sends
