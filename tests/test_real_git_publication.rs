@@ -479,6 +479,353 @@ fn production_git_commit_ignores_untracked_credential_files() {
 }
 
 #[test]
+fn rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings() {
+    for template in ["@version", "@uuid", "@branch", "[team]-@branching-@version"] {
+        assert_rotating_archive(template, None, false);
+    }
+}
+
+#[test]
+fn inherited_projr_version_rule_keeps_the_previous_archive_out_of_git() {
+    assert_rotating_archive("@version", Some("/store/v[0-9]*/**"), false);
+}
+
+#[test]
+fn inherited_projr_uuid_rule_keeps_the_previous_archive_out_of_git() {
+    let hex = "[0-9a-f]";
+    let rule = format!(
+        "/store/{}-{}-4{}-[89ab]{}-{}/**",
+        hex.repeat(8),
+        hex.repeat(4),
+        hex.repeat(3),
+        hex.repeat(3),
+        hex.repeat(12)
+    );
+    assert_rotating_archive("@uuid", Some(&rule), false);
+}
+
+#[test]
+fn rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block() {
+    assert_rotating_archive("@version", None, true);
+}
+
+fn assert_rotating_archive(template: &str, inherited: Option<&str>, bom: bool) {
+    let f = Fixture::new(false);
+    let store = f.root.join("store");
+    fs::create_dir(&store).unwrap();
+    fs::write(store.join("README"), "tracked").unwrap();
+    fs::create_dir(f.root.join("input")).unwrap();
+    fs::write(f.root.join("input/prior.csv"), "prior release").unwrap();
+    fs::write(
+        f.root.join(".gitignore"),
+        if bom {
+            "\u{feff}# Start of projr section\nother/v1.2.3/**\n# End of projr section\ninput/\nmanual/\n"
+        } else {
+            "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n"
+        },
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "").unwrap();
+    fs::write(f.root.join("start.py"),
+            "from pathlib import Path\np = Path('store/v1notes')\np.mkdir(exist_ok=True)\n(p / 'new.txt').write_text('new sibling')\n").unwrap();
+    fs::write(
+        f.root.join("_projr.yml"),
+        format!(
+            "directories: {{raw-data: {{path: input}}}}
+build:
+  scripts: []
+  hooks: {{pre: [start.py]}}
+  git: {{commit: true, push: false}}
+  restrictions: {{not_behind: false, not_behind_remote: false}}
+  dest: [arch]
+remotes:
+  local:
+    arch: {{path: 'store/{template}', structure: archive, content: [raw-data]}}
+"
+        ),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "select rotating archive"]);
+    let mut archives = Vec::new();
+    for version in ["v1.2.4", "v1.2.5"] {
+        if version == "v1.2.5" && template == "@branch" {
+            f.git(&["checkout", "-b", "second/branch"]);
+        }
+        if version == "v1.2.5"
+            && let Some(rule) = inherited
+        {
+            let concrete = format!("store/{}/**", archives[0]);
+            let path = f.root.join(".gitignore");
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.lines().any(|line| line == concrete));
+            fs::write(
+                path,
+                text.replace(&concrete, &format!("{rule}\n/store/nomatch*/**")),
+            )
+            .unwrap();
+            let prior = format!("store/{}/raw-data/v1.2.4/prior.csv", archives[0]);
+            f.git(&["check-ignore", "-q", &prior]);
+            f.git(&["add", "-A"]);
+            f.git(&["commit", "-m", "Use projr 0.27.0 managed archive rules"]);
+            f.git(&["check-ignore", "-q", &prior]);
+        }
+        let result = f.build(false);
+        assert!(
+            result.status.success(),
+            "{template}: {}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        let folder = fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| {
+                store
+                    .join(name)
+                    .join(format!("raw-data/{version}/prior.csv"))
+                    .is_file()
+            })
+            .unwrap();
+        assert!(!archives.contains(&folder));
+        archives.push(folder);
+        assert_eq!(
+            f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
+            "store/README\nstore/v1notes/new.txt",
+            "{template}"
+        );
+        let git = fs::read_to_string(f.root.join(".gitignore")).unwrap();
+        if bom {
+            assert!(git.starts_with("\u{feff}# Start of projr section\n"));
+            assert!(git.ends_with("# End of projr section\ninput/\nmanual/\n"));
+        }
+        assert!(git.lines().any(|line| line == "manual/"));
+        assert!(!git.contains("other/v1.2.3/**"));
+        assert!(!git.contains("/store/nomatch*/**"));
+        let sibling = f
+            .command("git")
+            .args(["check-ignore", "--no-index", "-q", "store/v1notes/new.txt"])
+            .status()
+            .unwrap();
+        assert_eq!(sibling.code(), Some(1), "{git}");
+        let rbuild = fs::read_to_string(f.root.join(".Rbuildignore")).unwrap();
+        for (directory, release) in archives.iter().zip(["v1.2.4", "v1.2.5"]) {
+            let path = format!("store/{directory}/raw-data/{release}/prior.csv");
+            assert_eq!(fs::read(f.root.join(&path)).unwrap(), b"prior release");
+            f.git(&["check-ignore", "-q", &path]);
+            let rule = format!("^{}$", regex::escape(&format!("store/{directory}")));
+            assert_eq!(
+                rbuild.lines().filter(|line| *line == rule).count(),
+                1,
+                "{rbuild}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_local_destinations_cannot_hide_git_attempt_evidence() {
+    for structure in ["archive", "cas", "xet"] {
+        assert_rejected_empty_store(&format!(
+            "path: .projr/attempts\n      structure: {structure}"
+        ));
+    }
+}
+
+#[test]
+fn empty_local_destinations_cannot_insert_extra_ignore_lines() {
+    for path in ["path: |\n        store", r#"path: "store\rmore""#] {
+        assert_rejected_empty_store(path);
+    }
+}
+
+fn assert_rejected_empty_store(definition: &str) {
+    let f = Fixture::new(false);
+    let analysis = f.root.join("analysis");
+    fs::create_dir(&analysis).unwrap();
+    fs::write(
+        analysis.join("start.py"),
+        "from pathlib import Path\nPath('analysis/ran').touch()\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("_projr.yml"),
+        format!(
+            "directories:
+  scripts: {{path: analysis}}
+build:
+  scripts: []
+  hooks: {{pre: [analysis/start.py]}}
+  git: {{commit: true, push: false}}
+  dest: [arch]
+remotes:
+  local:
+    arch:
+      {definition}
+"
+        ),
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "^local$\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Configure invalid empty destination"]);
+    let before = f.text(&["rev-parse", "HEAD"]);
+    let result = f.build(false);
+    assert!(
+        !result.status.success(),
+        "{definition}: {}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_eq!(f.text(&["rev-parse", "HEAD"]), before);
+    assert!(!analysis.join("ran").exists(), "{definition}");
+    for file in [".gitignore", ".Rbuildignore"] {
+        assert_eq!(
+            fs::read(f.root.join(file)).unwrap(),
+            f.git(&["show", &format!("HEAD:{file}")])
+        );
+    }
+}
+
+#[test]
+fn output_disabled_build_keeps_prior_archives_without_ignoring_the_validation_branch() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories: {scripts: {path: analysis}}
+build:
+  scripts: []
+  output_run: false
+  hooks: {pre: [analysis/start.py]}
+  git: {commit: true, push: false}
+  dest: [arch, fixed]
+remotes:
+  local:
+    arch: {path: 'store/@branch', content: []}
+    fixed: {path: fixed, content: []}
+",
+    )
+    .unwrap();
+    fs::create_dir(f.root.join("analysis")).unwrap();
+    fs::write(
+        f.root.join("analysis/start.py"),
+        "from pathlib import Path
+p = Path('store/branch')
+p.mkdir()
+(p / 'new.txt').write_bytes(b'user data')
+",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join(".gitignore"),
+        "# Start of projr section\nstore/previous/**\n# End of projr section\n",
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Disable sends and retain the prior archive"]);
+    fs::create_dir_all(f.root.join("store/previous")).unwrap();
+    let prior = "store/previous/private.csv";
+    fs::write(f.root.join(prior), b"prior release").unwrap();
+    f.git(&["check-ignore", "-q", prior]);
+
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let (_, receipt) = f.pending_receipt();
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&f.git(&["show", &format!("HEAD:./.projr/attempts/{id}.json")]))
+            .unwrap();
+    assert_eq!(snapshot["operations"], serde_json::json!([]));
+    assert!(!f.root.join("store/analysis-fixture").exists());
+    assert!(!f.root.join("fixed").exists());
+    f.git(&["check-ignore", "-q", prior]);
+    f.git(&["check-ignore", "-q", "fixed/private.csv"]);
+    assert_eq!(fs::read(f.root.join(prior)).unwrap(), b"prior release");
+    assert_eq!(
+        fs::read(f.root.join("store/branch/new.txt")).unwrap(),
+        b"user data"
+    );
+    assert_eq!(
+        f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
+        "store/branch/new.txt"
+    );
+    let r = f.text(&["show", "HEAD:.Rbuildignore"]);
+    assert!(r.lines().any(|line| line == "^store/previous$"), "{r}");
+    assert!(!r.contains("store/branch"), "{r}");
+}
+
+#[test]
+fn scripts_only_build_keeps_the_empty_automatic_archive_out_of_git() {
+    assert_empty_store_ignored("{path: store}");
+}
+
+#[test]
+fn scripts_only_build_keeps_the_empty_automatic_cas_out_of_git() {
+    assert_empty_store_ignored("{path: store, structure: cas}");
+}
+
+#[test]
+fn scripts_only_build_keeps_the_empty_automatic_xet_out_of_git() {
+    assert_empty_store_ignored("{path: store, structure: xet}");
+}
+
+#[test]
+fn scripts_only_build_keeps_an_empty_legacy_cas_out_of_git() {
+    assert_empty_store_ignored("{path: store, structure: cas, content: [], inspect: file}");
+}
+
+fn assert_empty_store_ignored(definition: &str) {
+    let fixture = Fixture::new(false);
+    fs::create_dir(fixture.root.join("analysis")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        format!(
+            "directories:
+  scripts: {{path: analysis}}
+build:
+  scripts: []
+  git: {{commit: true, push: false}}
+  dest: [arch]
+remotes:
+  local:
+    arch: {definition}
+"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join(".gitignore"),
+        "# Start of projr section\nstore/**\n# End of projr section\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "_projr.yml", ".gitignore"]);
+    fixture.git(&["commit", "-m", "Keep the existing local archive ignored"]);
+    let before = fixture.text(&["rev-parse", "HEAD"]);
+    fs::create_dir(fixture.root.join("store")).unwrap();
+    let archived = fixture.root.join("store/private.csv");
+    fs::write(&archived, b"prior release\n").unwrap();
+    fixture.git(&["check-ignore", "-q", "store/private.csv"]);
+
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_ne!(fixture.text(&["rev-parse", "HEAD"]), before);
+    let tracked = fixture.text(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(
+        !tracked.lines().any(|path| path.starts_with("store/")),
+        "{tracked}"
+    );
+    fixture.git(&["check-ignore", "-q", "store/private.csv"]);
+    assert_eq!(fs::read(archived).unwrap(), b"prior release\n");
+}
+
+#[test]
 fn existing_project_refreshes_ignores_before_a_git_build_with_credentials_present() {
     let fixture = Fixture::new(false);
     let head = fixture.text(&["rev-parse", "HEAD"]);
@@ -861,6 +1208,66 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
         bytes(victim._temporary.path()) == before,
         "Hostile Git inheritance modified the other temporary project, Git metadata or upstream"
     );
+}
+
+#[test]
+fn committing_build_refuses_temporary_storage_in_a_script_group_before_hooks() {
+    let f = Fixture::new(false);
+    let scripts = f.root.join("analysis");
+    fs::create_dir(&scripts).unwrap();
+    fs::write(
+        scripts.join("start.py"),
+        "from pathlib import Path\nPath('../hook-ran').touch()\n",
+    )
+    .unwrap();
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("directories:", "directories:\n  scripts: {path: analysis}")
+        .replace(
+            "scripts: [analysis.py]",
+            "scripts: []\n  hooks: {pre: [analysis/start.py]}",
+        );
+    fs::write(base, config).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "declare a visible script group"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let marker = f.root.parent().unwrap().join("hook-ran");
+    let build = |scratch: &Path| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args([
+                "build",
+                "--non-interactive",
+                "--description",
+                "script group",
+            ])
+            .env("TMPDIR", scratch)
+            .env("TEMP", scratch)
+            .env("TMP", scratch)
+            .output()
+            .unwrap()
+    };
+
+    let refused = build(&scripts);
+    assert!(!refused.status.success());
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains("temporary directory overlaps"), "{error}");
+    assert!(!marker.exists());
+    assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
+    assert!(f.git(&["diff", "--cached", "--name-only"]).is_empty());
+    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
+
+    let sibling = f.root.parent().unwrap().join("scratch");
+    fs::create_dir(&sibling).unwrap();
+    let allowed = build(&sibling);
+    assert!(
+        allowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert!(marker.exists());
+    assert_ne!(f.text(&["rev-parse", "HEAD"]), head);
+    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
 }
 
 #[test]
@@ -3278,38 +3685,33 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
 
     // Changed send settings or a changed frozen copy are refused.
     let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
-    fs::write(
-        fixture.root.join("_projr.yml"),
+    for changed in [
         config.replace(
             "content: [output]",
             "content: [output]\n      structure: latest",
         ),
-    )
-    .unwrap();
-    let refused = fixture.retry();
-    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
-    let diagnostic = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        diagnostic.contains("Restore the original destination settings"),
-        "{diagnostic}"
-    );
-    // Opting into projcli manifests would write project references after the
-    // commit, so it is a changed setting too.
-    fs::write(
-        fixture.root.join("_projr.yml"),
+        // A selected snapshot label requires a send before the commit.
+        config.replace("dest: [delivery]", "dest: [delivery, store]")
+            + "    store: {path: ../store, structure: xet, content: [output]}\n",
+        config.replace("dest: [delivery]", "dest: [delivery, store]")
+            + "  github:\n    store: {structure: cas, manifest-style: tree}\n",
+        // Opting into projcli manifests would write project references after the commit.
         config.replace(
             "content: [output]",
             "content: [output]\n      manifest: auto",
         ),
-    )
-    .unwrap();
-    let refused = fixture.retry();
-    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
-    let diagnostic = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        diagnostic.contains("Restore the original destination settings"),
-        "{diagnostic}"
-    );
+    ] {
+        fs::write(fixture.root.join("_projr.yml"), changed).unwrap();
+        let refused = fixture.retry();
+        fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
+        assert!(!refused.status.success());
+        let diagnostic = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            diagnostic.contains("Restore the original destination settings"),
+            "{diagnostic}"
+        );
+        assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+    }
     assert!(!fixture.root.join(".projr/remotes").exists());
     let receipt = fs::read_dir(fixture.root.join(".projr/pending-publications"))
         .unwrap()
@@ -4124,15 +4526,56 @@ fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_proj
 #[cfg(unix)]
 #[test]
 fn a_retry_resends_the_frozen_code_archive() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_content("[output, code]");
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_frozen_code_retry(&fixture, &delivery);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retry_resends_the_frozen_code_archive_when_automatic_cas_skips_scripts() {
+    let fixture = Fixture::new(true);
+    let parent = fixture.root.parent().unwrap().canonicalize().unwrap();
+    let delivery = parent.join("delivery");
+    fs::create_dir(&delivery).unwrap();
+    fs::create_dir(fixture.root.join("analysis")).unwrap();
+    fixture.git(&["mv", "analysis.py", "analysis/analysis.py"]);
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        r#"directories:
+  scripts: {path: analysis}
+build:
+  scripts: []
+  git: {commit: true, push: true}
+  restrictions: {not_behind: false}
+  dest: [delivery, store]
+remotes:
+  local:
+    delivery: {path: ../delivery, content: [code]}
+    store: {path: ../store, structure: cas}
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "select automatic CAS with only scripts"]);
+    assert_frozen_code_retry(&fixture, &delivery);
+    assert!(!parent.join("store").exists());
+}
+
+#[cfg(unix)]
+fn assert_frozen_code_retry(fixture: &Fixture, delivery: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o555)).unwrap();
     let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
-    let expected = code_archive(&fixture, &build);
+    assert_eq!(
+        fixture.git_at(&fixture.upstream, &["rev-parse", TARGET]),
+        format!("{build}\n").as_bytes(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let expected = code_archive(fixture, &build);
     let pending = fixture.pending_publication();
     let payload = fixture
         .root

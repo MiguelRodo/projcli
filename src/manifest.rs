@@ -254,8 +254,14 @@ pub fn capture_directory(
         .collect()
 }
 
-fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&str, bool)> {
+/// Inventory selection shared by capture, temporary-directory checks and startup evidence.
+pub(crate) fn build_labels(
+    config: &crate::yml::ValidatedConfig,
+) -> impl Iterator<Item = (&str, bool)> {
     config.directories.iter().filter_map(|(label, directory)| {
+        if crate::script_selection::is_scripts(label) {
+            return None;
+        }
         let cache = label.to_ascii_lowercase().starts_with("cache");
         directory
             .hash
@@ -281,6 +287,15 @@ pub(crate) fn validate_temporary_directory<'a>(
     }
     if is_dev {
         return Ok(());
+    }
+    // Git can stage the live run context even though script groups have no inventory.
+    if config.git.commit {
+        for label in config.directories.keys() {
+            if crate::script_selection::is_scripts(label) {
+                check(&config.get_path(root, label)?)
+                    .with_context(|| format!("Cannot use script directory '{label}'"))?;
+            }
+        }
     }
     if config.output_run.unwrap_or(true) {
         for (label, _) in build_labels(config) {
