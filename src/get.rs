@@ -326,8 +326,7 @@ pub(crate) enum Kind {
     /// A GitHub Release's flat ZIP assets.
     Github {
         client: Box<GithubReleaseClient>,
-        tag: String,
-        assets: Vec<ReleaseAsset>,
+        assets: BTreeMap<String, ReleaseAsset>,
         prefix: Option<String>,
         append: bool,
         archive: bool,
@@ -405,10 +404,125 @@ pub(crate) struct GithubTarget {
     pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
+    /// projr's project-wide prefix, independent of the payload path below.
+    pub(crate) project_prefix: Option<String>,
     pub(crate) prefix: Option<String>,
     pub(crate) append: bool,
     pub(crate) archive: bool,
     pub(crate) direct_tag: bool,
+}
+
+/// Validate an optional ordinary GitHub read prefix under projr 0.27 R/yml-check.R.
+pub(crate) fn github_prefix(configured: Option<&Value>) -> Result<Option<String>> {
+    if let Some(value) = configured.filter(|value| !value.is_null()) {
+        let prefix = value.as_str().context("GitHub prefix must be a string")?;
+        anyhow::ensure!(
+            prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && prefix
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
+            "Invalid GitHub project prefix"
+        );
+        Ok(Some(prefix.to_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Select one project's logical names while retaining the actual asset IDs.
+/// projr 0.27 R/get-github-release.R gives bare metadata precedence over inference.
+fn project_assets(
+    assets: Vec<ReleaseAsset>,
+    configured: Option<&str>,
+) -> Result<BTreeMap<String, ReleaseAsset>> {
+    anyhow::ensure!(
+        !assets
+            .iter()
+            .any(|asset| asset.name == "projr-manifest.lock"),
+        "GitHub Release has a pending publication (projr-manifest.lock)"
+    );
+    let prefix = if configured.is_some() {
+        configured
+    } else if assets.iter().any(|asset| {
+        matches!(
+            asset.name.as_str(),
+            "projr.zip" | "manifest.zip" | "manifest.csv" | "VERSION.zip"
+        )
+    }) {
+        None
+    } else {
+        let mut candidates = assets.iter().filter_map(|asset| {
+            asset
+                .name
+                .strip_suffix("-projr.zip")
+                .or_else(|| asset.name.strip_suffix("-manifest.zip"))
+                .filter(|prefix| !prefix.is_empty())
+        });
+        let first = candidates.next();
+        anyhow::ensure!(
+            candidates.all(|prefix| Some(prefix) == first),
+            "GitHub Release holds several projects. Set the remote's prefix."
+        );
+        first
+    };
+    let start = prefix
+        .map(|prefix| format!("{prefix}-"))
+        .unwrap_or_default();
+    let mut selected = BTreeMap::new();
+    for asset in assets {
+        if let Some(name) = asset.name.strip_prefix(&start) {
+            anyhow::ensure!(
+                selected.insert(name.to_owned(), asset).is_none(),
+                "Ambiguous GitHub Release asset name"
+            );
+        }
+    }
+    Ok(selected)
+}
+
+/// Check metadata before extraction because the ZIP name index collapses duplicates.
+fn extract_metadata(
+    archive: &Utf8Path,
+    limit: u64,
+    members: usize,
+) -> Result<crate::github_zip::ExtractedZip> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)?;
+    anyhow::ensure!(zip.len() <= members, "Too many GitHub metadata ZIP members");
+    zip.validate_header_consistency()?;
+    drop(zip);
+    crate::github_zip::extract_zip(archive, limit)
+}
+
+/// Keep the two nested ZIPs used by ordinary reads together in the transfer workspace.
+fn unpack_metadata_bundle(metadata: &Utf8Path) -> Result<()> {
+    let extracted = extract_metadata(&metadata.join("projr.zip"), MANIFEST_EXPANDED_LIMIT, 5)?;
+    for entry in fs::read_dir(extracted.path())? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().context("Invalid projr.zip member name")?;
+        anyhow::ensure!(
+            entry.file_type()?.is_file(),
+            "Expected flat projr.zip members"
+        );
+        let limit = match name {
+            "manifest.zip" => MANIFEST_ZIP_LIMIT,
+            "VERSION.zip" => METADATA_LIMIT,
+            "CHANGELOG.zip" | "VERSION-history.csv" | "BUILD-history.csv" => continue,
+            _ => anyhow::bail!("Unknown projr.zip member"),
+        };
+        anyhow::ensure!(
+            entry.metadata()?.len() <= limit,
+            "Bundled metadata exceeds byte limit"
+        );
+        fs::copy(entry.path(), metadata.join(name))?;
+    }
+    extracted.close()?;
+    anyhow::ensure!(
+        metadata.join("manifest.zip").try_exists()?,
+        "Missing manifest.zip in projr.zip"
+    );
+    Ok(())
 }
 
 /// Lists a Release and downloads its manifest metadata into the workspace.
@@ -422,29 +536,42 @@ pub(crate) fn github_source(
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
+    let assets = project_assets(assets, target.project_prefix.as_deref())?;
     let metadata = tempfile::Builder::new()
         .prefix("metadata-")
         .tempdir_in(transfer.workspace)?
         .keep();
     let metadata = Utf8PathBuf::try_from(metadata).context("Workspace path must be UTF-8")?;
-    let limit = MANIFEST_ZIP_LIMIT;
-    if assets.iter().any(|asset| asset.name == "manifest.zip") {
-        let zip = metadata.join("manifest.zip");
-        client.download_asset(transfer.workspace, &target.tag, "manifest.zip", &zip, limit)?;
-        let extracted = crate::github_zip::extract_zip(&zip, MANIFEST_EXPANDED_LIMIT)?;
+    let zip = metadata.join("manifest.zip");
+    if let Some(bundle) = assets.get("projr.zip") {
+        anyhow::ensure!(
+            target.archive || target.append || target.prefix.as_deref() != Some("projr"),
+            "projr.zip is reserved for GitHub project metadata. Choose another path for the latest payload."
+        );
+        client.download_listed(
+            transfer.workspace,
+            bundle,
+            &metadata.join("projr.zip"),
+            MANIFEST_ZIP_LIMIT,
+        )?;
+        unpack_metadata_bundle(&metadata)?;
+    } else if let Some(asset) = assets.get("manifest.zip") {
+        client.download_listed(transfer.workspace, asset, &zip, MANIFEST_ZIP_LIMIT)?;
+    } else if let Some(asset) = assets.get("manifest.csv") {
+        client.download_listed(
+            transfer.workspace,
+            asset,
+            &metadata.join("manifest.csv"),
+            MANIFEST_ZIP_LIMIT,
+        )?;
+    }
+    if zip.try_exists()? {
+        let extracted = extract_metadata(&zip, MANIFEST_EXPANDED_LIMIT, 100_000)?;
         let installed = Utf8Path::from_path(extracted.path())
             .context("Extraction path must be UTF-8")
             .and_then(|path| crate::github_zip::install_manifest_tree(path, &metadata));
         extracted.close()?;
         installed?;
-    } else if assets.iter().any(|asset| asset.name == "manifest.csv") {
-        client.download_asset(
-            transfer.workspace,
-            &target.tag,
-            "manifest.csv",
-            &metadata.join("manifest.csv"),
-            limit,
-        )?;
     }
     Ok(Some(Source {
         name: format!("github:{}@{}", target.repository, target.tag),
@@ -452,7 +579,6 @@ pub(crate) fn github_source(
         csv: metadata.join("manifest.csv"),
         kind: Kind::Github {
             client: Box::new(client),
-            tag: target.tag,
             assets,
             prefix: target.prefix,
             append: target.append,
@@ -651,7 +777,6 @@ fn fetch(
         }
         Kind::Github {
             client,
-            tag,
             assets,
             prefix,
             append,
@@ -689,10 +814,7 @@ fn fetch(
                     false,
                 )?);
             }
-            let Some(name) = candidates
-                .into_iter()
-                .find(|name| assets.iter().any(|asset| &asset.name == name))
-            else {
+            let Some(asset) = candidates.iter().find_map(|name| assets.get(name)) else {
                 return Ok(false);
             };
             let download = tempfile::Builder::new()
@@ -701,7 +823,7 @@ fn fetch(
             let zip = Utf8Path::from_path(download.path())
                 .context("Workspace path must be UTF-8")?
                 .join("asset.zip");
-            client.download_asset(transfer.workspace, tag, &name, &zip, u64::MAX)?;
+            client.download_listed(transfer.workspace, asset, &zip, u64::MAX)?;
             let extracted = crate::github_zip::extract_zip(&zip, u64::MAX)?;
             let result = (|| {
                 let root = Utf8Path::from_path(extracted.path())
@@ -1341,6 +1463,7 @@ pub(crate) fn install_with_finish(
 #[derive(Default)]
 pub(crate) struct RemoteView {
     pub(crate) path: Option<String>,
+    project_prefix: Option<Value>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) repo: Option<String>,
@@ -1356,6 +1479,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
         path: text("path"),
+        project_prefix: value.get("prefix").cloned(),
         tag: text("tag"),
         title: text("title"),
         repo: text("repo"),
@@ -1874,23 +1998,18 @@ fn archive_version(text: &str) -> Option<String> {
 
 fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<String>> {
     match &source.kind {
-        Kind::Github {
-            client,
-            tag,
-            assets,
-            ..
-        } => {
-            if !assets.iter().any(|asset| asset.name == "VERSION.zip") {
+        Kind::Github { client, assets, .. } => {
+            let zip = source.csv.with_file_name("VERSION.zip");
+            if assets.contains_key("projr.zip") {
+                if !zip.try_exists()? {
+                    return Ok(None);
+                }
+            } else if let Some(asset) = assets.get("VERSION.zip") {
+                client.download_listed(transfer.workspace, asset, &zip, METADATA_LIMIT)?;
+            } else {
                 return Ok(None);
             }
-            let download = tempfile::Builder::new()
-                .prefix("version-")
-                .tempdir_in(transfer.workspace)?;
-            let zip = Utf8Path::from_path(download.path())
-                .context("Workspace path must be UTF-8")?
-                .join("VERSION.zip");
-            client.download_asset(transfer.workspace, tag, "VERSION.zip", &zip, METADATA_LIMIT)?;
-            let extracted = crate::github_zip::extract_zip(&zip, METADATA_LIMIT)?;
+            let extracted = extract_metadata(&zip, METADATA_LIMIT, 100_000)?;
             let path = Utf8Path::from_path(extracted.path())
                 .context("Extraction path must be UTF-8")?
                 .join("VERSION");
@@ -2305,7 +2424,12 @@ pub(crate) fn resolve(
     } else {
         "github"
     };
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
+    let yml =
+        if provider == Provider::Github && request.remote.is_some() && request.version.is_none() {
+            &producer.yml
+        } else {
+            producer.record.yml.as_ref().unwrap_or(&producer.yml)
+        };
     let titles: Vec<String> = if let Some(remote) = &request.remote {
         let bare = match remote.split_once(':') {
             Some((kind, rest)) if kind == provider_key && !rest.is_empty() => rest,
@@ -2318,6 +2442,7 @@ pub(crate) fn resolve(
         remote_titles(yml, &producer.yml, provider_key)
     };
     let environment = credentials.environment();
+    let mut producer_archive_selected = false;
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
@@ -2330,6 +2455,21 @@ pub(crate) fn resolve(
             "Unknown {provider_key} remote: {title}"
         );
         if direct_source && view.as_ref().is_some_and(|view| view.disabled) {
+            continue;
+        }
+        if provider == Provider::Github && view.as_ref().is_some_and(|view| !view.ordinary) {
+            anyhow::ensure!(
+                direct_source,
+                "CAS/Xet remotes require explicit snapshot selection"
+            );
+            continue;
+        }
+        // remote_titles appends an implicit archive after all configured projects.
+        if producer_archive_selected
+            && title == "archive"
+            && view.is_none()
+            && !producer.record.github.contains_key(&title)
+        {
             continue;
         }
         let target = match &request.tag {
@@ -2384,6 +2524,15 @@ pub(crate) fn resolve(
                     repository_name(&repository),
                     "Invalid GitHub repository: {repository}"
                 );
+                if direct_source
+                    && target == "archive"
+                    && producer
+                        .repository
+                        .as_ref()
+                        .is_some_and(|repo| repo.eq_ignore_ascii_case(&repository))
+                {
+                    producer_archive_selected = true;
+                }
                 let token = if matches!(credentials, ReadCredentials::Registered(_))
                     && request.remote.is_some()
                 {
@@ -2397,6 +2546,7 @@ pub(crate) fn resolve(
                         token,
                         repository,
                         tag: target,
+                        project_prefix: github_prefix(view.project_prefix.as_ref())?,
                         prefix: view.path.clone(),
                         append: view.append,
                         archive: view.archive,

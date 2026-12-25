@@ -373,6 +373,8 @@ fn analysis(
     env.set_rscript(project.config.r.executable(root)?);
     let version =
         crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
+    let quarto = crate::run_context::select_quarto_profiles(env.text("QUARTO_PROFILE"), root)?;
+    env.set_quarto_profiles(&quarto);
     let staged = checked_path(
         root,
         &crate::paths::version_stage(&cfg.build_root(root)?, Some(&version)),
@@ -386,7 +388,7 @@ fn analysis(
         root,
         &cfg,
         &checkout.profiles,
-        env.quarto_profiles.clone(),
+        quarto,
         Some(version.clone()),
         version.clone(),
         false,

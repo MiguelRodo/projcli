@@ -26,6 +26,56 @@ claim one.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
 
+## Ordinary GitHub metadata reads (development source)
+
+- **Same intent.** projr 0.27.0
+  [selects a project](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-github-release.R#L38-L83)
+  before [reading its bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-github-bundle.R#L13-L111).
+  Ordinary reads prefer the selected bundle to loose metadata. The allowlist
+  also accepts `CHANGELOG.zip`, `VERSION-history.csv` and `BUILD-history.csv`.
+  This reader does not interpret those three members.
+- **Different.** projr can list a
+  [history-only bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-bundle.R#L5-L32).
+  For data reads projcli requires a bundled manifest, even beside a legacy
+  loose CSV. This avoids combining evidence from different publications.
+  Explicit project prefixes apply to get and ordinary restore only. Build
+  and source configuration still use the existing registry schema.
+- **New regression coverage.** Both new loopback tests passed in combined
+  CI at `6471254`. The tests in
+  `tests/test_restore_get.rs` exercise a single listing, nested metadata at
+  v1.2.4, stale loose assets, missing and invalid members, inferred and
+  explicit projects, and ambiguity. No live provider, history validation,
+  split payload, publication or archive preflight parity claim follows.
+- **CI follow-up.** The registered-title restore fixture in
+  `tests/test_github_release_assets.rs` expected another tag lookup after
+  the first asset listing. CI observed a direct request for asset 2.
+  The fixture now expects that request and retains the redirect, valid
+  payload and corrupt payload checks. The corrected fixture awaits a rerun.
+- **Ponytail review (full).** Name-based downloads listed assets again and
+  could switch IDs. The shared ordinary reader now downloads the selected
+  IDs directly. The ZIP library indexes by name, so the bundle reader checks
+  header consistency before extraction to catch duplicate entries.
+
+### Ordinary reads after review (development source)
+
+- **Same intent.** Follow [projr 0.27.0 registered get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  for active versus versioned definitions and its
+  [pending publication check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-recovery.R#L260-L281)
+  before downloading assets. Restore pairs the recorded destination with
+  its recorded project prefix when available. Credentials stay local.
+- **Different from earlier projcli reads.** A legacy latest payload named
+  `projr.zip` now receives a reserved-name error. Publication is unchanged.
+- **Ponytail review (full).** The implicit archive lookup could reopen a
+  selected Release without its prefix. Skip that fallback while keeping
+  separate registered projects. Exclude CAS and Xet from ordinary reads.
+  Checking only the outer ZIP missed duplicate nested names, so apply
+  header checks to the manifest and version archives when opening them.
+- **Unverified corrections.** Combined CI at `0aee014` reproduced all
+  seven failures from `61fb2d4` in the `github_bundle_` loopback cases in
+  `tests/test_restore_get.rs`. The other 38 tests in that suite passed.
+  The corrected source awaits CI. No live GitHub or native R comparison
+  was run for these corrections.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -5666,54 +5716,6 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
-## Named Quarto settings (development source)
-
-- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
-  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
-  resolve Quarto settings independently from projr layer selection.
-  The first non-null setting wins. This supersedes the older restriction
-  on named files described in the 0.9 comparison.
-- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
-- **Ponytail review (full).** Resolving only the merged `profile` key could
-  lose a lower Quarto setting when a higher layer contains projr shorthand.
-  Inspect the ordered layers and freeze the selection once for the environment
-  files, run context and renderer. Replay resolves the recorded active list.
-- **Ponytail review follow-up.** At `8837d30`, three of five disposable
-  Python builds read the wrong marker. A local override still loaded draft
-  values and explicit `local` and `default` fell through to projr names.
-  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
-  by choosing files once after `_environment.local`. Parse Quarto names
-  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
-  `test_config_layout` checks the context, final variable and marker together.
-  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
-  narrower ASCII letter, digit, underscore and hyphen rule for these names.
-- **Ponytail review, round 2.** The earlier CLI failed all twelve root and
-  nested comparisons before analysis. At `075a17d` the CLI passed all twelve
-  and five environment checks. A separate probe
-  loaded draft values for a space in `QUARTO_PROFILE`, and an inherited test
-  marker masked the selected file. Clear that marker in the fixture.
-  Follow projr's raw nonempty check for both [file selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L103-L109)
-  and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
-  `test_config_layout` and the fake renderer in `test_engine_order`
-  distinguish an empty value from a single space.
-- **Ponytail review, round 3.** At `e8bf1c6`, one of eight disposable Python
-  builds chose draft because an inherited empty `QUARTO_PROFILE` blocked
-  `_environment.local`. Follow [projr's empty-value check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L197-L204)
-  for this key alone, after platform key normalization. Keep protected keys
-  excluded. Extend `test_config_layout` with local and late assignments and
-  a single-space override against a local assignment.
-- **Ponytail review, round 4.** The new `test_config_layout` case
-  `empty_quarto_file_assignment_leaves_an_unset_override_absent` failed on
-  `37f094e`. An empty assignment in `_environment-draft` gave the script
-  `draft//draft` instead of `draft/-/draft`. Follow [projr's assignment check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L151-L155)
-  for `QUARTO_PROFILE` before inserting an absent key. Preserve inherited
-  empty values and the existing rules for other variables.
-- **Unverified after round 4.** `test_config_layout` covers priority, clearing,
-  inherited overrides and invalid named selections. `test_real_git_publication`
-  checks the same Quarto names during a build and Git replay. Post-change
-  runtime and platform verification pending.
-
 ## Default and always profiles (development source)
 
 - **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
@@ -5743,9 +5745,8 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Historical difference.** This earlier slice rejected both Quarto and renv
-  in named files. The named Quarto settings change above allows Quarto.
-  Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Different.** Named profile files still cannot select Quarto or renv in
+  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded

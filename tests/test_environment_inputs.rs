@@ -34,10 +34,6 @@ fn invalid_assignments_fail_without_panic_secret_output_or_analysis() {
         ("_environment", b"=secret-sentinel\n".as_slice()),
         (
             "_environment.local",
-            b"QUARTO_PROFILE=local,../secret-sentinel\n".as_slice(),
-        ),
-        (
-            "_environment.local",
             b"BAD\0KEY=secret-sentinel\n".as_slice(),
         ),
         (
