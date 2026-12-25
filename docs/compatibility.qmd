@@ -183,6 +183,18 @@ claim one.
   Release destination control. Post-fix runs and native comparison remain
   unverified. GitHub fixtures use loopback only.
 
+- **Same intent, static comparison.** Check the selected local registration
+  before using defaults, following [projr's remote checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1158-L1193).
+  Named get checks the recorded definition first and consults only the
+  requested active title if history omits it.
+- **Ponytail review and evidence.** At `36521a06` three
+  `test_local_build_history` cases overwrote an edit using `_archive` when
+  an active path was a list, structure a number or label placement a string.
+  The null and empty registration controls passed. Get, restore and replay
+  now share layout checks at selection. Added controls for an unrelated
+  malformed title and a valid recorded definition overriding a malformed
+  active one. Post-fix execution and native comparison remain pending.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)

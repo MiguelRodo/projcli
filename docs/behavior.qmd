@@ -1495,6 +1495,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   definition. An exact named read and `restore --destination local:<title>`
   prefer the selected build's local definition, including layout and label
   placement. A recorded concrete destination takes priority over templates.
+  Named local get validates the selected definition's path, structure and
+  label placement before applying defaults. A malformed current definition
+  cannot override a recorded definition or block a different named title.
   A named local restore can use a recorded definition removed from the current
   configuration. Unknown titles still fail when a source must be resolved.
 - Historical lookup checks each local or GitHub title in recorded `remotes`

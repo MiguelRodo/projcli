@@ -236,8 +236,11 @@ Without `--label`, the labels recorded for the build are copied. Without
 - For `get local --remote` in development source, omit `--version` to use
   the current registration. With `--version`, the selected build's definition
   takes priority. In either case, an actual destination recorded for that
-  title takes precedence over a configured path template. Invalid recorded
-  path, structure or label placement fields stop the download before replacement.
+  title takes precedence over a configured path template. Invalid `path`,
+  `structure` or `path-append-label` fields in the selected registration
+  stop the download before replacement. For example, `path: [backup]`
+  fails instead of reading `_archive`. An empty mapping or null registration
+  still uses the defaults.
   Ordinary get skips CAS and Xet during discovery and refuses them by name.
 - For `get github --remote`, the active registration can select a named credential even when a historical
   BUILDLOG supplies the tag. With `--repo`, reads use the caller’s default

@@ -740,6 +740,23 @@ fn active_local_defaults_accept_null_and_empty_registrations() {
     }
 }
 
+#[test]
+fn recorded_local_layout_takes_precedence_over_invalid_active_local_path() {
+    let temp = project();
+    let root = temp.path();
+    let config = json!({
+        "directories":{"raw-data":{"path":"input"}},
+        "remotes":{"local":{"arch":{"path":["broken"]},"unselected":{"structure":46}}}
+    });
+    fs::write(root.join("_projr.yml"), config.to_string()).unwrap();
+    record(root, "v1.10.0");
+    installed(
+        named_overwrite(root, "out"),
+        &root.join("out/raw-data/file.txt"),
+        "v1.10.0",
+    );
+}
+
 fn assert_named_overwrite_refused(root: &Path) {
     let file = root.join("out/raw-data/file.txt");
     fs::create_dir_all(file.parent().unwrap()).unwrap();

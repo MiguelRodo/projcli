@@ -1392,6 +1392,7 @@ pub(crate) fn install_with_finish(
 /// fields get needs, so another tool's extra keys do not block a download.
 #[derive(Default)]
 pub(crate) struct RemoteView {
+    pub(crate) historical: bool,
     pub(crate) path: Option<String>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
@@ -1418,20 +1419,16 @@ impl RemoteView {
     }
 }
 
-/// The definition registered as `remotes.<provider>.<title>` in `yml`.
-pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<RemoteView> {
-    yml["remotes"][provider].get(title).map(remote_definition)
-}
-
 // Inline definitions are historical only. A registered title wins even when null.
 fn recorded_registries<'a>(record: &'a Record, provider: &str) -> [&'a Value; 2] {
     let yml = record.yml.as_ref().unwrap_or(&Value::Null);
     [&yml["remotes"][provider], &yml["build"][provider]]
 }
 
-fn remote_definition(value: &Value) -> RemoteView {
+fn remote_definition(value: &Value, historical: bool) -> RemoteView {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     RemoteView {
+        historical,
         path: text("path"),
         tag: text("tag"),
         title: text("title"),
@@ -1470,9 +1467,10 @@ fn unsupported_github(entry: &Value) -> Option<&'static str> {
     }
 }
 
-/// Check the selected historical layout before applying any missing-field defaults.
-pub(crate) fn recorded_view(
+/// Prefer the recorded registration. Validate the selected layout before applying defaults.
+pub(crate) fn selected_view(
     record: &Record,
+    yml: &Value,
     provider: &str,
     title: &str,
 ) -> Result<Option<RemoteView>> {
@@ -1505,12 +1503,13 @@ pub(crate) fn recorded_view(
         anyhow::bail!("{reason}");
     }
     let Some(value) = definition else {
-        return Ok(None);
-    };
-    let printable = |field: &Value| {
-        field
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+        let Some(active) = yml["remotes"][provider].get(title) else {
+            return Ok(None);
+        };
+        if provider == "local" {
+            anyhow::ensure!(valid_layout(active, false), "Invalid active local layout");
+        }
+        return Ok(Some(remote_definition(active, false)));
     };
     if provider == "github" {
         anyhow::ensure!(
@@ -1523,17 +1522,27 @@ pub(crate) fn recorded_view(
         );
     }
     anyhow::ensure!(
-        (value.is_null()
-            || value.is_object()
-            || (record.native_json && value.as_array().is_some_and(Vec::is_empty)))
-            && value.get("path").is_none_or(printable)
-            && value.get("structure").is_none_or(|layout| {
-                matches!(layout.as_str(), Some("archive" | "latest" | "cas" | "xet"))
-            })
-            && value.get("path-append-label").is_none_or(Value::is_boolean),
+        valid_layout(value, record.native_json),
         "Invalid recorded {provider} layout"
     );
-    Ok(Some(remote_definition(value)))
+    Ok(Some(remote_definition(value, true)))
+}
+
+fn printable(field: &Value) -> bool {
+    field
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+}
+
+fn valid_layout(value: &Value, native_json: bool) -> bool {
+    (value.is_null()
+        || value.is_object()
+        || (native_json && value.as_array().is_some_and(Vec::is_empty)))
+        && value.get("path").is_none_or(printable)
+        && value.get("structure").is_none_or(|layout| {
+            matches!(layout.as_str(), Some("archive" | "latest" | "cas" | "xet"))
+        })
+        && value.get("path-append-label").is_none_or(Value::is_boolean)
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
@@ -2572,8 +2581,7 @@ pub(crate) fn replay_local_archives(
     producer.head = Some(format!("ref: refs/heads/{branch}"));
     let mut sources = Vec::new();
     for title in remote_titles(&producer.record, &producer.yml, "local") {
-        let view = recorded_view(&producer.record, "local", &title)?
-            .or_else(|| remote_view(&producer.yml, "local", &title));
+        let view = selected_view(&producer.record, &producer.yml, "local", &title)?;
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
         }
@@ -2869,8 +2877,7 @@ fn resolve_with_history(
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
         } else {
-            recorded_view(&producer.record, provider_key, &title)?
-                .or_else(|| remote_view(&producer.yml, provider_key, &title))
+            selected_view(&producer.record, &producer.yml, provider_key, &title)?
         };
         anyhow::ensure!(
             view.is_some() || request.remote.is_none(),

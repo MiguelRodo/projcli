@@ -407,8 +407,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         let github = selected_github(&raw, &record, destination)?;
         // Preserve the snapshot guard when only a local default was registered.
         if request.destination.is_none() && github.is_none() && !record.github.contains_key(title) {
-            let local_default = crate::get::recorded_view(&record, "local", title)?
-                .or_else(|| crate::get::remote_view(&raw, "local", title));
+            let local_default = crate::get::selected_view(&record, &raw, "local", title)?;
             anyhow::ensure!(
                 local_default.is_none_or(|view| view.ordinary),
                 "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
@@ -680,9 +679,7 @@ fn selected_github(
     destination: &str,
 ) -> anyhow::Result<Option<crate::get::RemoteView>> {
     let title = destination.strip_prefix("github:").unwrap_or(destination);
-    let recorded = crate::get::recorded_view(record, "github", title)?;
-    let historical = recorded.is_some();
-    let selected = recorded.or_else(|| crate::get::remote_view(raw, "github", title));
+    let selected = crate::get::selected_view(record, raw, "github", title)?;
     anyhow::ensure!(
         !destination.starts_with("github:")
             || selected.is_some()
@@ -697,7 +694,7 @@ fn selected_github(
         if !record.github.contains_key(title) {
             view.release_template(title)?;
         }
-        if !historical {
+        if !view.historical {
             definition(&raw["remotes"]["github"][title])?;
         }
     }
@@ -720,22 +717,18 @@ pub(crate) fn archive_source(
         "Invalid restore destination"
     );
     if let Some(title) = destination.strip_prefix("local:") {
-        let recorded = crate::get::recorded_view(record, "local", title)?;
-        let active = crate::get::remote_view(raw, "local", title);
-        let selected = recorded
-            .as_ref()
-            .or(active.as_ref())
+        let selected = crate::get::selected_view(record, raw, "local", title)?
             .with_context(|| format!("Unknown local remote: {title}"))?;
         anyhow::ensure!(
             selected.ordinary,
             "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
         );
-        if recorded.is_none() {
+        if !selected.historical {
             definition(&raw["remotes"]["local"][title])?;
         }
         let base = match record.local.get(title) {
             Some(path) => record.local_path(root, path)?,
-            None if recorded.is_some() => {
+            None if selected.historical => {
                 let path = selected.path.as_deref().unwrap_or("_archive");
                 record.local_path(root, &templates.expand(path)?)?
             }
