@@ -75,8 +75,18 @@ claim one.
   snapshot checks. The CLI rejected `hash: false` but the test expected
   private details in its redacted error. It now checks the directory and
   field through `merged_configuration_from` and verifies CLI redaction
-  separately. **Unverified** pending the corrected test run, paired R execution
-  and live provider testing.
+  separately. Combined CI at `30d0a9b` passed that corrected test.
+- **Ponytail review round 1.** Two additional regressions failed at `30d0a9b`.
+  The archive history listed both script labels, and checked configuration
+  accepted `scripts-extra` for local Xet. Following
+  [projr's eligible labels](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication.R#L570-L576),
+  local sends and retries now skip script labels when adding `not_published`
+  rows. Existing rows remain readable. Snapshot checks validate effective
+  content after applying the destination subset. The test covers local Xet
+  and GitHub CAS/Xet with a raw-only control. The configuration guide now
+  explains why files under a published raw directory still appear there.
+  **Unverified** pending the corrected regressions, paired R execution and
+  live provider testing.
 - **Ponytail review (full).** A separate startup count used the old cache-only
   exception. It now uses the inventory selector. Review also found separate
   legacy CAS selection, which now checks the effective publication list.

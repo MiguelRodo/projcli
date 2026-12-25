@@ -1289,9 +1289,11 @@ selected Rscript. Package installation is outside project rollback.
 ## Script source groups (candidate)
 
 A configured scripts or scripts-<name> resource is a source, never an output or
-cache. Development source excludes these labels from production inventory and
-automatic publication. An explicit hash setting or a request to publish one of
-these labels fails before hooks. Selected source evidence remains separate.
+cache. Development source excludes these labels from production inventory,
+automatic publication and new local `VERSION-history.csv` rows. Files nested
+inside a published raw directory still travel under the raw label. An explicit
+hash setting or a request to publish a script label fails before hooks.
+Selected source evidence remains separate.
 build.scripts may select its name, a project-relative directory, source
 files, or globs. Directories recurse; patterns expand lexically in include order,
 duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;

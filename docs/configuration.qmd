@@ -625,12 +625,17 @@ provenance remains unfinished.
 
 ## Production file inventory
 
-Current source adds directory boolean **hash**. It defaults to true for
-declared raw/output/docs labels and false for cache labels. Script groups
-(`scripts` and `scripts-<name>`) are never inventoried. Omit `hash` on them,
-as both `true` and `false` fail validation. Set hash: false
-to omit a directory, or hash: true to include a cache. Each active layer must
-use a boolean; null, numbers and strings fail validation before hooks.
+The directory setting `hash` defaults to true for declared raw, output and docs
+labels and false for cache labels. Set `hash: false` to omit a directory or
+`hash: true` to include a cache. Each active layer must use a boolean.
+Null, numbers and strings fail validation before hooks.
+
+Script groups (`scripts` and `scripts-<name>`) have no inventory or publication
+entries of their own. Omit `hash` on these labels, as both values fail validation.
+**Keep scripts outside published raw directories if you want to exclude their
+files.** For example, if `raw` points to `input` and `scripts` points to
+`input/analysis`, the raw inventory and archive include `analysis/run.py` when
+that file exists.
 
 ```yaml
 directories:
@@ -1475,9 +1480,12 @@ build:
   scripts: [scripts-l1, "!lessons/l1/**/draft-*"]
 ~~~
 
-Automatic publication skips script groups. Listing one as publication content
+Automatic publication skips script labels. Selecting one for publication
 fails before hooks or analysis, including for one-off archives and CAS/Xet
-destinations. The selected scripts still appear in startup evidence.
+destinations. `proj yml get --check` checks the effective selection after
+applying any `build.dest` subset. Selected scripts still appear in startup
+evidence. [Files inside a published raw directory](#production-file-inventory)
+are included under its raw label.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.
 Patterns are project-relative, independent of the caller's working directory.

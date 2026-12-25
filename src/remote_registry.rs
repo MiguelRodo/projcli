@@ -526,10 +526,10 @@ fn selected_definition(
         };
         mapping.insert("content".into(), content);
     }
-    // Check the effective content only: a build.dest subset may leave out
-    // generated items the remote declares.
+    // A build.dest subset can omit script groups or generated items declared by the remote.
     if let (Some(kind), Some(Value::Array(labels))) = (kind, mapping.get("content")) {
         for label in labels.iter().filter_map(Value::as_str) {
+            check_content_label(label)?;
             anyhow::ensure!(
                 !generated(label),
                 "Publishing {label} to {kind} destination {title} is not supported yet"
