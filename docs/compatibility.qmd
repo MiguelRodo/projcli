@@ -4360,6 +4360,22 @@ representation, including native verbatim prefixes. Root/profile prefix and exac
 captured-version/restoration checks remain intact; production guards are unchanged.
 
 
+## Omitted analysis parameters in development source
+
+- **Same as projr 0.27.0 for omission.** The pinned
+  [`projr_par_get()`](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/param.R)
+  probe returned R `NULL` for an omitted block. The CLI previously returned
+  `{}` without selectors. It now returns JSON `null`.
+- **Ponytail review.** Decoding into the build configuration loses the
+  distinction between omission and an explicit empty mapping. The query
+  checks presence after alias normalization and merging, then validates
+  before returning. Build defaults and fingerprints are unchanged.
+- **Evidence and limits.** `test_yml_queries` checks omission, explicit
+  `{}`, aliased `[]`, `false`, missing selectors and invalid configurations.
+  `test_config_aliases` checks the existing alias rules. Differences in short
+  aliases, profile selection and YAML scalar interpretation remain separate.
+  This change does not verify other platforms or frontend integrations.
+
 ## M4.2 typed configuration getter candidate (25 October 2026)
 
 New: explicit yml get/parameter commands and four thin R config/parameter helpers.

@@ -183,3 +183,21 @@ fn new_human_query_failures_withhold_private_deserialization_values() {
         assert!(!stderr.contains("private-key-canary"));
     }
 }
+
+#[test]
+fn whole_parameter_query_distinguishes_omission_from_empty_values() {
+    let temp = tempfile::tempdir().unwrap();
+    for (config, expected) in [
+        ("{}", Value::Null),
+        ("parameters: {}", json!({})),
+        ("param: []", json!([])),
+        ("parameters: false", json!(false)),
+    ] {
+        fs::write(temp.path().join("_projr.yml"), config).unwrap();
+        assert_eq!(
+            query(temp.path(), &["yml", "parameter"], true)["result"],
+            json!({"value": expected}),
+            "{config}"
+        );
+    }
+}
