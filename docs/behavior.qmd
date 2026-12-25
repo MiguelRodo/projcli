@@ -562,7 +562,9 @@ backup, every build checks the physical sources selected by its output include
 plan. The system temporary directory cannot be at or below those sources.
 Previews and builds with output disabled use staged managed outputs and docs
 and configured raw inputs. Production also checks sources selected for
-inventory, staged output promotion or CAS/Xet publication. Include and publication sources can participate even
+inventory, staged output promotion or CAS/Xet publication. Output-enabled
+production builds check active ordinary local destination roots too, since a
+catalogue can record existing files even when no payload changes. Include and publication sources can participate even
 when hashing is disabled. Temporary files from
 other sources still count as ordinary data. This does not decide attempt identity, sealing, retention,
 remote-only discovery or Git policy. The local candidate and bounded deviations

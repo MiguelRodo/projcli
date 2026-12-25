@@ -90,6 +90,12 @@ claim one.
   include plan before creating private files. The regression covers configured
   raw inputs, staged output and docs, and successful sibling controls in both
   modes.
+- **Round 4.** A second unchanged `upload-missing` build recorded temporary
+  files in a local catalogue. Active latest and archive stores can be read
+  back even without new uploads. Check their resolved bases before hooks
+  when output is enabled. The ordinary local regression checks an unchanged
+  catalogue and version, Unix temporary-directory aliases, and an inactive
+  destination. Post-fix verification is pending.
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
   The guard compares canonical paths. It cannot detect another mount of a
   subdirectory under a different path or control temporary files created by
