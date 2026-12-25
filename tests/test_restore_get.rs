@@ -2178,7 +2178,7 @@ fn restore_rejects_unreadable_provisional_index() {
     let before = files(&root);
     let folder = store.join("output");
     let mode = fs::metadata(&folder).unwrap().permissions();
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
     let index = folder.join("versions.csv");
     if fs::symlink_metadata(&index).is_ok() {
         fs::set_permissions(folder, mode).unwrap();
