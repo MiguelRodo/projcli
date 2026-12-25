@@ -1705,6 +1705,39 @@ fn github_bundle_registered_get_selects_prefix_by_requested_version() {
 }
 
 #[test]
+fn github_bundle_restore_rejects_malformed_registration_before_inferring_another_project() {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap().replace(
+        "{repo: owner/repo, tag: archive, prefix: study, token: foreign}",
+        "[{prefix: study}]",
+    );
+    fs::write(log, history).unwrap();
+    let manifest = manifest_zip(&[("data.csv", "pilot")]);
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("pilot-projr.zip", flat_zip(&[("manifest.zip", &manifest)])),
+            (
+                "pilot-raw-data-v1.2.4.zip",
+                flat_zip(&[("data.csv", b"pilot")]),
+            ),
+        ],
+    ));
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["restore", "--destination", "github:reports"],
+    );
+    let requests = server.finish();
+    assert!(!root.join("input/data.csv").exists(), "{requests:?}");
+    assert!(!root.join(".projr/manifests").exists());
+    assert!(requests.is_empty(), "{requests:?}");
+    let error = failure(result);
+    assert!(error.contains("recorded"), "{error}");
+}
+
+#[test]
 fn github_bundle_restore_uses_recorded_prefix_even_after_registration_removal() {
     for removed in [false, true] {
         let (_temp, root) = changed_registration();
@@ -1858,6 +1891,29 @@ remotes:
         1
     );
     assert!(!requests.iter().any(|p| p.ends_with("/tags/snapshots")));
+}
+
+#[test]
+fn github_bundle_named_zenodo_get_never_requests_a_release() {
+    let (_temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    reports: {transport: zenodo, repo: zenodo/archive, tag: draft-9, prefix: study}
+",
+    )
+    .unwrap();
+    let server = Server::start(BTreeMap::new());
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    ));
+    let requests = server.finish();
+    assert!(requests.is_empty(), "{requests:?}");
+    assert!(error.contains("zenodo"), "{error}");
 }
 
 #[test]
