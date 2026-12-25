@@ -86,6 +86,231 @@ fn projr_written_gitignore_is_refreshed_in_place_as_a_single_block() {
 }
 
 #[test]
+fn refresh_preserves_manual_bytes_and_skips_unchanged_files() {
+    let prefix = "\u{feff}# local rules  \r\n.vdoc.*\n# Start of projr section: keep this\r\n";
+    let suffix = "# End of projr section\t\n!.vdoc.keep\r\n.vdoc.*";
+    let original = format!("{prefix}obsolete\n{suffix}");
+    let temp = project(Some(&original));
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    fs::write(root.join(".Rbuildignore"), &original).unwrap();
+
+    refresh(root);
+    for (name, rules) in [
+        (".gitignore", "_tmp/**\r\n"),
+        (".Rbuildignore", "^_tmp$\r\n^_tmp/$\r\n"),
+    ] {
+        let path = root.join(name);
+        let updated = fs::read_to_string(&path).unwrap();
+        assert!(
+            updated.starts_with(&format!("{prefix}{rules}")),
+            "{updated:?}"
+        );
+        assert!(updated.ends_with(suffix), "{updated:?}");
+        assert!(!updated.contains("obsolete"));
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+            .unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        refresh(root);
+        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    }
+}
+
+#[test]
+fn refresh_recognizes_a_start_marker_immediately_after_the_bom() {
+    let temp = project(Some(&format!("\u{feff}{START}\r\nold\r\n{END}")));
+    let rules = FILE_RULES.replace('\n', "\r\n");
+    assert_eq!(
+        refresh(temp.path()),
+        format!("\u{feff}{START}\r\n_tmp/**\r\n\r\n{rules}{END}")
+    );
+}
+
+#[test]
+fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
+    let before = format!("{START}\r\n_tmp/**\n");
+    let after = format!("\n{FILE_RULES}{END}\r\n");
+    let temp = project(Some(&format!("{before}obsolete\r\n{after}")));
+    let expected = format!("{before}{after}");
+    assert_eq!(refresh(temp.path()), expected);
+    assert_eq!(refresh(temp.path()), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_refuses_line_breaks_in_generated_directory_rules() {
+    let original = "# local rules  \r\nscratch/";
+    for (path, ignore) in [
+        (r"tmp\rdata", "all"),
+        (r"tmp\ndata", "all"),
+        (r"tmp\ndata", "rbuild"),
+    ] {
+        let temp = project(Some(original));
+        let root = temp.path();
+        fs::write(root.join(".Rbuildignore"), original).unwrap();
+        let config = format!(
+            "directories:\n  cache: {{path: \"{path}\", ignore: {ignore}}}\nbuild:\n  git: false\n"
+        );
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        let output = init(root);
+        assert!(!output.status.success(), "{path}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("line break"));
+        for file in [".gitignore", ".Rbuildignore"] {
+            assert_eq!(fs::read(root.join(file)).unwrap(), original.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn refresh_keeps_rbuildignore_separator_after_cr_terminated_rules() {
+    let temp = project(None);
+    let root = temp.path();
+    let path = root.join(".Rbuildignore");
+    for (before, expected) in [
+        ("\rold\r\n\n", "\r^_tmp$\r^_tmp/$\r\n\n"),
+        ("\n^_tmp$\n^_tmp/$\rold\n", "\n^_tmp$\n^_tmp/$\r\r\n"),
+        ("\n^_tmp$\n^_tmp/$\rold\n\n", "\n^_tmp$\n^_tmp/$\r\n\n"),
+    ] {
+        fs::write(&path, format!("{START}{before}{END}")).unwrap();
+        for _ in 0..2 {
+            refresh(root);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{START}{expected}{END}")
+            );
+        }
+    }
+}
+
+#[test]
+fn refresh_refuses_bare_cr_gitignore_without_rewriting() {
+    for original in ["# local rules\rscratch/\r", "# local rules\nscratch/\r"] {
+        let temp = project(Some(original));
+        let output = init(temp.path());
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("LF or CRLF"));
+        assert_eq!(
+            fs::read(temp.path().join(".gitignore")).unwrap(),
+            original.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn refresh_keeps_bare_cr_in_rbuildignore() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, format!("{START}\rold\r{END}\r")).unwrap();
+    refresh(root);
+    let updated = fs::read_to_string(path).unwrap();
+    assert!(updated.starts_with(&format!("{START}\r^_tmp$\r")));
+    assert!(!updated.contains('\n'));
+}
+
+#[test]
+fn manual_remove_keeps_one_bare_cr_rbuildignore_block_across_refreshes() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, "^custom$\r").unwrap();
+    refresh(root);
+    let seeded = fs::read_to_string(&path).unwrap();
+    assert!(seeded.contains(&format!("{START}\r")));
+    assert!(seeded.ends_with(&format!("{END}\r^custom$\r")));
+
+    let output = run(root, &["ignore", "remove", "--type", "rbuild", "notes.txt"]);
+    assert!(output.status.success(), "{output:?}");
+    refresh(root);
+    let rules = fs::read_to_string(path).unwrap();
+    assert_eq!(rules.matches(START).count(), 1);
+    assert_eq!(rules.matches(END).count(), 1);
+    let (_, manual) = rules.split_once(END).unwrap();
+    assert!(manual.contains("^custom$"));
+    assert!(manual.contains(r"^!notes\.txt$"));
+}
+
+#[test]
+fn manual_add_finds_the_first_marker_after_a_bom_with_bare_cr() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, format!("\u{feff}{START}\r{END}\r")).unwrap();
+    let output = run(root, &["ignore", "add", "--type", "rbuild", "notes.txt"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("\u{feff}^notes\\.txt$\n\n{START}\n{END}\n")
+    );
+}
+
+#[test]
+fn manual_commands_reject_invalid_paths_before_changing_either_file() {
+    use proj::ignore::{IgnoreType, add_manual_ignores, remove_manual_ignores};
+
+    let temp = project(Some("scratch/\n"));
+    let canonical = temp.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&canonical).unwrap();
+    fs::write(root.join("DESCRIPTION"), "Package: study\n").unwrap();
+    fs::write(root.join(".Rbuildignore"), "^custom$\n").unwrap();
+    for invalid in ["a\0b", "a\rb", "a\n"] {
+        let paths = ["notes.txt".to_owned(), invalid.to_owned()];
+        assert!(add_manual_ignores(root, &paths, true, IgnoreType::All).is_err());
+        assert!(remove_manual_ignores(root, &paths, IgnoreType::All).is_err());
+        assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\n");
+        assert_eq!(fs::read(root.join(".Rbuildignore")).unwrap(), b"^custom$\n");
+    }
+}
+
+#[test]
+fn refresh_refuses_nul_in_generated_rules_before_changing_either_file() {
+    use proj::yml::{IgnoreConfig, ProjConfig, ResolvedDir};
+
+    let temp = project(Some("scratch/\r\n"));
+    let canonical = temp.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&canonical).unwrap();
+    fs::write(root.join(".Rbuildignore"), "^custom$\n").unwrap();
+    let mut config = ProjConfig::default()
+        .validate_and_resolve(root, false)
+        .unwrap();
+    config.directories.insert(
+        "raw".into(),
+        ResolvedDir {
+            path: root.join("tmp\0data"),
+            ignore: IgnoreConfig::Single("all".into()),
+            safe: None,
+            hash: None,
+        },
+    );
+
+    let error = proj::ignore::update_ignores_for(root, &config).unwrap_err();
+    assert!(error.to_string().contains("NUL"), "{error}");
+    assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\r\n");
+    assert_eq!(fs::read(root.join(".Rbuildignore")).unwrap(), b"^custom$\n");
+}
+
+#[test]
+fn refresh_refuses_nul_bytes_before_rewriting() {
+    let original = "private\0\n";
+    let temp = project(Some(original));
+    let output = init(temp.path());
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("NUL byte"));
+    assert_eq!(
+        fs::read_to_string(temp.path().join(".gitignore")).unwrap(),
+        original
+    );
+}
+
+#[test]
 fn malformed_markers_fail_without_rewriting_and_lookalike_comments_are_rules() {
     for text in [
         format!("{START}\n{START}\n{END}\n"),
