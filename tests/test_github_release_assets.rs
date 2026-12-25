@@ -1150,6 +1150,7 @@ fn restore_reads_a_registered_github_title_through_redirects_and_verifies_md5() 
         });
         let server = Server::start(|base| {
             let mut replies = selected(base, name, bytes.len());
+            replies.extend(selected(base, name, bytes.len()));
             let mut redirect = reply("GET", "/repos/owner/repo/releases/assets/2", 302, "");
             redirect.headers.push((
                 "Location".into(),

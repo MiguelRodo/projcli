@@ -1428,19 +1428,6 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
-- In development source, ordinary GitHub reads pin metadata and label downloads
-  to IDs from one Release listing per source. Within the selected project,
-  `projr.zip` takes precedence over separate metadata. It must contain
-  `manifest.zip` and must supply `VERSION.zip` when the Release determines the
-  build version. Without a bundle, separate metadata remains readable.
-  A Release-wide `projr-manifest.lock` blocks ordinary reads before asset
-  download. Metadata ZIPs must have unique member names. The reader reserves
-  `projr.zip` for metadata, including on legacy latest Releases.
-  A named GitHub get without a version uses the active project prefix.
-  Historical get and restore prefer the selected build’s recorded definition
-  for project selection. Named credentials always come from the caller.
-  The [get and restore guide](cli/get.qmd) describes project prefix selection.
-  Publication, archive preflight checks and split payloads remain separate.
 
 In development source, `--destination local:<title>` protects the resolved
 local archive against every selected restore directory before making changes.
