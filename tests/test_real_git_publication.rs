@@ -4211,7 +4211,7 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         .unwrap();
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         let list_example = if configured.is_empty() && recorded == "steps: []" {
-            "- ```text\n  example\n  ```\n\n"
+            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n"
         } else if recorded == "steps: [other.py]" {
             "12. ~~~text\n    example\n    ~~~\n\n"
         } else {
@@ -4408,4 +4408,45 @@ fn replay_checks_hooks_even_when_the_same_file_runs_as_analysis() {
             "{replay:?}"
         );
     }
+}
+
+#[test]
+fn ordered_production_and_replay_keep_the_startup_post_hook_selection() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "scripts: [analysis.py]",
+        "steps: [analysis.py]\n  hooks: {post: ['hooks/*.py']}",
+    );
+    fs::write(path, config).unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\nhooks/02.py\n").unwrap();
+    fs::create_dir(f.root.join("hooks")).unwrap();
+    fs::write(
+        f.root.join("hooks/01.py"),
+        "with open('../calls', 'a') as f: f.write('1')\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        r#"from pathlib import Path
+late = Path('hooks/02.py')
+assert not late.exists()
+late.write_text("with open('../calls', 'a') as f: f.write('2')\n")
+"#,
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "generate a second hook during analysis"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    assert!(f.root.join("hooks/02.py").is_file());
+    let parent = f.root.parent().unwrap();
+    let calls = parent.join("calls");
+    let production = fs::read_to_string(&calls).unwrap();
+    fs::remove_file(&calls).unwrap();
+    let replay = f.replay("post-hooks", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert!(parent.join("post-hooks/hooks/02.py").is_file());
+    let replayed = fs::read_to_string(calls).unwrap();
+    assert_eq!([production, replayed], ["1", "1"]);
 }

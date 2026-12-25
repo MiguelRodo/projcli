@@ -428,6 +428,7 @@ fn bad_label_references_fail_before_even_the_first_hook() {
     for selection in [
         "scripts: ['!@scripts-missing/*.py']",
         "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts_l1/skip.py'}]",
         "steps: ['@scripts-l1/../outside.py']",
         "steps: ['@scripts-l1//outside.py']",
         "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
