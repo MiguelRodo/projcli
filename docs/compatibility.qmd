@@ -5576,6 +5576,15 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   lose a lower Quarto setting when a higher layer contains projr shorthand.
   Inspect the ordered layers and freeze the selection once for the environment
   files, run context and renderer. Replay resolves the recorded active list.
+- **Ponytail review follow-up.** At `8837d30`, three of five disposable
+  Python builds read the wrong marker. A local override still loaded draft
+  values and explicit `local` and `default` fell through to projr names.
+  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
+  by choosing files once after `_environment.local`. Parse Quarto names
+  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
+  `test_config_layout` checks the context, final variable and marker together.
+  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
+  narrower ASCII letter, digit, underscore and hyphen rule for these names.
 - **Unverified.** The earlier CLI failed all twelve root and nested fixture
   comparisons before analysis. `test_config_layout` covers priority, clearing,
   inherited overrides and invalid named selections. `test_real_git_publication`
@@ -5611,8 +5620,9 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Different.** Named profile files still cannot select Quarto or renv in
-  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Historical difference.** This earlier slice rejected both Quarto and renv
+  in named files. The named Quarto settings change above allows Quarto.
+  Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded

@@ -86,8 +86,15 @@ The search order is local, selected profiles in the order listed, remaining
 always profiles, then base. An empty list clears lower settings. For example,
 if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
 selects `draft` instead of `print` when `fast` is first and local has no
-override. Quarto names select `_environment-<profile>` files before the
-projr names. They never select projr layers.
+override.
+
+Projcli reads `_environment.local` first, keeping inherited values. It then
+uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
+`_environment-<profile>` files, followed by projr profiles and finally
+`_environment`. Quarto names can include `local` and `default` and never
+select projr layers. Each profile file loads once, skipping `required`.
+A later assignment of `QUARTO_PROFILE` can supply a missing value for
+rendering without changing which files load.
 
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,

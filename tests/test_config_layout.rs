@@ -267,8 +267,38 @@ Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TES
 
 #[test]
 fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
-    let script = "import json, os\nfrom pathlib import Path\ncontext = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())\nPath('quarto.json').write_text(json.dumps(context['quarto_profiles']))\n";
-    for (environment, expected) in [(None, "[\"print\", \"web\"]"), (Some("native"), "[]")] {
+    let script = r#"import json, os
+from pathlib import Path
+context = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())
+Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
+    os.getenv('QUARTO_PROFILE', '-'), os.environ['TEST_QUARTO_MARKER']]))
+"#;
+    // Configured names, inherited override, file defining publication, context/variable/marker.
+    for (yaml, inherited, file, expected) in [
+        ("[print, web]", None, None, "print,web/-/print"),
+        ("[print, web]", Some("native"), None, "/native/native"),
+        (
+            "draft",
+            None,
+            Some("_environment.local"),
+            "/publication/publication",
+        ),
+        ("draft", None, Some("_environment"), "/publication/draft"),
+        ("local", None, None, "local/-/local"),
+        ("local", Some("local"), None, "/local/local"),
+        (
+            "draft",
+            Some("default"),
+            Some("_environment.local"),
+            "/default/default",
+        ),
+        (
+            "draft",
+            Some("required, local"),
+            None,
+            "/required, local/local",
+        ),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         put(
@@ -279,8 +309,26 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
         put(
             root,
             "_projr-named.yml",
-            "profile: {quarto: [print, web]}\n",
+            &format!("profile: {{quarto: {yaml}}}\n"),
         );
+        if let Some(file) = file {
+            put(root, file, "QUARTO_PROFILE=publication\n");
+        }
+        for name in [
+            "print",
+            "native",
+            "draft",
+            "publication",
+            "local",
+            "default",
+            "required",
+        ] {
+            put(
+                root,
+                &format!("_environment-{name}"),
+                &format!("TEST_QUARTO_MARKER={name}\n"),
+            );
+        }
         put(root, "record.py", script);
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
         command
@@ -291,8 +339,9 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
             .env_remove(proj::PROJECT_ROOT_ENV)
             .env_remove(proj::RUN_CONTEXT_ENV)
             .env_remove("PROJR_PROFILE")
+            .env_remove("TEST_QUARTO_MARKER")
             .env_remove("QUARTO_PROFILE");
-        if let Some(value) = environment {
+        if let Some(value) = inherited {
             command.env("QUARTO_PROFILE", value);
         }
         let output = command.output().unwrap();
@@ -301,10 +350,7 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(
-            fs::read_to_string(root.join("quarto.json")).unwrap(),
-            expected
-        );
+        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), expected);
     }
 }
 
