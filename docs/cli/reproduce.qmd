@@ -14,15 +14,18 @@ In development source, a projcli build using [sequential YAML steps](../configur
 replays the checked-out steps in order, including repeated scripts. The
 recorded pipeline names and placement must agree with that selection. The
 same-commit startup check also compares the resolved script order, including
-repeats, when the build recorded it. For example, an ignored preview hook
+repeats, and each hook phase when the build recorded them. For example,
+an ignored preview hook
 can change which files a pipeline discovers in the clone. Replay stops before
 hooks if the sequence differs. Earlier records retain their existing checks.
+
 For a projr
 BUILDLOG, replay stops before hooks or analysis if the checkout uses ordered
 steps or the Pipeline block records any non-null `steps` value. Even
 `steps: []` can be a one-off selection that rules out the checkout's scripts.
 A missing or null field keeps the older pipeline-name behavior. Release
-headings and attempt markers inside fenced Markdown examples do not change
+headings and attempt markers inside fenced Markdown examples, including
+fences opened by list markers, do not change
 which release is selected. Inline code in a description leaves the recorded
 selection visible. Use
 `proj reproduce checkout` to inspect an ordered build without running it.

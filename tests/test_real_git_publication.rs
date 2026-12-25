@@ -4210,9 +4210,16 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         )
         .unwrap();
         fs::create_dir_all(f.root.join(".projr")).unwrap();
+        let list_example = if configured.is_empty() && recorded == "steps: []" {
+            "- ```text\n  example\n  ```\n\n"
+        } else if recorded == "steps: [other.py]" {
+            "12. ~~~text\n    example\n    ~~~\n\n"
+        } else {
+            ""
+        };
         fs::write(
             f.root.join(".projr/BUILDLOG.md"),
-            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
+            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n{list_example}**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
         ).unwrap();
         fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
         f.git(&["add", "-A"]);
@@ -4357,4 +4364,48 @@ fn ignored_preview_hook_cannot_add_a_repeat_during_replay() {
         "{replay:?}"
     );
     assert_eq!(fs::read_to_string(calls).unwrap(), "x");
+}
+
+#[test]
+fn replay_checks_hooks_even_when_the_same_file_runs_as_analysis() {
+    for phase in ["pre", "post"] {
+        let f = Fixture::new(false);
+        let path = f.root.join("_projr.yml");
+        let config = fs::read_to_string(&path).unwrap().replace(
+            "scripts: [analysis.py]",
+            &format!("steps: [check1.py]\n  hooks: {{{phase}: [check1.py, '!check[1].py']}}"),
+        );
+        fs::write(path, config).unwrap();
+        fs::write(f.root.join(".gitignore"), "cache/\ncheck?1?.py\n").unwrap();
+        fs::write(f.root.join("check[1].py"), "pass\n").unwrap();
+        fs::write(
+            f.root.join("check1.py"),
+            "with open('../calls', 'a') as f: f.write('x')\n",
+        )
+        .unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "exclude a local literal hook"]);
+        let built = f.build(false);
+        assert!(built.status.success(), "{built:?}");
+        let calls = f.root.parent().unwrap().join("calls");
+        assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
+        let replay = f.replay("hook-role", &["--version", "1.2.4"]);
+        assert!(
+            !f.root
+                .parent()
+                .unwrap()
+                .join("hook-role/check[1].py")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(calls).unwrap(),
+            "xx",
+            "{phase}: {replay:?}"
+        );
+        assert!(!replay.status.success(), "{replay:?}");
+        assert!(
+            String::from_utf8_lossy(&replay.stderr).contains("Selected scripts or hooks differ"),
+            "{replay:?}"
+        );
+    }
 }
