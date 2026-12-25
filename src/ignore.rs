@@ -469,8 +469,13 @@ fn sync_ignore_block(
         lines.push(&rest[..i]);
         let newline = &rest[i..];
         let width = if newline.starts_with("\r\n") { 2 } else { 1 };
+        let delimiter = &newline[..width];
+        anyhow::ensure!(
+            delimiter != "\r" || path.file_name() != Some(".gitignore"),
+            "Bare CR in {path}. Git requires LF or CRLF line endings. Convert the file and retry."
+        );
         if lines.len() == 1 {
-            ending = &newline[..width];
+            ending = delimiter;
         }
         rest = &newline[width..];
     }

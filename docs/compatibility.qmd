@@ -62,6 +62,10 @@ claim one.
   projcli now follow this approach so a rule refresh preserves user edits.
   Both reject files containing NUL bytes.
 - **Different.** projcli still generates its own rules and requires UTF-8.
+  It refuses a bare CR anywhere in `.gitignore` because Git can read the
+  entire generated block as one comment. The pinned writer can reuse a
+  bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
+  Both still accept bare CR in `.Rbuildignore`.
   This supersedes the earlier LF-only limitation for automatic updates.
   Manual add and remove commands are outside this change.
 - **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
@@ -70,11 +74,14 @@ claim one.
   Before the fix, CI reproduced altered manual bytes on refresh and starter
   seeding and rejected a first marker after the byte-order mark. Tests also
   check unchanged modification times for both files, matching rule endings
-  and refusal of NUL bytes. Post-change execution and a paired native run
-  remain unverified here.
+  and refusal of NUL bytes. CI passed the other ten managed block cases
+  and reproduced silent success on a CR-only `.gitignore`. Verification
+  of the new refusal, a later bare CR after LF, retained R behavior and a
+  paired native run remains pending.
 - **Ponytail review.** The preview starter had a second LF-only writer.
   Both paths now use the same guarded update. Seeding still leaves an
-  existing managed block alone.
+  existing managed block alone. Checking each delimiter during that shared
+  scan also catches a bare CR after the first line without another file read.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

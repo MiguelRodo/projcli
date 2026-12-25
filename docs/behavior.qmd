@@ -1356,7 +1356,10 @@ Automatic refresh and starter seeding preserve the UTF-8 byte-order mark,
 manual lines and existing delimiters byte for byte, including mixed line endings
 and a missing final newline. New lines use the first line ending in the file,
 defaulting to LF. An unchanged block needs no write. A NUL byte stops the
-update of that file. Manual add and remove commands retain their existing
+update of that file. A bare CR anywhere in `.gitignore` also stops refresh
+and starter seeding before rewriting it. Mixed LF and CRLF remain valid.
+`.Rbuildignore` still accepts bare CR.
+Manual add and remove commands retain their existing
 formatting behavior.
 
 

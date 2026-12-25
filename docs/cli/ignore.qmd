@@ -75,6 +75,11 @@ final newline. New lines use the first line ending found, or LF in a new file.
 If the rules already match, projcli leaves the file untouched. A NUL byte
 stops the update so you can check the file encoding.
 
+Git needs LF or CRLF to separate rules. If a carriage return (CR) appears
+without a following LF in `.gitignore`, automatic updates stop and leave the
+file untouched. Convert its line endings to LF or CRLF and retry. This check
+does not apply to `.Rbuildignore`.
+
 These formatting guarantees apply to automatic updates. Manual add entries go
 before the block and manual remove entries go after it.
 

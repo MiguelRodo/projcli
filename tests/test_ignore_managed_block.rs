@@ -139,13 +139,29 @@ fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
 
 #[test]
 fn refresh_refuses_bare_cr_gitignore_without_rewriting() {
-    let original = "# local rules\rscratch/\r";
-    let temp = project(Some(original));
-    assert!(!init(temp.path()).status.success());
-    assert_eq!(
-        fs::read(temp.path().join(".gitignore")).unwrap(),
-        original.as_bytes()
-    );
+    for original in ["# local rules\rscratch/\r", "# local rules\nscratch/\r"] {
+        let temp = project(Some(original));
+        let output = init(temp.path());
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("LF or CRLF"));
+        assert_eq!(
+            fs::read(temp.path().join(".gitignore")).unwrap(),
+            original.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn refresh_keeps_bare_cr_in_rbuildignore() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, format!("{START}\rold\r{END}\r")).unwrap();
+    refresh(root);
+    let updated = fs::read_to_string(path).unwrap();
+    assert!(updated.starts_with(&format!("{START}\r^_tmp$\r")));
+    assert!(!updated.contains('\n'));
 }
 
 #[test]
