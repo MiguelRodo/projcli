@@ -448,7 +448,11 @@ No tokens, environment dumps, remote URLs, command arguments or subprocess outpu
 are copied into these records. Production records include publication-enabled
 builds and successful plain local builds without Git or publication.
 Successful plain production builds retain a completed record after hooks and the
-next-dev transition. Earlier owned production failures retain local-only JSON
+next-dev transition. If removing the recovery copy then fails, the command
+reports the cleanup error and exits unsuccessfully. `proj history` still lists
+one completed local build. No publication was requested.
+
+Earlier owned production failures retain local-only JSON
 diagnostics in .projr/logs/local-failures/, visible through proj history as failed
 attempts with no successful release. Only that reserved directory is ignored by
 Git; successful and distributed-failure records retain their normal Git behaviour.

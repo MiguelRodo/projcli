@@ -1945,6 +1945,8 @@ pub fn build_project_with_policies(
                         version_get_from(project_root).map(|version| version.to_string(true)),
                         outputs,
                     )?;
+                    // Cleanup can still fail, but this attempt already has a history entry.
+                    diagnostic_allowed = false;
                 }
                 Ok(())
             })) {

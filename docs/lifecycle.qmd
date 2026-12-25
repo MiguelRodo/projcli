@@ -666,12 +666,14 @@ not move hooks, output clearing, promotion, publication or version transitions.
 ```{mermaid}
 %%| label: fig-lifecycle-local-diagnostics
 %%| fig-cap: "Development source: production failure evidence follows the existing distribution boundary."
-%%| fig-alt: "After an owned production failure, possible distribution keeps ordinary Git evidence. Earlier failures retain a local-only diagnostic after recovery."
+%%| fig-alt: "At publication, failures keep ordinary attempt evidence. A cleanup error after local completion keeps the single completed record. Earlier failures retain a local diagnostic after recovery."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   A["Owned production attempt fails"] --> B{"Publication boundary reached?"}
   B -->|"Yes"| C["Preserve local release and attempt evidence<br/>even if backup cleanup failed before staging or sending"]
-  B -->|"No"| D["Restore captured managed state before action entry"]
+  B -->|"No"| L{"Local completion already recorded?"}
+  L -->|"Yes"| K["Report cleanup error and keep one completed local record"]
+  L -->|"No"| D["Restore captured managed state before action entry"]
   D --> E["Retain local-only diagnostic; no successful release claim"]
   E --> F["History: failed, local_only; Git excludes only diagnostics"]
 ```

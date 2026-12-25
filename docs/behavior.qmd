@@ -874,9 +874,13 @@ This does not select pre-distribution failed-log retention or claim M2 closure.
 
 ## Development source: local diagnostics before distribution
 
-Production failures after writer ownership is acquired retain a small JSON
-diagnostic in .projr/logs/local-failures/. This implements the approved local-only
-retention choice. It records the opaque attempt ID, UTC times, coarse failed
+Once a production build owns the writer claim, it saves a JSON diagnostic in
+`.projr/logs/local-failures/` for failures that precede both publication and
+local completion. If a plain local build has already recorded
+completion, failure to remove its recovery copy still fails the command.
+History keeps the single completed local record and makes no publication claim.
+
+The diagnostic records the opaque attempt ID, UTC times, coarse failed
 stage, failure status, possible-distribution flag (false) and recognised numeric
 versions before/after ordinary recovery. It omits raw exception text, command
 arguments, configuration, URLs, credentials and host/user identity. The original

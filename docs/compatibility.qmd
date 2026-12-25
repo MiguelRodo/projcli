@@ -96,7 +96,7 @@ claim one.
   and leave installed inputs in place. The loopback regression in
   `tests/test_source_url.rs` checks installed bytes and requires the hook's
   edit to be the only file committed under the temporary and input directories.
-  Verification of the fix is pending.
+  The regression passed on combined CI source `15234b7`.
 - **Round 5.** The unprivileged Unix regression in
   `tests/test_real_git_publication.rs` reproduced a committed copy of ignored
   `.projr/config/local.yml` on combined CI source `94fc696` (run `159962801203`).
@@ -105,7 +105,14 @@ claim one.
   All Git and provider entry paths now use the same checked cleanup of the
   disposable backup. Successful restoration checks cleanup too. A rollback
   failure still retains available originals. The test verifies config bytes
-  and mode, the adjacent edit and the committed paths. The fix awaits CI.
+  and mode, the adjacent edit and the committed paths. It passed on `15234b7`.
+- **Round 6.** On `15234b7`, moving the recovery directory during analysis
+  made history reject a duplicate attempt identity after local completion.
+  The Git control passed. Cleanup failure left HEAD and the index unchanged,
+  preserved the local release and recorded one failed attempt without a commit.
+  Ponytail review traced the duplicate to the local failure handler. A successful
+  local record now suppresses a second diagnostic for the same attempt. The
+  cleanup error still fails the command. Verification of this fix is pending.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
