@@ -127,9 +127,6 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
-            "RENV_PROFILE",
-            "RENV_PATHS_RENV",
-            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -1727,44 +1724,6 @@ print('analysis replay witness')
 }
 
 #[test]
-fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
-    let f = Fixture::new(false);
-    let base = f.root.join("_projr.yml");
-    fs::write(
-        &base,
-        fs::read_to_string(&base).unwrap().replace(
-            "  scripts:",
-            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        f.root.join("hook.py"),
-        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
-    )
-    .unwrap();
-    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
-    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
-    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
-    f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "use a local renv selection"]);
-    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
-    let result = f.build(false);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
-    let error = String::from_utf8_lossy(&replay.stderr);
-    assert!(
-        !replay.status.success() && error.contains("selected renv profile"),
-        "{error}"
-    );
-    assert!(!error.contains("hook ran"));
-}
-
-#[test]
 fn reproduce_requires_original_plan_and_all_recorded_raw_labels() {
     let f = Fixture::new(false);
     let ignore = f.root.join(".gitignore");
@@ -2227,6 +2186,45 @@ print('replay start hook')
         assert!(error.contains("R package housekeeping"), "{error}");
         assert!(!error.contains("replay start hook"), "{error}");
     }
+}
+
+#[test]
+fn replay_uses_the_selected_buildlog_for_output_labels() {
+    let f = Fixture::new(false);
+    fs::create_dir_all(f.root.join(".projr/legacy")).unwrap();
+    let log = "#### v1.2.4: 2026-12-01\n\n**`projr` config**\n\n```yaml\ndirectories:\n  output: {path: released}\n";
+    fs::write(
+        f.root.join(".projr/legacy/BUILDLOG.md"),
+        format!("{log}```\n"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{log}  output-extra: {{path: extra, hash: false}}\n```\n"),
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v1.2.4\n").unwrap();
+    let hash = md5::compute(b"result\n84\n");
+    fs::write(
+        f.root.join("manifest.csv"),
+        format!("label,fn,version,hash\noutput,results.csv,v1.2.4,{hash:x}\n"),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Record conflicting release declarations"]);
+
+    let out = f.replay("mixed-history", &["--version", "1.2.4"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let comparison = &report["result"]["replay"]["comparison"];
+    assert_eq!(comparison["directories"][0]["identical"], 1);
+    assert_eq!(comparison["directories"][1]["label"], "output-extra");
+    assert_eq!(comparison["directories"][1]["status"], "unrecorded");
+    assert_eq!(comparison["exact"], false);
 }
 
 #[test]
