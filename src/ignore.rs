@@ -799,7 +799,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
     } = manual_lines(path)?;
     // A matching rule inside the block can disappear on the next refresh.
     let tail = block.map(|(start, _)| lines.split_off(start));
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+    while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
     let before = lines.len();
@@ -838,7 +838,7 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
     let below = if let Some((_, end)) = block {
         end + 1
     } else {
-        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        while lines.last().is_some_and(String::is_empty) {
             lines.pop();
         }
         if !lines.is_empty() {

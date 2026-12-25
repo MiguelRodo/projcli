@@ -225,6 +225,13 @@ claim one.
   both exceptions and an ignored sibling, then checks repeated removal
   leaves identical bytes. These are local safeguards. Verification of the
   fixes and comparison with native projr remain pending.
+- **Round 5 review.** CI snapshot 1081 reproduced the loss of a single-space
+  `.Rbuildignore` rule on manual add before an existing block and manual
+  remove when creating a block. Both paths now discard only empty lines
+  because [R package builds](https://svn.r-project.org/R/trunk/src/library/tools/R/build.R)
+  use nonempty lines as exclusion patterns. The two cases in
+  `tests/test_ignore_managed_block.rs` check the rule after editing and
+  after refresh. Verification of the fix and native projr parity are pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
