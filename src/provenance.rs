@@ -115,8 +115,9 @@ impl ConfigurationEvidence {
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
         analysis: Option<crate::config_evidence::Fingerprint>,
+        renv_profile: Option<&str>,
     ) -> Self {
-        let policy = serde_json::json!({
+        let mut policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
             "path_representation":format!("{:?}",config.settings.path_representation.unwrap_or(crate::paths::PathFormat::Auto)).to_ascii_lowercase(),
@@ -128,6 +129,11 @@ impl ConfigurationEvidence {
             "hashed_directories":config.directories.iter().filter(|(label,directory)|
                 directory.hash.unwrap_or(!label.to_ascii_lowercase().starts_with("cache"))).count()
         });
+        // Include local and environment overrides without retaining their names.
+        if let Some(name) = renv_profile {
+            policy["renv_profile_blake3"] =
+                blake3::hash(name.as_bytes()).to_hex().to_string().into();
+        }
         let policy_blake3 = blake3::hash(&serde_json::to_vec(&policy).unwrap())
             .to_hex()
             .to_string();
@@ -294,6 +300,14 @@ impl Snapshot {
             runners,
             configuration,
         }
+    }
+
+    /// Selected renv libraries cannot yet be reconstructed in a replay checkout.
+    pub(crate) fn selected_renv_profile(&self) -> bool {
+        self.configuration
+            .policy
+            .get("renv_profile_blake3")
+            .is_some()
     }
 
     /// Whether the recorded run routed safe output through a configured cache.
