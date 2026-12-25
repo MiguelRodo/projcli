@@ -1220,6 +1220,11 @@ fn migrated_empty_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
 #[test]
 fn local_get_never_overwrites_from_an_older_markdown_release() {
     let (temp, root) = migrated_empty_checkout();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}\n",
+    )
+    .unwrap();
     let consumer = temp.path().join("consumer");
     fs::create_dir_all(consumer.join("raw-data")).unwrap();
     let edit = consumer.join("raw-data/local.csv");
