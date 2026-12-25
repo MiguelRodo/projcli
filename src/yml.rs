@@ -1361,8 +1361,10 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none(),
-                "The profile key is read only from the default and local files, not from {}.",
+                layer.get("profile").is_none_or(|key| key
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
+                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1376,6 +1378,23 @@ fn load_layers(
     }
     layers.reverse();
     Ok((base_val, layers))
+}
+
+/// Read Quarto settings independently of projr selection, in active layer order.
+/// A null inherits, while an explicit empty list clears lower-priority settings.
+pub(crate) fn configured_quarto_profiles(
+    root: &Utf8Path,
+    active: &str,
+) -> anyhow::Result<Vec<String>> {
+    let (_, layers) = load_layers(Some(active), root)?;
+    for layer in layers {
+        if let Some(key) = layer.get("profile")
+            && key.get("quarto").is_some_and(|value| !value.is_null())
+        {
+            return Ok(crate::profile::parse_profile_key(key)?.quarto);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Returns the selected merged configuration without creating files or directories.

@@ -95,7 +95,7 @@ fn profile_key_follows_projr_precedence() {
 }
 
 #[test]
-fn profile_key_is_validated_and_forbidden_in_named_profiles() {
+fn named_profiles_can_only_set_quarto_in_the_profile_key() {
     for (file, content, message) in [
         (
             "_projr-local.yml",
@@ -150,12 +150,32 @@ fn profile_key_is_validated_and_forbidden_in_named_profiles() {
         (
             "_projr-named.yml",
             "profile: other\n",
-            "The profile key is read only from the default and local files, not from _projr-named.yml.",
+            "Only the default and local files can select projr profiles. Use profile.quarto in _projr-named.yml.",
         ),
         (
             ".projr/config/named.yml",
             "profile: other\n",
-            "not from named.yml.",
+            "Use profile.quarto in named.yml.",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {projr: other, quarto: print}",
+            "Only the default and local",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {always: other}",
+            "Only the default and local",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {renv: test}",
+            "profile.renv is not supported",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {quarto: [1]}",
+            "profile.quarto must be a string",
         ),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -179,6 +199,73 @@ fn profile_key_is_validated_and_forbidden_in_named_profiles() {
 }
 
 #[test]
+fn named_quarto_settings_choose_environment_and_frozen_context_in_layer_order() {
+    for (selection, local, expected, marker) in [
+        (None, None, "draft,display", "draft"),
+        (Some("site,analysis"), None, "print", "print"),
+        (Some("default"), None, "shared", "shared"),
+        (None, Some("machine"), "machine", "machine"),
+        (None, Some("[]"), "", "analysis"),
+        (None, Some("null"), "draft,display", "draft"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(
+            root,
+            "_projr.yml",
+            "profile: {projr: {default: [analysis, site], always: common}, quarto: base}\nbuild: {git: false, scripts: [record.py]}\n",
+        );
+        put(
+            root,
+            "_projr-analysis.yml",
+            "profile: {quarto: [draft, display]}\n",
+        );
+        put(root, ".projr/config/site.yml", "profile: {quarto: print}\n");
+        put(
+            root,
+            ".projr/config/common.yml",
+            "profile: {quarto: shared}\n",
+        );
+        if let Some(local) = local {
+            put(
+                root,
+                "_projr-local.yml",
+                &format!("profile: {{quarto: {local}}}\n"),
+            );
+        }
+        for name in [
+            "analysis", "draft", "display", "print", "shared", "machine", "base",
+        ] {
+            put(
+                root,
+                &format!("_environment-{name}"),
+                &format!("TEST_NAMED_ENGINE={name}\n"),
+            );
+        }
+        put(
+            root,
+            "record.py",
+            r#"import os,json
+from pathlib import Path
+ctx = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8'))
+assert 'QUARTO_PROFILE' not in os.environ
+Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TEST_NAMED_ENGINE'])
+"#,
+        );
+        let output = proj(root, &["build-dev"], selection);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("seen")).unwrap(),
+            format!("{expected}/{marker}")
+        );
+    }
+}
+
+#[test]
 fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
     let script = "import json, os\nfrom pathlib import Path\ncontext = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())\nPath('quarto.json').write_text(json.dumps(context['quarto_profiles']))\n";
     for (environment, expected) in [(None, "[\"print\", \"web\"]"), (Some("native"), "[]")] {
@@ -187,7 +274,12 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
         put(
             root,
             "_projr.yml",
-            "profile:\n  quarto: [print, web]\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
+            "profile: named\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
+        );
+        put(
+            root,
+            "_projr-named.yml",
+            "profile: {quarto: [print, web]}\n",
         );
         put(root, "record.py", script);
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
