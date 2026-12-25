@@ -37,7 +37,7 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   either contributes no inline entries. With no script list and no selected
   pipeline, discovery includes an automatic Quarto or Bookdown project render
   when present. An empty combined list disables discovery. In development source,
-  `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
+  legacy `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
 - With no configuration anywhere above, the invocation directory is the root
@@ -56,7 +56,26 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
-- Named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
+- Development source supports [sequential YAML steps](configuration.qmd#sequential-steps)
+  from projr 0.27.0. A preview inherits `build.steps` without pipeline hooks
+  unless `dev.steps` replaces the whole selection. Explicit pipeline references
+  add their hooks after outer hooks, once per identical entry per phase. Each pipeline
+  expands once in place. Each list retains repeated literal scripts, shares
+  glob matches across references and applies its own exclusions. Production
+  startup evidence binds `build.steps` and the resolved script order, including
+  repeats, and both resolved hook sequences. Same-commit replay checks these
+  sequences before hooks when the record includes them.
+  Ordered production builds and their replays use the startup hook paths,
+  including when the CLI supplies the sequence.
+  Each must still be a regular project file without symbolic links at launch.
+  New matches are ignored. File contents can still change. Legacy production
+  and previews continue resolving hook patterns at each phase.
+  Only steps active in the selected mode trigger this hook merge. Keep legacy and ordered
+  YAML selectors separate. A one-off `--steps` JSON array replaces the whole
+  selection in either mode. In ordered projects `--pipeline` is shorthand for
+  a list containing a single pipeline reference. Both count as explicit
+  selections for pipeline hooks. Parallel groups and stages remain unsupported.
+- Legacy named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
 - Production builds check archive versions before any hook or rendering, as in projr (`build.restrictions.not_behind_remote`, default on, names or `<type>:<title>` only; `rule` defaults to `base_version_not_behind`, with `target_version_not_behind` as the override). The proposed version must be newer than each checked archive's completed project version and, under the base rule, the last completed local version must not be behind it. Lookups are read-only; a populated archive without a readable version stops the build. The December 2026 review retained this default. Base and recorded-destination lookups search the full bounded history, including releases outside the 100-entry display window. With no eligible attempt, the base comes from the projr BUILDLOG, then a release VERSION.
 - Remotes follow projr 0.9 (user decision, MiguelRodo/issues#910): archives are defined only under `remotes.<type>.<title>` and selected by `build.dest` (a name, a list or a mapping with per-archive `content`/`cue`/`inspect`/`strategy`); `<type>:<title>` disambiguates a title used by both types. Inline `build.local`/`build.github` archives are rejected. GitHub remotes accept `repo`, `tag` and `branch`; missing Releases are created before hooks with a pending note that a successful publication replaces, and are kept (possibly empty) if the build fails. Destination names/paths and release names accept `@version`, `@branch` and `@uuid`, resolved once before hooks and recorded, including GitHub owner/repo (approved), in the attempt record.
@@ -252,8 +271,7 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits. The project must
-be inside the selected Git worktree at preflight and staging. No-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -276,12 +294,6 @@ Restore exact captured bytes/presence on both success and failure; restoration
 failure makes preview fail and reports retained recovery data when available.
 Declared cache is disposable and excluded from recovery; preview/cache artifacts
 remain there. No Git/publication operations execute in preview.
-
-In development source, the build enters publication by discarding the
-private recovery copy before staging or sending. If cleanup fails, the build
-stops and preserves the local release because the backup may be incomplete.
-Successful recovery also removes its copy and reports cleanup errors alongside
-any original failure. Failed restoration still retains available recovery data.
 
 Recovery uses private temporary storage outside project cache. Unsafe linked or
 overlapping recovery paths fail before analysis; file-based/worktree VCS pointers
@@ -628,13 +640,9 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging.
-The build also excludes its exact temporary child context from whole-repository
-staging, including when the temporary directory is beside a nested project.
-Unix builds also exclude paths with the same generated filename, device and
-inode, including a second mount of the temporary directory. Other platforms
-compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes only reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
+existing whole-repository staging scope. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -785,6 +793,8 @@ preflight and before start hooks:
 - Selected script/hook file names, observed byte lengths and BLAKE3 fingerprints.
   Names are relative to the physical project root; external, overlong or URL-like names
   are replaced with opaque ordinal names and explicitly marked redacted.
+- One-off sequences of up to 256 script occurrences add `step_order` indexes
+  into that same list. A longer selection omits the entire index list.
 - A Git revision when Git integration is enabled, with a state saying that its
   preflight gate was accepted. With Git disabled, Git is not queried and the
   revision is unknown. Neither state proves an unchanged execution tree.
@@ -877,13 +887,9 @@ This does not select pre-distribution failed-log retention or claim M2 closure.
 
 ## Development source: local diagnostics before distribution
 
-Once a production build owns the writer claim, it saves a JSON diagnostic in
-`.projr/logs/local-failures/` for failures that precede both publication and
-local completion. If a plain local build has already recorded
-completion, failure to remove its recovery copy still fails the command.
-History keeps the single completed local record and makes no publication claim.
-
-The diagnostic records the opaque attempt ID, UTC times, coarse failed
+Production failures after writer ownership is acquired retain a small JSON
+diagnostic in .projr/logs/local-failures/. This implements the approved local-only
+retention choice. It records the opaque attempt ID, UTC times, coarse failed
 stage, failure status, possible-distribution flag (false) and recognised numeric
 versions before/after ordinary recovery. It omits raw exception text, command
 arguments, configuration, URLs, credentials and host/user identity. The original
@@ -1315,6 +1321,18 @@ Unmatched includes fail. Discovery skips declared cache/output/docs and framewor
 metadata, rejects symbolic links, and does not use shell expansion. Preview prints
 the resolved order. Existing explicit empty selection remains empty.
 
+In development source, scripts, steps and hooks resolve `@scripts/` and
+`@scripts-<name>/` against declared source groups before matching includes
+or exclusions. Unknown script labels fail preflight even in exclusion-only
+lists. Directory roots stay literal and inside the project. Excluding an
+existing analysis directory removes every descendant, including hidden
+files. Each analysis include sorts matches by the UTF-8 bytes of the full
+relative path with `/` separators. Existing hook files match literally.
+Hook exclusions match file paths. Excluding a directory alone leaves
+its hooks selected. Use `'!@scripts/draft/**/*.py'` to exclude Python hooks
+throughout that subtree. A single `*` stays within a directory, as in an include.
+Both ignore redundant path separators and current-directory components.
+
 Independent documents below scripts-l1 go to the one docs destination's l1
 subfolder, retaining nested paths and renderer sidecars. Bare scripts retains
 relative paths directly under docs. Other inputs keep existing flat placement.
@@ -1504,8 +1522,6 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
-  After installation, projcli removes the fetch plan's private downloads.
-  Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   MD5s): a file the fetch would overwrite or delete that differs from the last
@@ -1629,10 +1645,22 @@ selected together. A top-level `proj reproduce` verifies the recorded release's 
 inputs, executes its local scripts, hooks and standalone Quarto or R Markdown
 documents in a detached clone using
 the selected build version, promotes outputs and compares their file bytes.
+When the analysis plan is empty, replay skips output clearing and promotion.
+Hooks retain access to tracked final results and the recorded version's
+staged files. Replay leaves those files in their original locations.
 When production would update an existing citation file, replay stops before
 the start hooks. The caller's source tree and publication destinations remain separate from the
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
-profiles. When a later pre-build logs the release, replay selects the older
+profiles. For these histories, development source refuses execution when the
+checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
+`steps`, including `[]`. Release headings inside fenced examples, including
+fences in list items and their continuation lines, cannot select
+a version or split an entry. Attempt markers in fenced examples do not
+disqualify the surrounding entry. Inline code leaves subsequent metadata
+visible. A projcli `steps_override` marker requires same-commit
+startup evidence with a complete script order, capped at 256 entries.
+BUILDLOG alone cannot supply that evidence. Checkout without execution remains available.
+When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
 Replay captures the output baseline before running hooks. A matching local or
 GitHub archive manifest can provide an output file list whose snapshot identity
