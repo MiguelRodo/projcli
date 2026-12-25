@@ -78,37 +78,8 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-A named file can set either or both tool profiles, for example
-`profile: {quarto: [print, web], renv: paper}`. Only the base and
-local files can select projr profiles.
-
-Builds set `RENV_PROFILE` for child processes. A nonempty value in the
-run environment wins. Otherwise, the first non-null `profile.renv` wins
-in local, active (including always), then base order. Use a single name
-starting with an ASCII letter or digit. Subsequent characters can also
-include dots, underscores and hyphens. Use a portable directory name
-without a trailing dot or reserved device name.
-
-List `RENV_PROFILE` in `_environment.required` only if you expect the
-shell or an environment file to provide it. The CLI checks required keys
-before applying `profile.renv` to the child processes. A YAML profile
-alone cannot satisfy that check.
-
-For `paper`, provide `renv/profiles/paper/renv.lock` or the profile
-directory and `renv/activate.R`. For `default`, provide `renv.lock` or
-`renv/activate.R`. When both files exist, both must be regular files
-inside the project without symlinks. Selected profiles cannot use
-`RENV_PATHS_RENV` or `RENV_PATHS_LOCKFILE` overrides.
-
-With no YAML selection, the CLI only validates an inherited name if the
-project has `renv.lock`, `renv/activate.R` or a `renv/profiles` directory.
-A plain file named `renv` or `renv/profiles` does not count. Keep managed
-destinations separate from `renv/` and `renv.lock`. This includes local
-CAS stores captured by preview recovery even when omitted from `build.dest`.
-
-For a non-default profile use `build-dev` or disable production snapshots
-with `build: {renv: false}`. The CLI passes the selection to child processes.
-It does not set R library paths or restore dependencies.
+A named file can set `profile: {quarto: [print, web]}`. Only the base and
+local files can select projr profiles. Projcli still rejects `profile.renv`.
 
 When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
 The search order is local, selected profiles in the order listed, remaining
@@ -311,9 +282,9 @@ nothing but stays available for restore. `build.dest` takes one of three forms:
 | `dest: [archive, {reports: {content: [output]}}]` | A list of names, each optionally a one-entry mapping with settings. |
 | `dest: {content: [output], cue: always, archive: {}, reports: {inspect: file}}` | A mapping of options that apply to every listed remote, plus one entry per remote. |
 
-Settings are `content` (the labels to publish; omitted means every declared
-non-cache label within the remote's own `content`; `content: []` sends nothing)
-and `cue`, `inspect` and `strategy`, which override the remote's `send` values.
+Use `content` to select labels to publish. Omit it to inherit the remote's
+selection or set `content: []` to send nothing. The `cue`, `inspect` and
+`strategy` options override the remote's `send` values.
 Per-remote settings win over `build.dest` options. Options in a list, unknown
 settings and unknown or repeated remotes are errors; a null setting inherits the
 `build.dest` option, as projr's list merge drops it. A title may
@@ -654,10 +625,17 @@ provenance remains unfinished.
 
 ## Production file inventory
 
-Current source adds directory boolean **hash**. It defaults to true for
-declared raw/output/docs labels and false for cache labels. Set hash: false
-to omit a directory, or hash: true to include a cache. Each active layer must
-use a boolean; null, numbers and strings fail validation before hooks.
+The directory setting `hash` defaults to true for declared raw, output and docs
+labels and false for cache labels. Set `hash: false` to omit a directory or
+`hash: true` to include a cache. Each active layer must use a boolean.
+Null, numbers and strings fail validation before hooks.
+
+Script groups (`scripts` and `scripts-<name>`) have no inventory or publication
+entries of their own. Omit `hash` on these labels, as both values fail validation.
+**Keep scripts outside published raw directories if you want to exclude their
+files.** For example, if `raw` points to `input` and `scripts` points to
+`input/analysis`, the raw inventory and archive include `analysis/run.py` when
+that file exists.
 
 ```yaml
 directories:
@@ -777,7 +755,7 @@ stderr, including retained original paths; stdout stays a structured failure.
 A remotes.local.TITLE listed in build.dest accepts latest destinations with explicit
 send.inspect:file. See the [remote command reference](cli/remote.qmd#configured-local-publication-candidate)
 for the complete example and tested/pending control matrix. content:false/null
-disables a destination, true selects declared non-cache roles, and a list retains
+disables a destination, true selects declared raw, output and docs roles, and a list retains
 its explicit label order. Each selected role must have CSV hash capture enabled.
 The existing if-change/sync-diff defaults remain; omitted inspect does not silently
 change the projr manifest default to file.
@@ -837,7 +815,7 @@ definition/send fields already accepted by inline ordinary publication.
 A selected destination's content list limits that build to declared labels allowed
 by the remote's content, if specified. Omit the destination's content to use all
 remote-eligible labels; if the remote also omits content, ordinary content:true
-selection applies (declared non-cache labels, with existing hash requirements).
+selection applies (declared raw, output and docs labels, with existing hash requirements).
 Explicit content:[] selects no labels. build.dest:{} selects no registered
 uploads. Registry membership alone does not upload or load GitHub credentials;
 naming a GitHub remote in `build.restrictions.not_behind_remote` makes a read-only
@@ -898,7 +876,7 @@ build:
       content: [raw, output]
 ~~~
 
-Omitted content selects eligible non-cache declared labels. Explicit null, false
+Omitted content selects eligible raw, output and docs labels. Explicit null, false
 or an empty list selects none; build subsets cannot enable excluded labels.
 auto means remote for this CAS writer. remote stores complete tree objects and
 snapshot metadata beside file objects; project stores that metadata under the
@@ -1501,6 +1479,13 @@ directories:
 build:
   scripts: [scripts-l1, "!lessons/l1/**/draft-*"]
 ~~~
+
+Automatic publication skips script labels. Selecting one for publication
+fails before hooks or analysis, including for one-off archives and CAS/Xet
+destinations. `proj yml get --check` checks the effective selection after
+applying any `build.dest` subset. Selected scripts still appear in startup
+evidence. [Files inside a published raw directory](#production-file-inventory)
+are included under its raw label.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.
 Patterns are project-relative, independent of the caller's working directory.

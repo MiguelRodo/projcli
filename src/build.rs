@@ -289,45 +289,25 @@ pub fn build_project_with_policies(
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
+        // A first build writes projr's starter configuration (user decision, 25 November).
+        crate::profile::write_starter(project_root, &environment)?;
         let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
         // ==========================================
 
-        // Validate renv before seeding a project that only has local or named layers.
-        let read_configuration = || -> anyhow::Result<_> {
-            let (combined, layers) =
-                crate::yml::get_combined_layers(Some(&profile_text), project_root)
-                    .context("Failed to read project configuration")?;
-            let renv =
-                crate::r_housekeeping::selected_profile(project_root, &layers, &environment)?;
-            if !is_dev && renv.as_deref().is_some_and(|name| name != "default") {
-                let build = &combined["build"];
-                anyhow::ensure!(
-                    build["output_run"].as_bool() == Some(false)
-                        || crate::yml::renv_setting(&build["renv"])?
-                            == crate::yml::RenvSnapshot::Never,
-                    "Named renv snapshots are not supported. Set build.renv: false or use the default profile"
-                );
-            }
-            Ok((combined, layers, renv))
-        };
-        let mut settings = read_configuration()?;
-        if crate::profile::write_starter(project_root, &environment)? {
-            settings = read_configuration()?;
-        }
-        // Null directory overrides can inherit their mappings from the starter.
-        let (combined, layers, renv_profile) = settings;
+        // 1. Config Audit
+        let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
+        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
+        let (combined, layers) =
+            crate::yml::get_combined_layers(Some(selected_profile), project_root)
+                .context("Failed to read project configuration")?;
         let directory_order = crate::run_context::directory_order(&combined);
         let analysis_configuration =
             (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
         let project_config: ProjConfig = serde_json::from_value(combined)
             .context("Failed to deserialize combined configuration")?;
-        if let Some(name) = &renv_profile {
-            environment.set("RENV_PROFILE", name.as_str());
-        }
-        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
         environment.self_contained_html = config.settings.self_contained_html.unwrap_or(true);
         environment.set_rscript(project_config.config.r.executable(project_root)?);
@@ -1001,7 +981,7 @@ pub fn build_project_with_policies(
         if let Some(plan) = &restricted {
             protected_inputs.extend(plan.dependencies().cloned());
         }
-        if publishing || renv_profile.is_some() {
+        if publishing {
             let changelog = project_root.join("CHANGELOG.md");
             for base in ordinary
                 .iter()
@@ -1015,9 +995,6 @@ pub fn build_project_with_policies(
                     .then_some(&dir.path)
                 }))
                 .chain(config.dest.iter().filter_map(|name| {
-                    if !publishing {
-                        return None;
-                    }
                     config
                         .remotes
                         .local
@@ -1025,36 +1002,15 @@ pub fn build_project_with_policies(
                         .get(name)
                         .map(|remote| &remote.path)
                 }))
-                // Preview recovery captures every local store, including unselected ones.
-                .chain(
-                    config
-                        .remotes
-                        .local
-                        .iter()
-                        .filter(|_| is_dev)
-                        .flat_map(|stores| stores.values().map(|remote| &remote.path)),
-                )
             {
                 let physical =
                     crate::path_safety::resolve_path(project_root.join(base).as_std_path(), true)?;
                 let base = camino::Utf8Path::from_path(&physical)
                     .context("Destination path must be UTF-8")?;
                 anyhow::ensure!(
-                    !publishing || !crate::path_safety::portable_paths_overlap(&changelog, base),
+                    !crate::path_safety::portable_paths_overlap(&changelog, base),
                     "Managed destination overlaps project CHANGELOG.md"
                 );
-                if renv_profile.is_some() {
-                    anyhow::ensure!(
-                        !crate::path_safety::portable_paths_overlap(
-                            &project_root.join("renv"),
-                            base
-                        ) && !crate::path_safety::portable_paths_overlap(
-                            &project_root.join("renv.lock"),
-                            base
-                        ),
-                        "Managed destination overlaps selected renv state"
-                    );
-                }
                 for path in citations.paths() {
                     anyhow::ensure!(
                         !crate::path_safety::portable_paths_overlap(path, base),
@@ -1154,7 +1110,6 @@ pub fn build_project_with_policies(
                     clear_stage,
                     selected_cache.is_some(),
                     analysis_configuration,
-                    renv_profile.as_deref(),
                 ),
             ))
         } else {
