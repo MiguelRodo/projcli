@@ -21,7 +21,7 @@ fn metadata_component(value: &str) -> bool {
 }
 
 enum Exclusion {
-    File(Utf8PathBuf),
+    Path(Utf8PathBuf),
     Pattern(Utf8PathBuf, glob::Pattern),
 }
 
@@ -235,10 +235,11 @@ fn resolve_list(
     // Parse every exclusion first, even an exclusion-only selection.
     let mut exclusions = Vec::new();
     for value in selection.iter().filter_map(|value| value.strip_prefix('!')) {
-        let (base, mut value) = text(value)?;
+        let (base, value) = text(value)?;
         let target = base.join(&value);
-        if target.is_file() {
-            exclusions.push(Exclusion::File(
+        if target.is_file() || target.is_dir() {
+            // A literal directory excludes every descendant, even hidden entries.
+            exclusions.push(Exclusion::Path(
                 Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
                     target.as_std_path(),
                     true,
@@ -246,13 +247,6 @@ fn resolve_list(
                 .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))?,
             ));
         } else {
-            if target.is_dir() {
-                value = if value == "." && base != root {
-                    "**".to_owned()
-                } else {
-                    format!("{}/**", glob::Pattern::escape(value.trim_end_matches('/')))
-                };
-            }
             exclusions.push(Exclusion::Pattern(
                 base,
                 glob::Pattern::new(&value)
@@ -262,7 +256,7 @@ fn resolve_list(
     }
     let excluded = |file: &Utf8Path| {
         exclusions.iter().any(|exclude| match exclude {
-            Exclusion::File(path) => path == file,
+            Exclusion::Path(path) => file.starts_with(path),
             Exclusion::Pattern(base, pattern) => file
                 .strip_prefix(base)
                 .is_ok_and(|relative| pattern.matches_path_with(relative.as_std_path(), options)),
@@ -347,7 +341,11 @@ fn resolve_list(
                 .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        files.sort();
+        // Within an include the prefix is common. Compare UTF-8 bytes with '/' separators.
+        #[cfg(not(windows))]
+        files.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        #[cfg(windows)]
+        files.sort_by_cached_key(|file| file.as_str().replace('\\', "/"));
         // A glob match does not count as an earlier literal.
         files.retain(|file| {
             let repeated = repeats && literal && !literals.insert(file.clone());

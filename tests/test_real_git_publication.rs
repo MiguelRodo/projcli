@@ -4175,17 +4175,35 @@ fn replay_keeps_interleaved_pipeline_positions_and_literal_repeats() {
             ],
             "start ready analysis before before ",
         ),
+        (
+            vec![
+                "--steps",
+                r#"["before.py","@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"},"before.py"]"#,
+            ],
+            "start before analysis/model-prep/run analysis/model/run before ",
+        ),
     ] {
         let f = Fixture::new(false);
         let path = f.root.join("_projr.yml");
         let mut config = fs::read_to_string(&path).unwrap()
-        .replace("  scripts: [analysis.py]", "  steps: [before.py, {pipeline: middle}, before.py, {pipeline: middle}]\n  hooks: {pre: start.py}");
+            .replace("directories:", "directories:\n  scripts: {path: analysis}")
+            .replace("  scripts: [analysis.py]", "  steps: [before.py, {pipeline: middle}, before.py, {pipeline: middle}]\n  hooks: {pre: start.py}");
         config.push_str(
             "pipelines:\n  middle: {steps: analysis.py, hooks: {pre: [start.py, ready.py]}}\n",
         );
         fs::write(path, config).unwrap();
-        for name in ["before", "analysis", "start", "ready"] {
-            fs::write(f.root.join(format!("{name}.py")), format!("import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\np.mkdir(parents=True,exist_ok=True)\nwith (p/'result').open('a') as out: out.write('{name} ')\n")).unwrap();
+        for name in [
+            "before",
+            "analysis",
+            "start",
+            "ready",
+            "analysis/model/run",
+            "analysis/model-prep/run",
+            "analysis/scratch/run",
+        ] {
+            let script = f.root.join(format!("{name}.py"));
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(script, format!("import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\np.mkdir(parents=True,exist_ok=True)\nwith (p/'result').open('a') as out: out.write('{name} ')\n")).unwrap();
         }
         f.git(&["add", "-A"]);
         f.git(&["commit", "-m", "interleave a named pipeline"]);

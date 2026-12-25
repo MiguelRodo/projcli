@@ -511,6 +511,11 @@ build:
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
   a reference inside another pipeline fails before hooks.
+- Script entries keep their listed order. Within each script glob or directory,
+  development source sorts the full relative paths by UTF-8 bytes, using
+  `/` between folders. For example, `analysis/*/run.R` selects
+  `analysis/model-prep/run.R` before `analysis/model/run.R` because
+  `-` sorts before `/`. This also applies to `scripts` lists.
 - Repeat a literal path to run that script again. Overlapping globs share
   matches across the outer list, even across pipeline references.
   For example, `['a*.R', a.R, a.R]` runs `a.R` twice. Each pipeline
@@ -1524,6 +1529,13 @@ including `'!@scripts-l1/**/draft-*'`. Use `@scripts` for the unsuffixed
 group. A referenced script label must be declared even in an exclusion.
 Keep the group inside the project and use relative paths without `..`.
 Declaring a group alone leaves automatic discovery unchanged.
+
+Excluding an existing directory such as `'!@scripts-l1/draft'` removes
+all scripts below it, including hidden files. For actual script globs,
+a wildcard skips a leading dot. Hook lists treat an existing filename
+such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
+To keep only nested Python hooks, use
+`pre: ['@scripts-l1/**/*.py', '!@scripts-l1/*.py']`.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.
 Patterns are project-relative, independent of the caller's working directory.

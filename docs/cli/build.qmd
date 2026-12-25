@@ -20,7 +20,9 @@ environment.
 In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
 in YAML includes and exclusions. With `directories.scripts.path: analysis`,
 `steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
-scratch script. Unknown script labels stop the build before hooks.
+scratch script. An excluded directory also skips its hidden files.
+Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
+Unknown script labels stop the build before hooks.
 
 ## One-off steps
 
@@ -34,6 +36,14 @@ apply as in YAML. These examples use shell quoting for Bash.
 proj build-dev --steps '["before.R",{"pipeline":"analysis"},"after.R"]'
 proj build-dev --steps '["*.R",{"exclude":"draft.R"}]'
 proj build-dev --steps '[]'
+```
+
+With `directories.scripts.path: analysis`, the following command selects
+each matching script except the scratch script. The same label works in
+includes and exclusions.
+
+```bash
+proj build-dev --steps '["@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"}]'
 ```
 
 Outer hooks still run, even with `[]`. Selected pipelines add their hooks
