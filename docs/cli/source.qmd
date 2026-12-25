@@ -83,9 +83,7 @@ applied file by file. Unchanged files are not touched (they keep their
 modification times and hard links). A file about to be overwritten or deleted is
 first moved aside, so a failure part-way undoes every change; an original that
 cannot be moved back is kept and its path reported. A directory that changes
-during the fetch stops it before anything changes. After installation, the
-command removes the private downloads. If removal fails, it reports the path
-and leaves the installed inputs in place. This is not crash-atomic: a
+during the fetch stops it before anything changes. This is not crash-atomic: a
 killed process can leave a label partly updated. `--version current` delegates to
 [`proj restore`](get.qmd): `--conflict remote` maps to `--clear`, `local` is an
 error, and `--remote` names the destination (a local remote too, as with

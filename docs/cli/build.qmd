@@ -71,6 +71,9 @@ environment.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **renv profiles** select the child `RENV_PROFILE` for both build commands.
+  For a profile other than `default`, set `build.renv: false` in production
+  output builds. See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
@@ -399,25 +402,7 @@ A crashed process may leave a stale claim. Confirm the project has no active
 build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. After installing `build.source` inputs,
-the build removes its private downloads before start hooks. A cleanup failure
-stops the build and leaves installed inputs in place.
-
-At publication, the build removes its recovery copy before Git staging or
-the first send. If removal fails, the build keeps the local release and stops.
-Check the reported location for private files before committing manually.
-
-If your temporary directory is in the
-repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
-staging changes. On Unix this also covers the same file under the same
-name through another mount. Other platforms compare canonical paths.
-Independent files with the same name follow the usual Git rules. Keep your
-temporary directory outside output include sources, even empty ones with
-`hash: false`. Copies become independent files before Git staging. A script
-that stages this private file itself blocks the build commit. Review the
-index before committing manually after such a failure. The build checks
-that Git's selected worktree contains your project both before analysis and
-before staging. If it points elsewhere, check `GIT_DIR` and `GIT_WORK_TREE`.
+by the build's optional Git integration. Development-source publication attempt logs are described below.
 
 
 ## Exact development-version recovery
@@ -448,11 +433,7 @@ No tokens, environment dumps, remote URLs, command arguments or subprocess outpu
 are copied into these records. Production records include publication-enabled
 builds and successful plain local builds without Git or publication.
 Successful plain production builds retain a completed record after hooks and the
-next-dev transition. If removing the recovery copy then fails, the command
-reports the cleanup error and exits unsuccessfully. `proj history` still lists
-one completed local build. No publication was requested.
-
-Earlier owned production failures retain local-only JSON
+next-dev transition. Earlier owned production failures retain local-only JSON
 diagnostics in .projr/logs/local-failures/, visible through proj history as failed
 attempts with no successful release. Only that reserved directory is ignored by
 Git; successful and distributed-failure records retain their normal Git behaviour.

@@ -72,7 +72,6 @@ elif action == 'remote':
 elif action == 'ls-files': pass
 elif action == 'rev-parse':
  if '--absolute-git-dir' in args: print(root / '.git')
- elif '--is-inside-work-tree' in args: print('true')
 elif action == 'status':
  if os.environ.get('TEST_DIRTY') == '1': print(' M unrelated.txt')
  elif os.environ.get('TEST_HIDDEN_UNTRACKED') == '1' and '--untracked-files=all' in args: print('?? private.txt')

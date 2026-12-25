@@ -470,7 +470,7 @@ struct LabelPlan {
 /// until [`install`] applies them.
 pub(crate) struct Plan {
     labels: Vec<LabelPlan>,
-    workspace: Option<tempfile::TempDir>,
+    _workspace: Option<tempfile::TempDir>,
 }
 
 impl Plan {
@@ -483,7 +483,7 @@ impl Plan {
     pub(crate) fn empty() -> Self {
         Self {
             labels: Vec::new(),
-            workspace: None,
+            _workspace: None,
         }
     }
 }
@@ -1117,7 +1117,7 @@ pub(crate) fn plan(
     }
     Ok(Plan {
         labels: plans,
-        workspace: Some(guard),
+        _workspace: Some(guard),
     })
 }
 
@@ -1149,9 +1149,8 @@ pub struct LabelOutcome {
 /// applied file by file; unchanged files are not touched. A directory that
 /// changed since planning stops the fetch before anything changes, and a failure
 /// part-way undoes the earlier changes. Fetch records are written for current
-/// and updated labels. Consume the plan so private downloads are removed
-/// before hooks or Git staging. Cleanup errors leave installed inputs in place.
-pub(crate) fn install(root: &Utf8Path, plan: Plan) -> Result<Vec<LabelOutcome>> {
+/// and updated labels.
+pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>> {
     let mut stages = Vec::new();
     let labels: Vec<String> = plan.labels.iter().map(|p| p.label.clone()).collect();
     let paths: Vec<Utf8PathBuf> = plan.labels.iter().map(|p| p.path.clone()).collect();
@@ -1222,15 +1221,6 @@ pub(crate) fn install(root: &Utf8Path, plan: Plan) -> Result<Vec<LabelOutcome>> 
             removed: label.delete.len(),
             kept: label.kept.len(),
         });
-    }
-    if let Some(workspace) = plan.workspace {
-        let path = workspace.path().to_owned();
-        workspace.close().with_context(|| {
-            format!(
-                "Source installation finished but could not remove private downloads at {}",
-                path.display()
-            )
-        })?;
     }
     Ok(outcomes)
 }
@@ -1601,7 +1591,7 @@ fn source_with_credentials(
         other => other?,
     };
     Ok(SourceOutcome {
-        labels: install(root, plan)?,
+        labels: install(root, &plan)?,
     })
 }
 

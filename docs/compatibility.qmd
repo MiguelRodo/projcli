@@ -54,69 +54,6 @@ claim one.
   across checkouts or branches and producer previews remain separate comparisons.
   This fixture makes no change to managed write approvals or cleanup.
 
-## Private child context during Git publication (development source)
-
-- **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
-  provides the staging comparison. The temporary JSON file carrying absolute
-  paths and profiles to child processes is specific to projcli.
-- **Ponytail review (full).** The context must survive the commit for end hooks.
-  Exclude its exact repository-relative path literally. Ignoring the temporary
-  directory or matching by filename alone would miss ordinary changes.
-- **Tests.** `tests/test_real_git_publication.rs` checks a temporary directory
-  inside the project and a sibling of a nested project, adjacent changes, a
-  same-named file elsewhere, end-hook access, context cleanup and refusal
-  to commit a context already staged by analysis. On Linux the real Git,
-  run-context and run-environment suites passed 76 tests with three ignored.
-  All three separate temporary-directory probes passed, including the
-  outside-repository control. Rustdoc passed 48 examples with four ignored
-  and generated API documentation with warnings denied.
-- **Round 1.** Inherited Git settings routed a build outside the selected
-  worktree into a second local repository and changed its HEAD. Check
-  worktree membership during clean preflight and again before staging.
-  The regression compares the other repository's HEAD and index.
-  All 91 selected Linux tests passed with three ignored, including the
-  previously failing two-repository case. All three context probes passed.
-- **Round 2.** Git could see a temporary file through another path even when
-  the system temporary directory was outside the worktree. The existing
-  Git listing now also checks candidates with the generated filename. Unix
-  compares the device and inode, while other platforms compare canonical
-  paths. The real Git regression uses a same-name hard link in a sibling
-  directory and keeps an independent file with the same name.
-- **Round 3.** An output include can copy temporary files into new files
-  that Git cannot identify by inode. The include preflight in #322 rejects
-  this overlap even for an empty raw directory with `hash: false`. A local
-  probe committed three files before the guard and none with it, for both
-  direct and nested temporary paths. An unrelated path still allowed a
-  commit. The new real Git regression checks HEAD, index and existing output
-  bytes and requires the combined source with #322.
-- **Round 4.** CI on `e8dac5e` reproduced two private copies of an ignored
-  URL input in the Git commit. The fetch plan kept the download directory
-  alive through staging. The shared installer now consumes the plan and
-  removes the downloads before start hooks. Cleanup errors stop the build
-  and leave installed inputs in place. The loopback regression in
-  `tests/test_source_url.rs` checks installed bytes and requires the hook's
-  edit to be the only file committed under the temporary and input directories.
-  The regression passed on combined CI source `15234b7`.
-- **Round 5.** The unprivileged Unix regression in
-  `tests/test_real_git_publication.rs` reproduced a committed copy of ignored
-  `.projr/config/local.yml` on combined CI source `94fc696` (run `159962801203`).
-  The recovery copy inherited directory mode `0555`. Ponytail review found
-  that implicit deletion could silently leave the copy beside a tracked edit.
-  All Git and provider entry paths now use the same checked cleanup of the
-  disposable backup. Successful restoration checks cleanup too. A rollback
-  failure still retains available originals. The test verifies config bytes
-  and mode, the adjacent edit and the committed paths. It passed on `15234b7`.
-- **Round 6.** On `15234b7`, moving the recovery directory during analysis
-  made history reject a duplicate attempt identity after local completion.
-  The Git control passed. Cleanup failure left HEAD and the index unchanged,
-  preserved the local release and recorded one failed attempt without a commit.
-  Ponytail review traced the duplicate to the local failure handler. A successful
-  local record now suppresses a second diagnostic for the same attempt. The
-  cleanup error still fails the command. Verification of this fix is pending.
-- **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
-  hard links, other Git writers, copies made by scripts and historical
-  commits are outside this guard. Cross-platform CI remains pending.
-
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -5757,6 +5694,46 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named renv selection (development source)
+
+- **Same intent.** Follow projr 0.27.0
+  [tool selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421),
+  [marker checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/misc.R#L374-L393)
+  and [child selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-renv-library.R#L1-L57).
+  Build children receive the resolved name. Null inherits across ordered layers.
+- **Different.** The CLI checks `_environment.required` before adding
+  the YAML-selected `RENV_PROFILE` to the child environment. A missing key
+  stops the build. [projr warns at this point](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L208-L230).
+  This comparison follows the call order in the two implementations.
+- **Different.** Require portable names, regular project-local markers and
+  no renv state or lockfile redirection. The root recovery set cannot restore a
+  named lockfile. Refuse non-default production snapshots before starter writes.
+  Library placement, package restoration and named snapshots from
+  [the upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile-renv.R#L50-L263)
+  remain outside this change. Dependency evidence still covers root declarations.
+- **Ponytail review (full).** An ignored local selector can disappear on
+  checkout. Bind the effective name by digest in startup policy and refuse
+  replay on recorded or current selection. An environment-only choice absent
+  from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
+  cannot be inferred. Keep managed destinations away from selected renv state.
+- **Different.** [projr validates an inherited name](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L391-L410)
+  before checking project markers. Projcli deliberately skips this validation
+  in unrelated projects so a shell setting such as `RENV_PROFILE=_work`
+  cannot prevent a Python preview. As in projr, only a directory counts
+  for the `renv/profiles` marker.
+- **Ponytail review, round 1.** At `3a8907c`, five new `test_config_layout`
+  cases failed. Check marker applicability before inherited names, distinguish
+  plain files from profile directories, validate activation even with a lock,
+  protect every local CAS store captured by preview recovery and deserialize
+  directory mappings after starter inheritance. The required-key order control
+  passed for missing and file-supplied `RENV_PROFILE`. Verification of the
+  corrections is pending.
+- **Evidence.** At `8837d30` a disposable Python preview rejected both valid
+  and missing profiles during parsing. Added `test_config_layout` cases for
+  selection, missing markers, activation, snapshot policy and output overlap.
+  `test_real_git_publication` covers replay without a local override.
+  Post-change runtime and platform verification pending.
+
 ## Named Quarto settings (development source)
 
 - **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
@@ -5765,7 +5742,7 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   The first non-null setting wins. This supersedes the older restriction
   on named files described in the 0.9 comparison.
 - **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
+  also permits renv in projr. See the separate renv selection comparison above.
 - **Ponytail review (full).** Resolving only the merged `profile` key could
   lose a lower Quarto setting when a higher layer contains projr shorthand.
   Inspect the ordered layers and freeze the selection once for the environment
