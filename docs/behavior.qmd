@@ -1391,11 +1391,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 `R/restore-build.R`, `R/get.R`, `R/get-install.R`, `R/get-project.R`):
 
 - `proj restore` restores the checkout's exact build version: the completed
-  `VERSION`, else the newest completed production attempt in `.projr/attempts`
-  (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
+  `VERSION`, else the newest completed production attempt in `.projr/attempts`,
+  then local projr history.
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
   installation. `--version` selects another build. Labels default to every declared raw label.
+- In development source, `restore` and `get local` prefer completed attempt
+  destinations. Otherwise they read the exact local projr 0.27 record in
+  `.projr/builds/v<version>.json`, or the numerically newest JSON when history
+  selects the version. Only absence permits searching for a matching entry in
+  `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
+  An unreadable or malformed selected record stops the operation.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.

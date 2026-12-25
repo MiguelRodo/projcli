@@ -243,3 +243,61 @@ fn completed_attempt_keeps_priority_for_version_and_destination() {
     .unwrap();
     installed(restore(root, &[]), &root.join("input/file.txt"), "v1.9.0");
 }
+
+#[test]
+fn oversized_record_blocks_local_get_before_overwrite() {
+    let temp = project();
+    let root = temp.path();
+    record(root, "v1.10.0");
+    let path = root.join(".projr/builds/v1.10.0.json");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let file = root.join("out/raw-data/file.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "edited").unwrap();
+    let output = run(
+        root,
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--version",
+            "1.10.0",
+            "--out",
+            "out",
+            "--label",
+            "raw-data",
+            "--overwrite",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Cannot read build record for v1.10.0")
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "edited");
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_record_cannot_supply_an_archive_or_fall_through_to_markdown() {
+    let temp = project();
+    let root = temp.path();
+    record(root, "v1.10.0");
+    let path = root.join(".projr/builds/v1.10.0.json");
+    let other = root.join("other.json");
+    fs::rename(&path, &other).unwrap();
+    std::os::unix::fs::symlink(other, path).unwrap();
+    fs::write(
+        root.join("BUILDLOG.md"),
+        markdown("v1.10.0", "archives/v1.10.0"),
+    )
+    .unwrap();
+    assert!(!restore(root, &[]).status.success());
+    assert!(!root.join("input").exists());
+    assert!(!root.join("VERSION").exists());
+}

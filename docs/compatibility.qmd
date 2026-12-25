@@ -9,6 +9,27 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Local projr build records for restore and get (development source)
+
+- **Same, static comparison.** [projr 0.27.0 JSON writer and reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L46-L143),
+  [selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L211-L229)
+  and [legacy lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L69-L85)
+  supply exact or numerically latest JSON before searching each Markdown
+  location for a match. Restore reads recorded destinations and raw origins.
+- **Different.** Completed projcli attempts retain priority. Implicit restore
+  still checks VERSION first. Download history reads reject links, nonregular
+  files and records over 16 MiB. Named credentials come from active registration.
+- **Ponytail review (full).** The shared producer reader also serves replay
+  and source. Restricting the new lookup to restore and local get preserves
+  those callers and GitHub branch reads. Restore reuses the selected record
+  so an origin cannot silently come from a conflicting Markdown entry.
+- **Unverified after implementation.** Before the fix, four selection and
+  damage tests in `tests/test_local_build_history.rs` failed remotely and the
+  attempt control passed. Added oversized and linked record cases and a
+  loopback origin and credential case in `tests/test_source_zenodo.rs`.
+  Formatting and diff checks only. Runtime CI and comparison against a
+  native producer remain pending. No live service was used.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
