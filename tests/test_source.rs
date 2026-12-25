@@ -1568,6 +1568,45 @@ fn full_tagged_archive_pin_works_offline() {
 }
 
 #[test]
+fn sync_diff_keeps_extras_when_expanding_a_partial_fetch() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["data"]);
+    let root = consumer(&base, &store, "");
+    let input = root.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("data.csv"), b"data").unwrap();
+    fs::write(input.join("local.csv"), b"keep").unwrap();
+    fs::create_dir_all(root.join(".projr/source")).unwrap();
+    let previous = serde_json::json!({
+        "label": "raw-data",
+        "remote": "local:arch",
+        "version": "v1.2.4",
+        "receiver": ["data.csv"],
+        "files": {"data.csv": format!("sha256:{}", proj::manifest_store::sha256_hex(b"data"))}
+    });
+    fs::write(
+        root.join(".projr/source/raw-data.json"),
+        serde_json::to_vec(&previous).unwrap(),
+    )
+    .unwrap();
+    success(proj(
+        &root,
+        &[
+            "source",
+            "--remote",
+            "arch",
+            "--strategy",
+            "sync-diff",
+            "--conflict",
+            "remote",
+        ],
+    ));
+    assert_eq!(fs::read(input.join("sub/notes.txt")).unwrap(), b"nested");
+    assert_eq!(fs::read(input.join("local.csv")).unwrap(), b"keep");
+}
+
+#[test]
 fn a_previous_tagged_record_distinguishes_local_edits_after_a_digest_change() {
     let temporary = tempfile::tempdir().unwrap();
     let base = temporary.path().canonicalize().unwrap();
