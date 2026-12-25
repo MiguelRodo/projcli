@@ -5700,6 +5700,15 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   directory mappings after starter inheritance. The required-key order control
   passed for missing and file-supplied `RENV_PROFILE`. Verification of the
   corrections is pending.
+- **Ponytail review, round 2.** The combined CI run failed
+  two `test_config_layout` cases from `e35193c`. Production reached a hook
+  with a selected legacy CAS store inside the profile and `output_run: false`.
+  Preview reached the Quarto probe with the profile as its asset directory.
+  Both path override refusals passed. Check every preview store and each
+  selected production store before probing tools. Reuse one document plan
+  for temporary targets, assets, notebook intermediates and final collisions.
+  Static review confirmed the legacy CAS send runs outside the output gate.
+  Post-fix CI is pending.
 - **Evidence.** At `8837d30` a disposable Python preview rejected both valid
   and missing profiles during parsing. Added `test_config_layout` cases for
   selection, missing markers, activation, snapshot policy and output overlap.

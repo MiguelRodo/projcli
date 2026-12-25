@@ -326,7 +326,10 @@ selection or project markers, skip inherited name validation. Validate both
 the selected lockfile and activation script when present before writing
 starter files. Resolve inherited directories against the starter and pass
 the selected name to children. Preview recovery must keep every local CAS
-store it captures separate from selected renv state. Named production
+store it captures separate from selected renv state. Production checks
+selected local CAS stores even with `output_run: false`. Both modes reject
+overlapping standalone document targets, asset directories and notebook
+intermediates before renderer probes. Named production
 snapshots outside the root lockfile and replay of a selected renv profile
 are unsupported and fail before hooks. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
