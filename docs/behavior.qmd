@@ -349,9 +349,10 @@ the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
 environment files once. Inherited values take priority, except that a file
-can fill an empty `QUARTO_PROFILE`. The
-comma-separated `QUARTO_PROFILE` takes precedence over `profile.quarto`
-when nonempty. Whitespace alone overrides YAML and reaches Quarto unchanged
+can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
+variable unchanged, including when it is absent. A nonempty comma-separated
+`QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
+overrides YAML and reaches Quarto unchanged
 but selects no Quarto environment files.
 Quarto names (including `local` and `default`) select `_environment-<profile>`
 files before the projr names and never select projr layers. A profile file

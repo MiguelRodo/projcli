@@ -267,6 +267,43 @@ Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TES
 }
 
 #[test]
+fn empty_quarto_file_assignment_leaves_an_unset_override_absent() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: named\nbuild: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "_projr-named.yml", "profile: {quarto: draft}\n");
+    put(
+        root,
+        "_environment-draft",
+        "QUARTO_PROFILE=\nTEST_NAMED_ENGINE=draft\n",
+    );
+    put(
+        root,
+        "record.py",
+        r#"import json, os
+from pathlib import Path
+context = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())
+Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
+    os.getenv('QUARTO_PROFILE', '-'), os.environ['TEST_NAMED_ENGINE']]))
+"#,
+    );
+    let output = proj(root, &["build-dev"], None);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("seen")).unwrap(),
+        "draft/-/draft"
+    );
+}
+
+#[test]
 fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
     let script = r#"import json, os
 from pathlib import Path

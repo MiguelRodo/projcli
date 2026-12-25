@@ -117,10 +117,16 @@ impl RunEnvironment {
                     continue;
                 }
                 let key = normalize_key(OsStr::new(&key));
-                // projr treats an empty Quarto override as unspecified (R/env.R:197).
-                if self.values.get(&key).is_none_or(|current| {
-                    key == "QUARTO_PROFILE" && current.is_empty() && !value.is_empty()
-                }) {
+                // projr ignores empty assignments but can fill an empty override (R/env.R:155,197).
+                let quarto = key == "QUARTO_PROFILE";
+                if quarto && value.is_empty() {
+                    continue;
+                }
+                if self
+                    .values
+                    .get(&key)
+                    .is_none_or(|current| quarto && current.is_empty())
+                {
                     self.values.insert(key, value.into());
                 }
             }
