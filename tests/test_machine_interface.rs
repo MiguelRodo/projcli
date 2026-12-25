@@ -44,8 +44,10 @@ fn capability_negotiation_does_not_load_a_project() {
         .unwrap();
     let result = envelope(&output, true);
     assert_eq!(result["result"]["capability_version"], 1);
+    assert_eq!(result["result"]["queries"]["build-plan"], "plan");
     assert_eq!(result["result"]["preview_output_isolation"], false);
     for name in [
+        "build-plan",
         "init plan",
         "init",
         "init readme",
@@ -241,4 +243,26 @@ fn worker_preserves_terminator_and_literal_option_values() {
             .unwrap()
             .contains("--machine")
     );
+}
+
+#[test]
+fn machine_build_plan_returns_a_selection_and_static_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let output = command(root)
+        .args(["build-plan", "--dev"])
+        .output()
+        .unwrap();
+    let response = envelope(&output, true);
+    assert_eq!(response["result"]["plan"]["mode"], "dev");
+    assert_eq!(response["result"]["plan"]["starter"], true);
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {steps: [secret-sentinel.py]}",
+    )
+    .unwrap();
+    let output = command(root).arg("build-plan").output().unwrap();
+    assert_eq!(envelope(&output, false)["error"]["code"], "query_failed");
+    assert!(output.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("secret-sentinel"));
 }

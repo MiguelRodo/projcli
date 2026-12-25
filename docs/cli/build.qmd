@@ -24,6 +24,39 @@ scratch script. An excluded directory also skips its hidden files.
 Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
 Unknown script labels stop the build before hooks.
 
+## Offline build plan
+
+In development source, run `proj build-plan` to see which files a production
+build selects. Add `--dev` for the selection used by `proj build-dev`.
+Only the build commands run the files.
+
+```bash
+proj build-plan
+proj build-plan --dev --profile fast
+proj build-plan --steps '[]'
+proj build-plan --pipeline 'model-*'
+```
+
+The last example requires a matching pipeline. `--profile`, `--steps` and
+`--pipeline` follow the build rules below. Choose at most one of `--steps`
+and `--pipeline`. An empty array keeps the outer hooks. An invalid selector
+or an unmatched include fails the query.
+
+The JSON object gives the resolved `root`, `mode` (`build` or `dev`), active
+projr `profiles`, ordered `steps`, and `hooks.pre` and `hooks.post`. Paths
+are project-relative with slash separators. Each repeated run has its own
+entry. External paths and names withheld by the startup evidence rules
+appear as `null`. If `starter` is true, the query used starter directories
+in memory without writing configuration or ignore files.
+
+Read `deferred` before interpreting an empty list. A Quarto or Bookdown
+project can render even when no top-level scripts appear. Explicit chapters
+appear in selection order and may render together. Native project inspection,
+path checks for writes, versioning, clearing, tools, inputs, Git, recovery
+and publication wait for a build. The query runs no startup code or
+external commands, contacts no services, installs nothing and takes no build
+lock. It grants no approval. A later build reads the project again.
+
 ## One-off steps
 
 In development source, `proj build` and `proj build-dev` accept `--steps`

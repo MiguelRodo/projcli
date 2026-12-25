@@ -374,22 +374,7 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
-        let mut files = Vec::new();
-        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
-            files.extend(build::resolve_explicit_scripts(root, stage, &cfg)?);
-        }
-        Ok(files)
-    };
-    let pre = stage_hooks(&plan.hooks.pre)?;
-    let post = stage_hooks(&plan.hooks.post)?;
-    // Build startup evidence resolves the combined hook list in pre/post/both order.
-    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>();
+    let (pre, post) = crate::build_plan::phase_hooks(root, &plan, &cfg)?;
     ensure!(
         pre.iter()
             .chain(&post)
@@ -397,7 +382,7 @@ fn analysis(
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::startup_hooks(root, &plan, &validation_hooks, &cfg)?);
+    sources.extend(build::startup_hooks(root, &plan, &cfg)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(

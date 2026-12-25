@@ -7262,3 +7262,28 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   with exit code 2. The one-off selection tests and paired native comparisons
   need rerunning on this branch. Frontend adapters, live providers and
   installed versions remain outside this change.
+
+## Offline build selection in development source (25 December 2026)
+
+- **Same intent.** [projr 0.27.0 build-plan.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L36-L108)
+  selects profiles, uses starter settings in memory and resolves local
+  steps without starting a build. The CLI uses its existing ordered and
+  legacy build selectors in both modes.
+- **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
+  includes versions, paths, packages and publication details. This first
+  CLI query lists selected files before native rendering and reports
+  deferred checks. It skips Git inspection even when no base exists.
+- **New.** Ordinary JSON and machine `result.plan` report ordered files and
+  phase hooks. Redacted paths occupy a null slot so repeated selections
+  keep their positions.
+- **Ponytail review.** Full configuration preflight can inspect a configured
+  R executable and read publication stores. The selection query stops short
+  of those checks. Combined startup hooks also lose phase counts, so the
+  query shares replay's phase matcher and retains the build's separate
+  startup validation.
+- **Unverified.** The baseline CLI rejected all four configured and starter
+  queries across both modes. New cases in `test_readonly_queries` compare
+  file snapshots, test selection, overrides and redaction, and compare a
+  plan with a separate Python preview. `test_machine_interface` covers
+  capabilities, the query result and static errors. Runtime tests, paired
+  native comparisons and CI remain pending. No release or installation changed.
