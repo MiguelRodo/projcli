@@ -114,6 +114,10 @@ pub(crate) fn directory_reference(
         None => return Ok(None),
     };
     if !is_scripts(label) {
+        anyhow::ensure!(
+            explicit.is_none() || !label.to_ascii_lowercase().starts_with("scripts"),
+            "Invalid script directory reference @{label}: use @scripts or @scripts-<name>"
+        );
         return Ok(None);
     }
     // An undeclared bare name can still be a literal project path.
