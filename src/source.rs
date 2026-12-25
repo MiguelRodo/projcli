@@ -345,19 +345,47 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 #[derive(Default)]
 struct Record {
     source_id: Option<String>,
-    from: Option<String>,
+    /// Only a previous fetch can establish a change in producer label or scope.
+    selection_changed: bool,
     remote: Option<String>,
     version: Option<String>,
+    identity: Option<String>,
     files: Option<Files>,
+    history: Map<String, Value>,
 }
 
 fn record_path(root: &Utf8Path, label: &str) -> Utf8PathBuf {
     root.join(".projr/source").join(format!("{label}.json"))
 }
 
+/// projr's .source_location hashes the resolved path relative to the checkout
+/// when possible. digest skips the R v2 header for this one-element string.
+fn source_location(root: &Utf8Path, directory: &Utf8Path) -> Result<String> {
+    let root = crate::path_safety::resolve_path(root.as_std_path(), false)?;
+    let path = crate::path_safety::resolve_path(directory.as_std_path(), true)?;
+    let path = path.strip_prefix(&root).unwrap_or(&path);
+    let path = Utf8Path::from_path(path).context("Non-UTF-8 source location")?;
+    let name = crate::path_safety::tool_path_text(path)?;
+    #[cfg(windows)]
+    let name = name.replace('\\', "/");
+    // STRSXP, length one, CHARSXP with the ASCII or UTF-8 encoding flag.
+    let flags = if name.is_ascii() { 0x40009 } else { 0x8009 };
+    let mut bytes = Vec::with_capacity(16 + name.len());
+    for word in [16, 1, flags, i32::try_from(name.len())?] {
+        bytes.extend_from_slice(&word.to_be_bytes());
+    }
+    bytes.extend_from_slice(name.as_bytes());
+    Ok(crate::manifest_store::sha256_hex(&bytes))
+}
+
 /// Reads a fetch record written by projr or projcli. A malformed record is an
 /// error rather than a silently missing baseline.
-fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
+fn read_record(
+    root: &Utf8Path,
+    config: &crate::yml::ValidatedConfig,
+    label: &str,
+    producer: &str,
+) -> Result<Record> {
     let path = record_path(root, label);
     if !crate::yml::configuration_entry_exists(&path)? {
         return Ok(Record::default());
@@ -366,6 +394,38 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
     let value: Value =
         serde_json::from_str(&text).with_context(|| format!("Invalid fetch record {path}"))?;
     let invalid = || format!("Invalid fetch record {path}");
+    if !value["location"].is_null() {
+        let saved = value["location"].as_str().with_context(invalid)?;
+        if saved != source_location(root, &config.get_path(root, label)?)? {
+            return Ok(Record::default());
+        }
+    }
+    let mut history = match &value["history"] {
+        Value::Object(entries) => entries.clone(),
+        Value::Null => Map::new(),
+        Value::Array(items) if items.is_empty() => Map::new(),
+        _ => anyhow::bail!(invalid()),
+    };
+    for origin in history.values() {
+        anyhow::ensure!(origin.is_object(), invalid());
+        if !origin["hash"].is_null() {
+            anyhow::ensure!(origin["unknown"].is_null(), invalid());
+            let hash = origin["hash"].as_str().with_context(invalid)?;
+            crate::manifest::digest_format(hash).with_context(invalid)?;
+        }
+    }
+    // Legacy records can identify kept files without a prior fetch hash.
+    let kept = match &value["kept"] {
+        Value::Null => &[][..],
+        Value::String(_) => std::slice::from_ref(&value["kept"]),
+        Value::Array(items) => items.as_slice(),
+        _ => anyhow::bail!(invalid()),
+    };
+    for name in kept {
+        history
+            .entry(name.as_str().with_context(invalid)?)
+            .or_insert_with(|| serde_json::json!({"unknown": true}));
+    }
     let files = match value.get("files") {
         None | Some(Value::Null) => None,
         // jsonlite writes an empty named list as [].
@@ -373,30 +433,38 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(Value::Object(map)) => {
             let mut files = Vec::new();
             for (name, hash) in map {
-                files.push((
-                    name.clone(),
-                    hash.as_str().with_context(invalid)?.to_owned(),
-                ));
+                let hash = hash.as_str().with_context(invalid)?;
+                crate::manifest::digest_format(hash).with_context(invalid)?;
+                files.push((name.clone(), hash.to_owned()));
             }
             files.sort();
             Some(files)
         }
         Some(_) => anyhow::bail!(invalid()),
     };
-    let optional_text = |key: &str| match value.get(key) {
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        None | Some(Value::Null) => Ok(None),
+    let from = match value.get("from") {
+        Some(Value::String(from)) => from.as_str(),
+        None | Some(Value::Null) => label,
         Some(_) => anyhow::bail!(invalid()),
     };
+    let optional_string = |field: &str| match &value[field] {
+        Value::String(text) => Ok(Some(text.clone())),
+        Value::Null => Ok(None),
+        _ => anyhow::bail!(invalid()),
+    };
     Ok(Record {
-        source_id: optional_text("source_id")?,
-        from: optional_text("from")?,
+        source_id: optional_string("source_id")?,
+        selection_changed: from != producer
+            || !value["selection"].is_null()
+            || !value["receiver"].is_null(),
         remote: value
             .get("remote")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        version: optional_text("version")?,
+        version: optional_string("version")?,
+        identity: optional_string("identity")?,
         files,
+        history,
     })
 }
 
@@ -412,6 +480,8 @@ fn write_record(root: &Utf8Path, plan: &LabelPlan) -> Result<()> {
         .collect();
     let mut record = serde_json::json!({
         "label": plan.label,
+        "location": plan.location,
+        "history": plan.history,
         "remote": plan.remote,
         "version": plan.version,
         "snapshot": plan.snapshot,
@@ -467,11 +537,13 @@ struct LabelPlan {
     snapshot: Option<String>,
     /// The remote's files (for the record).
     files: Option<Files>,
-    /// Every local file when planned; installation fails if they change.
+    /// For updates, every local file when planned. Installation fails if they change.
     local: Files,
     write: Vec<String>,
     delete: Vec<String>,
     kept: Vec<String>,
+    history: Map<String, Value>,
+    location: String,
     staging: Option<Utf8PathBuf>,
 }
 
@@ -565,12 +637,6 @@ struct Planning<'a> {
     present: std::collections::HashSet<&'a str>,
 }
 
-fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
-    let path = context.config.get_path(context.root, label)?;
-    let files = get::hash_dir(&path, label)?;
-    Ok((path, files))
-}
-
 // Only the digest of the resolved, credential-free fields enters the fetch record.
 fn source_id(parts: impl Serialize) -> Result<String> {
     Ok(crate::manifest_store::sha256_hex(&serde_json::to_vec(
@@ -601,17 +667,10 @@ fn archive_id(archive: &get::Archive, environment: &RunEnvironment) -> Result<St
 }
 
 impl Record {
-    fn matches_pin(
-        &self,
-        target: &Target,
-        label: &str,
-        id: &str,
-        version: &str,
-        source_id: &str,
-    ) -> bool {
+    fn matches_pin(&self, id: &str, version: &str, source_id: &str) -> bool {
         self.source_id.as_deref() == Some(source_id)
+            && !self.selection_changed
             && self.remote.as_deref() == Some(id)
-            && self.from.as_deref().unwrap_or(label) == target.producer_label(label)
             && self.version.as_deref() == Some(version)
     }
 }
@@ -626,22 +685,24 @@ fn plan_remote(
     let id = target.id();
     let settings = &target.settings;
     let bare = |label: &str, status: Status| -> Result<LabelPlan> {
-        let (path, local) = local_files(context, label)?;
+        let path = context.config.get_path(context.root, label)?;
         Ok(LabelPlan {
             source_id: None,
             label: label.to_owned(),
             from: target.from.get(label).cloned(),
             remote: id.clone(),
+            location: source_location(context.root, &path)?,
             path,
             version: None,
             previous: None,
             status,
             snapshot: None,
             files: None,
-            local,
+            local: Vec::new(),
             write: Vec::new(),
             delete: Vec::new(),
             kept: Vec::new(),
+            history: Map::new(),
             staging: None,
         })
     };
@@ -699,18 +760,36 @@ fn plan_remote(
         }
         return producer.finish();
     }
-    let pinned = |version: &str, source_id: &str, plans: &mut Vec<LabelPlan>| -> Result<bool> {
+    let pinned = |version: &str,
+                  source_id: &str,
+                  download: Option<(&[source_url::RemoteFile], bool)>,
+                  plans: &mut Vec<LabelPlan>|
+     -> Result<bool> {
         if settings.cue != "if-change" {
             return Ok(false);
         }
         let mut matched = Vec::new();
         for label in &target.content {
-            let record = read_record(context.root, label)?;
-            if !record.matches_pin(target, label, &id, version, source_id) {
+            let record = read_record(
+                context.root,
+                context.config,
+                label,
+                target.producer_label(label),
+            )?;
+            if !record.matches_pin(&id, version, source_id) {
                 return Ok(false);
             }
             let mut plan = bare(label, Status::Pinned)?;
-            if record.files.as_ref() != Some(&plan.local) {
+            let Some(files) = &record.files else {
+                return Ok(false);
+            };
+            let same = match download {
+                Some((selected, extract)) => {
+                    same_selection(&plan.path, label, files, selected, extract)?
+                }
+                None => get::hash_dir_like(&plan.path, label, files)? == *files,
+            };
+            if !same {
                 return Ok(false);
             }
             plan.version = Some(version.to_owned());
@@ -725,52 +804,41 @@ fn plan_remote(
             "{id} has no build versions, so version must be latest. Pin a url with sha256 or a Zenodo record with record."
         );
         // Zenodo metadata names the record (and so the version) before any file download.
-        let resolved = match source {
-            DownloadSource::Zenodo(definition) => Some(source_zenodo::resolve(
-                &id,
-                definition,
-                context.credentials,
-            )?),
-            DownloadSource::Url(_) => None,
-        };
-        let (version, reusable, source_id) = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => (
-                definition.version(),
-                definition.pinned(),
-                source_id((
-                    "url",
-                    definition.location(),
-                    definition.path(),
-                    definition.extracts(),
-                ))?,
-            ),
-            (DownloadSource::Zenodo(definition), Some(resolved)) => {
-                let names: Vec<_> = resolved.files.iter().map(|file| &file.path).collect();
+        let (version, reusable, source_id, selected, extract, hint) = match source {
+            DownloadSource::Url(definition) => {
+                let file = definition.file();
                 (
-                    resolved.version.clone(),
-                    !resolved.mutable,
-                    source_id(("zenodo", &resolved.api, names, definition.extract()))?,
+                    definition.version(),
+                    definition.pinned(),
+                    source_id((
+                        "url",
+                        definition.location(),
+                        &file.path,
+                        definition.extracts(),
+                    ))?,
+                    vec![file],
+                    definition.extracts(),
+                    "Set sha256 on the remote to verify it.",
                 )
             }
-            _ => unreachable!("Zenodo sources are resolved"),
+            DownloadSource::Zenodo(definition) => {
+                let resolved = source_zenodo::resolve(&id, definition, context.credentials)?;
+                let names: Vec<_> = resolved.files.iter().map(|file| &file.path).collect();
+                (
+                    resolved.version,
+                    !resolved.mutable,
+                    source_id(("zenodo", &resolved.api, names, definition.extract()))?,
+                    resolved.files,
+                    definition.extract(),
+                    "Zenodo published no checksum for it.",
+                )
+            }
         };
-        if reusable && pinned(&version, &source_id, plans)? {
+        if reusable && pinned(&version, &source_id, Some((&selected, extract)), plans)? {
             return Ok(());
         }
         // One download serves every selected label (projr `.source_plan_download`).
-        let download = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => {
-                source_url::fetch(&id, definition, context.workspace)?
-            }
-            (DownloadSource::Zenodo(definition), Some(resolved)) => source_url::fetch_files(
-                &id,
-                &resolved.files,
-                definition.extract(),
-                context.workspace,
-                "Zenodo published no checksum for it.",
-            )?,
-            _ => unreachable!("Zenodo sources are resolved"),
-        };
+        let download = source_url::fetch_files(&id, &selected, extract, context.workspace, hint)?;
         for label in &target.content {
             let plan = plan_label(
                 context,
@@ -812,7 +880,7 @@ fn plan_remote(
     let source_id = archive_id(&archive, environment)?;
     let requested = &settings.version;
     let pin = exact_pin(requested);
-    if pin.is_some() && pinned(&get::v_add(requested), &source_id, plans)? {
+    if pin.is_some() && pinned(&get::v_add(requested), &source_id, None, plans)? {
         return Ok(());
     }
     let transfer = get::Transfer {
@@ -853,6 +921,47 @@ fn plan_remote(
     Ok(())
 }
 
+/// A saved name may have been an extracted member rather than the download.
+fn same_selection(
+    path: &Utf8Path,
+    label: &str,
+    files: &Files,
+    selected: &[source_url::RemoteFile],
+    extract: bool,
+) -> Result<bool> {
+    use source_url::Checksum;
+    let extracts = |file: &source_url::RemoteFile| extract && source_url::is_zip(&file.path);
+    let tagged = files.iter().any(|(_, hash)| hash.contains(':'));
+    // Member names cannot prove ZIP identity. Keep the old heuristic only for bare MD5.
+    let has_zip = selected.iter().any(extracts);
+    if (has_zip && tagged)
+        || (!has_zip && files.len() != selected.len())
+        || get::hash_dir_like(path, label, files)? != *files
+    {
+        return Ok(false);
+    }
+    for file in selected {
+        let found = files.binary_search_by(|(name, _)| name.as_str().cmp(file.path.as_str()));
+        if extracts(file) {
+            if found.is_ok() {
+                return Ok(false);
+            }
+            continue;
+        }
+        let Ok(at) = found else { return Ok(false) };
+        let checksum = match &file.checksum {
+            Some(Checksum::Sha256(hash)) => format!("sha256:{hash}"),
+            Some(Checksum::Md5(hash)) => hash.clone(),
+            None if tagged => return Ok(false),
+            None => continue,
+        };
+        if !crate::manifest::matches_record(&path.join(&file.path), &files[at].1, &checksum)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Verified source of a label's files.
 enum Payload<'a> {
     /// The label's snapshot can predate the selected build.
@@ -872,32 +981,37 @@ fn plan_label(
 ) -> Result<(LabelPlan, Option<String>)> {
     let settings = &target.settings;
     let id = target.id();
-    let (path, local) = local_files(context, label)?;
-    let record = read_record(context.root, label)?;
+    let path = context.config.get_path(context.root, label)?;
+    let from = target.producer_label(label);
+    let record = read_record(context.root, context.config, label, from)?;
     let mut plan = LabelPlan {
         source_id: source_id.map(str::to_owned),
         label: label.to_owned(),
         from: target.from.get(label).cloned(),
         remote: id.clone(),
+        location: source_location(context.root, &path)?,
         path,
         version: Some(version.to_owned()),
         previous: record.version.clone(),
         status: Status::Current,
         snapshot: None,
         files: None,
-        local: local.clone(),
+        local: Vec::new(),
         write: Vec::new(),
         delete: Vec::new(),
         kept: Vec::new(),
+        history: Map::new(),
         staging: None,
     };
-    if settings.cue == "if-empty" && !local.is_empty() {
+    if settings.cue == "if-empty" {
+        plan.local = get::hash_dir(&plan.path, label)?;
+    }
+    if !plan.local.is_empty() {
         plan.status = Status::Present;
         plan.version = None;
         plan.previous = None;
         return Ok((plan, None));
     }
-    let from = target.producer_label(label);
     let (snapshot_id, expected) = match payload {
         Payload::Archive(store, at) => {
             let snapshot = get::snapshot(&store.store, &store.csv, from, at)?
@@ -909,6 +1023,9 @@ fn plan_label(
             (Some(get::snapshot_id(&files)), Some(files))
         }
     };
+    let formats = expected.as_deref().unwrap_or_default();
+    plan.local = get::hash_dir_like(&plan.path, label, formats)?;
+    let local = &plan.local;
     plan.snapshot = snapshot_id;
     let staging = context.workspace.join("files").join(label);
     let mut downloaded = false;
@@ -965,13 +1082,10 @@ fn plan_label(
         | (Some(files), _, Payload::Producer(_) | Payload::Download(_)) => files.clone(),
         _ => {
             download(&mut downloaded)?;
-            get::hash_dir(&staging, from)?
+            get::hash_dir_like(&staging, from, formats)?
         }
     };
     plan.files = Some(remote.clone());
-    if settings.cue == "if-change" && settings.inspect != "none" && local == remote {
-        return Ok((plan, None));
-    }
     let remote_map: BTreeMap<&str, &str> = remote
         .iter()
         .map(|(name, hash)| (name.as_str(), hash.as_str()))
@@ -995,34 +1109,46 @@ fn plan_label(
         changed
     };
     // sync-purge behaves as sync-diff: the resulting files are the same (projr).
-    let mut delete: Vec<String> = if settings.strategy.starts_with("sync-") {
-        local
-            .iter()
-            .filter(|(name, _)| !remote_map.contains_key(name.as_str()))
-            .map(|(name, _)| name.clone())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut delete: Vec<String> =
+        if !record.selection_changed && settings.strategy.starts_with("sync-") {
+            local
+                .iter()
+                .filter(|(name, _)| !remote_map.contains_key(name.as_str()))
+                .map(|(name, _)| name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
     let touched: Vec<&String> = write
         .iter()
         .filter(|name| local_map.contains_key(name.as_str()))
         .chain(delete.iter())
         .collect();
-    let edited: Vec<String> = match &record.files {
-        None => touched.into_iter().cloned().collect(),
-        Some(base) => {
-            let base: BTreeMap<&str, &str> = base
-                .iter()
-                .map(|(name, hash)| (name.as_str(), hash.as_str()))
-                .collect();
-            touched
-                .into_iter()
-                .filter(|name| base.get(name.as_str()) != local_map.get(name.as_str()))
-                .cloned()
-                .collect()
+    // The requested inventory establishes a pin. Only the last actual fetch
+    // establishes ownership of bytes retained across a sync.
+    let requested: BTreeMap<&str, &str> = record
+        .files
+        .iter()
+        .flatten()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect();
+    let mut edited = Vec::new();
+    for name in touched {
+        let previous = match record.history.get(name) {
+            Some(origin) => origin["hash"].as_str(),
+            None => requested.get(name.as_str()).copied(),
+        };
+        if let Some(previous) = previous
+            && crate::manifest::matches_record(
+                &plan.path.join(name),
+                local_map[name.as_str()],
+                previous,
+            )?
+        {
+            continue;
         }
-    };
+        edited.push(name.clone());
+    }
     let mut conflict = None;
     if !edited.is_empty() {
         match settings.conflict.as_str() {
@@ -1058,6 +1184,34 @@ fn plan_label(
     if !write.is_empty() && conflict.is_none() {
         download(&mut downloaded)?;
         plan.staging = Some(staging);
+    }
+    let replaced: std::collections::BTreeSet<_> = write.iter().chain(&delete).collect();
+    // Compare projcli addresses separately from projr producer identities.
+    let same_origin = !record.selection_changed
+        && record.remote.as_ref() == Some(&plan.remote)
+        && record.version == plan.version
+        && record.source_id == plan.source_id
+        && record.identity.is_none();
+    for (name, local_hash) in local {
+        if replaced.contains(name) {
+            continue;
+        }
+        let origin = if let Some(origin) = record.history.get(name) {
+            origin.clone()
+        } else if let Some(hash) = requested.get(name.as_str()) {
+            if same_origin && local_hash == *hash && remote_map.get(name.as_str()) == Some(hash) {
+                continue;
+            }
+            serde_json::json!({
+                "hash": hash, "remote": record.remote, "version": record.version,
+                "identity": record.identity, "source_id": record.source_id
+            })
+        } else if remote_map.contains_key(name.as_str()) {
+            serde_json::json!({"unknown": true})
+        } else {
+            continue;
+        };
+        plan.history.insert(name.clone(), origin);
     }
     plan.write = write;
     plan.delete = delete;
@@ -1131,7 +1285,7 @@ pub(crate) fn plan(
     for target in &targets {
         if target.settings.cue == "if-empty" {
             for label in &target.content {
-                if !local_files(&context, label)?.1.is_empty() {
+                if !get::hash_dir(&config.get_path(root, label)?, label)?.is_empty() {
                     context.present.insert(label.as_str());
                 }
             }
@@ -1276,7 +1430,7 @@ pub(crate) fn install(root: &Utf8Path, plan: Plan) -> Result<Vec<LabelOutcome>> 
         }
         expected.sort();
         anyhow::ensure!(
-            get::hash_dir(&new, &label.label)? == expected,
+            get::hash_dir_like(&new, &label.label, &expected)? == expected,
             "Staged {} does not match the planned files; nothing was replaced",
             label.label
         );
@@ -1375,6 +1529,7 @@ fn load(
 /// Matching records identify the sole publisher. Planning still verifies local bytes.
 fn recorded_publisher(
     root: &Utf8Path,
+    validated: &crate::yml::ValidatedConfig,
     labels: &[String],
     target: &Target,
     id: &str,
@@ -1385,8 +1540,8 @@ fn recorded_publisher(
         if !target.content.contains(label) {
             return Ok(false);
         }
-        let record = read_record(root, label)?;
-        if !record.matches_pin(target, label, id, version, source_id) {
+        let record = read_record(root, validated, label, target.producer_label(label))?;
+        if !record.matches_pin(id, version, source_id) {
             return Ok(false);
         }
     }
@@ -1398,6 +1553,7 @@ fn recorded_publisher(
 /// Listing errors propagate (decision D5). Missing Releases or archives are unpublished.
 fn discover(
     root: &Utf8Path,
+    validated: &crate::yml::ValidatedConfig,
     config: &ProjConfig,
     request: &SourceRequest,
     credentials: ReadCredentials<'_>,
@@ -1467,6 +1623,7 @@ fn discover(
             && let Some(pin) = pin
             && recorded_publisher(
                 root,
+                validated,
                 &wanted,
                 &target,
                 &id,
@@ -1561,6 +1718,7 @@ fn discover(
 /// The sources a `proj source` call fetches from (projr `.source_targets`).
 fn request_targets(
     root: &Utf8Path,
+    validated: &crate::yml::ValidatedConfig,
     config: &ProjConfig,
     request: &SourceRequest,
     credentials: ReadCredentials<'_>,
@@ -1608,7 +1766,7 @@ fn request_targets(
         );
         return Ok(result);
     }
-    discover(root, config, request, credentials)
+    discover(root, validated, config, request, credentials)
 }
 
 fn check_choice(value: &Option<String>, name: &str) -> Result<()> {
@@ -1702,7 +1860,7 @@ fn source_with_credentials(
     if never {
         return Ok(SourceOutcome { labels: Vec::new() });
     }
-    let mut targets = request_targets(root, &config, request, credentials)?;
+    let mut targets = request_targets(root, &validated, &config, request, credentials)?;
     for target in &mut targets {
         let settings = &mut target.settings;
         if let Some(version) = &request.version {

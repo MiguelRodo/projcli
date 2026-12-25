@@ -55,10 +55,17 @@ Arguments override the configured settings for this call. Every selected label i
 checked before anything changes. When the archive needs checking, proj reads
 its metadata and chooses the label's newest build at or before the selected
 version. It downloads required files into private staging and checks them
-against that build's MD5s. For example, suppose v1.2.5 publishes only `output`
+against that build's [per-file digests](get.qmd). For example, suppose v1.2.5 publishes only `output`
 and v1.2.4 last published `raw-data`. For a v1.2.5 pin, proj reads the v1.2.4
 snapshot of `raw-data` and records v1.2.5 as the selected build. Repeating
 the v1.2.5 pin can then work offline.
+
+Development source keeps the recorded tags
+in the fetch record and checks them on offline reuse. When a producer changes
+algorithms, local edits are checked against the previous fetch's algorithm.
+On case-insensitive volumes, if a planned write of `data.csv` would replace
+a local `Data.csv`, the fetch stops and keeps the local file. This applies
+even to `download-missing`.
 
 In development source, a pin such as `--version 1.2.4` selects the producer
 build from manifest history even if the archive lacks a VERSION file.
@@ -128,10 +135,30 @@ destination evidence. Without a match, `~/` resolves under the absolute
 `HOME` directory. Keep symlinks out of the archive base path. A build could
 otherwise clear a directory needed to follow a link during the next fetch.
 
+In development source, a projr fetch record with a non-null `selection` or
+`receiver` describes a restricted fetch. When fetching the whole label, the
+CLI checks the source even if every recorded file matches. For that fetch,
+`sync-diff` and `sync-purge` keep local files absent from the source.
+The same protection applies on a change of producer label. For example,
+switching from `raw-old` to `raw-new` adds `new.csv` and keeps `old.csv`
+for that fetch. With no previous record, ordinary sync and conflict rules
+apply. Recorded digests still identify edits. The `if-empty` cue still leaves
+nonempty folders alone.
+
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
 differs from the record, or that the record does not list, is a local change.
-On a terminal, `proj source` lists them and asks whether to keep or replace
+In development source, the record identifies the resolved local directory.
+Changing a profile to use another directory prevents reuse of the old record,
+even if the files match. Legacy records without a location still apply by label.
+For files left in place, a known earlier fetch hash takes precedence over the
+requested inventory. If you keep a local edit with `--conflict local`, then
+restore the last fetched bytes, a later sync can update the file without a
+conflict. This holds even when two consecutive releases list the same hash.
+A file of unknown origin remains protected even if it
+matched the source on a previous sync.
+
+On a terminal, `proj source` lists local changes and asks whether to keep or replace
 them, or cancel; otherwise `--conflict` or the configured policy decides, and
 `error` stops with the list:
 
@@ -239,15 +266,33 @@ in place of the archive, with the same path, link and CRC checks as other
 ZIP transfers; `path` must then be a plain file name. The download replaces
 the label's contents through the usual verified staging and conflict rules.
 Its recorded version is the SHA-256 pin, or `latest`. With `if-change`, a
-matching pin and files allow offline reuse at the same URL and saved path.
+matching pin and files allow offline reuse at the same URL and saved path,
+subject to the ZIP rule below.
 The address check excludes queries and fragments so a renewed signed query
 alone does not trigger another download.
 
+For both URL and Zenodo pins, proj checks local files against the saved
+fetch record using each file's digest format (bare MD5, `md5:`, `blake3:`
+or `sha256:`). Zenodo still requires a metadata request. Without a ZIP to
+extract, the selected names must match the saved names exactly, even with
+`extract: true`. Before reusing a file as a direct download, proj also checks
+its bytes against the URL pin or Zenodo's published checksum. This prevents
+a same-named ZIP member from standing in for the download. If Zenodo has
+no checksum, a tagged record requires a fresh download.
+With `if-change`, narrowing the selection triggers a refresh so
+`sync-diff` can remove unselected files under the usual conflict rules.
+
+When extracting a ZIP, the saved member names cannot identify the original
+archive. A record with any tagged digest triggers a fresh download. Bare
+MD5 records with a matching `source_id` also require a name check. It requires the selected
+non-ZIP names to be present and the extracted ZIP names to be absent.
+Changing the selected ZIP names triggers a refresh.
+
 `version` must be `latest`, and `content` lists consumer labels only (there
 are no remote labels to map). No credentials are sent. Redirects, including
-relative ones, are followed up to ten times and may not leave HTTPS. A changed
-`path` or `extract` with the same `sha256` is fetched again. Errors and the BUILDLOG name the remote
-(`url:survey`), never its URL. A url remote cannot be a `build.dest`
+relative ones, are followed up to ten times and may not leave HTTPS.
+Errors and the BUILDLOG name the remote (`url:survey`), never its URL.
+A url remote cannot be a `build.dest`
 destination, a `--version current` source or a discovered source; name it in
 `build.source` or with `--remote`. Plain `http://` is accepted only for literal
 loopback addresses, which the test fixtures use.
@@ -268,14 +313,18 @@ build:
 
 Set exactly one of `record` (a pinned published version), `concept` (follows
 the latest version) or `draft` (an unpublished deposition, which needs a token).
+In development source, omitting `files`, setting `files: null` or using
+`files: []` selects every file. To select a subset, list each filename
+only once. A duplicate fails before lookup even if the previous download
+is pinned.
 proj reads the record's metadata, downloads each selected file and checks it
 against Zenodo's published MD5 checksum; a file without a checksum warns. The
 recorded version is the record ID (for a concept, the latest record's ID), or
 `draft:<id>`. With `if-change`, proj reads the metadata and checks the API,
 record ID, selected names and `extract` setting against the last fetch.
 Switching from `one.zip` to `two.zip` downloads the second archive even if
-both extract to `data.csv`. A matching published selection with unchanged
-local files needs only metadata. A draft is downloaded again.
+both extract to `data.csv`. Published records use the pin and ZIP checks
+above. A draft is downloaded again.
 Metadata redirects are followed only within the API (Zenodo redirects a
 concept to its latest record).
 
