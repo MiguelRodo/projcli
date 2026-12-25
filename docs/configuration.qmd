@@ -187,6 +187,36 @@ existing configuration.
 Generated files have a framework staging directory even without a configured
 cache. Storage content labels still require explicit declarations.
 
+## Directory ignore settings (development source) {#directory-ignore}
+
+Set `directories.<label>.ignore` to control automatic rules for the active
+directory in Git and R source packages.
+
+```yaml
+directories:
+  raw-data: {path: inputs, ignore: true}
+  docs: {path: site, ignore: no-ignore}
+  output: {path: results, ignore: git}
+```
+
+| Setting | Automatic rules |
+|---|---|
+| `true`, `ignore`, `all` | Both Git and R build |
+| `false`, `no-ignore`, `manual`, `[]` | Neither |
+| `git` or `rbuild` | Only the named target |
+
+Use unquoted booleans. The three new words are case-sensitive. Lists such as
+`[git, rbuild]` still accept only the legacy names `all`, `git` and `rbuild`,
+which are case-insensitive. Omitting the setting keeps the directory default.
+For example, script sources stay visible to Git while planned generated outputs
+receive rules. Explicit `manual` suppresses those automatic rules too. It adds
+no negation, so other rules can still exclude files.
+
+Only the merged active configuration contributes directory rules. Inactive
+profiles and the keys `ignore-even-if-inactive`, `ignore-git` and
+`ignore-rbuild` remain unsupported. See [automatic updates](cli/ignore.qmd#when-automatic-rules-are-updated)
+for when the files change.
+
 ## Including directories in an output
 
 Use `include` on an output to collect complete copies of declared raw, docs or

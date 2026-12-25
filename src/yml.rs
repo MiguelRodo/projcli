@@ -674,26 +674,52 @@ fn deserialize_explicit_bool<'de, D: serde::Deserializer<'de>>(
 
 /// Defines auto-generated ignore rules applied to tracked directories.
 ///
-/// Can either be a single string rule or a list of multiple target platforms
-/// (e.g. `["git", "rbuild"]`).
-///
-/// # Errors
-///
-/// Standard fallback occurs dynamically if untagged keys don't match list or string.
+/// Scalar `true` and `ignore` select both targets. Scalar `false`, `no-ignore`
+/// and `manual` select neither. Lists contain only legacy target names, checked
+/// when the project configuration is validated.
 ///
 /// ```rust
 /// use proj::yml::IgnoreConfig;
-/// let config1 = IgnoreConfig::Single("all".to_string());
-/// let config2 = IgnoreConfig::Multiple(vec!["git".to_string(), "rbuild".to_string()]);
+/// assert_eq!(serde_json::from_str::<IgnoreConfig>("false").unwrap(),
+///            IgnoreConfig::Multiple(vec![]));
 /// ```
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
-#[serde(untagged)]
+#[serde(untagged, from = "IgnoreValue")]
 pub enum IgnoreConfig {
-    /// Omitted policy; ordinary resources ignore all, script sources use generated-only Git rules.
-    #[serde(skip_deserializing)]
+    /// Use the directory's default policy, including generated-only Git rules for scripts.
     Unspecified,
+    /// One legacy target name.
     Single(String),
+    /// Legacy target names, or an empty list to suppress automatic directory rules.
     Multiple(Vec<String>),
+}
+
+/// Accepted directory policy shapes before resolving scalar aliases.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IgnoreValue {
+    Flag(bool),
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<IgnoreValue> for IgnoreConfig {
+    fn from(value: IgnoreValue) -> Self {
+        let enabled = match value {
+            IgnoreValue::Flag(flag) => flag,
+            IgnoreValue::One(name) => match name.as_str() {
+                "ignore" => true,
+                "no-ignore" | "manual" => false,
+                _ => return Self::Single(name),
+            },
+            IgnoreValue::List(names) => return Self::Multiple(names),
+        };
+        if enabled {
+            Self::Single("all".into())
+        } else {
+            Self::Multiple(Vec::new())
+        }
+    }
 }
 
 pub(crate) fn validate_clear_output(value: Option<&str>) -> anyhow::Result<()> {
@@ -714,7 +740,9 @@ pub(crate) fn validate_ignore(value: &IgnoreConfig) -> anyhow::Result<()> {
             .iter()
             .any(|allowed| value.eq_ignore_ascii_case(allowed))
     }) {
-        anyhow::bail!("Directory ignore values must be all, git, or rbuild; use [] for no ignores");
+        anyhow::bail!(
+            "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
+        );
     }
     Ok(())
 }
