@@ -291,7 +291,6 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
     if let Some(version) = crate::history::last_completed(root)? {
         return Ok(version);
     }
-    crate::get::reject_implicit_json_history(root)?;
     crate::get::local_buildlog_record(root, None)?
         .and_then(|record| record.version)
         .context("No completed build recorded in this checkout. Supply --version.")

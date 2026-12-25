@@ -311,6 +311,24 @@ claim one.
   requesting the fork when given the same tag explicitly. The corrected
   loopback case awaits CI. No live provider or native R execution.
 
+### Implicit producer selection after round five (development source)
+
+- **Different.** [projr 0.27.0 selects the producer record](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L324-L340)
+  using [JSON before Markdown](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L212-L224).
+  Without a selected version or completed attempt, projcli stops on versioned
+  JSON history because it cannot read those records.
+- **Ponytail review (full).** The restore-only check left local downloads
+  and named GitHub tag selection exposed. Move it to the shared log lookup.
+  Registered source discovery and downloads also use that implicit lookup,
+  even when the requested data version is pinned.
+- **Verification.** The first local fixture at `8c783a3` stopped on unrelated
+  validation. [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51765998945)
+  at `f00c297` included the isolated fixture from `129e8398`.
+  In `tests/test_restore_get.rs`, `local_get_never_overwrites_from_an_older_markdown_release`
+  lost the edited CSV and the tag override requested the fork. The other
+  60 cases passed. Both fixes and the new loopback check
+  `github_bundle_named_get_never_inherits_an_older_markdown_tag` await CI.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

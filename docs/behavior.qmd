@@ -1460,7 +1460,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   the completed install in place and warns about the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
-  `--overwrite` plays the role of `--clear`.
+  `--overwrite` plays the role of `--clear`. In development source,
+  unversioned local and named GitHub reads stop before using Markdown
+  history if no completed attempt selects a build and the checkout being
+  read contains versioned JSON history. Ordinary source discovery and
+  downloads use this same lookup for registered remotes.
 - In development source, ordinary GitHub reads pin metadata and label downloads
   to IDs from one Release listing per source. Within the selected project,
   `projr.zip` takes precedence over separate metadata. It must contain

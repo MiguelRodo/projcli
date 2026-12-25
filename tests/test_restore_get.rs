@@ -1247,6 +1247,35 @@ fn local_get_never_overwrites_from_an_older_markdown_release() {
 }
 
 #[test]
+fn github_bundle_named_get_never_inherits_an_older_markdown_tag() {
+    let (_temp, root) = migrated_empty_checkout();
+    fs::write(
+        root.join(".projr/legacy/BUILDLOG.md"),
+        "#### v1.2.3: previous
+
+**Resolved archive destinations**
+
+```yaml
+github: {reports: {destination: obsolete}}
+```
+",
+    )
+    .unwrap();
+    let server = Server::start(study_release());
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    );
+    assert!(server.finish().is_empty());
+    let error = failure(result);
+    assert!(
+        error.contains("JSON history") && error.contains("--version"),
+        "{error}"
+    );
+}
+
+#[test]
 fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() {
     let (_temp, root) = migrated_empty_checkout();
     fs::create_dir(root.join("input")).unwrap();

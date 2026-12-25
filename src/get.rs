@@ -1734,11 +1734,15 @@ fn markdown_record(
     Ok(None)
 }
 
-/// Read the selected projr build log entry, including logs moved during migration.
+/// Read the selected Markdown entry, including logs moved during migration.
+/// Without a selected version, refuse to guess when JSON history exists.
 pub(crate) fn local_buildlog_record(
     root: &Utf8Path,
     version: Option<&str>,
 ) -> Result<Option<Record>> {
+    if version.is_none() {
+        reject_implicit_json_history(root)?;
+    }
     markdown_record(version, |name| {
         let path = root.join(name);
         if missing(&path)? {
@@ -1892,14 +1896,14 @@ fn json_record_name(name: &str) -> bool {
 }
 
 /// Do not select an older Markdown release when projr would use its JSON history.
-pub(crate) fn reject_implicit_json_history(root: &Utf8Path) -> Result<()> {
+fn reject_implicit_json_history(root: &Utf8Path) -> Result<()> {
     let dir = root.join(".projr/builds");
     crate::path_safety::resolve_path(dir.as_std_path(), true)?;
     if !missing(&dir)? {
         for entry in fs::read_dir(dir)? {
             anyhow::ensure!(
                 !entry?.file_name().to_str().is_some_and(json_record_name),
-                "Cannot select a build from projr JSON history. Supply --version."
+                "Cannot select a build from projr JSON history. For get or restore, supply --version."
             );
         }
     }

@@ -139,6 +139,12 @@ Without `--label`, the labels recorded for the build are copied. Without
 `--version`, the producer's completed build is used, else the remote's advertised
 `Project:` version.
 
+In development source, `get local` and `get github --remote` require
+`--version` when no completed attempt selects a build and `.projr/builds`
+contains versioned JSON history. The check runs in the producer checkout
+for `--path` and the current project for `--remote`. This prevents an older
+Markdown entry from selecting an obsolete snapshot or Release tag.
+
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
   recorded destinations.
