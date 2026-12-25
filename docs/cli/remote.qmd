@@ -283,12 +283,9 @@ build:
   dest: [delivery]
 ~~~
 
-Content false/null selects nothing, true selects declared raw, output and docs
-labels, and a list selects explicitly named labels. Script labels cannot be
-published and receive no new rows in local `VERSION-history.csv`. Files inside
-a published raw directory are still included under its raw label. Selected
-labels require CSV hash capture. Explicit lists retain order. True uses
-sorted declared labels.
+Content false/null selects nothing, true selects declared non-cache labels, and
+a list selects exactly those declared labels. Selected labels require CSV hash
+capture. Explicit label lists retain order; true uses sorted declared labels.
 There is no implicit role/destination and no registry706 change. Previews and
 output_run:false skip publication.
 

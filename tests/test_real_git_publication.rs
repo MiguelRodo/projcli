@@ -127,6 +127,9 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
+            "RENV_PROFILE",
+            "RENV_PATHS_RENV",
+            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -858,66 +861,6 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
         bytes(victim._temporary.path()) == before,
         "Hostile Git inheritance modified the other temporary project, Git metadata or upstream"
     );
-}
-
-#[test]
-fn committing_build_refuses_temporary_storage_in_a_script_group_before_hooks() {
-    let f = Fixture::new(false);
-    let scripts = f.root.join("analysis");
-    fs::create_dir(&scripts).unwrap();
-    fs::write(
-        scripts.join("start.py"),
-        "from pathlib import Path\nPath('../hook-ran').touch()\n",
-    )
-    .unwrap();
-    let base = f.root.join("_projr.yml");
-    let config = fs::read_to_string(&base)
-        .unwrap()
-        .replace("directories:", "directories:\n  scripts: {path: analysis}")
-        .replace(
-            "scripts: [analysis.py]",
-            "scripts: []\n  hooks: {pre: [analysis/start.py]}",
-        );
-    fs::write(base, config).unwrap();
-    f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "declare a visible script group"]);
-    let head = f.text(&["rev-parse", "HEAD"]);
-    let marker = f.root.parent().unwrap().join("hook-ran");
-    let build = |scratch: &Path| {
-        f.command(env!("CARGO_BIN_EXE_proj"))
-            .args([
-                "build",
-                "--non-interactive",
-                "--description",
-                "script group",
-            ])
-            .env("TMPDIR", scratch)
-            .env("TEMP", scratch)
-            .env("TMP", scratch)
-            .output()
-            .unwrap()
-    };
-
-    let refused = build(&scripts);
-    assert!(!refused.status.success());
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(error.contains("temporary directory overlaps"), "{error}");
-    assert!(!marker.exists());
-    assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
-    assert!(f.git(&["diff", "--cached", "--name-only"]).is_empty());
-    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
-
-    let sibling = f.root.parent().unwrap().join("scratch");
-    fs::create_dir(&sibling).unwrap();
-    let allowed = build(&sibling);
-    assert!(
-        allowed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&allowed.stderr)
-    );
-    assert!(marker.exists());
-    assert_ne!(f.text(&["rev-parse", "HEAD"]), head);
-    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
 }
 
 #[test]
@@ -2120,6 +2063,44 @@ print('analysis replay witness')
     assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base).unwrap().replace(
+            "  scripts:",
+            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("hook.py"),
+        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "use a local renv selection"]);
+    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
+    let error = String::from_utf8_lossy(&replay.stderr);
+    assert!(
+        !replay.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
 }
 
 #[test]

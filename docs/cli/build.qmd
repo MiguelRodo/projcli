@@ -71,6 +71,11 @@ environment.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **renv profiles** select the child `RENV_PROFILE` for both build commands.
+  For a profile other than `default`, set `build.renv: false` in production
+  output builds. Keep local CAS stores and temporary document outputs
+  separate from `renv/` and `renv.lock` even when output is disabled.
+  See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
@@ -355,9 +360,6 @@ On the development branch, builds and previews stop before hooks if the
 temporary directory equals or lies inside an output include source, a reserved
 include destination or a selected `build.source` fetch destination. This includes
 destinations retained from an earlier preview and inputs with `hash: false`.
-If the build commits to Git, it also checks every declared `scripts` and
-`scripts-<name>` directory, even with an empty script list or disabled output.
-This prevents Git from staging the private run context there.
 When generating `package` without a Git commit, keep temporary storage outside
 the entire project. R reads the live project while recovery copies still exist.
 Previews and builds with `output_run: false` copy raw inputs from their
