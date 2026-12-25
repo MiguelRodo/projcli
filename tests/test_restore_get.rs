@@ -1776,6 +1776,112 @@ remotes:
     failure(result);
 }
 
+const NUMERIC_GITHUB_SELECTORS: [&str; 4] = [
+    "repo: owner/repo, tag: 2026",
+    "repo: 2026, tag: archive",
+    "repo: owner/repo, structure: 2026",
+    "repo: owner/repo, title: 2026",
+];
+
+fn github_archive_registration(fields: &str) -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(
+        root.join("_projr.yml"),
+        format!("directories: {{raw-data: {{path: input}}}}\nremotes:\n  github:\n    archive: {{{fields}, prefix: study}}\n"),
+    )
+    .unwrap();
+    (temp, root)
+}
+
+#[test]
+fn github_bundle_named_get_rejects_numeric_selectors_before_overwrite() {
+    for fields in NUMERIC_GITHUB_SELECTORS {
+        let (_temp, root) = github_archive_registration(fields);
+        let copy = root.join("copy/raw-data");
+        fs::create_dir_all(&copy).unwrap();
+        fs::write(copy.join("data.csv"), "edited").unwrap();
+        let server = Server::start(study_release());
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &[
+                "get",
+                "github",
+                "--remote",
+                "archive",
+                "--out",
+                "copy",
+                "--overwrite",
+            ],
+        );
+        let requests = server.finish();
+        assert_eq!(
+            fs::read(copy.join("data.csv")).unwrap(),
+            b"edited",
+            "{fields}: {requests:?}"
+        );
+        assert!(requests.is_empty(), "{fields}: {requests:?}");
+        failure(result);
+    }
+}
+
+#[test]
+fn github_bundle_named_get_distinguishes_quoted_numeric_tag_from_defaults() {
+    for (fields, tag) in [
+        ("repo: owner/repo, tag: \"2026\"", "2026"),
+        ("repo: owner/repo, tag: null, structure: null", "archive"),
+        ("repo: owner/repo", "archive"),
+    ] {
+        let (_temp, root) = github_archive_registration(fields);
+        let mut routes = study_release();
+        let lookup = format!("/repos/owner/repo/releases/tags/{tag}");
+        routes.remove("/repos/owner/repo/releases/tags/archive");
+        routes.insert(lookup.clone(), release(tag, &[]).remove(&lookup).unwrap());
+        let server = Server::start(routes);
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["get", "github", "--remote", "archive", "--out", "copy"],
+        ));
+        let requests = server.finish();
+        assert!(requests.contains(&lookup), "{requests:?}");
+        assert_eq!(
+            fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+            b"study"
+        );
+    }
+}
+
+#[test]
+fn github_bundle_restore_rejects_numeric_recorded_selectors_before_clear() {
+    for field in NUMERIC_GITHUB_SELECTORS {
+        let (_temp, root) = changed_registration();
+        let log = root.join(".projr/BUILDLOG.md");
+        let history = fs::read_to_string(&log).unwrap().replace(
+            "repo: owner/repo, tag: archive, prefix: study",
+            &format!("{field}, prefix: study"),
+        );
+        fs::write(log, history).unwrap();
+        fs::create_dir(root.join("input")).unwrap();
+        fs::write(root.join("input/data.csv"), "edited").unwrap();
+        let server = Server::start(study_release());
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports", "--clear"],
+        );
+        let requests = server.finish();
+        assert_eq!(
+            fs::read(root.join("input/data.csv")).unwrap(),
+            b"edited",
+            "{field}: {requests:?}"
+        );
+        assert!(!root.join(".projr/manifests").exists());
+        assert!(requests.is_empty(), "{field}: {requests:?}");
+        failure(result);
+    }
+}
+
 #[test]
 fn github_bundle_restore_rejects_malformed_registration_before_inferring_another_project() {
     let (_temp, root) = changed_registration();
