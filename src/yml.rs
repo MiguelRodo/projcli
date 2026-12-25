@@ -652,7 +652,10 @@ pub struct ResolvedGitConfig {
 ///
 /// ```rust
 /// use proj::yml::{DirConfig, IgnoreConfig};
-/// let dir = DirConfig { path: None, safe: None, hash: None, source: None, include: None, ignore: IgnoreConfig::Single("all".to_string()) };
+/// let dir: DirConfig = serde_yaml::from_str("ignore-git: manual").unwrap();
+/// assert_eq!(dir.ignore_git, Some(false));
+/// assert_eq!(dir.ignore_rbuild, None);
+/// assert_eq!(dir.ignore, IgnoreConfig::Unspecified);
 /// ```
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -677,6 +680,12 @@ pub struct DirConfig {
     pub hash: Option<bool>,
     #[serde(default = "default_ignore")]
     pub ignore: IgnoreConfig,
+    /// Explicit Git rule for this directory, if supplied.
+    #[serde(default, rename = "ignore-git", deserialize_with = "ignore_flag")]
+    pub ignore_git: Option<bool>,
+    /// Explicit R package rule for this directory, if supplied.
+    #[serde(default, rename = "ignore-rbuild", deserialize_with = "ignore_flag")]
+    pub ignore_rbuild: Option<bool>,
 }
 
 fn deserialize_present<'de, D: serde::Deserializer<'de>>(
@@ -712,6 +721,11 @@ pub enum IgnoreConfig {
     Single(String),
     /// Legacy target names, or an empty list to suppress automatic directory rules.
     Multiple(Vec<String>),
+    /// Independent target settings. An omitted target keeps its directory default.
+    Targeted {
+        git: Option<bool>,
+        rbuild: Option<bool>,
+    },
 }
 
 /// Accepted directory policy shapes before resolving scalar aliases.
@@ -723,14 +737,36 @@ enum IgnoreValue {
     List(Vec<String>),
 }
 
+fn ignore_word(name: &str) -> Option<bool> {
+    match name {
+        "ignore" => Some(true),
+        "no-ignore" | "manual" => Some(false),
+        _ => None,
+    }
+}
+
+fn ignore_flag<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    let flag = match IgnoreValue::deserialize(deserializer)? {
+        IgnoreValue::Flag(flag) => Some(flag),
+        IgnoreValue::One(name) => ignore_word(&name),
+        IgnoreValue::List(_) => None,
+    };
+    flag.map(Some).ok_or_else(|| {
+        serde::de::Error::custom(
+            "ignore-git and ignore-rbuild accept true, false, ignore, no-ignore or manual",
+        )
+    })
+}
+
 impl From<IgnoreValue> for IgnoreConfig {
     fn from(value: IgnoreValue) -> Self {
         let enabled = match value {
             IgnoreValue::Flag(flag) => flag,
-            IgnoreValue::One(name) => match name.as_str() {
-                "ignore" => true,
-                "no-ignore" | "manual" => false,
-                _ => return Self::Single(name),
+            IgnoreValue::One(name) => match ignore_word(&name) {
+                Some(flag) => flag,
+                None => return Self::Single(name),
             },
             IgnoreValue::List(names) => return Self::Multiple(names),
         };
@@ -749,22 +785,57 @@ pub(crate) fn validate_clear_output(value: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_ignore(value: &IgnoreConfig) -> anyhow::Result<()> {
-    let values: &[String] = match value {
-        IgnoreConfig::Single(value) => std::slice::from_ref(value),
-        IgnoreConfig::Multiple(values) => values,
-        IgnoreConfig::Unspecified => &[],
-    };
-    if values.iter().any(|value| {
-        !["all", "git", "rbuild"]
-            .iter()
-            .any(|allowed| value.eq_ignore_ascii_case(allowed))
-    }) {
-        anyhow::bail!(
-            "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
-        );
+impl IgnoreConfig {
+    /// Validate legacy targets and retain omitted settings for directory-specific defaults.
+    pub(crate) fn targets(&self) -> anyhow::Result<(Option<bool>, Option<bool>)> {
+        let values = match self {
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Multiple(values) => values,
+            Self::Unspecified => return Ok((None, None)),
+            Self::Targeted { git, rbuild } => return Ok((*git, *rbuild)),
+        };
+        let mut git = false;
+        let mut rbuild = false;
+        for value in values {
+            if value.eq_ignore_ascii_case("all") {
+                git = true;
+                rbuild = true;
+            } else if value.eq_ignore_ascii_case("git") {
+                git = true;
+            } else if value.eq_ignore_ascii_case("rbuild") {
+                rbuild = true;
+            } else {
+                anyhow::bail!(
+                    "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
+                );
+            }
+        }
+        Ok((Some(git), Some(rbuild)))
     }
-    Ok(())
+}
+
+impl DirConfig {
+    fn resolved_ignore(&self, label: &str) -> anyhow::Result<IgnoreConfig> {
+        let (git, rbuild) = self.ignore.targets()?;
+        if self.ignore_git.is_none() && self.ignore_rbuild.is_none() {
+            return Ok(self.ignore.clone());
+        }
+        for (key, general, specific) in [
+            ("ignore-git", git, self.ignore_git),
+            ("ignore-rbuild", rbuild, self.ignore_rbuild),
+        ] {
+            if let (Some(general), Some(specific)) = (general, specific) {
+                anyhow::ensure!(
+                    general == specific,
+                    "Inconsistent ignore settings for label '{label}': {key} conflicts with ignore"
+                );
+            }
+        }
+        Ok(IgnoreConfig::Targeted {
+            git: self.ignore_git.or(git),
+            rbuild: self.ignore_rbuild.or(rbuild),
+        })
+    }
 }
 
 fn default_ignore() -> IgnoreConfig {
@@ -875,7 +946,7 @@ impl ProjConfig {
 
         // 1. Process explicit user configurations
         for (label, config) in &self.directories {
-            validate_ignore(&config.ignore)?;
+            let ignore = config.resolved_ignore(label)?;
             let lower_label = label.to_lowercase();
 
             // Validate prefix rules
@@ -921,7 +992,7 @@ impl ProjConfig {
                     path,
                     safe: config.safe,
                     hash: config.hash,
-                    ignore: config.ignore.clone(),
+                    ignore,
                 },
             );
         }
@@ -1745,6 +1816,18 @@ build:
                 tag: None,
             })
         );
+    }
+
+    #[test]
+    fn targeted_ignore_rbuild_keeps_generated_git_rules_distinct_from_opt_out() {
+        for (yaml, git) in [
+            ("ignore-rbuild: false", None),
+            ("ignore-rbuild: false\nignore-git: manual", Some(false)),
+        ] {
+            let dir: DirConfig = serde_yaml::from_str(yaml).unwrap();
+            let policy = dir.resolved_ignore("scripts").unwrap();
+            assert_eq!(policy.targets().unwrap(), (git, Some(false)));
+        }
     }
 
     #[test]
