@@ -376,6 +376,111 @@ fn preview_rejects_unselected_local_cas_inside_the_renv_profile() {
     );
 }
 
+#[test]
+fn production_without_output_rejects_selected_cas_inside_the_renv_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        r#"profile: {renv: paper}
+directories: {raw: {path: input}}
+remotes:
+  local:
+    store: {path: renv/profiles/paper, structure: cas, inspect: file, content: [raw]}
+build:
+  git: false
+  output_run: false
+  dest: [store]
+  scripts: []
+  hooks: {pre: [before.py]}
+"#,
+    );
+    put(root, "before.py", "open('hook-ran','w').close()\n");
+    put(root, "VERSION", "v1.2.3\n");
+    put(root, "input/data.txt", "sample");
+    put(root, "renv/profiles/paper/renv.lock", "{}");
+    let result = proj(root, &["build", "--patch"], None);
+    assert!(!root.join("hook-ran").exists());
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+    let profile = root.join("renv/profiles/paper");
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 1);
+    assert_eq!(fs::read(profile.join("renv.lock")).unwrap(), b"{}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("overlaps selected renv state"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_assets_overlapping_renv_fail_before_the_quarto_probe() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        r#"profile: {renv: report_files}
+directories: {docs: {path: docs}}
+build: {git: false, scripts: [renv/profiles/report.qmd]}
+dev: {hooks: {pre: [before.py]}}
+"#,
+    );
+    put(root, "before.py", "open('hook-ran','w').close()\n");
+    put(
+        root,
+        "renv/profiles/report.qmd",
+        "---\nformat: html\n---\nReport\n",
+    );
+    let lock = "renv/profiles/report_files/renv.lock";
+    put(root, lock, "{}");
+    put(
+        root,
+        "bin/quarto",
+        "#!/bin/sh\n: > \"$PROBE_MARKER\"\nexit 1\n",
+    );
+    fs::set_permissions(root.join("bin/quarto"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![root.join("bin")];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let result = proj_command(root, &["build-dev"])
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("PROBE_MARKER", root.join("probed"))
+        .output()
+        .unwrap();
+    assert!(!root.join("probed").exists());
+    assert!(!root.join("hook-ran").exists());
+    assert_eq!(fs::read(root.join(lock)).unwrap(), b"{}");
+    assert!(!root.join("renv/profiles/report.html").exists());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("overlaps selected renv state"),
+        "{error}"
+    );
+}
+
+#[test]
+fn selected_renv_profile_rejects_both_path_overrides_before_analysis() {
+    for key in ["RENV_PATHS_RENV", "RENV_PATHS_LOCKFILE"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        paper_project(root, "dev: {hooks: {pre: [before.py]}}\n");
+        put(root, "before.py", "open('hook-ran','w').close()\n");
+        put(root, "_environment", &format!("{key}=redirected\n"));
+        assert_preview_refused(root, &format!("profile.renv does not support {key}"));
+        assert!(!root.join("hook-ran").exists());
+        assert!(!root.join("redirected").exists());
+        assert_eq!(
+            fs::read(root.join("renv/profiles/paper/renv.lock")).unwrap(),
+            b"{}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn renv_lock_does_not_hide_linked_activation() {
