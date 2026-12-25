@@ -5600,7 +5600,13 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   for this key alone, after platform key normalization. Keep protected keys
   excluded. Extend `test_config_layout` with local and late assignments and
   a single-space override against a local assignment.
-- **Unverified after round 3.** `test_config_layout` covers priority, clearing,
+- **Ponytail review, round 4.** The new `test_config_layout` case
+  `empty_quarto_file_assignment_leaves_an_unset_override_absent` failed on
+  `37f094e`. An empty assignment in `_environment-draft` gave the script
+  `draft//draft` instead of `draft/-/draft`. Follow [projr's assignment check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L151-L155)
+  for `QUARTO_PROFILE` before inserting an absent key. Preserve inherited
+  empty values and the existing rules for other variables.
+- **Unverified after round 4.** `test_config_layout` covers priority, clearing,
   inherited overrides and invalid named selections. `test_real_git_publication`
   checks the same Quarto names during a build and Git replay. Post-change
   runtime and platform verification pending.

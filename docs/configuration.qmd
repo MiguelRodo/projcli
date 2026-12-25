@@ -89,7 +89,9 @@ selects `draft` instead of `print` when `fast` is first and local has no
 override.
 
 Projcli reads `_environment.local` first. It keeps inherited values but
-allows the file to fill an empty `QUARTO_PROFILE`. It then
+allows the file to fill an empty `QUARTO_PROFILE`. Projcli ignores
+`QUARTO_PROFILE=` in any environment file, so an unset variable stays
+unset for scripts and hooks unless another file supplies a value. It then
 uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
 `_environment-<profile>` files, followed by projr profiles and finally
 `_environment`. Quarto names can include `local` and `default` and never
