@@ -204,6 +204,9 @@ fn github_cas_tag_collision_fails_before_hooks_and_credentials() {
 fn actual_configured_github_cas_refs_fresh_restore_and_failure_preservation() {
     let server = Server::start();
     let (temp, root, mut config) = github_setup();
+    let retained = "input/former-cache/projr/v1.2.3/.previous-attempt-0123456789abcdefghijklmn";
+    fs::create_dir_all(root.join(retained)).unwrap();
+    fs::write(root.join(retained).join("failed"), "discarded").unwrap();
     let expected = fs::read(root.join("input/data.csv")).unwrap();
     success(invoke(&root, None, &server).arg("build").output().unwrap());
     let namespace = namespace(&root);
@@ -283,6 +286,8 @@ fn actual_configured_github_cas_refs_fresh_restore_and_failure_preservation() {
             .unwrap(),
     );
     assert_eq!(fs::read(fresh.join("input/data.csv")).unwrap(), expected);
+    assert!(!fresh.join(retained).exists());
+    assert!(root.join(retained).join("failed").is_file());
     assert!(fresh.join("input/empty").is_dir());
     success(
         invoke(&fresh, None, &server)

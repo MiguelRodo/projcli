@@ -672,6 +672,66 @@ fn rejected_real_push_preserves_successful_local_release_and_skips_next_dev_bump
 }
 
 #[test]
+fn retry_keeps_failed_outputs_private_in_a_git_tracked_cache() {
+    let fixture = Fixture::new(false);
+    let root = &fixture.root;
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap().replace(
+        "cache: {path: cache}",
+        "cache: {path: cache, projr: true, ignore: rbuild}",
+    );
+    fs::write(config, yaml).unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        "/cache/projr/*/output/\n/cache/projr/*/manifest.csv\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("analysis.py"),
+        r#"import os
+from pathlib import Path
+out = Path('cache/projr/v1.2.4/output')
+out.mkdir(parents=True, exist_ok=True)
+if os.environ['PROJCLI_TEST_FAIL_ANALYSIS'] == '1':
+    (out / 'failed-only.csv').write_bytes(b'failed')
+    raise SystemExit(17)
+(out / 'good.csv').write_bytes(b'good')
+(out.parent / 'track.txt').write_bytes(b'track')
+"#,
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "track cache except staged outputs"]);
+    assert!(!fixture.build(true).status.success());
+    let stage = root.join("cache/projr/v1.2.4");
+    assert_eq!(
+        fs::read(stage.join("output/failed-only.csv")).unwrap(),
+        b"failed"
+    );
+
+    let retry = fixture.build(false);
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert!(
+        fs::read_dir(stage)
+            .unwrap()
+            .map(Result::unwrap)
+            .any(|entry| {
+                fs::read(entry.path().join("output/failed-only.csv"))
+                    .is_ok_and(|bytes| bytes == b"failed")
+            })
+    );
+    assert_eq!(fixture.git(&["show", "HEAD:released/good.csv"]), b"good");
+    assert_eq!(
+        fixture.text(&["ls-tree", "-r", "--name-only", "HEAD", "cache"]),
+        "cache/projr/v1.2.4/track.txt"
+    );
+}
+
+#[test]
 fn analysis_failure_is_not_publication_failure_and_changes_neither_git_reference() {
     let fixture = Fixture::new(true);
     let initial = fixture.text(&["rev-parse", "HEAD"]);
@@ -1896,7 +1956,11 @@ fn replay_analysis_can_read_the_safe_output_written_by_a_start_hook_without_a_ca
     let config = fs::read_to_string(&path)
         .unwrap()
         .replace("  cache: {path: cache}\n", "")
-        .replace("  scripts:", "  hooks: {pre: [prepare.py]}\n  scripts:");
+        // A post exclusion cannot remove a pre hook from the startup evidence.
+        .replace(
+            "  scripts:",
+            "  hooks: {pre: [prepare.py], post: ['!prepare.py']}\n  scripts:",
+        );
     fs::write(path, config).unwrap();
     let locate = "import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\n";
     fs::write(
@@ -4181,15 +4245,14 @@ fn generated_content_is_refused_on_a_destination_with_a_manifest_field() {
     );
 }
 
-#[test]
-fn package_publishes_the_r_source_tarball_built_from_the_commit() {
+fn package_fixture() -> Option<Fixture> {
     let available = Command::new("R")
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success());
     if !available {
         eprintln!("skipping: R is not available");
-        return;
+        return None;
     }
     let fixture = Fixture::new(false);
     fs::write(
@@ -4205,6 +4268,14 @@ fn package_publishes_the_r_source_tarball_built_from_the_commit() {
         "^analysis\\.py$\n^released$\n^_projr\\.yml$\n^VERSION$\n",
     )
     .unwrap();
+    Some(fixture)
+}
+
+#[test]
+fn package_publishes_the_r_source_tarball_built_from_the_commit() {
+    let Some(fixture) = package_fixture() else {
+        return;
+    };
     let delivery = fixture.with_local_content("[package]");
     let result = fixture.build(false);
     assert!(
@@ -4225,6 +4296,78 @@ fn package_publishes_the_r_source_tarball_built_from_the_commit() {
         .collect();
     assert_eq!(published, ["artpkg_1.2.4.tar.gz"]);
     assert!(!fixture.root.join(".projr/manifests/package").exists());
+}
+
+#[test]
+fn working_tree_package_omits_retained_outputs_even_after_switching_caches() {
+    let Some(fixture) = package_fixture() else {
+        return;
+    };
+    let root = &fixture.root;
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "cache: {path: cache}",
+            "cache: {path: cache, projr: true, ignore: git}",
+        )
+        .replace("git: {commit: true, push: false}", "git: false");
+    fs::write(config, yaml).unwrap();
+    fs::write(
+        root.join(".Rbuildignore"),
+        "^cache/projr/[^/]+/output($|/)\n",
+    )
+    .unwrap();
+    let delivery = fixture.with_local_content("[package]");
+    let head = fixture.text(&["rev-parse", "HEAD"]);
+    assert!(!fixture.build(true).status.success());
+    let stage = root.join("cache/projr/v1.2.4");
+    fs::rename(
+        stage.join("output/results.csv"),
+        stage.join("output/failed-only.csv"),
+    )
+    .unwrap();
+    fs::write(stage.join("keep.txt"), "keep").unwrap();
+    let old = root.join("old-cache/projr/v1.2.3/.previous-attempt-0123456789abcdefghijklmn/output");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("old.csv"), "old").unwrap();
+
+    let retry = fixture.build(false);
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(fixture.text(&["rev-parse", "HEAD"]), head);
+    assert!(
+        fs::read_dir(stage)
+            .unwrap()
+            .map(Result::unwrap)
+            .any(|entry| entry.path().join("output/failed-only.csv").is_file())
+    );
+    assert!(old.join("old.csv").is_file());
+    let listing = fixture
+        .command("R")
+        .args([
+            "--vanilla",
+            "--slave",
+            "-e",
+            "writeLines(untar(commandArgs(TRUE)[1], list = TRUE, tar = 'internal'))",
+            "--args",
+        ])
+        .current_dir(&delivery)
+        .arg("package/v1.2.4/artpkg_1.2.4.tar.gz")
+        .output()
+        .unwrap();
+    assert!(
+        listing.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listing.stderr)
+    );
+    let members = String::from_utf8(listing.stdout).unwrap();
+    assert!(members.contains("cache/projr/v1.2.4/keep.txt"), "{members}");
+    assert!(!members.contains(".previous-attempt-"), "{members}");
+    assert!(!members.contains("/output/results.csv"), "{members}");
 }
 
 /// Force a real post-push send failure without depending on Unix permissions.

@@ -1,5 +1,6 @@
 //! Projr-compatible build inventories, independent of CAS remote objects.
 //! MD5 is retained for compatibility, not used as a security/authenticity proof.
+use crate::path_safety::SnapshotScope;
 use anyhow::Context;
 use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
@@ -130,7 +131,7 @@ pub(crate) fn inventory_directory(
     directory: &Utf8Path,
     cache: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    inventory(directory, cache, true)
+    inventory(directory, cache, true, SnapshotScope::Explicit)
 }
 
 /// Read an existing directory. Absence, including disappearance before enumeration, is an error.
@@ -138,19 +139,21 @@ pub(crate) fn inventory_required(
     directory: &Utf8Path,
     cache: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    inventory(directory, cache, false)
+    inventory(directory, cache, false, SnapshotScope::Explicit)
 }
 
 fn inventory(
     directory: &Utf8Path,
     cache: bool,
     allow_missing: bool,
+    scope: SnapshotScope,
 ) -> anyhow::Result<Vec<(String, String)>> {
     fn visit(
         root: &Utf8Path,
         path: &Utf8Path,
         cache: bool,
         allow_missing: bool,
+        scope: SnapshotScope,
         files: &mut Vec<(String, String)>,
         buffer: &mut [u8],
     ) -> anyhow::Result<()> {
@@ -186,7 +189,9 @@ fn inventory(
                 .file_type()
                 .with_context(|| format!("Cannot inspect manifest source type {child}"))?;
             if ty.is_dir() {
-                visit(root, &child, cache, false, files, buffer)?;
+                if !scope.excludes(child.as_std_path()) {
+                    visit(root, &child, cache, false, scope, files, buffer)?;
+                }
             } else {
                 anyhow::ensure!(
                     ty.is_file(),
@@ -218,6 +223,7 @@ fn inventory(
         directory,
         cache,
         allow_missing,
+        scope,
         &mut files,
         &mut buffer,
     )?;
@@ -235,7 +241,14 @@ pub fn capture_directory(
     version: &str,
     cache: bool,
 ) -> anyhow::Result<Vec<ManifestRow>> {
-    let mut files = inventory_directory(directory, cache)?;
+    capture_rows(label, version, inventory_directory(directory, cache)?)
+}
+
+fn capture_rows(
+    label: &str,
+    version: &str,
+    mut files: Vec<(String, String)>,
+) -> anyhow::Result<Vec<ManifestRow>> {
     if files.is_empty() {
         files.push((String::new(), String::new()));
     }
@@ -318,11 +331,15 @@ pub(crate) fn capture_build(
         if (label.to_ascii_lowercase().starts_with("raw") || cache) != pre {
             continue;
         }
-        rows.extend(capture_directory(
+        rows.extend(capture_rows(
             label,
-            &config.get_path(root, label)?,
             version,
-            cache,
+            inventory(
+                &crate::path_safety::build_source(&config.get_path(root, label)?)?,
+                cache,
+                true,
+                SnapshotScope::Build,
+            )?,
         )?);
     }
     Ok(rows)
