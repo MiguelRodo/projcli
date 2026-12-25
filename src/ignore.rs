@@ -512,7 +512,7 @@ fn sync_ignore_block(
     starter: &[&str],
     rules: Option<&[String]>,
 ) -> anyhow::Result<()> {
-    let existing = if path.exists() {
+    let existing = if path.try_exists()? {
         Some(crate::fs_utils::read_managed_text(path)?)
     } else {
         None
@@ -573,7 +573,15 @@ fn sync_ignore_block(
             updated.push_str(text);
         }
     }
-    if existing.is_some() {
+    write_ignore_file(path, updated, existing.is_some())
+}
+
+fn write_ignore_file(
+    path: &camino::Utf8Path,
+    updated: String,
+    existing: bool,
+) -> anyhow::Result<()> {
+    if existing {
         crate::fs_utils::replace_managed_file(path, updated)
     } else {
         crate::fs_utils::write_managed_file(path, updated)
@@ -738,18 +746,20 @@ fn format_unignore_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String
 /// A manual edit keeps the byte-order mark and uses only validated marker positions.
 #[derive(Default)]
 struct ManualLines {
+    existing: bool,
     has_bom: bool,
     lines: Vec<String>,
     block: Option<(usize, usize)>,
 }
 
 fn manual_lines(path: &camino::Utf8Path) -> anyhow::Result<ManualLines> {
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(ManualLines::default());
     }
     let original = crate::fs_utils::read_managed_text(path)?;
     let parsed = ignore_lines(path, &original)?;
     Ok(ManualLines {
+        existing: true,
         has_bom: parsed.text.len() != original.len(),
         block: managed_block(&parsed.lines, path)?,
         lines: parsed.lines.into_iter().map(str::to_owned).collect(),
@@ -758,6 +768,7 @@ fn manual_lines(path: &camino::Utf8Path) -> anyhow::Result<ManualLines> {
 
 fn write_manual_lines(
     path: &camino::Utf8Path,
+    existing: bool,
     has_bom: bool,
     lines: &[String],
 ) -> anyhow::Result<()> {
@@ -768,7 +779,7 @@ fn write_manual_lines(
     if !content.ends_with('\n') {
         content.push('\n');
     }
-    crate::fs_utils::write_managed_file(path, content)
+    write_ignore_file(path, content, existing)
 }
 
 /// Appends entries to an ignore file outside the managed block.
@@ -781,6 +792,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
     }
 
     let ManualLines {
+        existing,
         has_bom,
         mut lines,
         block,
@@ -808,7 +820,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
         lines.push(String::new());
         lines.extend(tail);
     }
-    write_manual_lines(path, has_bom, &lines)
+    write_manual_lines(path, existing, has_bom, &lines)
 }
 
 /// Appends manual `remove` entries below the managed block, creating it if absent.
@@ -818,71 +830,36 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
     }
 
     let ManualLines {
+        existing,
         has_bom,
-        lines: content_lines,
+        mut lines,
         block,
     } = manual_lines(path)?;
-    let mut new_lines = Vec::new();
-    let mut added_any = false;
-
-    match block {
-        Some((_, idx)) => {
-            new_lines.extend_from_slice(&content_lines[..=idx]);
-
-            // Check what lines exist below the end marker
-            let mut lower_lines = content_lines[idx + 1..].to_vec();
-
-            // Deduplicate new ignores against lines already present below the marker
-            for ignore in ignores {
-                if !lower_lines.contains(ignore) {
-                    lower_lines.push(ignore.clone());
-                    added_any = true;
-                }
-            }
-
-            if !lower_lines.is_empty()
-                && new_lines.last().map(|s| s.as_str()) != Some("")
-                && lower_lines.first().map(|s| s.as_str()) != Some("")
-            {
-                // Connection formatting lines can be wired here if needed
-            }
-
-            new_lines.extend(lower_lines);
+    let below = if let Some((_, end)) = block {
+        end + 1
+    } else {
+        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+            lines.pop();
         }
-        None => {
-            // No managed block exists at all
-            new_lines.extend(content_lines.clone());
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(START_MARKER.to_owned());
+        lines.push(END_MARKER.to_owned());
+        lines.len()
+    };
 
-            // Remove trailing empty lines at end of file
-            while let Some(last) = new_lines.last() {
-                if last.trim().is_empty() {
-                    new_lines.pop();
-                } else {
-                    break;
-                }
-            }
-
-            if !new_lines.is_empty() {
-                new_lines.push("".to_string());
-            }
-
-            new_lines.push(START_MARKER.to_string());
-            new_lines.push(END_MARKER.to_string());
-
-            for ignore in ignores {
-                if !new_lines.contains(ignore) {
-                    new_lines.push(ignore.clone());
-                    added_any = true;
-                }
-            }
+    // A later managed Git rule can override an exception above the block.
+    let before = lines.len();
+    for ignore in ignores {
+        if !lines[below..].contains(ignore) {
+            lines.push(ignore.clone());
         }
     }
-
-    if !added_any {
+    if lines.len() == before {
         return Ok(());
     }
-
-    write_manual_lines(path, has_bom, &new_lines)
+    write_manual_lines(path, existing, has_bom, &lines)
 }
 
 /// Adds exclusions above the managed block. Only a matching entry above
@@ -960,7 +937,8 @@ pub fn add_manual_ignores(
 }
 
 /// Appends patterns for `paths` below the managed block in the selected ignore
-/// files at `project_root`. Existing rules stay in place. Missing files are
+/// files at `project_root`. Only duplicates below the end marker are skipped.
+/// Existing rules stay in place. Missing files are
 /// created, except that `.Rbuildignore` is skipped without a root `DESCRIPTION`.
 ///
 /// Git treats `!path` as an exception if parent directories are visible.

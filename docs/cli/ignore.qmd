@@ -1,7 +1,8 @@
 # `proj ignore`
 
 Choose which project paths Git or R package builds should exclude. Existing
-user-written rules are preserved outside the managed block.
+user-written rules are preserved outside the managed block. Editing an
+ignore file leaves hard-linked backups unchanged.
 
 ## `proj ignore add`
 
@@ -20,7 +21,9 @@ The command rejects Git rules that would create another managed marker.
 
 ## `proj ignore remove`
 
-Appends patterns below the managed block. Existing rules stay in place.
+Appends patterns below the managed block, creating the block if needed.
+Only matching patterns below the end marker count as duplicates.
+Existing rules stay in place.
 A successful command does not guarantee that Git tracks a file or that an R
 source package includes it. With `--type rbuild` or the default `all`, the
 command explains how R treats `!` even when it skips `.Rbuildignore`.

@@ -1385,7 +1385,10 @@ bare CR in `.Rbuildignore`, reject bare CR in `.gitignore` and reject NUL in
 either file. Manual edits retain a leading byte-order mark and use LF on write.
 Both manual commands check marker pairing before editing each file. Manual add
 checks for duplicates only above the start marker so a managed rule can also
-be kept permanently outside the block.
+be kept permanently outside the block. Manual remove checks only below the
+end marker, including when creating the block, so later managed rules do
+not override requested Git exceptions. Manual and automatic edits replace
+existing files while preserving the original bytes of hard-linked backups.
 
 
 Production builds and directory initialization refresh the managed Git ignore

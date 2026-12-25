@@ -215,6 +215,16 @@ claim one.
   A Git rule matching a marker could now duplicate it, so manual add
   rejects those rules and a test covers both marker lines.
   Verification of the fixes remains pending.
+- **Round 4 review.** CI snapshot 1053 reproduced two failures in
+  `tests/test_ignore_managed_block.rs`. Manual add altered the bytes of a
+  hard-linked backup. Manual remove left `_tmp/keep.txt` ignored after
+  refresh when a byte-order mark and the same exception preceded the new
+  block. Both commands now share automatic refresh’s guarded replacement
+  for existing files. Remove checks for duplicates only below the end
+  marker, whether new or existing. The regression uses local Git to check
+  both exceptions and an ignored sibling, then checks repeated removal
+  leaves identical bytes. These are local safeguards. Verification of the
+  fixes and comparison with native projr remain pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
