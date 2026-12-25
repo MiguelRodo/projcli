@@ -418,7 +418,10 @@ claim one.
   Linux CI run 1095 on `c4a5ab68` reproduced both failures in
   `retry_archive_refuses_a_missing_or_inconsistent_destination_group` and
   `retry_archive_requires_original_history_even_if_the_tables_are_absent`.
-  The former also checks duplicate groups in the correction.
+  The former also checks duplicate groups in the correction. CI run 1107
+  on `604b17ce` stopped at compile time because tuple equality required
+  receipt names to live for the entire program. The shared iterator now
+  lets callers choose the borrow lifetime for the provider names.
 - **Unverified.** The correction awaits CI. Comparative R execution and GitHub
   retry remain separate. Completed sends rely on metadata, without rehashing data.
 

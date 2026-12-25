@@ -40,10 +40,9 @@ pub(crate) enum State {
 }
 
 /// Nonempty provider groups in the order used to record and retry sends.
-pub(crate) fn groups(local: usize, github: usize) -> impl Iterator<Item = (&'static str, usize)> {
-    [("ordinary_local", local), ("github_release", github)]
-        .into_iter()
-        .filter(|(_, targets)| *targets > 0)
+pub(crate) fn groups<'a>(local: usize, github: usize) -> impl Iterator<Item = (&'a str, usize)> {
+    let groups: [(&'a str, usize); 2] = [("ordinary_local", local), ("github_release", github)];
+    groups.into_iter().filter(|(_, targets)| *targets > 0)
 }
 
 /// One provider operation of the build's publication plan.
