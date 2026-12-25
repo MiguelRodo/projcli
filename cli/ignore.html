@@ -584,11 +584,11 @@ ul.task-list li input[type="checkbox"] {
 
 <section id="proj-ignore" class="level1">
 <h1><code>proj ignore</code></h1>
-<p>Choose which project paths Git or R package builds should exclude. Existing user-written rules are preserved outside the managed block.</p>
+<p>Choose which project paths Git or R package builds should exclude. Existing user-written rules are preserved outside the managed block. Editing an ignore file leaves hard-linked backups unchanged. Both commands keep lines containing only spaces. In <code>.Rbuildignore</code>, even a single space matches paths such as <code>inst/private notes.txt</code>.</p>
 <section id="proj-ignore-add" class="level2">
 <h2 class="anchored" data-anchor-id="proj-ignore-add"><code>proj ignore add</code></h2>
 <p>Manually appends one or more raw file or directory paths to the project ignore files.</p>
-<p>Unlike automatic configurations driven by <code>_projr.yml</code>, these manual entries represent permanent, user-specified exclusions and are placed strictly <em>above</em> the managed <code># Start of projr section</code> line.</p>
+<p>The command places exclusions above <code># Start of projr section</code>. It skips a rule already present above that marker. If the rule appears only inside the block, adding it creates a manual copy that survives the next refresh. The command rejects Git rules that would create another managed marker.</p>
 <section id="arguments-flags" class="level3">
 <h3 class="anchored" data-anchor-id="arguments-flags">Arguments &amp; Flags</h3>
 <ul>
@@ -600,7 +600,7 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="proj-ignore-remove" class="level2">
 <h2 class="anchored" data-anchor-id="proj-ignore-remove"><code>proj ignore remove</code></h2>
-<p>Appends patterns below the managed block. Existing rules stay in place. A successful command does not guarantee that Git tracks a file or that an R source package includes it. With <code>--type rbuild</code> or the default <code>all</code>, the command explains how R treats <code>!</code> even when it skips <code>.Rbuildignore</code>.</p>
+<p>Appends patterns below the managed block, creating the block if needed. Only matching patterns below the end marker count as duplicates. Existing rules stay in place. A successful command does not guarantee that Git tracks a file or that an R source package includes it. With <code>--type rbuild</code> or the default <code>all</code>, the command explains how R treats <code>!</code> even when it skips <code>.Rbuildignore</code>.</p>
 <ul>
 <li><strong>Git</strong> recognises <code>!</code> as an exception. For example, run <code>proj ignore remove --type git notes.txt</code> to append <code>!notes.txt</code>. If a parent directory is ignored, add exceptions for the parents too. Check with <code>git check-ignore -v notes.txt</code> and use <code>git add</code> to start tracking.</li>
 <li><strong>R</strong> excludes a path if any exclusion matches. <code>proj ignore remove --type rbuild notes.txt</code> writes <code>^!notes\.txt$</code>. This can exclude a file named <code>!notes.txt</code> and cannot undo <code>^notes\.txt$</code>. Narrow or remove each matching manual rule. For a configured directory, adjust its <code>ignore</code> setting in <code>_projr.yml</code> and refresh the managed block with <code>proj init directories</code>. Check the contents of the resulting <a href="https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Building-package-tarballs">R source package</a> after running <code>R CMD build .</code>.</li>
@@ -633,8 +633,11 @@ ul.task-list li input[type="checkbox"] {
 _tmp/**
 
 # End of projr section</code></pre>
-<p>Inside the block, configured directory rules come first, then a blank line, then other automatic rules (project metadata and planned render outputs). Any start line beginning <code># Start of projr section</code> followed by <code>:</code> and optional text is recognised and kept as written; a comment such as <code># Start of projr section example</code> is an ordinary rule. Repeated, unpaired or reversed markers fail without rewriting the file.</p>
-<p>projcli replaces only the content inside the block. Existing rules outside it are preserved. Manual add entries go before the block; manual remove entries go after it.</p>
+<p>Inside the block, configured directory rules come first, then a blank line, then other automatic rules (project metadata and planned render outputs). Any start line beginning <code># Start of projr section</code> followed by <code>:</code> and optional text is recognised and kept as written; a comment such as <code># Start of projr section example</code> is an ordinary rule. Automatic refresh and both manual commands reject repeated, unpaired or reversed markers without rewriting that file.</p>
+<p>Automatic updates keep your lines and the marker comments byte for byte, including mixed line endings, a leading UTF-8 byte-order mark and a missing final newline. New lines use the first line ending found, or LF in a new file. If the rules already match, projcli leaves the file untouched. A NUL byte stops the update so you can check the file encoding.</p>
+<p>Git needs LF or CRLF to separate rules. If a carriage return (CR) appears without a following LF in <code>.gitignore</code>, automatic and manual updates stop and leave the file untouched. Convert its line endings to LF or CRLF and retry. This check does not apply to <code>.Rbuildignore</code>. There, projcli uses CRLF at a join if a bare CR and a separate LF would otherwise merge and lose the blank line.</p>
+<p>Automatic refresh checks generated rules and manual commands check supplied paths for CR, LF or NUL before updating either file.</p>
+<p>Manual commands recognise the same markers even when <code>.Rbuildignore</code> uses bare CR. They keep a leading byte-order mark and write LF line endings when adding entries. Manual add entries go before the block and manual remove entries go after it.</p>
 <section id="starter-defaults" class="level3">
 <h3 class="anchored" data-anchor-id="starter-defaults">Starter defaults</h3>
 <p>When a <code>.gitignore</code> has no managed block yet, directory initialization, a production build, or a build or preview that writes the starter configuration first writes projr’s editable defaults, then the empty block, then the file’s existing lines, so your later exceptions (such as <code>!.vdoc.keep</code>) still win. Only defaults missing from the file are added:</p>
