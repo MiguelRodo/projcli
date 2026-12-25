@@ -9,6 +9,12 @@ SATVILab/projr@5f915ef `R/source.R`, `R/restore-repo.R`, with 6acb9b8's
 `remote`). Production builds run the same fetch for `build.source` before their
 start hooks; see [Raw-input sources](../configuration.qmd#raw-input-sources).
 
+On the development branch, keep the system temporary directory outside each
+selected fetch destination. The source planner checks this before staging
+downloads, even with `hash: false`. Otherwise a private download could make
+an empty input look populated to `if-empty`. The check also applies to
+`build.source`. The separate `--version current` restore path is unchanged.
+
 ## proj source
 
 ```bash

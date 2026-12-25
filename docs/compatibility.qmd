@@ -135,6 +135,16 @@ claim one.
   when output is enabled. The ordinary local regression checks an unchanged
   catalogue and version, Unix temporary-directory aliases, and an inactive
   destination. Post-fix verification is pending.
+- **Round 5.** On `da50381`, a loopback download into an unhashed raw
+  directory satisfied its own `if-empty` check. The build ran its pre-hook
+  without installing the file. A second preview with temporary storage in a
+  retained include destination failed after its pre-hook. Both sibling
+  controls passed. The build now checks include sources and reserved paths
+  before planning fetches. The shared source planner rejects temporary storage
+  under selected fetch destinations before creating its workspace.
+  `tests/test_source_url.rs` checks rejection before a request for both
+  `source` and `build`, plus a successful sibling. `tests/test_manifest_csv.rs`
+  checks pre-hook rejection on a repeat preview. Post-fix runs are pending.
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
   The guard compares canonical paths. It cannot detect another mount of a
   subdirectory under a different path or control temporary files created by

@@ -255,15 +255,20 @@ build: {scripts: [], git: false, hooks: {pre: [start.py]}}
 }
 
 #[test]
-fn staged_includes_check_only_the_selected_sources_before_private_writes() {
+fn staged_includes_check_sources_and_reserved_destinations_before_private_writes() {
     for (mode, version) in [("build", "v1.2.4"), ("build-dev", "v1.2.3-4")] {
         for label in ["raw", "output-data", "docs"] {
             let temporary = tempfile::tempdir().unwrap();
             let root = temporary.path().canonicalize().unwrap();
             fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
             fs::write(root.join("_projr.yml"), format!(
-                "directories:\n  {label}: {{path: input}}\n  output: {{path: final, include: {label}}}\nbuild: {{scripts: [], git: false, output_run: false}}\ndev: {{scripts: []}}\n"
+                "directories:\n  {label}: {{path: input}}\n  output: {{path: final, include: {label}}}\nbuild: {{scripts: [], git: false, output_run: false}}\ndev: {{scripts: [], hooks: {{pre: [hook.py]}}}}\n"
             )).unwrap();
+            fs::write(
+                root.join("hook.py"),
+                "from pathlib import Path\nPath('ran').touch()\n",
+            )
+            .unwrap();
             let stage = root.join(".projr").join(version);
             let source = if label == "raw" {
                 root.join("input")
@@ -292,6 +297,15 @@ fn staged_includes_check_only_the_selected_sources_before_private_writes() {
             fs::create_dir(&sibling).unwrap();
             success(run(&sibling));
             assert_eq!(fs::read(dest.join("sample")).unwrap(), b"ordinary");
+            if mode == "build-dev" && label == "raw" {
+                fs::remove_file(root.join("ran")).unwrap();
+                let repeat = run(&dest);
+                let error = String::from_utf8_lossy(&repeat.stderr);
+                assert!(!repeat.status.success());
+                assert!(error.contains("temporary directory overlaps"), "{error}");
+                assert!(!root.join("ran").exists());
+                assert_eq!(fs::read(dest.join("sample")).unwrap(), b"ordinary");
+            }
             assert!(!root.join("final").exists());
         }
     }

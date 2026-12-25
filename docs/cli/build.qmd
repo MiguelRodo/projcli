@@ -398,7 +398,9 @@ input, staging and publication trees**. For example, use a private temporary
 directory under your home folder if it lies outside those trees.
 
 On the development branch, builds and previews stop before hooks if the
-temporary directory is inside a source selected for an output include.
+temporary directory equals or lies inside an output include source, a reserved
+include destination or a selected `build.source` fetch destination. This includes
+destinations retained from an earlier preview and inputs with `hash: false`.
 Previews and builds with `output_run: false` copy raw inputs from their
 configured paths and managed outputs and docs from the selected version’s
 staging tree. Production builds also check sources selected for inventory,

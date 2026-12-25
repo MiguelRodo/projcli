@@ -1112,6 +1112,11 @@ pub(crate) fn plan(
         .collect::<Result<Vec<_>>>()?;
     get::check_destinations(Some(root), &paths, &[])
         .context("build.source selects overlapping or protected directories")?;
+    // A download under a destination would count as local data on the next cue check.
+    let check = crate::path_safety::temporary_directory_check()?;
+    for path in &paths {
+        check(path)?;
+    }
     let (guard, workspace) = get::workspace()?;
     let context = Planning {
         credentials,
