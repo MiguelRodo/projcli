@@ -7200,3 +7200,61 @@ retry must complete in that same project.
   stopped before any writes. Selecting the directory explicitly bypassed
   discovery and left a local failure record. The lifecycle diagram now
   limits the no-write guarantee to failed automatic discovery.
+
+## Sequential YAML review, round 1 (25 December 2026)
+
+- **Same.** The pinned [projr 0.27.0 selector](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L136-L202)
+  and [directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L155-L182)
+  support `@scripts` and suffixed directory references. The CLI now resolves
+  those labels for script and hook includes and exclusions. A missing label
+  fails before hooks. Only the suffix can contain glob syntax.
+- **Different.** The CLI keeps project-local directory roots, hook glob
+  support and legacy hook counts when the active mode has no steps.
+  A preview-only override used to merge production hook lists. With
+  `check.py` in both `pre` and `both`, production ran it twice in total
+  and replay ran it three times. Both now run it three times. Syntax
+  checks still cover the entire merged configuration.
+- **Replay.** [Recorded selections](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
+  can include an empty list. A fenced example split the release before
+  that list and allowed an early hook to run. Release and section readers
+  now share the fence rules. The streaming release lookup uses them too.
+- **Ponytail review.** All three failures reproduced on `bd738918` in
+  disposable Git projects. The raw hook existence check mistook labels
+  for literal paths. The shared hook matcher now checks the resolved
+  location, retaining the missing-file guard for bracketed filenames.
+  The label tests also cover brackets in a directory, undeclared labels
+  in exclusions and suffixes that could escape the group.
+- **Evidence boundary.** The saved Linux binary reproduced all three
+  cases before the fixes. The macOS checkout fixture passed a symlinked
+  temporary parent on that revision. It now resolves the parent first.
+  The focused Linux rerun, native comparison and macOS rerun are pending
+  at this commit. No released or installed binary changed.
+- **First integrated run.** Combined source `efff270` passed 971 tests on
+  Ubuntu (10 ignored), including all three review regressions. Pinned
+  acceptance also passed. On Windows, the script group fixture recorded
+  `nested/b` then `a` with CRLF. Its assertion expected LF. The test now
+  compares the ordered lines, as the adjacent group fixture does.
+  The Windows rerun is pending. This change affects only test evidence.
+
+## Sequential YAML review, round 2 (25 December 2026)
+
+- **Same.** [projr 0.27.0 sorts each script include by path bytes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L194-L227).
+  The shared resolver compares complete UTF-8 paths with `/` separators.
+  The common directory prefix leaves the relative order unchanged.
+  This puts `model-prep/run.py` before `model/run.py`. Explicit include
+  order and pipeline declaration order stay intact.
+- **CLI decisions.** Directory exclusions remove every descendant by path
+  prefix. Actual script globs retain the leading-dot rule. Hook globs
+  remain a CLI extension. Includes, exclusions and discovery escape
+  existing literal hook paths. A single star in a hook exclusion stays
+  within one directory, as it does for includes.
+- **Ponytail review.** Disposable plain-path fixtures on `bd73891` ran
+  hidden scratch code, selected `check1.py` for `check[1].py`, skipped
+  the nested hook and ran the model before preparation. The saved
+  label-aware ordering prototype reproduced the first three failures
+  with mapped paths. Its six paired native ordering traces matched.
+  Only the focused sort from `fce3968` carries over from that prototype.
+- **Pending.** The new `test_script_groups` cases exercise directory
+  exclusion, the two bracketed hook selections, discovery, shallow
+  exclusion and nested ordering. Formatting and diff checks are local.
+  This revision awaits integrated CI. No new native or release claim.

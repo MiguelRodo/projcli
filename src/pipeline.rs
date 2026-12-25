@@ -470,33 +470,32 @@ pub fn plan(
             argument.is_none() && scripts.is_none(),
             "Cannot combine YAML steps with --pipeline or --scripts"
         );
+    }
+    let steps = if dev { config.dev.steps.as_ref() } else { None }.or(config.build.steps.as_ref());
+    if let Some(Steps(entries)) = steps {
         let explicit = !dev || config.dev.steps.is_some();
-        let steps =
-            if dev { config.dev.steps.as_ref() } else { None }.or(config.build.steps.as_ref());
         let mut names = Vec::new();
         let mut selected = Vec::new();
         let mut pipelines = Vec::new();
         let mut inline = Vec::new();
         let mut includes = 0;
-        if let Some(Steps(entries)) = steps {
-            for entry in entries {
-                match entry {
-                    Step::Script(value) => {
-                        includes += usize::from(!value.starts_with('!'));
-                        inline.push(value.clone());
-                    }
-                    Step::Pipelines(patterns) => {
-                        for name in resolve(&config.pipelines, patterns, "steps")? {
-                            if names.contains(&name) {
-                                continue;
-                            }
-                            let pipeline = config.pipelines.get(&name).unwrap();
-                            if explicit {
-                                selected.push(pipeline);
-                            }
-                            pipelines.push((includes, pipeline.clone()));
-                            names.push(name);
+        for entry in entries {
+            match entry {
+                Step::Script(value) => {
+                    includes += usize::from(!value.starts_with('!'));
+                    inline.push(value.clone());
+                }
+                Step::Pipelines(patterns) => {
+                    for name in resolve(&config.pipelines, patterns, "steps")? {
+                        if names.contains(&name) {
+                            continue;
                         }
+                        let pipeline = config.pipelines.get(&name).unwrap();
+                        if explicit {
+                            selected.push(pipeline);
+                        }
+                        pipelines.push((includes, pipeline.clone()));
+                        names.push(name);
                     }
                 }
             }
@@ -505,7 +504,7 @@ pub fn plan(
             scripts_placement: (!names.is_empty()).then_some(Placement::Steps),
             hooks_placement: (explicit && !names.is_empty()).then_some(Placement::InlineFirst),
             names,
-            scripts: steps.map(|_| inline),
+            scripts: Some(inline),
             hooks: combined_hooks(&inline_hooks, &selected, true),
             step_pipelines: Some(pipelines),
         });

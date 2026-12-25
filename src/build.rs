@@ -460,7 +460,7 @@ pub fn build_project_with_policies(
         }
         let mut resolved_files =
             crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
-                let mut files = resolve_fallback_scripts(project_root, &all_hooks)?;
+                let mut files = resolve_fallback_scripts(project_root, &all_hooks, &config)?;
                 if quarto_exists || bookdown_exists {
                     files.retain(|file| !crate::engines::is_document(file));
                 }
@@ -515,50 +515,7 @@ pub fn build_project_with_policies(
         }
 
         // Upfront check for hooks
-        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &raw_hooks)?;
-
-        for expected_hook in raw_hooks.iter() {
-            if expected_hook.starts_with('!') {
-                continue;
-            } // Exclusions not validated directly here
-            let mut found = false;
-            // Simple validation: Ensure explicitly asked scripts/hooks map to at least one file.
-            // It's covered by `resolve_explicit_scripts` failing on glob error, but we want to fail fast if explicitly missing.
-            for h in &resolved_hooks {
-                if h.as_str()
-                    .contains(&expected_hook.replace('/', std::path::MAIN_SEPARATOR_STR))
-                {
-                    found = true;
-                    break;
-                }
-            }
-            let target_pattern = project_root.join(expected_hook);
-            if !found
-                && !target_pattern.exists()
-                && !target_pattern.parent().map(|p| p.exists()).unwrap_or(true)
-            {
-                // Best effort check for explicitly missed files
-            }
-        }
-
-        // Fail fast if explicit targets are missing entirely (hooks or scripts without globs)
-        let check_explicit_missing = |items: &[String]| -> anyhow::Result<()> {
-            for item in items {
-                if item.starts_with('!') || item.contains('*') || item.contains('?') {
-                    continue;
-                }
-                let p = project_root.join(item);
-                if !p.exists() {
-                    anyhow::bail!(
-                        "Explicitly defined script or hook file '{}' does not exist",
-                        item
-                    );
-                }
-            }
-            Ok(())
-        };
-
-        check_explicit_missing(&raw_hooks)?;
+        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &raw_hooks, &config)?;
 
         if quarto_exists
             && bookdown_exists
@@ -1431,7 +1388,7 @@ pub fn build_project_with_policies(
                     .into_iter()
                     .flatten()
                 {
-                    for hook in resolve_explicit_scripts(project_root, hooks)? {
+                    for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
                         execute_script(
                             project_root,
                             &hook,
@@ -1836,7 +1793,7 @@ pub fn build_project_with_policies(
                 .into_iter()
                 .flatten()
             {
-                for hook in resolve_explicit_scripts(project_root, hooks)? {
+                for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
                     execute_script(
                         project_root,
                         &hook,
@@ -2550,11 +2507,12 @@ pub(crate) fn startup_hooks(
     root: &camino::Utf8Path,
     plan: &crate::pipeline::Plan,
     entries: &[String],
+    config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    let protected = resolve_explicit_scripts(root, entries)?;
+    let protected = resolve_explicit_scripts(root, entries, config)?;
     if plan.step_pipelines.is_some() && entries.iter().any(|entry| entry.starts_with('!')) {
         for phase in [&plan.hooks.pre, &plan.hooks.post].into_iter().flatten() {
-            for path in resolve_explicit_scripts(root, phase)? {
+            for path in resolve_explicit_scripts(root, phase, config)? {
                 anyhow::ensure!(
                     protected.contains(&path),
                     "Hook exclusion hides an active hook from startup checks: {path}"
@@ -2565,7 +2523,7 @@ pub(crate) fn startup_hooks(
     Ok(protected)
 }
 
-/// Evaluates Path A: Explicit Configuration via `build.scripts`.
+/// Resolve hook files with the active configuration and require a match for each include.
 ///
 /// Supports exclusion globs starting with `!`, strictly matches root documents when no sub-directory
 /// prefix is provided, and captures valid formats under sub-directories.
@@ -2574,13 +2532,15 @@ pub(crate) fn startup_hooks(
 pub(crate) fn resolve_explicit_scripts(
     project_root: &camino::Utf8Path,
     scripts: &[String],
+    config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    resolve_hook_patterns(project_root, scripts, true)
+    resolve_hook_patterns(project_root, scripts, config, true)
 }
 
 fn resolve_hook_patterns(
     project_root: &camino::Utf8Path,
     scripts: &[String],
+    config: &crate::yml::ValidatedConfig,
     require_matches: bool,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     if scripts.is_empty() {
@@ -2598,11 +2558,33 @@ fn resolve_hook_patterns(
         }
     }
 
+    let glob_pattern = |value: &str, include: bool| {
+        let reference =
+            crate::script_selection::directory_reference(project_root, config, value, false)?;
+        let (base, suffix) = match &reference {
+            Some((directory, suffix)) => (directory.as_path(), suffix.as_str()),
+            None => (project_root, value),
+        };
+        let target = base.join(suffix);
+        if target.is_file() {
+            return Ok(glob::Pattern::escape(&crate::path_safety::tool_path_text(
+                &target,
+            )?));
+        }
+        // A bracket match alone cannot stand in for a missing literal hook.
+        if require_matches && include && !suffix.contains(['*', '?']) {
+            anyhow::ensure!(
+                target.exists(),
+                "Explicitly defined script or hook file '{value}' does not exist"
+            );
+        }
+        script_glob_pattern(base, suffix)
+    };
     // Validate every exclusion before enumeration, including exclusion-only lists.
     let excludes = excludes
         .iter()
         .map(|exclude| {
-            let pattern = script_glob_pattern(project_root, exclude)?;
+            let pattern = glob_pattern(exclude, false)?;
             glob::Pattern::new(&pattern)
                 .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))
         })
@@ -2611,7 +2593,7 @@ fn resolve_hook_patterns(
     // Convert patterns to absolute globbing targets
     let mut matched_files = Vec::new();
     for pattern in &includes {
-        let target_pattern = script_glob_pattern(project_root, pattern)?;
+        let target_pattern = glob_pattern(pattern, true)?;
 
         // TODO: migrate to camino
         let paths = glob::glob(&target_pattern)
@@ -2633,11 +2615,16 @@ fn resolve_hook_patterns(
     }
 
     // Preserve first-match order while excluding and deduplicating selected files.
+    // glob() always matches one component per star. Use the same rule for exclusions.
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
     let mut final_files = Vec::new();
     for file in matched_files {
         if !excludes
             .iter()
-            .any(|pattern| pattern.matches_path(file.as_std_path()))
+            .any(|pattern| pattern.matches_path_with(file.as_std_path(), options))
             && !final_files.contains(&file)
         {
             final_files.push(file);
@@ -2869,12 +2856,13 @@ fn rewrite_bookdown_yml(
 pub(crate) fn resolve_fallback_scripts(
     project_root: &camino::Utf8Path,
     hooks: &[Vec<String>],
+    config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let entries = fs::read_dir(project_root)
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        for hook in resolve_hook_patterns(project_root, group, false)? {
+        for hook in resolve_hook_patterns(project_root, group, config, false)? {
             hook_files.insert(
                 fs::canonicalize(&hook)
                     .with_context(|| format!("Cannot identify hook file {hook}"))?,

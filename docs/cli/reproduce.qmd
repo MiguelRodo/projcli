@@ -17,7 +17,8 @@ existing checks on same-commit startup evidence still apply. For a projr
 BUILDLOG, replay stops before hooks or analysis if the checkout uses ordered
 steps or the Pipeline block records any non-null `steps` value. Even
 `steps: []` can be a one-off selection that rules out the checkout's scripts.
-A missing or null field keeps the older pipeline-name behavior. Use
+A missing or null field keeps the older pipeline-name behavior. Release
+headings inside fenced Markdown examples do not start new entries. Use
 `proj reproduce checkout` to inspect an ordered build without running it.
 
 This command accepts local repositories with a tracked projcli build commit or a projr BUILDLOG entry
