@@ -78,7 +78,8 @@ pub struct ProjConfig {
     pub parameters: serde_yaml::Value,
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// projr `profile` key (default and local files only); validated when read.
+    /// Only base and local files select projr profiles. Named files may set
+    /// `profile.quarto`. Each layer is validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -319,6 +320,8 @@ pub struct BuildConfig {
     pub source: Option<Value>,
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     #[serde(default)]
     pub hooks: HooksConfig,
     /// projr `build.pipeline`: names or globs under `pipelines`, or `false`.
@@ -398,9 +401,25 @@ pub struct CiteFiles {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HooksConfig {
+    #[serde(default, deserialize_with = "hook_list")]
     pub pre: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub post: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub both: Option<Vec<String>>,
+}
+
+// Preserve literal hook paths in existing lists, including leading spaces.
+fn hook_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(Value::String(path)) => Ok(Some(vec![path])),
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 /// Production-build restrictions using projr's `build.restrictions` keys.
@@ -551,7 +570,7 @@ where
         .map(Some)
 }
 
-fn script_entry(entry: Value) -> Result<String, &'static str> {
+pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
     match entry {
         // projr trims entries (`.scripts_get_final`).
         Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
@@ -573,6 +592,8 @@ fn script_entry(entry: Value) -> Result<String, &'static str> {
 pub struct DevConfig {
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     pub hooks: Option<HooksConfig>,
     /// projr `dev.pipeline`; when omitted, development builds inherit
     /// `build.pipeline`'s scripts but not its hooks.
@@ -673,26 +694,52 @@ fn deserialize_explicit_bool<'de, D: serde::Deserializer<'de>>(
 
 /// Defines auto-generated ignore rules applied to tracked directories.
 ///
-/// Can either be a single string rule or a list of multiple target platforms
-/// (e.g. `["git", "rbuild"]`).
-///
-/// # Errors
-///
-/// Standard fallback occurs dynamically if untagged keys don't match list or string.
+/// Scalar `true` and `ignore` select both targets. Scalar `false`, `no-ignore`
+/// and `manual` select neither. Lists contain only legacy target names, checked
+/// when the project configuration is validated.
 ///
 /// ```rust
 /// use proj::yml::IgnoreConfig;
-/// let config1 = IgnoreConfig::Single("all".to_string());
-/// let config2 = IgnoreConfig::Multiple(vec!["git".to_string(), "rbuild".to_string()]);
+/// assert_eq!(serde_json::from_str::<IgnoreConfig>("false").unwrap(),
+///            IgnoreConfig::Multiple(vec![]));
 /// ```
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
-#[serde(untagged)]
+#[serde(untagged, from = "IgnoreValue")]
 pub enum IgnoreConfig {
-    /// Omitted policy; ordinary resources ignore all, script sources use generated-only Git rules.
-    #[serde(skip_deserializing)]
+    /// Use the directory's default policy, including generated-only Git rules for scripts.
     Unspecified,
+    /// One legacy target name.
     Single(String),
+    /// Legacy target names, or an empty list to suppress automatic directory rules.
     Multiple(Vec<String>),
+}
+
+/// Accepted directory policy shapes before resolving scalar aliases.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IgnoreValue {
+    Flag(bool),
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<IgnoreValue> for IgnoreConfig {
+    fn from(value: IgnoreValue) -> Self {
+        let enabled = match value {
+            IgnoreValue::Flag(flag) => flag,
+            IgnoreValue::One(name) => match name.as_str() {
+                "ignore" => true,
+                "no-ignore" | "manual" => false,
+                _ => return Self::Single(name),
+            },
+            IgnoreValue::List(names) => return Self::Multiple(names),
+        };
+        if enabled {
+            Self::Single("all".into())
+        } else {
+            Self::Multiple(Vec::new())
+        }
+    }
 }
 
 pub(crate) fn validate_clear_output(value: Option<&str>) -> anyhow::Result<()> {
@@ -713,7 +760,9 @@ pub(crate) fn validate_ignore(value: &IgnoreConfig) -> anyhow::Result<()> {
             .iter()
             .any(|allowed| value.eq_ignore_ascii_case(allowed))
     }) {
-        anyhow::bail!("Directory ignore values must be all, git, or rbuild; use [] for no ignores");
+        anyhow::bail!(
+            "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
+        );
     }
     Ok(())
 }
@@ -1281,7 +1330,8 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named profile files cannot set the `profile` key. Reading never modifies project files.
+/// Named files may set `profile.quarto`. Only base and local files may select
+/// projr profiles. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
@@ -1341,8 +1391,10 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none(),
-                "The profile key is read only from the default and local files, not from {}.",
+                layer.get("profile").is_none_or(|key| key
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
+                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1356,6 +1408,23 @@ fn load_layers(
     }
     layers.reverse();
     Ok((base_val, layers))
+}
+
+/// Read Quarto settings independently of projr selection, in active layer order.
+/// A null inherits, while an explicit empty list clears lower-priority settings.
+pub(crate) fn configured_quarto_profiles(
+    root: &Utf8Path,
+    active: &str,
+) -> anyhow::Result<Vec<String>> {
+    let (_, layers) = load_layers(Some(active), root)?;
+    for layer in layers {
+        if let Some(key) = layer.get("profile")
+            && key.get("quarto").is_some_and(|value| !value.is_null())
+        {
+            return Ok(crate::profile::parse_profile_key(key)?.quarto);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Returns the selected merged configuration without creating files or directories.
@@ -1395,7 +1464,7 @@ pub fn merged_configuration_from(
 ///
 /// Selectors are literal strings: no R expressions, dotted-path evaluation or
 /// array indexing is performed. Empty selectors return the whole parameter value;
-/// a missing key returns JSON null. Existing runtime validation and parameter
+/// an omitted block or a missing key returns JSON null. Runtime validation and parameter
 /// aliases apply. No files, ignore rules, directories or dependencies are changed.
 pub fn parameter_value_from(
     root: &Utf8Path,
@@ -1404,9 +1473,14 @@ pub fn parameter_value_from(
 ) -> anyhow::Result<Value> {
     let profiles = crate::run_context::configuration_profiles_from(root, profile)?;
     let combined = get_combined_yml(Some(&profiles.join(",")), root)?;
+    // Decoding supplies an empty map for builds, even when every layer omitted it.
+    let has_parameters = combined.get("parameters").is_some();
     let config: ProjConfig =
         serde_json::from_value(combined).context("Cannot decode selected runtime configuration")?;
     let validated = config.validate_and_resolve(root, false)?;
+    if !has_parameters {
+        return Ok(Value::Null);
+    }
     let keys: Vec<_> = keys.iter().map(String::as_str).collect();
     match get_parameter(&validated, &keys) {
         Some(value) => {
@@ -1710,6 +1784,13 @@ build:
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn scalar_and_list_hooks_preserve_literal_paths() {
+        let hooks: HooksConfig = serde_yaml::from_str("pre: ' a.py'\npost: [' a.py']").unwrap();
+        assert_eq!(hooks.pre, Some(vec![" a.py".to_string()]));
+        assert_eq!(hooks.post, hooks.pre);
     }
 
     #[test]
