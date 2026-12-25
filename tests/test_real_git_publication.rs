@@ -3621,12 +3621,17 @@ fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
     let group = receipt["destinations"][0].clone();
     assert_eq!(group["provider"], "ordinary_local");
     assert_eq!(group["targets"], 1);
+    assert_eq!(receipt["retry"]["latest"].as_array().unwrap().len(), 1);
+    assert!(receipt["retry"].get("expected_latest").is_none());
+    let mut false_completion = group.clone();
+    false_completion["state"] = "done".into();
     let mut wrong_count = group.clone();
     wrong_count["targets"] = 2.into();
     let mut wrong_provider = group.clone();
     wrong_provider["provider"] = "github_release".into();
     for groups in [
         vec![],
+        vec![false_completion],
         vec![wrong_count],
         vec![wrong_provider],
         vec![group.clone(), group],
@@ -3634,15 +3639,6 @@ fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
         receipt["destinations"] = groups.into();
         let bytes = serde_json::to_vec(&receipt).unwrap();
         fs::write(&file, &bytes).unwrap();
-        if receipt["destinations"].as_array().unwrap().is_empty() {
-            let next = fixture.build(false);
-            let diagnostic = String::from_utf8_lossy(&next.stderr);
-            assert!(!next.status.success());
-            assert!(
-                diagnostic.contains("Invalid pending receipt"),
-                "{diagnostic}"
-            );
-        }
         let refused = fixture.retry();
         assert!(
             !refused.status.success(),
@@ -3651,6 +3647,19 @@ fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
         );
         assert_eq!(fs::read(&file).unwrap(), bytes);
         assert_eq!(fs::read(&frozen).unwrap(), b"result\n84\n");
+        if receipt["destinations"].as_array().unwrap().is_empty()
+            || receipt["destinations"][0]["state"] == "done"
+        {
+            let next = fixture.build(false);
+            let diagnostic = String::from_utf8_lossy(&next.stderr);
+            assert!(!next.status.success());
+            assert!(
+                diagnostic.contains("Invalid pending receipt"),
+                "{diagnostic}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), bytes);
+            assert_eq!(fs::read(&frozen).unwrap(), b"result\n84\n");
+        }
         assert!(!delivery.join("output").exists());
         assert!(!delivery.join("BUILD-history.csv").exists());
         assert!(!delivery.join("VERSION-history.csv").exists());
