@@ -498,8 +498,8 @@ claim one.
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
 - **Different (since the Zenodo slice).** Pinned reuse also requires the
-  recorded files to match the selected names. Extracted ZIPs have the
-  limitations described above under ordinary manifest file digests.
+  recorded files to match the `path`/`extract` selection, so changing either
+  with the same `sha256` downloads again. projr keeps the earlier files.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
@@ -968,101 +968,6 @@ remain blockers to production-safety claims; arbitrary external script effects
 are outside managed rollback. No mechanical edition upgrade or CAS redesign is
 claimed. This review uses the actual Ponytail full-mode skill to prioritize root
 causes and data-preservation checks over cosmetic rewriting.
-
-## Ordinary manifest file digests (development source)
-
-- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
-  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
-  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
-  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
-  files and `R/source.R:2002–2014,2079–2088` checks local files against
-  the relevant record. Get, restore and source now apply these checks.
-  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
-- **Different.** New projcli captures still use bare MD5. Publication
-  comparisons and CAS identities are unchanged. Tagged writes by projcli
-  and live providers remain unverified here.
-- **New CLI coverage.** Replay checks raw inputs before analysis and
-  compares outputs using the recorded format per file. A Git snapshot ID
-  alone can identify a bare MD5 list locally. Tagged lists need the manifest
-  from Git or an archive. URL and published Zenodo pins follow the same
-  file check as `R/source.R:1564–1577`, retaining remote, version and
-  selection checks. Zenodo still reads metadata.
-- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
-  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
-  a corrupt second payload with both destinations preserved, offline restore
-  and source, and refusal after local edits. `tests/test_source.rs` checks
-  the previous fetch's SHA-256 against both original and edited inputs when
-  the next archive uses bare MD5. A separate two-version local probe using
-  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
-  4 of 16 cases on `df10681` and all 16 after the change.
-- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
-  each read both producers' local archives (8/8). The separate explicit
-  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
-  snapshots unverified. Those runs predate the replay and pin changes.
-- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
-  as changed, an offline URL pin retried the download, and a published
-  Zenodo pin made an extra file request. Reused the existing per-file
-  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
-  entries. `test_real_git_publication` checks tagged replay, including
-  an input list recovered by its Git snapshot ID and a rejected hook edit.
-  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
-  records, local edits and metadata-only reuse with unchanged selection.
-- **Round 2 review.** On `755f13a`, narrowing a tagged Zenodo selection
-  with `extract: true` kept an unselected CSV. Replay tried GitHub when
-  only an older local version supplied Git's tagged list. Require exact
-  names when no ZIP is extracted. Check exact-version identities before
-  looking up a missing list by project ID, then use its per-file formats.
-  `test_source_zenodo` checks removal under sync-diff. `test_source_url`
-  checks that extracted ZIPs refresh with tagged digests and preserve bare
-  MD5 reuse. The record lacks ZIP identity, so changes between extracted
-  ZIP selections can still require `cue: always` with legacy records.
-  `test_real_git_publication` covers local v1.9.0 recovery for v2.0.0,
-  rejection of a conflicting v2.0.0 identity and the post-hook input check.
-  The six focused suites passed 130 tests (3 ignored), plus 48 doctests
-  (4 ignored) and all 16 cases of the separate archive probe. These
-  fixtures use local Git and loopback HTTP only.
-- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
-  member to a direct download named `data.csv` reused the member. A
-  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
-  list. Both regressions failed locally before the fixes. The direct
-  download check now uses the URL pin or Zenodo checksum alongside the
-  saved digest. The URL and Zenodo suites cover same-name switches,
-  matching pins and a fresh download when a tagged record lacks a
-  published checksum. `test_restore_get` verifies that a conflicting
-  exact ID stops installation, the earlier list keeps its exact CRLF
-  bytes and original ID, and both payload and metadata-only repairs
-  permit offline verification. `test_manifest_store` covers an existing
-  immutable list with conflicting bytes. Seven Linux suites passed 142
-  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
-  all 16 local archive probes.
-- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
-  fixture's temporary path through the `/var` symlink. The fixture now
-  resolves its physical root before writing the project manifest. The
-  path guard is unchanged. On Linux, `test_real_git_publication` passed
-  again (65 passed, 3 ignored) and the tagged replay passed separately
-  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
-- **Ponytail review (full).** Shared the selected download and checksum
-  between reuse and transfer, and reused the installer's archive lookup.
-  Repair checks an existing project ID under the restore claim, writes
-  the missing CSV without replacing a competing file and leaves the
-  index alone. No build lifecycle order changed. Live providers and
-  cross-platform runs remain unverified for these fixes.
-- **New restore safeguard (Ponytail review, full).** The initial integration
-  wrote missing lists before verifying every payload. A corrupt
-  second payload left both lists behind. The first list remained after a
-  denied second list write or a failed VERSION write. Restore now runs
-  repairs alongside recovered rows in the installer's final step, following
-  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
-  When only lists need repair, rollback tracks the exact list paths so it
-  can leave read-only indexes untouched. `test_restore_get` covers all
-  three failures, retry and offline reuse. Seven Linux suites passed 155
-  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
-  eight local restore checks. Equivalent native failure handling remains
-  unverified. Process interruption is outside the rollback guarantee.
-- **Ponytail review (full).** Found that comparing digest strings directly
-  when a producer changes algorithms would report a false conflict. Recheck
-  touched files with the prior algorithm only when it differs. Reuse the
-  guarded inventory walker, its streaming buffer and the existing installer.
 
 ## Active configuration and unsupported fields (prepared change)
 
@@ -5676,6 +5581,48 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named Quarto settings (development source)
+
+- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
+  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
+  resolve Quarto settings independently from projr layer selection.
+  The first non-null setting wins. This supersedes the older restriction
+  on named files described in the 0.9 comparison.
+- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
+  also permits renv in projr. Projcli still refuses it.
+- **Ponytail review (full).** Resolving only the merged `profile` key could
+  lose a lower Quarto setting when a higher layer contains projr shorthand.
+  Inspect the ordered layers and freeze the selection once for the environment
+  files, run context and renderer. Replay resolves the recorded active list.
+- **Ponytail review follow-up.** At `8837d30`, three of five disposable
+  Python builds read the wrong marker. A local override still loaded draft
+  values and explicit `local` and `default` fell through to projr names.
+  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
+  by choosing files once after `_environment.local`. Parse Quarto names
+  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
+  `test_config_layout` checks the context, final variable and marker together.
+  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
+  narrower ASCII letter, digit, underscore and hyphen rule for these names.
+- **Ponytail review, round 2.** The earlier CLI failed all twelve root and
+  nested comparisons before analysis. At `075a17d` the CLI passed all twelve
+  and five environment checks. A separate probe
+  loaded draft values for a space in `QUARTO_PROFILE`, and an inherited test
+  marker masked the selected file. Clear that marker in the fixture.
+  Follow projr's raw nonempty check for both [file selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L103-L109)
+  and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
+  `test_config_layout` and the fake renderer in `test_engine_order`
+  distinguish an empty value from a single space.
+- **Ponytail review, round 3.** At `e8bf1c6`, one of eight disposable Python
+  builds chose draft because an inherited empty `QUARTO_PROFILE` blocked
+  `_environment.local`. Follow [projr's empty-value check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L197-L204)
+  for this key alone, after platform key normalization. Keep protected keys
+  excluded. Extend `test_config_layout` with local and late assignments and
+  a single-space override against a local assignment.
+- **Unverified after round 3.** `test_config_layout` covers priority, clearing,
+  inherited overrides and invalid named selections. `test_real_git_publication`
+  checks the same Quarto names during a build and Git replay. Post-change
+  runtime and platform verification pending.
+
 ## Default and always profiles (development source)
 
 - **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
@@ -5705,8 +5652,9 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Different.** Named profile files still cannot select Quarto or renv in
-  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Historical difference.** This earlier slice rejected both Quarto and renv
+  in named files. The named Quarto settings change above allows Quarto.
+  Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded
@@ -7226,6 +7174,64 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
+## Sequential YAML steps in development source (25 December 2026)
+
+This comparison uses SATVILab/projr 0.27.0
+at `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`.
+See [selection and hook order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188),
+[literal repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248),
+[project chapters](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/engines.R#L136-L156)
+and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-pipeline.R).
+
+- **Same.** `build.steps` and `dev.steps` select a complete sequence.
+  References expand where first used. A glob matches in pipeline declaration
+  order. Outer matches and exclusions span references. Each pipeline resolves
+  independently. Literal scripts may repeat. Inheriting production steps skips
+  pipeline hooks in a preview. An explicit selection adds those hooks after
+  the outer hooks, once per identical entry per phase. An empty list disables discovery.
+- **Different.** Existing scripts and pipeline keys still work as a separate
+  syntax for existing projects and their history. Mixing them or the legacy
+  selection flags with steps fails before hooks. Existing projcli glob,
+  discovery and empty-analysis protections apply. Pipeline
+  bodies consisting solely of exclusions require a plain project. Project
+  renderers need an explicit selection there to avoid combining independent
+  native discovery plans. Existing standalone output collision checks remain.
+- **New in projcli.** Production evidence binds the ordered list when present.
+  Attempts record selected pipeline names with `scripts_placement: steps`.
+  Same-commit replay checks startup evidence and evaluates the recorded
+  checkout's list. A projr BUILDLOG-only replay with steps stops before hooks
+  because pipeline names alone cannot reconstruct a one-off sequence.
+  [Projr 0.27.0 records steps even without a named pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  Replay checks both the checkout and the log. Any non-null recorded
+  `steps` value, including `[]`, prevents execution. A null or absent field
+  keeps the older name-based selection when the checkout has no steps.
+- **Ponytail review.** The startup inventory records unique paths, so the
+  production fingerprint also binds script repeats and their positions.
+  The existing pipeline hook merge combines selectors within each phase.
+  With steps, an exclusion in another phase could hide a running hook
+  from startup checks. Build and replay reject that mismatch. This does
+  not freeze matches against later changes to the filesystem or change
+  hook selection in legacy projects.
+- **Checks.** `test_pipelines` exercises inheritance, explicit selection,
+  valid same-phase exclusions and a conflicting cross-phase exclusion.
+  `test_real_git_publication` checks recorded positions, repeated scripts
+  and refusal to run unselected hooks or scripts from ordered BUILDLOGs.
+  `test_engine_order` checks repeated chapter rejection before rendering.
+- **Replay review.** In disposable Git projects, a post hook could read
+  tracked output after an empty build but replay removed it first. The
+  regression in `test_real_git_publication` covers empty `steps`, empty
+  `scripts` and discovery with no analysis. Replay now checks the engine
+  plan before both clearing managed outputs and copying staged results.
+- **Local checks before the replay correction.** The library and 20 focused
+  suites passed 309 tests with three ignored. Rustdoc passed 48 examples
+  with four ignored. All 16 paired native preview runs matched the pinned
+  plans and expected traces, including the deliberate failure and retry.
+- **Remaining scope.** One-off steps, adapters, parallel groups, stages,
+  post-output hooks and projr ordered history are separate. Native R checks
+  here exercised previews. Production and replay used Python in disposable
+  projects and local Git. Project ordering used simulated renderers. No
+  release, installed CLI update or live provider verification follows.
+
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
@@ -7274,3 +7280,282 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   stopped before any writes. Selecting the directory explicitly bypassed
   discovery and left a local failure record. The lifecycle diagram now
   limits the no-write guarantee to failed automatic discovery.
+
+## Sequential YAML review, round 1 (25 December 2026)
+
+- **Same.** The pinned [projr 0.27.0 selector](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L136-L202)
+  and [directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L155-L182)
+  support `@scripts` and suffixed directory references. The CLI now resolves
+  those labels for script and hook includes and exclusions. A missing label
+  fails before hooks. Only the suffix can contain glob syntax.
+- **Different.** The CLI keeps project-local directory roots, hook glob
+  support and legacy hook counts when the active mode has no steps.
+  A preview-only override used to merge production hook lists. With
+  `check.py` in both `pre` and `both`, production ran it twice in total
+  and replay ran it three times. Both now run it three times. Syntax
+  checks still cover the entire merged configuration.
+- **Replay.** [Recorded selections](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
+  can include an empty list. A fenced example split the release before
+  that list and allowed an early hook to run. Release and section readers
+  now share the fence rules. The streaming release lookup uses them too.
+- **Ponytail review.** All three failures reproduced on `bd738918` in
+  disposable Git projects. The raw hook existence check mistook labels
+  for literal paths. The shared hook matcher now checks the resolved
+  location, retaining the missing-file guard for bracketed filenames.
+  The label tests also cover brackets in a directory, undeclared labels
+  in exclusions and suffixes that could escape the group.
+- **Evidence boundary.** The saved Linux binary reproduced all three
+  cases before the fixes. The macOS checkout fixture passed a symlinked
+  temporary parent on that revision. It now resolves the parent first.
+  The focused Linux rerun, native comparison and macOS rerun are pending
+  at this commit. No released or installed binary changed.
+- **First integrated run.** Combined source `efff270` passed 971 tests on
+  Ubuntu (10 ignored), including all three review regressions. Pinned
+  acceptance also passed. On Windows, the script group fixture recorded
+  `nested/b` then `a` with CRLF. Its assertion expected LF. The test now
+  compares the ordered lines, as the adjacent group fixture does.
+  The Windows rerun is pending. This change affects only test evidence.
+
+## Sequential YAML review, round 2 (25 December 2026)
+
+- **Same.** [projr 0.27.0 sorts each script include by path bytes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L194-L227).
+  The shared resolver compares complete UTF-8 paths with `/` separators.
+  The common directory prefix leaves the relative order unchanged.
+  This puts `model-prep/run.py` before `model/run.py`. Explicit include
+  order and pipeline declaration order stay intact.
+- **CLI decisions.** Directory exclusions remove every descendant by path
+  prefix. Actual script globs retain the leading-dot rule. Hook globs
+  remain a CLI extension. Includes, exclusions and discovery escape
+  existing literal hook paths. A single star in a hook exclusion stays
+  within one directory, as it does for includes.
+- **Ponytail review.** Disposable plain-path fixtures on `bd73891` ran
+  hidden scratch code, selected `check1.py` for `check[1].py`, skipped
+  the nested hook and ran the model before preparation. The saved
+  label-aware ordering prototype reproduced the first three failures
+  with mapped paths. Its six paired native ordering traces matched.
+  Only the focused sort from `fce3968` carries over from that prototype.
+- **Pending.** The new `test_script_groups` cases exercise directory
+  exclusion, the two bracketed hook selections, discovery, shallow
+  exclusion and nested ordering. Formatting and diff checks are local.
+  This revision awaits integrated CI. No new native or release claim.
+
+## Sequential YAML review, round 3 (25 December 2026)
+
+- **Same selection contract.** An [ordered selection recorded by projr
+  0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
+  can be empty. A BUILDLOG-only replay must still stop before hooks.
+  A one-line backtick span no longer opens a fence. The release selector
+  checks attempt markers outside fenced examples using the heading scanner.
+- **CLI decisions.** Hook includes and exclusions normalize redundant
+  separators and current-directory components. Directory-only patterns
+  stay directory-only. Replay with no analysis retains the clone's tracked
+  stage and final outputs without promoting anything.
+- **Ponytail review.** Four disposable Linux probes on `ae7d776` reproduced
+  the excluded hook running, inline code allowing an early hook and analysis,
+  a quoted attempt hiding the real release, and a missing staged file in the
+  post hook after a successful production build. The Git probe verified the
+  staged file was committed before replay.
+- **Pending.** `test_script_groups` now checks mixed path spellings and
+  `test_real_git_publication` checks quoted and inline history, selection
+  refusal and preservation of tracked staged bytes. This revision has
+  formatting and diff checks only. Runtime and CI verification are pending.
+
+## Sequential YAML review, round 4 (25 December 2026)
+
+- **Same selection intent.** [projr 0.27.0 keeps literal script repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248).
+  **New in projcli.** Ordered production builds retain a fixed-size digest
+  of the resolved script paths in order, including repeats. Same-commit
+  replay checks it before hooks. Earlier records lack this check.
+- **CLI hook rules.** Direct and mapped paths retain directory-only endings.
+  An empty exclusion fails before any hook, whether supplied alone or in a list.
+- **Ponytail review.** On Linux at `e20dde2`, all five disposable marker
+  cases exited successfully despite wrong behavior. Losing an ignored preview
+  hook in a Git clone doubled analysis from one call to two. A mapped trailing
+  slash skipped a regular file on exclusion and ran it on inclusion. Both
+  scalar and list forms of `!` allowed the start hook to run.
+- **Pending.** Regressions in `test_real_git_publication`, `test_script_groups`
+  and `test_pipelines` cover these cases. Only formatting and diff checks
+  were run on this change locally. Runtime and CI verification remain pending.
+- **Windows follow-up.** Job `159867861865` on `e20dde2` passed 15 of 16
+  script group tests. The hook test saw a successful preview without
+  `cache/order`. The log omitted the selector. The direct directory-only
+  exclusion fits this failure. Joining its path to a canonical Windows
+  verbatim root can remove the final slash before the literal file check.
+  Since `d3dd53f` the matcher reads the ending from the original selector.
+  The test now covers a native Windows separator and reports the selection
+  and CLI output if the marker is missing. Windows confirmation is pending.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+
+## Offline build selection in development source (25 December 2026)
+
+- **Same intent.** [projr 0.27.0 build-plan.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L36-L108)
+  selects profiles, uses starter settings in memory and resolves local
+  steps without starting a build. The CLI uses its existing ordered and
+  legacy build selectors in both modes.
+- **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
+  includes packages and publication details. The CLI query lists selected
+  files before native rendering and reports deferred checks. It skips Git
+  inspection even when no base exists.
+- **New.** Ordinary JSON and machine `result.plan` report ordered files and
+  phase hooks. Redacted paths occupy a null slot so repeated selections
+  keep their positions.
+- **Ponytail review.** Full configuration preflight can inspect a configured
+  R executable and read publication stores. The selection query stops short
+  of those checks. Combined startup hooks also lose phase counts, so the
+  query shares replay's phase matcher and retains the build's separate
+  startup validation.
+- **Unverified.** The baseline CLI rejected all four configured and starter
+  queries across both modes. New cases in `test_readonly_queries` compare
+  file snapshots, test selection, overrides and redaction, and compare a
+  plan with a separate Python preview. `test_machine_interface` covers
+  capabilities, the query result and static errors. Runtime tests, paired
+  native comparisons and CI remain pending. No release or installation changed.
+- **Plan and named Quarto profiles (integration, unverified).** The combined
+  source failed to compile with E0061. Ponytail review found that the Quarto
+  reader omitted the new base argument. It now reads the project's existing
+  base so a null named setting can inherit [projr's Quarto selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112).
+  Only offline planning supplies a starter in memory. The preview comparison
+  in `test_readonly_queries` checks that the plan lists only the projr profile
+  and execution reads the inherited Quarto environment file. Compilation and
+  runtime checks remain pending.
+
+## Offline version and output planning (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L255)
+  reports current and proposed versions, staging, directories and clearing.
+  The CLI shares its version and cache decisions with the corresponding build.
+- **Different.** Plans retain the CLI's three release components and existing
+  first patch proposal of `v0.0.2`. The CLI reports the effective ordinary
+  output clear stage and project-relative mappings. Native document collection,
+  write validation and build preflight remain deferred.
+- **New.** Static blockers preserve selection when the version source is
+  invalid or a bump overflows. Paths use startup evidence redaction.
+- **Ponytail review.** A file count alone misses automatic project renders.
+  The plan now checks the engine sequence and leaves a clear decision pending
+  when native Quarto exclusions alone decide whether analysis runs. A lookup
+  for undeclared package data must not imply a managed write, so only declared
+  mappings appear. The plan and cleanup share the curated-data exception.
+- **Unverified.** The earlier baseline rejected all four starter/configured
+  queries across production and preview. Added `test_build_plan_paths` cases
+  for the seed, overrides, blockers, redaction, clearing and comparison with
+  separate Python builds. Local review covered formatting and diff checks.
+  Execution, CI and paired native comparisons remain pending. No release or
+  installation changed.
+
+## Offline raw input selection (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L361-L432)
+  reports directory mappings and source decisions. The CLI now reports
+  declared raw paths and effective fetch settings from the merged configuration.
+- **Different.** [Upstream](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L78-L86)
+  supports direct inputs and checks local reuse. The CLI retains its
+  `dev.source` opt-in and defers file presence, reuse, write checks and
+  remote availability. It reports no URLs or remote locations.
+- **New.** `inputs` and `sources` preserve the existing output-only
+  `directories` array. The `source_labels` blocker keeps the selected
+  mappings visible when two active sources claim the same raw label.
+- **Ponytail review.** The previous query validated source settings and
+  discarded them. Testing every configured remote for duplicate labels
+  would incorrectly block a preview or a second source with `cue: never`.
+  The report shares the build's mode, skip and label checks and uses the
+  existing name and path redaction rules.
+- **Unverified.** Added `test_build_plan_inputs` cases for defaults,
+  precedence, redaction, read-only operation, producer selection and mode
+  gates. Local checks cover changed-file rustfmt and diff whitespace only.
+  Execution, paired comparisons and CI remain pending. No release changed.
+
+## Offline Git and destination selection (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L135-L144)
+  reports Git commit and push intent and selects destinations for production.
+  The CLI uses resolved Git flags and the existing registry selector.
+- **Different.** The [R plan](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L265-L285)
+  can inspect the upstream and [show physical targets and send settings](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L434-L459).
+  The CLI keeps Git and publication checks deferred. Entries describe
+  selections, including empty content, without resolving templates or sends.
+- **New.** The CLI includes tag intent, provider, redacted registry title
+  and structure. It never needs a credential lookup for this projection.
+- **Ponytail review.** Filtering every target on disabled outputs would hide
+  local CAS and Xet writers. Kept those selections visible. Registry names
+  can contain URLs or resemble tokens, so those names become null.
+- **Unverified.** Added `test_build_plan_git` fixtures for production, preview,
+  profile replacement, empty content, disabled outputs, tag gating and redaction.
+  Local checks cover the diff and changed-file formatting only. Execution,
+  native comparisons and CI remain pending. No release or installation changed.
+
+## Offline checkout state (development source)
+
+- **Same intent.** The [projr 0.27.0 plan](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L176-L187)
+  lists pending publications and [reports an existing build claim](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L310-L315).
+- **Different.** The CLI uses its own validated UUID receipts and lists only
+  unfinished sends. A production plan reports them as blockers. A preview
+  reports the IDs for information. Rust recovery uses temporary backups and
+  has no durable index of unresolved recovery, so the plan keeps it deferred.
+- **New.** Inspection failures return null with static blocker codes where
+  the build would refuse to proceed. Claim contents and receipt details stay
+  private. This snapshot makes no prediction about retry or owner liveness.
+- **Ponytail review.** Counting all receipts would block builds after every
+  send succeeded but cleanup failed. The plan shares the production filter
+  and the producer checkout's guarded claim check.
+- **Unverified.** Added `test_build_plan_checkout` for absent and occupied
+  claims, unfinished and completed sends, malformed receipts, redaction and
+  Unix links. Formatting and diff checks only. Execution, CI and paired
+  comparisons remain pending. No release or installation changed.
+
+## Offline tool requirements (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L153-L173)
+  uses planned engines to establish requirements before execution.
+- **Different.** [The upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L223-L236)
+  lists missing tools. The CLI avoids executable and package probes so an
+  offline query works even with an empty search path.
+- **New.** `tools` gives sorted, distinct executable families for selected
+  engines, phase hooks, production R housekeeping and configured Git commits.
+  `tool_availability` and `packages` replace the general `tools` deferral.
+- **Ponytail review.** At `3b4f6db` the planner kept only whether analysis
+  was empty. Reusing the engine sequence captures automatic project renders.
+  Quarto also inspects exclusion-only selections before the surviving
+  chapter list is known, so that case requires Quarto independently.
+- **Unverified.** Added `test_readonly_queries` cases for repeats, overrides,
+  hooks, README rendering, renv, Git and native projects with no tools on PATH.
+  `test_machine_interface` checks the empty preview list. Local review covered
+  formatting and diff checks. Runtime tests, CI and paired upstream comparisons
+  remain pending. No release or installation changed.
