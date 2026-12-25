@@ -1617,7 +1617,8 @@ startup evidence with a complete script order, capped at 256 entries.
 BUILDLOG alone cannot supply that evidence. Checkout without execution remains available.
 If no Pipeline section resolves and an unfinished fence hides a literal
 `**Pipeline**` heading followed by fenced YAML, both checkout and replay
-reject the ambiguous selection before hooks.
+reject the ambiguous selection before hooks. Each generated YAML block
+closes independently of the enclosing example.
 When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
 Replay captures the output baseline before running hooks. A matching local or

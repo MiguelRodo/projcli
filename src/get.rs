@@ -1400,6 +1400,10 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
     })
 }
 
+fn is_buildlog_heading(line: &str) -> bool {
+    line.starts_with("**") && line.ends_with("**")
+}
+
 impl BuildlogEntry<'_> {
     /// An attempt marker inside a fenced example belongs to the example.
     pub(crate) fn has_attempt_marker(&self) -> bool {
@@ -1416,9 +1420,7 @@ impl BuildlogEntry<'_> {
             .iter()
             .copied()
             .enumerate()
-            .filter(move |(_, line)| {
-                outside(line) && line.starts_with("**") && line.ends_with("**")
-            })
+            .filter(move |(_, line)| outside(line) && is_buildlog_heading(line))
     }
 
     /// The generated Metadata heading follows the entire free-form build description.
@@ -1441,8 +1443,8 @@ impl BuildlogEntry<'_> {
         while let Some(line) = lines.next() {
             if outside(line) {
                 hidden = false;
-            } else if line == heading && lines.next_if_eq(&"```yaml").is_some() {
-                hidden = true;
+            } else if is_buildlog_heading(line) && lines.next_if_eq(&"```yaml").is_some() {
+                hidden |= line == heading;
                 // The YAML terminator cannot also close the enclosing example.
                 for yaml in lines.by_ref() {
                     if yaml == "```" {
