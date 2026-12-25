@@ -557,7 +557,10 @@ The production inventory uses projr 0.6+'s directory manifest store
 the earlier projcli root manifest.csv; a projr-written root manifest.csv is
 imported once and left unchanged. It is independent of CAS. Preserve the
 four-column row semantics (label, fn, version, MD5 hash) and production
-pre/post/history semantics. This does not decide attempt identity, sealing, retention,
+pre/post/history semantics. Before creating the private run context or recovery
+backup, production builds that record this inventory reject a system temporary
+directory equal to or below any inventoried directory. Temporary files from
+other sources still count as ordinary data. This does not decide attempt identity, sealing, retention,
 remote-only discovery or Git policy. The local candidate and bounded deviations
 are in [storage design](storage-design.qmd#compatible-csv-inventory).
 CAS is an additional remote structure alongside latest and ordinary archive,

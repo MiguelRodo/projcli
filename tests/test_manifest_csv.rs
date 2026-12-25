@@ -6,7 +6,11 @@ fn path(path: &Path) -> &Utf8Path {
     Utf8Path::from_path(path).unwrap()
 }
 fn invoke(root: &Path, mode: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_proj"))
+    command(root, mode).output().unwrap()
+}
+fn command(root: &Path, mode: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    command
         .args([mode, "--non-interactive", "--project"])
         .arg(root)
         .current_dir(root)
@@ -14,9 +18,8 @@ fn invoke(root: &Path, mode: &str) -> std::process::Output {
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
         .env_remove("QUARTO_PROFILE")
-        .env_remove("PROJR_CLEAR_OUTPUT")
-        .output()
-        .unwrap()
+        .env_remove("PROJR_CLEAR_OUTPUT");
+    command
 }
 fn fixture(root: &Path, extra: &str) {
     fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
@@ -189,6 +192,93 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
         &cache.into_iter().cloned().collect::<Vec<_>>(),
         "v1.2.4",
     );
+}
+
+#[test]
+fn private_build_files_cannot_enter_an_inventory() {
+    for (location, label) in [
+        ("input", "raw"),
+        ("input/scratch", "raw"),
+        ("released/scratch", "output"),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fixture(root, "  hooks: {pre: [start.py]}\n");
+        fs::write(
+            root.join("start.py"),
+            "from pathlib import Path\nPath('ran').touch()\n",
+        )
+        .unwrap();
+        let scratch = root.join(location);
+        fs::create_dir_all(&scratch).unwrap();
+        let mut build = command(root, "build");
+        build
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch);
+        let output = build.output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            error.contains(&format!("inventoried directory '{label}'")),
+            "{error}"
+        );
+        assert!(!root.join("ran").exists());
+        assert!(!root.join(".projr/manifests").exists());
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-4\n");
+        assert_eq!(fs::read(root.join("input/a.csv")).unwrap(), b"abc");
+        assert_eq!(
+            fs::read(root.join("released/result.csv")).unwrap(),
+            b"hello"
+        );
+    }
+}
+
+#[test]
+fn temporary_directory_check_only_applies_to_inventoried_roots() {
+    for mode in ["build-dev", "disabled", "unhashed", "sibling"] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fixture(
+            root,
+            if mode == "disabled" {
+                "  output_run: false\n"
+            } else {
+                ""
+            },
+        );
+        let scratch = root.join(if mode == "sibling" {
+            "input-other"
+        } else {
+            "input"
+        });
+        fs::create_dir_all(&scratch).unwrap();
+        if mode == "unhashed" {
+            let file = root.join("_projr.yml");
+            let config = fs::read_to_string(&file)
+                .unwrap()
+                .replace("path: input", "path: input, hash: false");
+            fs::write(file, config).unwrap();
+        }
+        let action = if mode == "build-dev" { mode } else { "build" };
+        success(
+            command(root, action)
+                .env("TMPDIR", &scratch)
+                .env("TEMP", &scratch)
+                .env("TMP", &scratch)
+                .output()
+                .unwrap(),
+        );
+        if mode == "sibling" {
+            let rows = proj::manifest_store::read_project(path(root)).unwrap();
+            let raw: Vec<_> = rows
+                .iter()
+                .filter(|row| row.label == "raw")
+                .map(|row| row.r#fn.as_str())
+                .collect();
+            assert_eq!(raw, ["a.csv"]);
+        }
+    }
 }
 
 #[test]

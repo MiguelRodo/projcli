@@ -341,6 +341,14 @@ version, first version with the same files, snapshot) and immutable
 whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
+
+On the development branch, set the system temporary directory outside each
+directory the build inventories. For example, if raw data lives in `input`,
+use `scratch` alongside it instead of `input/scratch`. An overlap stops an
+output-enabled production build before hooks so that private context and
+recovery files cannot enter the inventory. Existing cache and output
+safeguards still apply even when hashing is disabled.
+
 See [configuration](../configuration.qmd#production-file-inventory)
 and [limits](../storage-design.qmd#compatible-csv-inventory).
 This is included in preview.3; verification evidence is recorded in the compatibility log and PR175.

@@ -53,6 +53,26 @@ claim one.
   stable Git attributes and configuration during verification. It does
   not reconstruct historical Git settings.
 
+## Temporary storage and production inventories (development source)
+
+- **New.** [projr 0.27.0 manifest store](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/manifest-store.R)
+  supplies the storage comparison. The temporary child context and recovery
+  backup belong to projcli. When the system temporary directory was under
+  raw data, both appeared in recorded file lists. Archive publication could
+  then fail after the backup disappeared.
+- **Ponytail review (full).** Filtering temporary-looking names would drop
+  real data. The preflight shares the inventory's hash selection and checks
+  physical path components before the build creates either private file.
+- **Tests.** `tests/test_manifest_csv.rs` covers equality, nested paths, output
+  capture, a sibling directory, an unhashed input, preview and disabled output.
+  All 73 Linux tests passed across the CSV, manifest store, path safety, build
+  restoration, run context and source suites. Local probes with and without an
+  archive rejected both raw overlaps. Both sibling controls recorded only
+  `ordinary.txt` for raw data. Rustdoc passed 48 examples with four ignored
+  and generated API docs with warnings denied.
+- **Unverified.** Cross-platform CI and native renderer checks remain pending.
+  This does not control temporary files created independently by user code.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no

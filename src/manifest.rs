@@ -254,19 +254,45 @@ pub fn capture_directory(
         .collect()
 }
 
+fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&str, bool)> {
+    config.directories.iter().filter_map(|(label, directory)| {
+        let cache = label.to_ascii_lowercase().starts_with("cache");
+        directory
+            .hash
+            .unwrap_or(!cache)
+            .then_some((label.as_str(), cache))
+    })
+}
+
+/// Keep private context and recovery files out of both production inventory passes.
+pub(crate) fn validate_temporary_directory(
+    root: &Utf8Path,
+    config: &crate::yml::ValidatedConfig,
+) -> anyhow::Result<()> {
+    let temporary = fs::canonicalize(std::env::temp_dir())
+        .context("Cannot resolve system temporary directory")?;
+    for (label, _) in build_labels(config) {
+        let path = config.get_path(root, label)?;
+        let directory = crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        anyhow::ensure!(
+            !temporary.starts_with(directory),
+            "System temporary directory is inside inventoried directory '{label}'. Choose a temporary directory outside it"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn capture_build(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     version: &str,
     pre: bool,
 ) -> anyhow::Result<Vec<ManifestRow>> {
-    let mut labels: Vec<_> = config.directories.iter().collect();
+    let mut labels: Vec<_> = build_labels(config).collect();
     labels.sort_by_key(|(label, _)| *label);
     let mut rows = Vec::new();
-    for (label, directory) in labels {
-        let lower = label.to_ascii_lowercase();
-        let cache = lower.starts_with("cache");
-        if (lower.starts_with("raw") || cache) != pre || !directory.hash.unwrap_or(!cache) {
+    for (label, cache) in labels {
+        if (label.to_ascii_lowercase().starts_with("raw") || cache) != pre {
             continue;
         }
         rows.extend(capture_directory(
