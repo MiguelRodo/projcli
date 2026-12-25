@@ -8,7 +8,7 @@ fn put(root: &Path, relative: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process::Output {
+fn proj_command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
     command
         .args(["--non-interactive", "--project"])
@@ -23,6 +23,11 @@ fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process
         .env_remove("RENV_PATHS_LOCKFILE")
         .env_remove("QUARTO_PROFILE")
         .env_remove("TEST_NAMED_ENGINE");
+    command
+}
+
+fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process::Output {
+    let mut command = proj_command(root, args);
     if let Some(profile) = projr_profile {
         command.env("PROJR_PROFILE", profile);
     }
@@ -267,6 +272,137 @@ Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TES
             format!("{expected}/{marker}")
         );
     }
+}
+
+#[test]
+fn starter_supplies_output_when_the_local_directory_is_null() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr-local.yml",
+        "directories: {output: null}\nbuild: {scripts: []}\n",
+    );
+    let result = proj(root, &["build-dev"], None);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let config = proj(root, &["yml", "get"], None);
+    assert!(
+        config.status.success(),
+        "{}",
+        String::from_utf8_lossy(&config.stderr)
+    );
+    let merged: serde_json::Value = serde_json::from_slice(&config.stdout).unwrap();
+    assert_eq!(merged["directories"]["output"]["path"], "_output");
+}
+
+fn preview_without_renv(profile: &str, unrelated_file: Option<&str>) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "build: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "record.py", "open('seen','w').close()\n");
+    if let Some(path) = unrelated_file {
+        put(root, path, "unrelated");
+    }
+    let result = proj_command(root, &["build-dev"])
+        .env("RENV_PROFILE", profile)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{unrelated_file:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(root.join("seen").exists());
+}
+
+#[test]
+fn inherited_renv_name_is_ignored_without_project_markers() {
+    preview_without_renv("_work", None);
+}
+
+#[test]
+fn regular_files_are_not_renv_profile_directories() {
+    for path in ["renv", "renv/profiles"] {
+        preview_without_renv("paper", Some(path));
+    }
+}
+
+fn paper_project(root: &Path, extra: &str) {
+    put(
+        root,
+        "_projr.yml",
+        &format!("profile: {{renv: paper}}\nbuild: {{git: false, scripts: [record.py]}}\n{extra}"),
+    );
+    put(root, "renv/profiles/paper/renv.lock", "{}");
+    put(
+        root,
+        "record.py",
+        "import os, pathlib\npathlib.Path('seen').write_text(os.environ['RENV_PROFILE'])\n",
+    );
+}
+
+fn assert_preview_refused(root: &Path, expected: &str) {
+    let result = proj(root, &["build-dev"], None);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains(expected),
+        "{error}"
+    );
+    assert!(!root.join("seen").exists());
+}
+
+#[test]
+fn preview_rejects_unselected_local_cas_inside_the_renv_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    paper_project(
+        root,
+        "remotes:\n  local:\n    store: {path: renv/profiles/paper, structure: cas, inspect: file, content: []}\n",
+    );
+    assert_preview_refused(root, "overlaps selected renv state");
+    let directory = root.join("renv/profiles/paper");
+    assert!(!directory.join(".projr").exists());
+    assert_eq!(
+        fs::read_to_string(directory.join("renv.lock")).unwrap(),
+        "{}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn renv_lock_does_not_hide_linked_activation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = &temp.path().join("project");
+    paper_project(root, "");
+    put(temp.path(), "outside.R", "");
+    std::os::unix::fs::symlink(temp.path().join("outside.R"), root.join("renv/activate.R"))
+        .unwrap();
+    assert_preview_refused(root, "symlink");
+}
+
+#[test]
+fn required_renv_profile_must_come_from_the_environment_before_yaml_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    paper_project(root, "");
+    put(root, "_environment.required", "RENV_PROFILE\n");
+    assert_preview_refused(root, "Required environment variable is missing");
+    put(root, "_environment", "RENV_PROFILE=paper\n");
+    let result = proj(root, &["build-dev"], None);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), "paper");
 }
 
 #[test]
