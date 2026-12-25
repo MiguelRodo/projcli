@@ -14,11 +14,21 @@ In development source, a projcli build using [sequential YAML steps](../configur
 replays the checked-out steps in order, including repeated scripts. The
 recorded pipeline names and placement must agree with that selection. The
 same-commit startup check also compares the resolved script order, including
-repeats, and each hook phase when the build recorded them. For example,
-an ignored preview hook
-can change which files a pipeline discovers in the clone. Replay stops before
-hooks if the sequence differs. Earlier records retain their existing checks.
-Ordered production and replay use their startup hook lists. Files created
+repeats.
+
+New projcli builds record three sequences for both ordered steps and legacy
+script selections. Same-commit replay checks the start hooks, analysis scripts
+and end hooks independently before execution. If a Git-ignored file changes
+how an exclusion matches in the clone, a script dropped from analysis stops
+replay even if the same file still runs as a hook.
+
+Older startup records can verify only the sequences they recorded. For an
+inline build without steps or a pipeline, a record without hook fingerprints
+keeps the original separate calls. For example, a file in both `pre` and
+`both` runs twice before analysis and once afterwards. New builds with
+that selection run it once before and once afterwards.
+
+Production and replay use their startup hook lists. Files created
 during analysis cannot join a post hook glob for that run. Each selected
 hook path is checked again before launch.
 

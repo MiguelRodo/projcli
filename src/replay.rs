@@ -345,7 +345,11 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let resolved_hooks = build::startup_hooks(root, &plan.hooks, &cfg)?;
+    let legacy_replay = checkout
+        .startup
+        .as_ref()
+        .is_some_and(crate::provenance::Snapshot::lacks_hook_sequences);
+    let resolved_hooks = build::startup_hooks(root, &plan, &cfg, legacy_replay)?;
     ensure!(
         resolved_hooks
             .pre
@@ -411,9 +415,7 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
-            plan.step_pipelines
-                .as_ref()
-                .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
+            (root.as_path(), &scripts, &resolved_hooks),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
             None,
         );
