@@ -7,7 +7,14 @@ and `proj get github` copy directories from another analysis's build. Both follo
 projr 0.9 (`projr_restore()`, `projr_get_local()`, `projr_get_github()`,
 SATVILab/projr@5f915ef `R/restore-build.R`, `R/get.R`, `R/get-install.R`,
 `R/get-project.R`) and share one download path. Every file is checked against the
-build's manifest (MD5 per file) before any destination changes.
+build's manifest before any destination changes.
+
+Development source also reads projr 0.27.0 file digests. Each row can use bare
+MD5 or a lowercase `md5:`, `blake3:` or `sha256:` tag. The digest must contain
+32 lowercase hexadecimal characters for MD5 or 64 for BLAKE3 and SHA-256.
+A single snapshot can mix formats. The SHA-256 in the snapshot filename still
+identifies the exact CSV bytes. Matching local files are checked with their
+recorded algorithms. New projcli captures continue to write bare MD5.
 
 ## proj restore
 
@@ -87,6 +94,15 @@ otherwise); a Release without a manifest relies on the checkout's snapshot alone
 Snapshot identifiers and file rows are validated before installation. A valid
 snapshot checksum still requires a safe relative filename on every file row.
 A snapshot found only at the remote is added to the checkout's manifest store.
+In development source, restore preserves the original indexed CSV bytes and
+ID, including line endings, so the same archive can supply lost files again.
+For a legacy `manifest.csv`, restore can use another version's files when
+its canonical list has the checkout's snapshot ID.
+If the checkout has the ID but lacks the file list, restore can recover the
+exact CSV from an archive with that ID. If the archive supplies the list for
+v1.2.3 but stores the data only under v1.2.2, restore can use those files
+when the checkout records the same ID for both versions. The checkout keeps
+its existing version history. A repeat restore can verify the files offline.
 Restore writes a missing `VERSION` and by default updates the Version field of
 an existing `DESCRIPTION`. In development source the selected `--profile` applies
 to this write too. Set `settings.sync-description-version` to `false` to leave
@@ -94,11 +110,13 @@ to this write too. Set `settings.sync-description-version` to `false` to leave
 version and any synchronized metadata before `--clear` can remove files.
 
 In development source, restore keeps the original files until these writes
-finish. If recording a snapshot or writing `VERSION` or `DESCRIPTION` fails,
-restore rolls back changes to the inputs and metadata, including files removed
-by `--clear`. Rollback leaves unrelated manifest files in place, even
-inside a label directory that restore updates. If a legacy import was in
-progress, rollback also restores the provisional indexes it discarded.
+finish. Restore verifies every selected directory before saving any missing
+file lists. If saving a list, recording a snapshot or writing `VERSION` or
+`DESCRIPTION` fails, restore rolls back the inputs and metadata. This removes
+lists added by the failed restore and brings back files removed by `--clear`.
+Rollback leaves unrelated manifest files in place, even inside a label
+directory that restore updates. If a legacy import was in progress, rollback
+also restores the provisional indexes it discarded.
 An unreadable provisional index stops the import. Restore checks that
 an existing file list matches the expected CSV bytes before reusing it.
 A mismatch leaves the file list untouched and triggers rollback.
@@ -138,7 +156,9 @@ Without `--label`, the labels recorded for the build are copied. Without
 
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
-  recorded destinations.
+  recorded destinations. If the producer retains its snapshot ID but lacks
+  the list, a matching archive list can verify files in the producer's own
+  directory. This does not change the producer.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.
@@ -175,10 +195,11 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   be moved back is kept and its staging folder reported. In development
   source, the CLI requests mode 0700 on Unix when creating staging folders
   and the temporary folder for ZIP extraction. A folder
-  needed for incoming files keeps its permissions. Before deleting files,
-  the CLI rejects a parent name that resolves to an existing folder under
-  a different spelling, such as `Private` and `private` on a case-insensitive
-  volume. Other folders emptied by deletions move aside so rollback
+  needed for incoming files keeps its permissions. The CLI checks existing
+  parent names even if the folder is empty and no files will be deleted.
+  It refuses to write through another spelling of an existing parent or
+  replace a file under another spelling, such as `Data.csv` and `data.csv`
+  on a case-insensitive volume. Other folders emptied by deletions move aside so rollback
   restores the originals. If a folder cannot be restored, its files stay
   in the reported staging folder. Restore the folder with its original
   permissions before moving those files back.

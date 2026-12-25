@@ -45,7 +45,7 @@ This command accepts local repositories with a tracked projcli build commit or a
 and supports Python and R scripts, hooks and standalone Quarto and R Markdown
 documents. It uses the recorded
 profiles and pipeline selection, makes a detached clone, checks the release's
-raw input files against their recorded MD5s and copies them into the
+raw input files against their recorded digests and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
@@ -91,8 +91,10 @@ streams to stderr in human and machine modes.
 ## Recover archived inputs and comparison records
 
 The release commit supplies the raw file hashes or a snapshot identity.
-Tracked files that match need no transfer, including when Git has only the
-snapshot ID. The command can calculate that ID from the local paths and MD5s. For missing inputs, replay tries the
+Tracked files that match a recorded file list need no transfer. If Git has
+only the snapshot ID, replay can reconstruct it locally for bare MD5 lists.
+Tagged snapshots need the corresponding list from the archive to identify
+each file's digest format. For missing inputs, replay tries the
 configured local sources and `_archive`, then the original repository's
 GitHub `archive` Release if those sources lack matching files. Relative local
 archive paths start at the original repository. Build-time recorded destinations
@@ -106,7 +108,9 @@ proj --project ./study reproduce --version 1.2.4 --destination release-data
 ```
 
 A missing file list may be recovered from an archive when its snapshot ID
-agrees with the build's Git record. A conflicting manifest or damaged payload
+agrees with the build's Git record. If no list is available at the requested
+version, an earlier indexed version with the same ID can supply both the
+tagged list and the raw files. A conflicting manifest or damaged payload
 fails the replay before any analysis or hooks. Recovery writes to the disposable
 baseline and new checkout. It leaves the source's assets and working data in place.
 
@@ -208,7 +212,9 @@ Each compared file has a label, relative path and status of `identical`, `change
 `missing` or `extra`. Directory counts use the same names. A recorded empty
 directory matches an existing empty directory. The overall result is exact only
 when at least one directory was compared and every label and file matches.
-Comparison uses the production release inventory's MD5 file hashes. End-hook
+Replay and comparison use each file's recorded digest. One inventory can
+mix lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` hashes.
+Malformed digests fail the comparison. End-hook
 changes can make final files differ from that inventory.
 
 Output directories must be separate paths within the current checkout. The
