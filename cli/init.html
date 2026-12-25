@@ -666,7 +666,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="initialize-renv-only-when-selected" class="level2">
 <h2 class="anchored" data-anchor-id="initialize-renv-only-when-selected">Initialize renv only when selected</h2>
-<p>init renv remains a separate action using already installed renv. General init calls it only with –renv, default off. It does not restore dependencies. Existing renv state or .Rprofile is protected by that action’s existing refusal behavior.</p>
+<p><code>proj init renv</code> uses the installed renv and loads environment files for the <a href="../configuration.html#choosing-profiles">active profiles</a>, including <code>always</code>. General init calls it only with –renv, default off. It does not restore dependencies. Existing renv state or .Rprofile is protected by that action’s existing refusal behavior.</p>
 </section>
 <section id="inspect-and-preserve" class="level2">
 <h2 class="anchored" data-anchor-id="inspect-and-preserve">Inspect and preserve</h2>

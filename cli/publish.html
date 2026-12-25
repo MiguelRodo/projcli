@@ -630,7 +630,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </ul>
 <p>The 1 MiB limit on <code>publication.json</code> excludes the frozen files. Before pushing, the build checks that the receipt can hold the expected history hashes for every local <code>latest</code> destination. If it cannot, the local commit remains, the build installs no receipt and there is no push or send to retry.</p>
 <p>The build’s own sends read from this copy. If the push or a send fails, the receipt stays, and the next production build is refused until it is resolved.</p>
-<p><code>proj publish retry</code> resolves it. It selects the receipt for the current branch. Pass <code>--version</code> (with or without a leading <code>v</code>) when there are several. In order, it:</p>
+<p><code>proj publish retry</code> resolves it. It selects the receipt for the current branch. Its initial Git checks load environment files for the <a href="../configuration.html#choosing-profiles">active profiles</a>, including <code>always</code>. The send uses the exact projr profile list saved by the build. Pass <code>--version</code> (with or without a leading <code>v</code>) when there are several. In order, it:</p>
 <ol type="1">
 <li>holds the project’s build claim (<code>.projr/build.lock</code>);</li>
 <li>refuses a receipt that Git tracks, so a clone never acts on another checkout’s state;</li>
