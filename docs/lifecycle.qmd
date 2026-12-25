@@ -88,7 +88,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand sequential steps,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
@@ -123,6 +123,10 @@ flowchart TB
   version throughout the run and leaves the subsequent dev1 only on success.
 - Validate declared paths, ordered source groups/globs, script/hook exclusions, supported renderer plans,
   dependencies and explicitly enabled Git actions before controlled build writes.
+  Development source expands [sequential steps](configuration.qmd#sequential-steps)
+  before hooks. Each pipeline runs at its first reference. Outer hooks precede
+  selected pipeline hooks once per identical entry per phase. A preview inheriting
+  production steps skips pipeline hooks.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;
@@ -214,7 +218,8 @@ rejects such lists before clearing. With no script list and no selected
 pipeline, a Quarto or Bookdown project renders even without top-level
 scripts and follows the analysis branch.
 
-For upload-only builds in development source, set `build.scripts: []`
+For upload-only builds in development source, set `build.steps: []`.
+With legacy configuration, set `build.scripts: []`
 and run `proj build --pipeline false`.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.

@@ -297,6 +297,7 @@ fn analysis(
             "Replay of citation updates is not implemented"
         );
     }
+    let ordered = crate::pipeline::uses_steps(&project);
     let selection = match &checkout.pipeline {
         PipelineRecord::Projcli(Some(p)) => {
             ensure!(
@@ -306,9 +307,19 @@ fn analysis(
             Some(crate::pipeline::Selection::Entries(p.names.clone()))
         }
         PipelineRecord::Projcli(None) => Some(crate::pipeline::Selection::None),
-        PipelineRecord::Projr(recorded) => recorded.clone(),
+        PipelineRecord::Projr(recorded) if !ordered => recorded.clone(),
+        PipelineRecord::Projr(_) | PipelineRecord::ProjrSteps => anyhow::bail!(
+            "Replay of ordered steps from a projr BUILDLOG requires the recorded step list"
+        ),
     };
-    let plan = crate::pipeline::plan(&project, &layers, false, selection.as_ref(), None)?;
+    let argument = selection.as_ref().filter(|_| !ordered);
+    let plan = crate::pipeline::plan(&project, &layers, false, argument, None)?;
+    if ordered && matches!(selection, Some(crate::pipeline::Selection::None)) {
+        ensure!(
+            plan.names.is_empty(),
+            "Unexpected pipeline in recorded build"
+        );
+    }
     if let PipelineRecord::Projr(Some(crate::pipeline::Selection::Entries(names))) =
         &checkout.pipeline
     {
@@ -328,12 +339,9 @@ fn analysis(
         );
     }
     let all_hooks = crate::pipeline::hook_groups(&project);
-    let mut scripts = match &plan.scripts {
-        Some(entries) => crate::script_selection::resolve(root, entries, &cfg, || {
-            build::resolve_fallback_scripts(root, &all_hooks)
-        })?,
-        None => build::resolve_fallback_scripts(root, &all_hooks)?,
-    };
+    let mut scripts = crate::script_selection::resolve(root, &plan, &cfg, || {
+        build::resolve_fallback_scripts(root, &all_hooks)
+    })?;
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
         let mut files = Vec::new();
@@ -358,7 +366,7 @@ fn analysis(
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::resolve_explicit_scripts(root, &validation_hooks)?);
+    sources.extend(build::startup_hooks(root, &plan, &validation_hooks)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(

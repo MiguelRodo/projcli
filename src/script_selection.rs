@@ -100,14 +100,51 @@ fn walk(
     Ok(())
 }
 
+/// Resolve each list independently, then interleave whole include matches.
+/// An outer exclusion beside a pipeline never triggers discovery.
+pub(crate) fn resolve(
+    root: &Utf8Path,
+    plan: &crate::pipeline::Plan,
+    config: &crate::yml::ValidatedConfig,
+    discover: impl Fn() -> anyhow::Result<Vec<Utf8PathBuf>>,
+) -> anyhow::Result<Vec<Utf8PathBuf>> {
+    let Some(entries) = &plan.scripts else {
+        return discover();
+    };
+    let repeats = plan.step_pipelines.is_some();
+    let mut outer = resolve_list(root, entries, config, repeats, || {
+        if repeats && !plan.names.is_empty() {
+            Ok(Vec::new())
+        } else {
+            discover()
+        }
+    })?
+    .into_iter();
+    let mut files = Vec::new();
+    let mut position = 0;
+    for (index, pipeline) in plan.step_pipelines.iter().flatten() {
+        files.extend(outer.by_ref().take(index - position).flatten());
+        position = *index;
+        let entries = pipeline.steps.as_deref().unwrap_or_default();
+        files.extend(
+            resolve_list(root, entries, config, true, &discover)?
+                .into_iter()
+                .flatten(),
+        );
+    }
+    files.extend(outer.flatten());
+    Ok(files)
+}
+
 /// Frozen directory declarations resolve names; ordinary relative patterns use the project root.
 /// An exclusion-only selection filters `discover()` (automatic discovery), as in projr.
-pub(crate) fn resolve(
+fn resolve_list(
     root: &Utf8Path,
     selection: &[String],
     config: &crate::yml::ValidatedConfig,
+    repeats: bool,
     discover: impl FnOnce() -> anyhow::Result<Vec<Utf8PathBuf>>,
-) -> anyhow::Result<Vec<Utf8PathBuf>> {
+) -> anyhow::Result<Vec<Vec<Utf8PathBuf>>> {
     let metadata_directory = |path: &Utf8Path| {
         path.strip_prefix(root).is_ok_and(|relative| {
             relative
@@ -199,13 +236,16 @@ pub(crate) fn resolve(
     if !exclusions.is_empty() && selection.iter().all(|value| value.starts_with('!')) {
         let mut discovered = discover()?;
         discovered.retain(|file| !excluded(file));
-        return Ok(discovered);
+        return Ok(vec![discovered]);
     }
     let mut selected = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut literals = std::collections::HashSet::new();
     for value in selection.iter().filter(|value| !value.starts_with('!')) {
         let value = text(value)?;
         let target = root.join(&value);
         let mut files = Vec::new();
+        let mut literal = false;
         if target.exists() {
             crate::path_safety::resolve_path(target.as_std_path(), true)?;
             if target.is_dir() {
@@ -223,6 +263,7 @@ pub(crate) fn resolve(
                     target.is_file() && supported(&target),
                     "Unsupported selected script: {value}"
                 );
+                literal = true;
                 files.push(target);
             }
         } else {
@@ -272,11 +313,12 @@ pub(crate) fn resolve(
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         files.sort();
-        for file in files {
-            if !excluded(&file) && !selected.contains(&file) {
-                selected.push(file);
-            }
-        }
+        // A glob match does not count as an earlier literal.
+        files.retain(|file| {
+            let repeated = repeats && literal && !literals.insert(file.clone());
+            (seen.insert(file.clone()) || repeated) && !excluded(file)
+        });
+        selected.push(files);
     }
     Ok(selected)
 }

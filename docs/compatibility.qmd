@@ -7038,6 +7038,55 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
+## Sequential YAML steps in development source (25 December 2026)
+
+This comparison uses SATVILab/projr 0.27.0
+at `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`.
+See [selection and hook order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188),
+[literal repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248),
+[project chapters](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/engines.R#L136-L156)
+and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-pipeline.R).
+
+- **Same.** `build.steps` and `dev.steps` select a complete sequence.
+  References expand where first used. A glob matches in pipeline declaration
+  order. Outer matches and exclusions span references. Each pipeline resolves
+  independently. Literal scripts may repeat. Inheriting production steps skips
+  pipeline hooks in a preview. An explicit selection adds those hooks after
+  the outer hooks, once per identical entry per phase. An empty list disables discovery.
+- **Different.** Existing scripts and pipeline keys still work as a separate
+  syntax for existing projects and their history. Mixing them or the legacy
+  selection flags with steps fails before hooks. Existing projcli glob,
+  discovery and empty-analysis protections apply. Pipeline
+  bodies consisting solely of exclusions require a plain project. Project
+  renderers need an explicit selection there to avoid combining independent
+  native discovery plans. Existing standalone output collision checks remain.
+- **New in projcli.** Production evidence binds the ordered list when present.
+  Attempts record selected pipeline names with `scripts_placement: steps`.
+  Same-commit replay checks startup evidence and evaluates the recorded
+  checkout's list. A projr BUILDLOG-only replay with steps stops before hooks
+  because pipeline names alone cannot reconstruct a one-off sequence.
+  [Projr 0.27.0 records steps even without a named pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  Replay checks both the checkout and the log. Any non-null recorded
+  `steps` value, including `[]`, prevents execution. A null or absent field
+  keeps the older name-based selection when the checkout has no steps.
+- **Ponytail review.** The startup inventory records unique paths, so the
+  production fingerprint also binds script repeats and their positions.
+  The existing pipeline hook merge combines selectors within each phase.
+  With steps, an exclusion in another phase could hide a running hook
+  from startup checks. Build and replay reject that mismatch. This does
+  not freeze matches against later changes to the filesystem or change
+  hook selection in legacy projects.
+- **Checks.** `test_pipelines` exercises inheritance, explicit selection,
+  valid same-phase exclusions and a conflicting cross-phase exclusion.
+  `test_real_git_publication` checks recorded positions, repeated scripts
+  and refusal to run unselected hooks or scripts from ordered BUILDLOGs.
+  `test_engine_order` checks repeated chapter rejection before rendering.
+- **Remaining scope.** One-off steps, adapters, parallel groups, stages,
+  post-output hooks and projr ordered history are separate. Native R checks
+  here exercised previews. Production and replay used Python in disposable
+  projects and local Git. Project ordering used simulated renderers. No
+  release, installed CLI update or live provider verification follows.
+
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)

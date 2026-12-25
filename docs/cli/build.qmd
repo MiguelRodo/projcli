@@ -2,8 +2,10 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
-for automatic discovery. `proj build` is a production build: it can change
+In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
+in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
+sequence for a preview. Omit both for automatic discovery. Legacy
+configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -16,6 +18,9 @@ Both commands override any inherited value without changing the caller's
 environment.
 
 ## Arguments & Flags
+
+The selection flags `--pipeline` and `--scripts` apply only to legacy
+configurations. Combining either with YAML `steps` fails before hooks.
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
 - `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
@@ -148,6 +153,11 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
+
+In development source, `build.steps: []` skips the entire analysis and all
+pipeline hooks. This allows upload of existing results. `dev.steps: []`
+selects only the outer development hooks. The following combination rules
+apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks

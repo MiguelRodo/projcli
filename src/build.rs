@@ -420,7 +420,7 @@ pub fn build_project_with_policies(
         let include_order = crate::directory_include::ordered(&project_config.directories)?;
         let build = project_config.build;
         let profile = Some(profile_text.clone());
-        let build_scripts = pipeline_plan.scripts.clone();
+        let build_scripts = &pipeline_plan.scripts;
         let hooks_config = pipeline_plan.hooks.clone();
 
         // Extract hooks paths
@@ -436,34 +436,36 @@ pub fn build_project_with_policies(
         }
 
         // Pre-flight Environment Verification
-        let exclusions_only = build_scripts.as_ref().is_some_and(|scripts| {
+        let exclusions_only = |scripts: &[String]| {
             !scripts.is_empty() && scripts.iter().all(|item| item.starts_with('!'))
-        });
-        let quarto_exclusions = exclusions_only && quarto_exists && !bookdown_exists;
-        let mut resolved_files = if let Some(scripts) = &build_scripts {
-            // An exclusion-only list means automatic discovery minus the exclusions.
-            if bookdown_exists && exclusions_only {
-                anyhow::bail!(
-                    "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
-                );
-            }
-            crate::script_selection::resolve(project_root, scripts, &config, || {
+        };
+        let outer_exclusions = build_scripts.as_deref().is_some_and(exclusions_only)
+            && (pipeline_plan.step_pipelines.is_none() || pipeline_plan.names.is_empty());
+        let quarto_exclusions = outer_exclusions && quarto_exists && !bookdown_exists;
+        if bookdown_exists && outer_exclusions {
+            anyhow::bail!(
+                "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
+            );
+        }
+        if (bookdown_exists || quarto_exists)
+            && pipeline_plan
+                .step_pipelines
+                .iter()
+                .flatten()
+                .any(|(_, pipeline)| pipeline.steps.as_deref().is_some_and(exclusions_only))
+        {
+            anyhow::bail!(
+                "Exclusion-only pipeline steps require explicit chapters in a Quarto or Bookdown project"
+            );
+        }
+        let mut resolved_files =
+            crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
                 let mut files = resolve_fallback_scripts(project_root, &all_hooks)?;
-                if quarto_exclusions {
+                if quarto_exists || bookdown_exists {
                     files.retain(|file| !crate::engines::is_document(file));
                 }
                 Ok(files)
-            })?
-        } else if !quarto_exists && !bookdown_exists {
-            resolve_fallback_scripts(project_root, &all_hooks)?
-        } else {
-            // An automatic project build renders the project, then runs the
-            // top-level scripts (projr `R/engines.R:17-27,44-45`).
-            resolve_fallback_scripts(project_root, &all_hooks)?
-                .into_iter()
-                .filter(|file| !crate::engines::is_document(file))
-                .collect()
-        };
+            })?;
         let (native_inspection, native_chapters) = if quarto_exclusions {
             // Selecting the effective profile can change which project inputs exist.
             // Validate the complete engine options once the surviving steps are known.
@@ -484,18 +486,14 @@ pub fn build_project_with_policies(
                 }
             }
             let inspection = crate::embedding::inspect(project_root, project_root, &environment)?;
-            let chapters = crate::script_selection::resolve(
-                project_root,
-                build_scripts.as_deref().unwrap(),
-                &config,
-                || {
+            let chapters =
+                crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
                     let mut inputs =
                         crate::embedding::project_paths(project_root, &inspection, "input")?;
                     let readme = project_root.join("README.Rmd");
                     inputs.retain(|p| p != &readme);
                     Ok(inputs)
-                },
-            )?;
+                })?;
             (Some(inspection), Some(chapters))
         } else {
             (None, None)
@@ -517,7 +515,7 @@ pub fn build_project_with_policies(
         }
 
         // Upfront check for hooks
-        let resolved_hooks = resolve_explicit_scripts(project_root, &raw_hooks)?;
+        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &raw_hooks)?;
 
         for expected_hook in raw_hooks.iter() {
             if expected_hook.starts_with('!') {
@@ -595,9 +593,16 @@ pub fn build_project_with_policies(
                 .cloned()
                 .collect()
         });
+        let mut seen_chapters = std::collections::HashSet::new();
+        for chapter in &chapters {
+            anyhow::ensure!(
+                seen_chapters.insert(chapter),
+                "Quarto and Bookdown projects do not support repeated renders of individual documents: {chapter}"
+            );
+        }
         let standalone_documents: Vec<camino::Utf8PathBuf> = resolved_files
             .iter()
-            .filter(|file| crate::engines::is_document(file) && !chapters.contains(file))
+            .filter(|file| crate::engines::is_document(file) && !seen_chapters.contains(file))
             .cloned()
             .collect();
         let quarto_exists = project_engine == Some(crate::engines::ProjectEngine::Quarto);
@@ -2537,6 +2542,27 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
         glob::Pattern::escape(&root[prefix_len..])
     );
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
+}
+
+/// Keep the existing startup inventory order. For steps, reject a cross-phase
+/// exclusion that would hide an executable hook from managed path protection.
+pub(crate) fn startup_hooks(
+    root: &camino::Utf8Path,
+    plan: &crate::pipeline::Plan,
+    entries: &[String],
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let protected = resolve_explicit_scripts(root, entries)?;
+    if plan.step_pipelines.is_some() && entries.iter().any(|entry| entry.starts_with('!')) {
+        for phase in [&plan.hooks.pre, &plan.hooks.post].into_iter().flatten() {
+            for path in resolve_explicit_scripts(root, phase)? {
+                anyhow::ensure!(
+                    protected.contains(&path),
+                    "Hook exclusion hides an active hook from startup checks: {path}"
+                );
+            }
+        }
+    }
+    Ok(protected)
 }
 
 /// Evaluates Path A: Explicit Configuration via `build.scripts`.

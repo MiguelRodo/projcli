@@ -4089,6 +4089,90 @@ fn retry_conversion_preserves_a_latin1_attributes_comment() {
 }
 
 #[test]
+fn replay_keeps_interleaved_pipeline_positions_and_literal_repeats() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let mut config = fs::read_to_string(&path).unwrap()
+        .replace("  scripts: [analysis.py]", "  steps: [before.py, {pipeline: middle}, before.py, {pipeline: middle}]\n  hooks: {pre: start.py}");
+    config.push_str(
+        "pipelines:\n  middle: {steps: analysis.py, hooks: {pre: [start.py, ready.py]}}\n",
+    );
+    fs::write(path, config).unwrap();
+    for name in ["before", "analysis", "start", "ready"] {
+        fs::write(f.root.join(format!("{name}.py")), format!("import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\np.mkdir(parents=True,exist_ok=True)\nwith (p/'result').open('a') as out: out.write('{name} ')\n")).unwrap();
+    }
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "interleave a named pipeline"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let replay = f.replay("ordered", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    for path in [
+        f.root.join("released/result"),
+        f.root.parent().unwrap().join("ordered/released/result"),
+    ] {
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "start ready before analysis before "
+        );
+    }
+}
+
+#[test]
+fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
+    for (configured, recorded, reject) in [
+        ("steps: [analysis.py], ", "", true),
+        ("steps: [analysis.py], ", "steps: []", true),
+        ("", "steps: []", true),
+        ("scripts: [analysis.py], ", "steps: []", true),
+        ("", "steps: [other.py]", true),
+        ("", "steps: null", false),
+        ("scripts: [analysis.py], ", "", false),
+    ] {
+        let f = Fixture::new(false);
+        fs::write(
+            f.root.join("_projr.yml"),
+            format!("directories: {{output: {{path: released}}}}\nbuild: {{{configured}hooks: {{pre: early.py}}}}\n"),
+        ).unwrap();
+        fs::write(
+            f.root.join("early.py"),
+            "raise Exception('reached early hook')\n",
+        )
+        .unwrap();
+        fs::create_dir_all(f.root.join(".projr")).unwrap();
+        fs::write(
+            f.root.join(".projr/BUILDLOG.md"),
+            format!("#### v2.0.1: Completed\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
+        ).unwrap();
+        fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "record pipeline selection"]);
+        if recorded == "steps: [other.py]" {
+            let checkout = f
+                .command(env!("CARGO_BIN_EXE_proj"))
+                .args(["reproduce", "checkout", "--version", "2.0.1", "--path"])
+                .arg(f.root.parent().unwrap().join("inspect"))
+                .output()
+                .unwrap();
+            assert!(checkout.status.success(), "{checkout:?}");
+        }
+        let output = f.replay("history-steps", &["--version", "2.0.1"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            error.contains("requires the recorded step list"),
+            reject,
+            "{configured} {recorded}: {output:?}"
+        );
+        assert_eq!(
+            error.contains("reached early hook"),
+            !reject,
+            "{configured} {recorded}: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn retry_loads_required_environment_from_always_profile() {
     let fixture = Fixture::new(true);
     let root = &fixture.root;
