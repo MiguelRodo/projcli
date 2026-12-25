@@ -311,6 +311,75 @@ fn staged_includes_check_sources_and_reserved_destinations_before_private_writes
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn package_from_live_project_requires_external_temporary_storage() {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let inside = root.join("inst/scratch");
+    let outside = base.join("scratch");
+    fs::create_dir_all(&inside).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir(base.join("delivery")).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(
+        root.join("DESCRIPTION"),
+        "Package: artpkg\nVersion: 1.2.3-4\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "from pathlib import Path\nPath('../ran').touch()\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        r#"directories: {output: {path: results}}
+build: {scripts: [], git: false, hooks: {pre: [hook.py]}, dest: [delivery]}
+remotes:
+  local:
+    delivery: {path: ../delivery, content: [package]}
+"#,
+    )
+    .unwrap();
+    for (name, body) in [
+        ("Rscript", r#"echo "$(dirname "$0")/R""#),
+        (
+            "R",
+            r#"test "$1 $2" = "CMD build"
+test -f "$6/DESCRIPTION"
+echo fixture > artpkg_1.2.4.tar.gz"#,
+        ),
+    ] {
+        let file = base.join(name);
+        fs::write(&file, format!("#!/bin/sh -e\n{body}\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let run = |temp: &Path| {
+        command(&root, "build")
+            .env(
+                "PATH",
+                format!("{}:{}", base.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("TMPDIR", temp)
+            .output()
+            .unwrap()
+    };
+    let rejected = run(&inside);
+    let error = String::from_utf8_lossy(&rejected.stderr);
+    assert!(!rejected.status.success());
+    assert!(error.contains("temporary directory overlaps"), "{error}");
+    assert!(!base.join("ran").exists());
+    success(run(&outside));
+    assert!(base.join("ran").exists());
+    assert!(
+        base.join("delivery/package/v1.2.4/artpkg_1.2.4.tar.gz")
+            .is_file()
+    );
+}
+
 #[test]
 fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
     for (location, content, blocked) in [

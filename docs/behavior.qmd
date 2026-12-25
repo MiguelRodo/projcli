@@ -689,7 +689,10 @@ manifest rows go only to that copy and the destination, never to the project's
 selected remotes that declare none. Only ordinary local destinations accept
 these items so far; GitHub, CAS, Xet and `manifest`-field destinations refuse
 them before hooks, as do committing builds that send before their commit and
-builds without the commit `code` needs. A retry checks the
+builds without the commit `code` needs. When commits are disabled, generated
+`package` uses the live project as its source. Before hooks, projcli rejects a
+system temporary directory at or under that root to keep recovery files out
+of the package source. A retry checks the
 frozen artifacts against the copied manifest rows instead of the commit.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final

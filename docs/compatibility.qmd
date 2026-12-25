@@ -106,6 +106,16 @@ claim one.
   `tests/test_source_url.rs` checks rejection before a request for both
   `source` and `build`, plus a successful sibling. `tests/test_manifest_csv.rs`
   checks pre-hook rejection on a repeat preview. Post-fix runs are pending.
+- **Round 6.** On `9386f51`, a stand-in for R saw numbered recovery files
+  under `inst/scratch` in the project passed to `R CMD build`. With a sibling
+  temporary directory it saw none. Both runs published a synthetic placeholder
+  locally. This checks source paths only. Real R tarball contents remain
+  unverified. The generated package preflight now checks the whole project
+  when commits are disabled. Committing builds drop the recovery backup before
+  committing and normally package an extracted commit. Git staging rules stay
+  unchanged. The Unix regression in `tests/test_manifest_csv.rs` checks
+  rejection before hooks and a successful sibling control with a fake R.
+  Post-fix verification is pending.
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
   The guard compares canonical paths. It cannot detect another mount of a
   subdirectory under a different path or control temporary files created by
