@@ -1347,7 +1347,7 @@ pub(crate) struct RemoteView {
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
-    ordinary: bool,
+    pub(crate) ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1367,6 +1367,33 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
         ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
     })
+}
+
+/// Check the selected historical layout before applying any missing-field defaults.
+pub(crate) fn recorded_view(
+    record: &Record,
+    provider: &str,
+    title: &str,
+) -> Result<Option<RemoteView>> {
+    let Some(yml) = &record.yml else {
+        return Ok(None);
+    };
+    let Some(value) = yml["remotes"][provider].get(title) else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        value.is_object()
+            && value.get("path").is_none_or(|path| {
+                path.as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+            })
+            && value.get("structure").is_none_or(|layout| {
+                matches!(layout.as_str(), Some("archive" | "latest" | "cas" | "xet"))
+            })
+            && value.get("path-append-label").is_none_or(Value::is_boolean),
+        "Invalid recorded {provider} layout"
+    );
+    Ok(remote_view(yml, provider, title))
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
@@ -2468,9 +2495,17 @@ fn resolve_with_history(
         && let Some(producer_root) = &producer.root
     {
         let config = crate::restore::projected_config(&producer.yml, producer_root)?;
+        let templates = crate::template::Templates::for_record(
+            version.clone(),
+            producer.head.clone(),
+            producer.record.uuid.clone(),
+        );
+        let producer_path = |path: &Utf8Path| -> Result<Utf8PathBuf> {
+            Ok(producer_root.join(expand_home(&templates.expand(path.as_str())?)))
+        };
         let mut dirs = BTreeMap::new();
-        for label in config.directories.keys() {
-            dirs.insert(label.clone(), config.get_path(producer_root, label)?);
+        for (label, directory) in config.directories {
+            dirs.insert(label, producer_path(&directory.path)?);
         }
         let mut protected = vec![producer_root.clone()];
         if let Some(yml) = &producer.record.yml
@@ -2487,12 +2522,12 @@ fn resolve_with_history(
                 &serde_json::json!({"directories": paths}),
                 producer_root,
             )?;
-            for label in original.directories.keys() {
-                let path = original.get_path(producer_root, label)?;
-                if dirs.get(label) == Some(&path) {
+            for (label, directory) in original.directories {
+                let path = producer_path(&directory.path)?;
+                if dirs.get(&label) == Some(&path) {
                     continue;
                 }
-                if let Some(current) = dirs.insert(label.clone(), path) {
+                if let Some(current) = dirs.insert(label, path) {
                     protected.push(current);
                 }
             }
@@ -2530,7 +2565,7 @@ fn resolve_with_history(
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
         } else {
-            remote_view(yml, provider_key, &title)
+            recorded_view(&producer.record, provider_key, &title)?
                 .or_else(|| remote_view(&producer.yml, provider_key, &title))
         };
         anyhow::ensure!(

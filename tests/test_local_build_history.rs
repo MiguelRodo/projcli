@@ -345,7 +345,9 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
     let consumer = tempfile::tempdir().unwrap();
     let base = consumer.path().canonicalize().unwrap();
     // Outside the producer root so both mappings need their own overlap guard.
-    let recorded = base.join("v1.10.0/inputs");
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/research\n").unwrap();
+    let recorded = base.join("research/v1.10.0/inputs");
     let active = base.join("v1.10.0/reconfigured-inputs");
     for (dir, bytes) in [(&recorded, "v1.10.0"), (&active, "edited")] {
         fs::create_dir_all(dir).unwrap();
@@ -362,7 +364,7 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
     fs::write(
         root.join(".projr/builds/v1.10.0.json"),
         json!({
-            "version":"v1.10.0","yml":{"directories":{"raw-data":{"path":base.join("@version/inputs")}}}
+            "version":"v1.10.0","yml":{"directories":{"raw-data":{"path":base.join("@branch/@version/inputs")}}}
         })
         .to_string(),
     )
@@ -384,7 +386,7 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
         )
     };
     installed(get("out"), &base.join("out/raw-data/file.txt"), "v1.10.0");
-    for out in ["v1.10.0/inputs", "v1.10.0/reconfigured-inputs"] {
+    for out in ["research/v1.10.0/inputs", "v1.10.0/reconfigured-inputs"] {
         let result = get(out);
         assert!(!result.status.success());
         let error = String::from_utf8_lossy(&result.stderr);
@@ -490,30 +492,36 @@ fn invalid_recorded_local_path_cannot_select_the_default_archive() {
     let temp = project();
     let root = temp.path();
     fs::rename(root.join("archives/v1.10.0"), root.join("_archive")).unwrap();
-    let build = json!({
-        "version":"v1.10.0","destinations":[],
-        "yml":{"remotes":{"local":{"arch":{"path":["broken"]}}}}
-    });
-    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
     let file = root.join("out/raw-data/file.txt");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "edited").unwrap();
-    let result = run(
-        root,
-        &[
-            "get",
-            "local",
-            "--remote",
-            "arch",
-            "--version",
-            "1.10.0",
-            "--out",
-            "out",
-            "--label",
-            "raw-data",
-            "--overwrite",
-        ],
-    );
-    assert_eq!(fs::read(&file).unwrap(), b"edited");
-    assert!(!result.status.success());
+    for remote in [
+        json!({"path":["broken"]}),
+        json!({"structure":"broken"}),
+        json!({"path-append-label":1}),
+    ] {
+        let build = json!({
+            "version":"v1.10.0","destinations":[],
+            "yml":{"remotes":{"local":{"arch":remote}}}
+        });
+        fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+        let result = run(
+            root,
+            &[
+                "get",
+                "local",
+                "--remote",
+                "arch",
+                "--version",
+                "1.10.0",
+                "--out",
+                "out",
+                "--label",
+                "raw-data",
+                "--overwrite",
+            ],
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"edited");
+        assert!(!result.status.success());
+    }
 }

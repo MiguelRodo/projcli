@@ -2318,7 +2318,7 @@ fn restore_uses_recorded_latest_github_layout_after_registration_removal() {
     fs::create_dir_all(root.join(".projr/builds")).unwrap();
     let build = serde_json::json!({
         "version":"v1.2.4",
-        "yml":{"remotes":{"github":{"archive":{"structure":"latest"}}}},
+        "yml":{"remotes":{"github":{"archive":{"structure":"latest","token":"foreign"}}}},
         "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive"}}}
     });
     fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();

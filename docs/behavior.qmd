@@ -1412,9 +1412,14 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   A named local restore can use a recorded definition removed from the current
   configuration. Unknown titles still fail when a source must be resolved.
 - For `get local --path`, recorded directory paths override current paths
-  by label. Both sets of paths are protected from download overlap. Restore
-  refuses a selected unsupported JSON archive transport before a GitHub request.
-  A recorded Zenodo raw source remains distinct from a Zenodo archive target.
+  by label. Lookup and overlap protection expand both sets of paths with
+  the selected version and the producer's checkout branch. Invalid recorded
+  path or layout fields stop the read before replacement.
+- Restore uses the recorded GitHub layout even after registration changes or
+  removal. Only an active registration can name a credential. Restore refuses
+  unsupported JSON archive transports and explicit `zenodo:<title>` archive
+  requests before contacting GitHub. Publication fields on a recorded Zenodo
+  raw source do not affect which inputs restore fetches.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.

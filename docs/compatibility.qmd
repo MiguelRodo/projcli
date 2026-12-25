@@ -85,6 +85,19 @@ claim one.
   The loopback regression now checks default and explicit archive selection,
   zero requests and a working local copy. Post-fix execution, integration and
   direct comparison with a native producer remain unverified.
+- **Round 2, same intent by static comparison.** Use the [producer's version and branch](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105)
+  for lookup and overlap protection. Use the [recorded layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L403-L408)
+  for GitHub assets, even without a current registration. Ignore [publication fields](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1027-L1041)
+  when reading a recorded Zenodo origin.
+- **Different.** projcli rejects an [explicit Zenodo archive](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-restore-checked-build.R#L452-L482)
+  before GitHub access. A malformed recorded path, structure or label setting
+  fails before a default can select another archive.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51760500895/job/160014351791)
+  reproduced six failures across `test_local_build_history`, `test_restore_get`
+  and `test_source_zenodo`. An empty snapshot deleted a new producer file.
+  Lookup and protection now share the expanded paths. The fixtures also check
+  branch expansion, invalid layout fields and ignored historical credentials.
+  Post-fix runs, native comparison and live providers remain unverified.
 
 ## Checkout ownership during a nested build (development source)
 
