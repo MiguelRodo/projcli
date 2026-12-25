@@ -1413,7 +1413,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
-  installation. `--version` selects another build. Labels default to every declared raw label.
+  installation. If no completed version or attempt selects a release,
+  a versioned JSON file in `.projr/builds` stops implicit restore before it
+  can use older Markdown history. Select the build with `--version`.
+  Labels default to every declared raw label.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.
@@ -1458,6 +1461,32 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
+- In development source, ordinary GitHub reads pin metadata and label downloads
+  to IDs from one Release listing per source. Within the selected project,
+  `projr.zip` takes precedence over separate metadata. It must contain
+  `manifest.zip` and must supply `VERSION.zip` when the Release determines the
+  build version. Without a bundle, separate metadata remains readable.
+  A Release-wide `projr-manifest.lock` blocks ordinary reads before asset
+  download. Metadata ZIPs must have unique member names. The reader reserves
+  `projr.zip` for metadata, including on legacy latest Releases.
+  A named GitHub get without a version uses the active repository and
+  project prefix, retaining a recorded Release tag when present.
+  Historical get and restore prefer the selected build’s recorded definition
+  for the project prefix and payload layout. They look up each title in the
+  recorded `remotes.github`, then the recorded `build.github`, then the
+  active registry. Live inline archive declarations remain unsupported.
+  When a selected version has a
+  `.projr/builds/v<version>.json` record, versioned registered GitHub get,
+  producer branch lookup and restore needing GitHub data stop before Release
+  lookup until the reader supports that format. Without an explicit version,
+  branch lookup checks the pinned commit for JSON history and refuses a
+  potentially truncated listing. Markdown lookup checks the migrated log in
+  `.projr/legacy`, then `.projr`, then the project root for the requested entry.
+  A concrete recorded destination takes precedence over the recorded remote
+  definition’s repository and tag template. File rows require bare MD5.
+  Named credentials always come from the caller.
+  The [get and restore guide](cli/get.qmd) describes project prefix selection.
+  Publication, archive preflight checks and split payloads remain separate.
 
 In development source, `--destination local:<title>` protects the resolved
 local archive against every selected restore directory before making changes.
@@ -1634,7 +1663,9 @@ the start hooks. The caller's source tree and publication destinations remain se
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
-Replay captures the output baseline before running hooks. A matching local or
+Replay captures the output baseline before running hooks. Replay and comparison
+use the checkout’s preferred log for output labels (`.projr/BUILDLOG.md`, else
+`BUILDLOG.md`). Migrated logs remain available for archive history lookup. A matching local or
 GitHub archive manifest can provide an output file list whose snapshot identity
 is recorded in Git. Labels with no recoverable list compare as unrecorded.
 Missing raw files may come from verified local or GitHub archives. Git must

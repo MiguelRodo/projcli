@@ -1,4 +1,5 @@
 //! Select a tracked projr or projcli build in a fresh local Git clone.
+use crate::get::LOG_PATHS;
 use crate::run_context::BuildProfiles;
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -187,8 +188,6 @@ fn native_build(
     }
     Ok(None)
 }
-
-const LOG_PATHS: [&str; 2] = [".projr/BUILDLOG.md", "BUILDLOG.md"];
 
 /// Find a projr header in the preferred log at a revision. A native Markdown
 /// entry cites an attempt and must pass the independent snapshot/receipt checks.
