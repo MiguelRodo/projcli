@@ -26,17 +26,85 @@ Unknown script labels stop the build before hooks.
 Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
 such as `!@scripts_alt/scratch.py` stops the build before hooks.
 
-With `build.steps`, production selects start and end hooks at startup.
+Production selects start and end hooks at startup for `build.steps`,
+`--steps` and the ordered-project `--pipeline` shorthand.
 For example, if analysis creates `hooks/02.py`, a post hook pattern of
 `hooks/*.py` runs only files already selected at startup. Each selected
 hook must still be a regular file inside the project, with no symbolic
 links in its path, when it runs. The file contents can change. Previews
-and production without `build.steps` still resolve hooks at each phase.
+and legacy production without an override still resolve hooks at each phase.
+
+## Offline build plan
+
+In development source, run `proj build-plan` to see which files a production
+build selects. Add `--dev` for the selection used by `proj build-dev`.
+Only the build commands run the files.
+
+```bash
+proj build-plan
+proj build-plan --dev --profile fast
+proj build-plan --steps '[]'
+proj build-plan --pipeline 'model-*'
+```
+
+The last example requires a matching pipeline. `--profile`, `--steps` and
+`--pipeline` follow the build rules below. Choose at most one of `--steps`
+and `--pipeline`. An empty array keeps the outer hooks. An invalid selector
+or an unmatched include fails the query.
+
+The JSON object gives the resolved `root`, `mode` (`build` or `dev`), active
+projr `profiles`, ordered `steps`, and `hooks.pre` and `hooks.post`. Paths
+are project-relative with slash separators. Each repeated run has its own
+entry. External paths and names withheld by the startup evidence rules
+appear as `null`. If `starter` is true, the query used starter directories
+in memory without writing configuration or ignore files.
+
+The `profiles` list contains only projr layer names. The query checks
+`profile.renv` syntax in those layers. The build resolves the runtime
+environment and checks renv project markers, so it can still fail before
+running the selected scripts.
+
+Read `deferred` before interpreting an empty list. A Quarto or Bookdown
+project can render even when no top-level scripts appear. Explicit chapters
+appear in selection order and may render together. Native project inspection,
+path checks for writes, versioning, clearing, tools, inputs, Git, recovery
+and publication wait for a build. The query runs no startup code or
+external commands, contacts no services, installs nothing and takes no build
+lock. It grants no approval. A later build reads the project again.
+
+## One-off steps
+
+In development source, `proj build` and `proj build-dev` accept `--steps`
+with a JSON array. It replaces the entire configured sequence for this
+run. Use script paths, globs, `!exclusions`, or single-key `exclude` and
+`pipeline` objects. The same [ordering rules](../configuration.qmd#sequential-steps)
+apply as in YAML. These examples use shell quoting for Bash.
+
+```bash
+proj build-dev --steps '["before.R",{"pipeline":"analysis"},"after.R"]'
+proj build-dev --steps '["*.R",{"exclude":"draft.R"}]'
+proj build-dev --steps '[]'
+```
+
+With `directories.scripts.path: analysis`, the following command selects
+each matching script except the scratch script. The same label works in
+includes and exclusions.
+
+```bash
+proj build-dev --steps '["@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"}]'
+```
+
+Outer hooks still run, even with `[]`. Selected pipelines add their hooks
+in both modes. An empty array skips analysis and leaves production
+versioning and publication available. Do not combine `--steps` with
+`--scripts` or `--pipeline`.
+
+For projects with YAML steps, `--pipeline 'model-*,analysis'` replaces the
+sequence with just those pipelines. It accepts comma-separated names and
+globs. Use `--steps '[]'` to select none. The legacy `--pipeline false`
+and `--scripts` forms require a project without YAML steps.
 
 ## Arguments & Flags
-
-The selection flags `--pipeline` and `--scripts` apply only to legacy
-configurations. Combining either with YAML `steps` fails before hooks.
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
 - `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
@@ -44,10 +112,10 @@ configurations. Combining either with YAML `steps` fails before hooks.
   the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
   Both build commands reject `--profile ""`. Use `--profile default` to
   keep only the always profiles, or omit the flag to use normal selection.
-- `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
+- `--pipeline NAME|GLOB|false` in legacy projects selects pipelines in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
-  runs none. In a development build, pipeline hooks run only with this flag or
-  `dev.pipeline`. See [Pipelines](../configuration.qmd#pipelines).
+  runs none. In a legacy preview, pipeline hooks run with this flag,
+  `dev.pipeline` or an explicit reference in `--steps`. See [Pipelines](../configuration.qmd#pipelines).
 - `--scripts SCRIPT...` (`proj build-dev` only): Scripts in place of `dev.scripts`
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
