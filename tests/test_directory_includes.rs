@@ -139,8 +139,20 @@ fn cache_free_output_build_and_nonpromoting_build_use_the_selected_roots() {
         fs::read(root.join(".projr/v1.2.4/output/raw/sample")).unwrap(),
         b"bytes"
     );
-    invoke(root, config, BUILD, true);
+    // Reuse this exact version so its previous staged include is still present.
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    fs::write(root.join("analysis.py"), "pass").unwrap();
+    invoke(
+        root,
+        &config.replace("scripts: []", "scripts: [analysis.py]"),
+        BUILD,
+        true,
+    );
+    assert!(!root.join(".projr/v1.2.4/output/raw").exists());
     assert_eq!(fs::read(root.join("final/raw/sample")).unwrap(), b"bytes");
+    fs::write(root.join("input/sample"), "updated").unwrap();
+    invoke(root, config, BUILD, true);
+    assert_eq!(fs::read(root.join("final/raw/sample")).unwrap(), b"updated");
 }
 
 #[test]
@@ -319,4 +331,73 @@ fn an_existing_tree_requires_a_matching_include_record_even_when_clearing_output
         fs::read(root.join("result/raw/payload")).unwrap(),
         b"new source"
     );
+}
+
+#[test]
+fn retained_build_include_filters_at_the_original_location_before_copying() {
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let root = tmp.path();
+    let old = root.join("old/projr/v1.2.4");
+    let retained = ".previous-attempt-0123456789abcdefghijklmn";
+    fs::create_dir_all(old.join(retained).join("output")).unwrap();
+    fs::write(old.join(retained).join("output/failed.csv"), b"failed").unwrap();
+    fs::write(old.join("good.csv"), b"clean").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    let config = CONFIG
+        .replace("docs, output-tables, output-tables", "raw")
+        .replace("path: input", "path: old/projr/./v1.2.4");
+    invoke(root, &config, PREVIEW, true);
+    invoke(root, &config, BUILD, true);
+    for installed in [
+        "scratch/projr/v1.2.3-4/output-bundle/raw",
+        "bundle/raw",
+        "remote/output-bundle/v1.2.4/raw",
+    ] {
+        let path = root.join(installed);
+        assert_eq!(fs::read(path.join("good.csv")).unwrap(), b"clean");
+        assert!(!path.join(retained).exists(), "{installed}");
+    }
+    let rows =
+        proj::manifest_store::read_project(camino::Utf8Path::from_path(root).unwrap()).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.label == "output-bundle" && row.r#fn == "raw/good.csv")
+    );
+    assert!(!rows.iter().any(|row| row.r#fn.contains("failed.csv")));
+    assert_eq!(
+        fs::read(old.join(retained).join("output/failed.csv")).unwrap(),
+        b"failed"
+    );
+
+    let explicit = root.join("explicit");
+    proj::fs_utils::copy_dir_recursive(
+        camino::Utf8Path::from_path(&old).unwrap(),
+        camino::Utf8Path::from_path(&explicit).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(explicit.join(retained).join("output/failed.csv")).unwrap(),
+        b"failed"
+    );
+}
+
+#[test]
+fn retained_build_include_cannot_select_a_retained_root_with_hashing_off() {
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let root = tmp.path();
+    let old = root.join("old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("failed.csv"), b"failed").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3-4\n").unwrap();
+    let config = CONFIG.replace(
+        "path: input",
+        "path: old/projr/./v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output, hash: false",
+    );
+    assert!(invoke(root, &config, PREVIEW, false).contains("retained attempt"));
+    assert!(
+        !root
+            .join("scratch/projr/v1.2.3-4/output-tables/raw/failed.csv")
+            .exists()
+    );
+    assert_eq!(fs::read(old.join("failed.csv")).unwrap(), b"failed");
 }

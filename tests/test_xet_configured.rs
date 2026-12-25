@@ -171,6 +171,9 @@ fn actual_configured_build_records_root_and_fresh_project_restores_without_uploa
     let engine = PathBuf::from(program);
     let (_temp, root, mut config) = setup();
     let store = root.parent().unwrap().join("store");
+    let retained = "input/former-cache/projr/v1.2.3/.previous-attempt-0123456789abcdefghijklmn";
+    fs::create_dir_all(root.join(retained)).unwrap();
+    fs::write(root.join(retained).join("failed"), "discarded").unwrap();
     let expected = fs::read(root.join("input/data.csv")).unwrap();
     success(command(&root, Some(&engine)).arg("build").output().unwrap());
     let ids = ids(&store.join("xet-snapshots/v1"));
@@ -187,6 +190,7 @@ fn actual_configured_build_records_root_and_fresh_project_restores_without_uploa
         "xet-local-v1"
     );
     let inventory = &observation["result"]["snapshot"]["observation"]["inventory"];
+    assert!(!inventory.to_string().contains(".previous-attempt-"));
     assert_eq!(inventory["version"], "v1.2.4");
     assert_eq!(inventory["directories"].as_array().unwrap().len(), 1);
     assert_eq!(inventory["directories"][0]["label"], "raw-data");
