@@ -8,7 +8,7 @@
 //! updated file by file: only new or changed files move in and only files the
 //! snapshot lacks are removed (when allowed), so unchanged files keep their
 //! inode, timestamps and hard links. Each overwritten or deleted file is first
-//! moved aside; if a later step fails every change is undone, and an original
+//! moved aside; if installation fails every change is undone, and an original
 //! that cannot be moved back is kept and its path reported. This is not crash
 //! atomic: an interrupted process can leave a label partly updated.
 //!
@@ -25,7 +25,10 @@ use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+};
 
 /// A snapshot's files: sorted `(path, md5)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
@@ -369,9 +372,10 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = tempfile::Builder::new()
-        .prefix("projr-get-")
-        .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let directory = crate::path_safety::private_directory(
+        &fs::canonicalize(std::env::temp_dir())?,
+        "projr-get-",
+    )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -879,9 +883,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: tempfile::Builder::new()
-                .prefix(".projr-get-")
-                .tempdir_in(parent)?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -893,21 +895,6 @@ impl Stage {
         Utf8PathBuf::try_from(self.directory.path().join("new"))
             .context("Staging path must be UTF-8")
     }
-}
-
-/// Removes the empty directories left above `relative` inside `root`, never
-/// `root` itself.
-fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
-    let mut current = Utf8Path::new(relative).parent();
-    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
-        let path = root.join(directory);
-        if fs::read_dir(&path)?.next().is_some() {
-            break;
-        }
-        fs::remove_dir(&path)?;
-        current = directory.parent();
-    }
-    Ok(())
 }
 
 /// One local change made by [`commit`], undone in reverse order on failure.
@@ -965,9 +952,80 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         });
         Ok(())
     };
+    // Keep parents needed by incoming files, even when deletion of the
+    // last old file temporarily leaves a private directory empty.
+    let parents: HashSet<_> = if stage.delete.is_empty() {
+        HashSet::new()
+    } else {
+        stage
+            .write
+            .iter()
+            .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
+            .collect()
+    };
+    if !parents.is_empty() {
+        // The rechecked inventory already supplies exact native spellings.
+        let known: HashSet<_> = stage
+            .existing
+            .iter()
+            .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
+            .collect();
+        // Every ancestor is already in parents. Check each unknown existing
+        // component against one listing shared by all its siblings.
+        let mut siblings = HashMap::<_, HashSet<_>>::new();
+        for parent in parents.difference(&known) {
+            let Some(name) = parent.file_name() else {
+                continue;
+            };
+            let mut target = path.join(parent);
+            // A missing parent cannot alias a native entry. Mirror writes
+            // may also replace a file blocking this path.
+            match fs::symlink_metadata(&target) {
+                Ok(_) => {
+                    target.pop();
+                    siblings.entry(target).or_default().insert(name);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("Cannot inspect {target}"));
+                }
+            }
+        }
+        for (directory, mut names) in siblings {
+            for entry in fs::read_dir(&directory)
+                .with_context(|| format!("Cannot inspect native names at {directory}"))?
+            {
+                let entry =
+                    entry.with_context(|| format!("Cannot read native name at {directory}"))?;
+                if let Some(name) = entry.file_name().to_str() {
+                    names.remove(name);
+                }
+            }
+            if let Some(alias) = names.into_iter().next() {
+                anyhow::bail!(
+                    "Ambiguous native filesystem alias in store destination: {}",
+                    directory.join(alias)
+                );
+            }
+        }
+    }
     for name in &stage.delete {
         set_aside(name, changes)?;
-        prune_empty(path, name)?;
+        // Move empty parents too. Recreating them on rollback can expose
+        // previously private files through the default directory mode.
+        for parent in Utf8Path::new(name).ancestors().skip(1) {
+            if parent.as_str().is_empty()
+                || parents.contains(parent)
+                || fs::read_dir(path.join(parent))?.next().is_some()
+            {
+                break;
+            }
+            set_aside(parent.as_str(), changes)?;
+        }
     }
     let new = base.join("new");
     for name in &stage.write {
@@ -988,11 +1046,21 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// changed since it was staged. Only the stages' new or changed files move in
 /// and only their deletions are removed; unchanged files are not touched. Each
 /// overwritten or deleted local file is first moved aside beside its
-/// destination. If a later step fails, every change is undone in reverse order;
+/// destination. If installation fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated.
+/// updated. A cleanup warning leaves the completed installation in place.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
+    commit_with_finish(stages, labels, paths, || Ok(()))
+}
+
+/// Keep destination originals until the caller's final metadata writes succeed.
+fn commit_with_finish(
+    stages: Vec<Stage>,
+    labels: &[String],
+    paths: &[Utf8PathBuf],
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
@@ -1020,7 +1088,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
     let result = stages.iter().enumerate().try_for_each(|(position, stage)| {
         apply(position, stage, &paths[stage.index], &mut changes)
     });
-    let Err(failure) = result else {
+    let applied = result.is_ok();
+    let Err(failure) = result.and_then(|()| finish()) else {
         // Removing the stages discards the set-aside originals.
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
@@ -1045,11 +1114,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
                 }
             }
             Change::Aside { stage, path, aside } => {
-                let restored = path
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&aside, &path));
-                if restored.is_err() {
+                // Parents roll back first. Never recreate a missing one with default permissions.
+                if fs::rename(&aside, &path).is_err() {
                     kept.insert(stage);
                 }
             }
@@ -1061,7 +1127,10 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         failure = failure.context(format!("Could not remove installed {}", left.join(", ")));
     }
     if kept.is_empty() {
-        return Err(if left.is_empty() {
+        return Err(if left.is_empty() && applied {
+            // Metadata recovery reports its own failures separately.
+            failure.context("Every destination change was undone")
+        } else if left.is_empty() {
             failure.context("Every local change was undone")
         } else {
             failure
@@ -1097,6 +1166,15 @@ impl std::error::Error for NoMatchingFiles {}
 /// are kept. Sources are tried in order, metadata first. Two sources with
 /// different snapshots for one label are an error.
 pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<Vec<Installed>> {
+    install_with_finish(request, transfer, || Ok(()))
+}
+
+/// Keep destination originals until the caller's final metadata writes succeed.
+pub(crate) fn install_with_finish(
+    request: Install<'_>,
+    transfer: &Transfer<'_>,
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<Vec<Installed>> {
     let mut stages: Vec<Stage> = Vec::new();
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
@@ -1254,7 +1332,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         }
     }
     // Every label is staged and verified; nothing local has changed yet.
-    commit(stages, request.labels, request.paths)?;
+    commit_with_finish(stages, request.labels, request.paths, finish)?;
     Ok(outcomes)
 }
 
@@ -1322,7 +1400,7 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
-/// Track Markdown fences without discarding the body of a YAML block.
+/// Return whether the scanner is outside a Markdown fence after each line.
 fn outside_fences() -> impl FnMut(&str) -> bool {
     let mut fence: Option<(char, usize)> = None;
     let mut list_indents = Vec::new();
@@ -1336,7 +1414,7 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
             }
         }
         let mut list_indent = list_indents.last().copied().unwrap_or(0);
-        if fence.is_none()
+        while fence.is_none()
             && indent <= list_indent + 3
             && let Some((bullet, rest)) = text.split_once([' ', '\t'])
             && (matches!(bullet, "-" | "*" | "+")
@@ -1364,7 +1442,6 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
                     }
                     _ => {}
                 }
-                return false;
             }
         }
         fence.is_none()
@@ -1401,6 +1478,10 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
     })
 }
 
+fn is_buildlog_heading(line: &str) -> bool {
+    line.starts_with("**") && line.ends_with("**")
+}
+
 impl BuildlogEntry<'_> {
     /// An attempt marker inside a fenced example belongs to the example.
     pub(crate) fn has_attempt_marker(&self) -> bool {
@@ -1417,9 +1498,7 @@ impl BuildlogEntry<'_> {
             .iter()
             .copied()
             .enumerate()
-            .filter(move |(_, line)| {
-                outside(line) && line.starts_with("**") && line.ends_with("**")
-            })
+            .filter(move |(_, line)| outside(line) && is_buildlog_heading(line))
     }
 
     /// The generated Metadata heading follows the entire free-form build description.
@@ -1427,6 +1506,44 @@ impl BuildlogEntry<'_> {
         self.headings()
             .filter_map(|(index, line)| (line == "**Metadata**").then_some(index))
             .last()
+    }
+
+    /// An unfinished example can hide generated YAML even when no heading is visible.
+    pub(crate) fn has_unfinished_example_with(&self, heading: &str) -> bool {
+        let mut outside = outside_fences();
+        let mut hidden = false;
+        let mut lines = self
+            .body
+            .iter()
+            .copied()
+            .filter(|line| !line.trim().is_empty())
+            .peekable();
+        while let Some(line) = lines.next() {
+            if outside(line) {
+                hidden = false;
+            } else if hidden
+                && line == "----"
+                && lines
+                    .peek()
+                    .is_some_and(|next| buildlog_version(next).is_some())
+            {
+                // A fence in an older release cannot close this release's example.
+                return true;
+            } else if is_buildlog_heading(line) && lines.next_if_eq(&"```yaml").is_some() {
+                hidden |= line == heading;
+                // The YAML terminator cannot also close the enclosing example.
+                for yaml in lines.by_ref() {
+                    if yaml == "```" {
+                        break;
+                    }
+                    if outside(yaml) {
+                        hidden = false;
+                        break;
+                    }
+                }
+            }
+        }
+        hidden
     }
 
     /// Read the fenced YAML belonging to a generated heading of this release.
