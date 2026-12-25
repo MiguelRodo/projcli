@@ -365,6 +365,11 @@ fn analysis(
     }
     let dirs = directories(root, &cfg, &sources)?;
     let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
+    ensure!(
+        !checkout.recorded_renv_profile
+            && crate::r_housekeeping::selected_profile(root, &layers, &env)?.is_none(),
+        "Replay of a selected renv profile is not implemented"
+    );
     env.replay_at(root);
     env.self_contained_html = cfg.settings.self_contained_html.unwrap_or(true);
     env.set_rscript(project.config.r.executable(root)?);
@@ -410,6 +415,7 @@ fn analysis(
                 .as_ref()
                 .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
+            None,
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
