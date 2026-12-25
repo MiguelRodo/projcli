@@ -26,12 +26,11 @@ Unknown script labels stop the build before hooks.
 Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
 such as `!@scripts_alt/scratch.py` stops the build before hooks.
 
-With `build.steps`, production selects start and end hooks at startup.
+Production and preview builds select start and end hooks at startup.
 For example, if analysis creates `hooks/02.py`, a post hook pattern of
 `hooks/*.py` runs only files already selected at startup. Each selected
 hook must still be a regular file inside the project, with no symbolic
-links in its path, when it runs. The file contents can change. Previews
-and production without `build.steps` still resolve hooks at each phase.
+links in its path, when it runs. The file contents can change.
 
 ## Arguments & Flags
 
@@ -92,11 +91,53 @@ configurations. Combining either with YAML `steps` fails before hooks.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **renv profiles** select the child `RENV_PROFILE` for both build commands.
+  For a profile other than `default`, set `build.renv: false` in production
+  output builds. Keep local CAS stores and temporary document outputs
+  separate from `renv/` and `renv.lock` even when output is disabled.
+  The build checks local publication destinations for profile overlap
+  before it tries to lock a latest destination to read its history.
+  See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
   checks for missing dependencies before the start hooks. To set up a new renv
   project, run `proj init renv` separately. [R build settings](../configuration.qmd#optional-r-project-setup-and-build-maintenance-local-candidate)
+- **Retrying analysis in development source.** If a production build fails after writing a staged
+  result, you can inspect it at the usual safe path. The next production
+  analysis for that version moves the declared `output*` trees under
+  `.previous-attempt-*` inside the version staging directory before start
+  hooks run. Git ignores the contents of this new directory even if you track
+  other files in the cache. R source packages also exclude retained
+  attempts when `build.git: false` builds from the working tree.
+  Even when you select the cache for a CAS or Xet snapshot, the build
+  skips these retained attempts. Current staged results and unrelated
+  cache files are still eligible. The ordinary CSV inventory continues
+  to exclude the cache’s entire top-level `projr/` directory. Build
+  inventories and directory includes also skip retained attempts under
+  former cache locations. They check the source before copying, so adding
+  `./` to the path or including a parent directory cannot expose those files.
+  This leaves existing archives unchanged.
+  Only newly staged results can be promoted,
+  even with `clear-output: never`. Final clearing is a separate step.
+  Launch outside those staged trees. Keep temporary storage, scripts, hooks,
+  configured Rscript and Python interpreter paths outside them too. Directory
+  mappings must stay accessible throughout the move. For example, use
+  `input` directly instead of `.projr/v1.2.4/output/../../../input`.
+  The build checks every tree before moving any of them.
+  If you move your cache, recursive script selection still skips retained
+  attempts in the old cache. Selecting a script, directory or glob base
+  inside a retained attempt stops the build before analysis.
+  Hook patterns such as `hook*.py` select files at preflight. Retained
+  outputs and new matches created during analysis cannot join that run.
+  Recursive hook globs ignore read errors inside retained attempts, even
+  in a former cache. A read error elsewhere or a selected pattern with no
+  matching files still stops the build.
+  Keep selected hooks in place as regular files. A directory containing
+  `__main__.py` or a symlink in place of a selected hook stops the run.
+  If a production hook links to `publish.py`, automatic discovery in
+  `build-dev` skips `publish.py` even when that hook is inactive. A link to
+  a retained output also leaves preview analysis free to run.
 - Production builds preserve curated datasets in `data/` with every clearing
   policy. A declared `output-r-data` (or `data`) role overlays staged files
   after successful analysis. See [R package data](../configuration.qmd#r-package-data).
@@ -230,7 +271,51 @@ that recovery. See the [lifecycle reference](../lifecycle.qmd) for ordering and 
 
 
 Explicit script/hook include patterns must match at least one file. Unmatched
-includes return an error. See [explicit empty script lists](#explicit-empty-script-lists)
+includes return an error before any hook runs. With only `hook1.py` and
+`hook2.py`, `'hook?.py'` selects both. Existing hook names match literally.
+Only legacy hooks without a directory label accept `'hook[12].py'` as
+an include when that literal file is absent.
+Current source resolves `pre`, `post` and `both` separately. Each pipeline has
+its own lists. Ordered steps reject an exclusion that matches a hook still
+selected in another list. With legacy selectors, an exclusion in `post` or
+`both` leaves `pre` unchanged. Within a list, exclusions apply
+to every spelling of the same file. For example, with an existing `hooks/`
+directory, `pre: ['hook[12].py', 'hooks/../hook1.py', '!hook1.py']` runs only
+`hook2.py`. Using `!hooks/../hook1.py` instead has the same effect.
+A literal such as `!HOOK1.py` also excludes `hook1.py` when both names
+resolve to the same path on that filesystem.
+Hook includes and exclusions accept absolute paths. Brackets in the project
+root stay literal even with extra separators or `./` in that root. For example,
+`!/tmp/./project [1]/own.py` excludes `own.py` in `/tmp/project [1]`.
+A trailing `/` or `/.` requires a directory. On Windows, a canonical
+drive or UNC path can start with `\\?\`. The question mark in that prefix
+belongs to the path. Wildcards such as `?` in `!hooks/run?.py` still match
+a single character.
+
+With `pre: ['hooks/*.py', '!hooks/old.py']`, an excluded `old.py` symlink
+does not prevent a regular `run.py` from running, even if the link points
+to `run.py`. If `hooks/alias` links to `hooks/` and `hooks/nested/` exists,
+`!hooks/alias/run.py` also excludes `hooks/alias/nested/../run.py`.
+The wildcard exclusion `!hooks/alias/../hooks/[r]un.py` reaches the same
+file through the same link, so it also excludes `hooks/alias/run.py`.
+Both exclusions leave `hooks/run.py` and paths through other links alone. Preflight
+checks every remaining path for symlinks before removing duplicates.
+
+Hook exclusions match the selected paths without searching the tree again.
+For example, `!hooks/nested/../**/skip.py` excludes selected copies of
+`skip.py` under `hooks/` when `nested/` is an ordinary directory.
+A missing `nested/` leaves the selection unchanged, including on Windows.
+An existing directory named `[hooks]` in `![hooks]/../skip.py` is literal
+when the path leads to an existing file. Put any `..` before
+the first wildcard. A hook exclusion such as `!hooks/*/../skip.py`
+fails preflight.
+
+If `pre` and `both` select the same file, it runs once at the start and once
+at the end. Files newly matched after an input fetch or an earlier hook do
+not join the run. Before starting each hook,
+build and replay check that it is still a regular file and that neither the file
+nor a parent directory is a symlink. This check does not freeze file contents
+or prevent concurrent changes. See [explicit empty script lists](#explicit-empty-script-lists)
 to disable inline and pipeline analysis.
 
 Current source reports directory-enumeration and entry-inspection errors instead
@@ -350,10 +435,11 @@ Ordinary local destinations may also list `code` or `package` as content when
 no directory has that name (projr 0.16.1). After the commit and before any
 send, the build writes `source-v<version>.tar.gz` from `git archive` of the
 build commit, or runs `R CMD build` on that commit (on the project directory
-when `build.git.commit` is off). The artifacts and their manifest rows go into
-the receipt when pushing, otherwise into a private temporary directory, so the
-project's `.projr/manifests` never records them. `code` needs
-`build.git.commit`; `package` needs a root `DESCRIPTION` and R. Before hooks,
+when `build.git.commit` is off). On Windows, the build passes R an ordinary
+drive or UNC path so R can resolve `DESCRIPTION`. The artifacts and their
+manifest rows go into the receipt when pushing, otherwise into a private
+temporary directory, so the project's `.projr/manifests` never records them.
+`code` needs `build.git.commit`. `package` needs a root `DESCRIPTION` and R. Before hooks,
 a committing build that sends before its commit refuses both, as do GitHub, CAS
 and Xet destinations and local destinations with a `manifest` field. See
 [configuration](../configuration.qmd#remotes-configuration).
