@@ -1436,14 +1436,30 @@ fn github_bundle_branch_uses_active_project_only_after_complete_history_lookup()
     }
 }
 
-fn assert_migrated_get(branch: bool) {
+fn assert_migrated_get(branch: bool, inline: bool) {
     let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    if inline {
+        let history = fs::read_to_string(&log).unwrap();
+        fs::write(
+            &log,
+            history.replace("remotes:", "remotes: {github: {}}\nbuild:"),
+        )
+        .unwrap();
+        // Branch discovery must find the recorded title even after it was removed.
+        if branch {
+            fs::write(
+                root.join("_projr.yml"),
+                "directories: {raw-data: {path: input}}\n",
+            )
+            .unwrap();
+        }
+    }
     let mut routes = if branch {
         study_branch(&root)
     } else {
         study_release()
     };
-    let log = root.join(".projr/BUILDLOG.md");
     let migrated = ".projr/legacy/BUILDLOG.md";
     let selection = if branch {
         routes.insert(
@@ -1486,12 +1502,14 @@ fn assert_migrated_get(branch: bool) {
 
 #[test]
 fn github_bundle_branch_get_reads_migrated_buildlog() {
-    assert_migrated_get(true);
+    assert_migrated_get(true, false);
+    assert_migrated_get(true, true);
 }
 
 #[test]
 fn github_bundle_registered_get_reads_migrated_buildlog() {
-    assert_migrated_get(false);
+    assert_migrated_get(false, false);
+    assert_migrated_get(false, true);
 }
 
 fn assert_study_restore(root: &Utf8Path) {

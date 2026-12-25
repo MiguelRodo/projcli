@@ -1413,7 +1413,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
-  installation. `--version` selects another build. Labels default to every declared raw label.
+  installation. If no completed version or attempt selects a release,
+  a versioned JSON file in `.projr/builds` stops implicit restore before it
+  can use older Markdown history. Select the build with `--version`.
+  Labels default to every declared raw label.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.
@@ -1466,9 +1469,13 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   A Release-wide `projr-manifest.lock` blocks ordinary reads before asset
   download. Metadata ZIPs must have unique member names. The reader reserves
   `projr.zip` for metadata, including on legacy latest Releases.
-  A named GitHub get without a version uses the active project prefix.
+  A named GitHub get without a version uses the active repository and
+  project prefix, retaining a recorded Release tag when present.
   Historical get and restore prefer the selected build’s recorded definition
-  for the project prefix and payload layout. When a selected version has a
+  for the project prefix and payload layout. They look up each title in the
+  recorded `remotes.github`, then the recorded `build.github`, then the
+  active registry. Live inline archive declarations remain unsupported.
+  When a selected version has a
   `.projr/builds/v<version>.json` record, versioned registered GitHub get,
   producer branch lookup and restore needing GitHub data stop before Release
   lookup until the reader supports that format. Without an explicit version,

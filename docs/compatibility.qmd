@@ -274,6 +274,29 @@ claim one.
   now shares checkout’s first-existing-log order, so the label should appear
   as unrecorded and prevent an exact match. Corrected tree awaits CI.
 
+### Historical GitHub reads after round four (development source)
+
+- **Same intent, static comparison.** In projr 0.27.0, a named get without a
+  version selects the [active repository](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L548-L550)
+  and keeps a [resolved tag](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L96-L102).
+  Historical GitHub [get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180)
+  and [restore](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L990-L1002)
+  use older inline definitions only for titles missing from the recorded registry.
+  Active syntax and credential selection stay unchanged.
+- **Different.** [projr selects JSON before Markdown](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L664-L674).
+  Without a completed VERSION or attempt, this reader requires an explicit
+  version when it finds JSON history. Otherwise an old empty snapshot could
+  erase current inputs under `--clear`.
+- **Ponytail review (full).** Checking only the selected JSON path missed
+  newer builds. Reuse the producer branch filename check for local discovery.
+  The same historical title lookup now covers removed registrations during
+  branch discovery and named reads.
+- **Verification.** [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51761230248)
+  at `ab127b0` reproduced all three regressions from `fce5287` in
+  `tests/test_restore_get.rs`. The other 57 tests passed. The corrected code
+  and extended migrated get fixtures await CI. No live GitHub or native R
+  execution was used for this comparison.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

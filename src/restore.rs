@@ -288,8 +288,12 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
     if let Some(version) = crate::get::completed_version_file(root)? {
         return Ok(version);
     }
-    crate::get::project_record(root, None)?
-        .version
+    if let Some(version) = crate::history::last_completed(root)? {
+        return Ok(version);
+    }
+    crate::get::reject_implicit_json_history(root)?;
+    crate::get::local_buildlog_record(root, None)?
+        .and_then(|record| record.version)
         .context("No completed build recorded in this checkout. Supply --version.")
 }
 
@@ -688,10 +692,7 @@ pub(crate) fn archive_source(
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
     let active = crate::get::remote_view(raw, "github", title);
-    let recorded = record
-        .yml
-        .as_ref()
-        .and_then(|yml| crate::get::remote_view(yml, "github", title));
+    let recorded = crate::get::recorded_view(record, "github", title);
     for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
         anyhow::ensure!(
             view.ordinary,

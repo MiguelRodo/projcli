@@ -1475,9 +1475,31 @@ pub(crate) struct RemoteView {
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
 pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<RemoteView> {
-    let value = yml.get("remotes")?.get(provider)?.get(title)?;
+    yml["remotes"][provider].get(title).map(remote_definition)
+}
+
+// Older build logs stored some GitHub titles inline. Never consult live build settings.
+fn recorded_registries<'a>(record: &'a Record, provider: &str) -> [&'a Value; 2] {
+    let yml = record.yml.as_ref().unwrap_or(&Value::Null);
+    let inline = if provider == "github" {
+        &yml["build"]["github"]
+    } else {
+        &Value::Null
+    };
+    [&yml["remotes"][provider], inline]
+}
+
+/// Prefer the recorded registration for this title before trying the older inline form.
+pub(crate) fn recorded_view(record: &Record, provider: &str, title: &str) -> Option<RemoteView> {
+    recorded_registries(record, provider)
+        .into_iter()
+        .find_map(|registry| registry.get(title))
+        .map(remote_definition)
+}
+
+fn remote_definition(value: &Value) -> RemoteView {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    Some(RemoteView {
+    RemoteView {
         path: text("path"),
         project_prefix: value.get("prefix").cloned(),
         tag: text("tag"),
@@ -1490,7 +1512,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .unwrap_or(true),
         ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
-    })
+    }
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
@@ -1864,6 +1886,26 @@ pub(crate) fn reject_local_json_record(root: &Utf8Path, version: &str) -> Result
     reject_json_record(version, |path| Ok(!missing(&root.join(path))?))
 }
 
+fn json_record_name(name: &str) -> bool {
+    name.strip_suffix(".json")
+        .is_some_and(|version| version.starts_with('v') && check_version(version).is_ok())
+}
+
+/// Do not select an older Markdown release when projr would use its JSON history.
+pub(crate) fn reject_implicit_json_history(root: &Utf8Path) -> Result<()> {
+    let dir = root.join(".projr/builds");
+    crate::path_safety::resolve_path(dir.as_std_path(), true)?;
+    if !missing(&dir)? {
+        for entry in fs::read_dir(dir)? {
+            anyhow::ensure!(
+                !entry?.file_name().to_str().is_some_and(json_record_name),
+                "Cannot select a build from projr JSON history. Supply --version."
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Reads a producer's metadata from one commit of a GitHub repository: its
 /// configuration, BUILDLOG and the manifest indexes and snapshots for the build
 /// (SATVILab/projr@5f915ef `R/get-project.R:99-230`).
@@ -1894,11 +1936,7 @@ fn github_producer(
             "Cannot guarantee a complete GitHub build listing. Supply --version."
         );
         for entry in entries {
-            if entry.kind == "file"
-                && let Some(version) = entry.name.strip_suffix(".json")
-                && version.starts_with('v')
-                && check_version(version).is_ok()
-            {
+            if entry.kind == "file" && json_record_name(&entry.name) {
                 anyhow::bail!(
                     "The projr build record .projr/builds/{} is unsupported for GitHub reads",
                     entry.name
@@ -2290,16 +2328,11 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
-fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+fn remote_titles(record: &Record, current: &Value, provider_key: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
-    for value in [yml, current] {
-        for title in value
-            .get("remotes")
-            .and_then(|v| v.get(provider_key))
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|map| map.keys())
-        {
+    let [registered, inline] = recorded_registries(record, provider_key);
+    for value in [registered, inline, &current["remotes"][provider_key]] {
+        for title in value.as_object().into_iter().flat_map(|map| map.keys()) {
             if !titles.contains(title) {
                 titles.push(title.clone());
             }
@@ -2323,10 +2356,9 @@ pub(crate) fn replay_local_archives(
 ) -> Result<Vec<Source>> {
     let mut producer = local_producer(baseline, Some(profile), Some(version))?;
     producer.head = Some(format!("ref: refs/heads/{branch}"));
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let mut sources = Vec::new();
-    for title in remote_titles(yml, &producer.yml, "local") {
-        let view = remote_view(yml, "local", &title)
+    for title in remote_titles(&producer.record, &producer.yml, "local") {
+        let view = recorded_view(&producer.record, "local", &title)
             .or_else(|| remote_view(&producer.yml, "local", &title));
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
@@ -2495,12 +2527,8 @@ pub(crate) fn resolve(
     } else {
         "github"
     };
-    let yml =
-        if provider == Provider::Github && request.remote.is_some() && request.version.is_none() {
-            &producer.yml
-        } else {
-            producer.record.yml.as_ref().unwrap_or(&producer.yml)
-        };
+    let active_github =
+        provider == Provider::Github && request.remote.is_some() && request.version.is_none();
     let titles: Vec<String> = if let Some(remote) = &request.remote {
         let bare = match remote.split_once(':') {
             Some((kind, rest)) if kind == provider_key && !rest.is_empty() => rest,
@@ -2510,15 +2538,17 @@ pub(crate) fn resolve(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        remote_titles(yml, &producer.yml, provider_key)
+        remote_titles(&producer.record, &producer.yml, provider_key)
     };
     let environment = credentials.environment();
     let mut producer_archive_selected = false;
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
+        } else if active_github {
+            remote_view(&producer.yml, provider_key, &title)
         } else {
-            remote_view(yml, provider_key, &title)
+            recorded_view(&producer.record, provider_key, &title)
                 .or_else(|| remote_view(&producer.yml, provider_key, &title))
         };
         anyhow::ensure!(
@@ -2578,6 +2608,7 @@ pub(crate) fn resolve(
             }
             Provider::Github => {
                 let repository = match recorded_repository
+                    .filter(|_| !active_github)
                     .or(view.repo.clone())
                     .or(producer.repository.clone())
                 {

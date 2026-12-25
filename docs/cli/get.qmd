@@ -33,9 +33,12 @@ The version is the checkout's `VERSION` when it names a completed build. On a
 development version, it is the newest completed production build recorded in
 `.projr/attempts` (projr reads `.projr/BUILDLOG.md`; projcli also reads a projr
 BUILDLOG when no attempt record exists). A missing VERSION permits the
-same fallback. In development source, if VERSION exists but is unreadable
-or malformed, implicit restoration stops before changing inputs. Restore
-can read a linked VERSION if it resolves to a regular file and the link
+same fallback. In development source, if neither VERSION nor an attempt
+selects a build and `.projr/builds` contains versioned JSON history, supply
+`--version`. Restore stops before it can select an older Markdown entry.
+An unreadable or malformed VERSION also stops implicit restoration before
+changing inputs. Restore can read a linked VERSION if it resolves to a
+regular file and the link
 path and target stay clear of the selected directories. A dangling link
 stops implicit restoration. Use `--version` to choose a known build explicitly.
 
@@ -188,8 +191,10 @@ remotes:
 
 The study's archived raw data might be `study-raw-data-v1.2.4.zip`.
 This prefix applies to the whole project. A named GitHub get without
-`--version` uses the active registration. With `--version`, get uses the
-selected build’s recorded definition when available. Restore also uses
+`--version` uses the active repository and project prefix. It keeps the
+recorded Release tag when present unless you supply `--tag`.
+With `--version`, get uses the selected build’s recorded definition when
+available. Restore also uses
 that definition’s project prefix, structure, path and `path-append-label`,
 even if the registration has since been removed. For example, a recorded
 `structure: latest` uses `study-raw-data.zip` even if the active registration
@@ -199,7 +204,9 @@ a named credential.
 
 For historical definitions, get and restore search for the requested entry in
 `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md` and `BUILDLOG.md`, in that
-order. The recorded destination takes precedence. If the log records only
+order. Within that entry, a title in `remotes.github` takes precedence
+over the same title in `build.github`. Only historical reads use that
+older inline form. The recorded destination takes precedence. If the log records only
 the remote definition, restore uses its repository and expands its tag
 template even if the registration has since changed or disappeared.
 
