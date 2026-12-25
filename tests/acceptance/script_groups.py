@@ -25,7 +25,8 @@ def local_links(root):
 evidence={}
 with tempfile.TemporaryDirectory(prefix="proj-script-groups-") as temporary:
     root=Path(temporary)
-    (root/"_projr.yml").write_text("directories:\n  scripts-l1: {path: source/l1}\n  scripts-l2: {path: source/l2}\n  cache: {path: _tmp}\n  docs: {path: docs, ignore: []}\nbuild:\n  git: false\n  scripts: [scripts-l1, scripts-l2]\n")
+    (root/"work").mkdir()
+    (root/"_projr.yml").write_text("directories:\n  scripts-l1: {path: work/../source/l1, ignore-rbuild: false}\n  scripts-l2: {path: source/l2, ignore-git: false}\n  cache: {path: _tmp}\n  docs: {path: docs, ignore: []}\nbuild:\n  git: false\n  scripts: [scripts-l1, scripts-l2]\n")
     (root/"VERSION").write_text("v1.2.3-4\n")
     (root/"DESCRIPTION").write_text("Title: Grouped teaching project\nVersion: 1.2.3.4\n")
     (root/".gitignore").write_text("manual-rule\n")
@@ -49,9 +50,10 @@ with tempfile.TemporaryDirectory(prefix="proj-script-groups-") as temporary:
     assert len(set(pngs))==2,"Groups must retain their own distinct figures"
     git=(root/".gitignore").read_text()
     assert "manual-rule" in git and "/source/l1/unit/report.html" in git
+    assert "source/l2" not in git
     assert "manual.html" not in git and "docs" not in git
     rbuild=(root/".Rbuildignore").read_text()
-    assert "^source/l1$" in rbuild and "^source/l2$" in rbuild and "^R$" not in rbuild
+    assert "^source/l1$" not in rbuild and "^source/l2$" in rbuild and "^R$" not in rbuild
     membership=sorted(str(path.relative_to(root/"docs")) for path in (root/"docs").rglob("*") if path.is_file())
     run(root)
     assert source_bytes(root)==before
