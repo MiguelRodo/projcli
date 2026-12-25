@@ -273,22 +273,6 @@ pub struct RestoreOutcome {
     pub labels: Vec<crate::get::Installed>,
 }
 
-/// The version restore targets: the requested one, else the checkout's completed
-/// VERSION, else the newest completed production build recorded in the checkout
-/// (projr reads `.projr/BUILDLOG.md`; projcli reads `.projr/attempts`, then a
-/// projr BUILDLOG).
-fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<String> {
-    if let Some(version) = version {
-        return crate::get::check_version(version);
-    }
-    if let Some(version) = crate::get::completed_version_file(root)? {
-        return Ok(version);
-    }
-    crate::get::project_record(root, None)?
-        .version
-        .context("No completed build recorded in this checkout. Supply --version.")
-}
-
 /// Restores the raw inputs a checked-out build used (projr `projr_restore`,
 /// SATVILab/projr@5f915ef `R/restore-build.R:27-170`).
 ///
@@ -347,7 +331,15 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     // fails closed on an existing claim, including inside a running build.
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
-    let version = restore_version(root, request.version.as_deref())?;
+    let selected = match request.version.as_deref() {
+        Some(version) => Some(crate::get::check_version(version)?),
+        None => crate::get::completed_version_file(root)?,
+    };
+    let record = crate::get::download_record(root, selected.as_deref())?;
+    let version = record
+        .version
+        .clone()
+        .context("No completed build recorded in this checkout. Supply --version.")?;
     let sync = config.settings.sync_description_version.unwrap_or(true);
     let version_path = root.join("VERSION");
     let missing_version = if version_path.try_exists()? {
@@ -401,6 +393,17 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
     if needs_payload || (local && todo.contains(&true)) {
+        if !local {
+            let destination = request.destination.as_deref().unwrap_or("archive");
+            anyhow::ensure!(
+                !destination.starts_with("zenodo:"),
+                "Unsupported recorded archive transport: zenodo"
+            );
+            let title = destination.strip_prefix("github:").unwrap_or(destination);
+            if let Some(kind) = record.unsupported_github.get(title) {
+                anyhow::bail!("Unsupported recorded archive transport: {kind}");
+            }
+        }
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
             .map(|i| labels[i].as_str())
@@ -415,14 +418,22 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             )
         });
         let origins = match request.destination {
-            None if !cas_archive => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
+            None if !cas_archive => {
+                // projcli attempts keep raw origins in the accompanying Markdown log.
+                let log = if record.uuid.is_some() {
+                    crate::get::attempt_origins(root, &version)?
+                } else {
+                    None
+                };
+                zenodo_origins(log.as_ref().unwrap_or(&record), &raw, &wanted, &sources[0])
+            }
             _ => Vec::new(),
         };
         let covered = !wanted.is_empty()
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
-        match remote_source(root, &raw, &version, request, &transfer) {
+        match remote_source(root, &raw, &record, request, &transfer) {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
@@ -535,22 +546,18 @@ fn origin_label(source: &crate::get::Source) -> &str {
 /// The recorded Zenodo origin of each raw label (projr 0.16.0
 /// `.restore_zenodo_sources`, `R/restore-build.R`): the build log's raw-input
 /// source names `zenodo:<title>` and a record ID or `draft:<id>`. The definition
-/// comes from the build's logged configuration (a projr BUILDLOG), else from
+/// comes from the build's logged configuration, else from
 /// the current one, since projcli logs no raw configuration. Only that exact
 /// record, or the same draft, is eligible; the checkout's manifest still decides
 /// which files and bytes are installed.
 fn zenodo_origins(
-    root: &Utf8Path,
+    record: &crate::get::Record,
     raw: &Value,
-    version: &str,
     labels: &[&str],
     project: &crate::get::Source,
-) -> anyhow::Result<Vec<crate::get::Source>> {
-    let Some(record) = crate::get::local_buildlog_record(root, Some(version))? else {
-        return Ok(Vec::new());
-    };
+) -> Vec<crate::get::Source> {
     let Some(recorded) = record.raw_sources.as_ref() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let environment = crate::run_environment::RunEnvironment::inherited();
     let mut origins = Vec::new();
@@ -565,10 +572,22 @@ fn zenodo_origins(
         let Some(title) = remote.strip_prefix("zenodo:") else {
             continue;
         };
+        let active = &raw["remotes"]["zenodo"][title];
         let config = record.yml.as_ref().unwrap_or(raw);
-        let Some(definition) = config["remotes"]["zenodo"]
-            .get(title)
-            .and_then(|value| crate::source_zenodo::Definition::parse(value).ok())
+        let Some(mut value) = config["remotes"]["zenodo"].get(title).cloned() else {
+            continue;
+        };
+        // A historical configuration can select files but cannot choose a named credential.
+        if let Some(fields) = value.as_object_mut() {
+            for field in ["token", "prefix", "send", "content", "structure"] {
+                fields.remove(field);
+            }
+            if let Some(token) = active.get("token") {
+                fields.insert("token".into(), token.clone());
+            }
+        }
+        let Some(definition) = crate::source_zenodo::Definition::parse(&value)
+            .ok()
             .and_then(|definition| definition.recorded(release))
         else {
             continue;
@@ -585,7 +604,7 @@ fn zenodo_origins(
             name: remote.to_owned(),
         });
     }
-    Ok(origins)
+    origins
 }
 
 /// The remote `restore --destination` names. A registered GitHub title uses the
@@ -594,18 +613,17 @@ fn zenodo_origins(
 fn remote_source(
     root: &Utf8Path,
     raw: &Value,
-    version: &str,
+    record: &crate::get::Record,
     request: &RestoreRequest,
     transfer: &crate::get::Transfer<'_>,
 ) -> anyhow::Result<Option<crate::get::Source>> {
-    let record = crate::get::project_record(root, Some(version))?;
     let head = crate::template::Templates::checkout(root);
     let templates =
-        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
+        crate::template::Templates::for_record(record.version.clone(), head, record.uuid.clone());
     archive_source(
         root,
         raw,
-        &record,
+        record,
         &templates,
         request.destination.as_deref().unwrap_or("archive"),
         crate::get::ReadCredentials::Registered(
@@ -630,28 +648,30 @@ pub(crate) fn archive_source(
         !destination.trim().is_empty() && !destination.chars().any(char::is_control),
         "Invalid restore destination"
     );
-    let registered = |provider: &str, title: &str| raw["remotes"][provider].get(title).cloned();
     if let Some(title) = destination.strip_prefix("local:") {
-        let value =
-            registered("local", title).with_context(|| format!("Unknown local remote: {title}"))?;
+        let recorded = crate::get::recorded_view(record, "local", title)?;
+        let active = crate::get::remote_view(raw, "local", title);
+        let selected = recorded
+            .as_ref()
+            .or(active.as_ref())
+            .with_context(|| format!("Unknown local remote: {title}"))?;
         anyhow::ensure!(
-            !matches!(
-                value.get("structure").and_then(Value::as_str),
-                Some("cas" | "xet")
-            ),
+            selected.ordinary,
             "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
         );
-        let definition = definition(&value)?;
+        if recorded.is_none() {
+            definition(&raw["remotes"]["local"][title])?;
+        }
         let base = match record.local.get(title) {
             Some(path) if Utf8Path::new(path).is_absolute() => Utf8PathBuf::from(path),
             Some(path) => root.join(path),
-            None => crate::publication::local_base(root, definition.path.as_deref(), templates)?.1,
+            None => crate::publication::local_base(root, selected.path.as_deref(), templates)?.1,
         };
         return Ok(Some(crate::get::local_source(
             destination.to_owned(),
             base,
-            !matches!(definition.structure, Some(Layout::Latest)),
-            definition.path_append_label.unwrap_or(true),
+            selected.archive,
+            selected.append,
         )));
     }
     let (title, explicit) = match destination.strip_prefix("github:") {
@@ -662,66 +682,59 @@ pub(crate) fn archive_source(
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let target = match registered("github", title) {
-        None if record.github.contains_key(title) => {
-            let (repository, tag) = record.github[title].clone();
-            crate::get::GithubTarget {
-                repository: match repository {
-                    Some(repository) => repository,
-                    None => origin()?,
-                },
-                tag,
-                token: None,
-                prefix: None,
-                append: true,
-                archive: true,
-                direct_tag: false,
-            }
+    let active = crate::get::remote_view(raw, "github", title);
+    let recorded = crate::get::recorded_view(record, "github", title)?;
+    for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
+        anyhow::ensure!(
+            view.ordinary,
+            "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
+        );
+    }
+    let resolved = record.github.get(title);
+    let direct_tag = resolved.is_none() && recorded.is_none() && active.is_none();
+    anyhow::ensure!(!direct_tag || !explicit, "Unknown github remote: {title}");
+    let view = recorded.or(active).unwrap_or(crate::get::RemoteView {
+        append: true,
+        archive: true,
+        ..Default::default()
+    });
+    let token = if let Some(value) = raw["remotes"]["github"].get(title) {
+        let definition = definition(value)?;
+        match credentials {
+            crate::get::ReadCredentials::Registered(_) => definition.token,
+            crate::get::ReadCredentials::Default(_) => None,
         }
-        Some(value) => {
-            anyhow::ensure!(
-                !matches!(
-                    value.get("structure").and_then(Value::as_str),
-                    Some("cas" | "xet")
-                ),
-                "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
-            );
-            let definition = definition(&value)?;
-            let (repository, tag) = match record.github.get(title) {
-                Some((repository, tag)) => (repository.clone(), tag.clone()),
-                None => (
-                    None,
-                    crate::github_publication::release_tag(title, &definition, templates)?,
-                ),
-            };
-            crate::get::GithubTarget {
-                repository: match repository.or(definition.repo.clone()) {
-                    Some(repository) => repository,
-                    None => origin()?,
-                },
-                tag,
-                token: match credentials {
-                    crate::get::ReadCredentials::Registered(_) => definition.token,
-                    crate::get::ReadCredentials::Default(_) => None,
-                },
-                prefix: definition.path.clone(),
-                append: definition.path_append_label.unwrap_or(true),
-                archive: !matches!(definition.structure, Some(Layout::Latest)),
-                direct_tag: false,
-            }
-        }
+    } else {
+        None
+    };
+    let (repository, tag) = match resolved {
+        Some((repository, tag)) => (repository.clone(), tag.clone()),
+        None if direct_tag => (None, title.to_owned()),
         None => {
-            anyhow::ensure!(!explicit, "Unknown github remote: {title}");
-            crate::get::GithubTarget {
-                repository: origin()?,
-                tag: title.to_owned(),
-                token: None,
-                prefix: None,
-                append: true,
-                archive: true,
-                direct_tag: true,
-            }
+            let template = view
+                .tag
+                .as_deref()
+                .or(view.title.as_deref())
+                .unwrap_or(title);
+            let tag = crate::github_publication::tag_format(&templates.expand(template)?);
+            anyhow::ensure!(
+                !tag.is_empty() && !tag.chars().any(char::is_control),
+                "Invalid GitHub Release tag"
+            );
+            (None, tag)
         }
+    };
+    let target = crate::get::GithubTarget {
+        repository: match repository.or(view.repo) {
+            Some(repository) => repository,
+            None => origin()?,
+        },
+        tag,
+        token,
+        prefix: view.path,
+        append: view.append,
+        archive: view.archive,
+        direct_tag,
     };
     crate::get::github_source(target, transfer, environment)
 }
