@@ -4066,15 +4066,56 @@ fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_proj
 #[cfg(unix)]
 #[test]
 fn a_retry_resends_the_frozen_code_archive() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_content("[output, code]");
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_frozen_code_retry(&fixture, &delivery);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retry_resends_the_frozen_code_archive_when_automatic_cas_skips_scripts() {
+    let fixture = Fixture::new(true);
+    let parent = fixture.root.parent().unwrap().canonicalize().unwrap();
+    let delivery = parent.join("delivery");
+    fs::create_dir(&delivery).unwrap();
+    fs::create_dir(fixture.root.join("analysis")).unwrap();
+    fixture.git(&["mv", "analysis.py", "analysis/analysis.py"]);
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        r#"directories:
+  scripts: {path: analysis}
+build:
+  scripts: []
+  git: {commit: true, push: true}
+  restrictions: {not_behind: false}
+  dest: [delivery, store]
+remotes:
+  local:
+    delivery: {path: ../delivery, content: [code]}
+    store: {path: ../store, structure: cas}
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "select automatic CAS with only scripts"]);
+    assert_frozen_code_retry(&fixture, &delivery);
+    assert!(!parent.join("store").exists());
+}
+
+#[cfg(unix)]
+fn assert_frozen_code_retry(fixture: &Fixture, delivery: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o555)).unwrap();
     let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
-    let expected = code_archive(&fixture, &build);
+    assert_eq!(
+        fixture.git_at(&fixture.upstream, &["rev-parse", TARGET]),
+        format!("{build}\n").as_bytes(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let expected = code_archive(fixture, &build);
     let pending = fixture.pending_publication();
     let payload = fixture
         .root
