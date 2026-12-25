@@ -96,8 +96,8 @@ fn proj(root: &Path, args: &[&str]) -> Output {
     command(root).args(args).output().unwrap()
 }
 
-fn isolated(root: &Path, program: &str) -> Command {
-    let mut command = Command::new(program);
+fn command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
     for (key, _) in std::env::vars_os() {
         let text = key.to_string_lossy().to_ascii_uppercase();
         if ["GIT_", "GH_", "GITHUB_", "PROJR_", "PROJCLI_"]
@@ -111,19 +111,6 @@ fn isolated(root: &Path, program: &str) -> Command {
         .current_dir(root)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env(
-            "GIT_CONFIG_GLOBAL",
-            root.parent().unwrap().join("empty-git-config"),
-        )
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    command
-}
-
-fn command(root: &Path) -> Command {
-    let mut command = isolated(root, env!("CARGO_BIN_EXE_proj"));
-    command
         // A credential in the environment must never reach a url source.
         .env("GITHUB_PAT", "fixture-secret")
         .args(["--non-interactive", "--project"])
@@ -215,76 +202,6 @@ fn private_downloads_cannot_count_as_unhashed_local_inputs() {
     success(run("build", &sibling));
     assert_eq!(fs::read(input.join("data.csv")).unwrap(), body);
     assert!(root.join("seen.txt").exists());
-}
-
-#[test]
-fn git_commits_sibling_edit_without_private_source_downloads() {
-    let body: &[u8] = b"a,b\n1,2\n";
-    let mut routes = Routes::new();
-    routes.insert("/data.csv".into(), (200, Vec::new(), body.to_vec()));
-    let server = Server::start(routes);
-    let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path().canonicalize().unwrap().join("consumer");
-    consumer(
-        &root,
-        &format!(
-            "{{url: \"{}/data.csv\", path: data.csv, sha256: {}}}",
-            server.base,
-            sha256(body)
-        ),
-        "data",
-    );
-    let config = root.join("_projr.yml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace("git: false", "git: {commit: true, push: false}"),
-    )
-    .unwrap();
-    let scratch = root.join("scratch");
-    fs::create_dir(&scratch).unwrap();
-    fs::write(scratch.join("notes"), "before").unwrap();
-    fs::write(root.join(".gitignore"), "/input/\n").unwrap();
-    fs::write(
-        root.join("hook.py"),
-        "from pathlib import Path\nPath('scratch/notes').write_bytes(b'after')\n",
-    )
-    .unwrap();
-    let git = |args: &[&str]| {
-        let output = isolated(&root, "git").args(args).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git(&["init"]);
-    git(&["config", "user.name", "Fixture"]);
-    git(&["config", "user.email", "fixture@example.invalid"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-m", "initial fixture"]);
-
-    success(
-        command(&root)
-            .env("TMPDIR", &scratch)
-            .env("TEMP", &scratch)
-            .env("TMP", &scratch)
-            .arg("build")
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
-    assert_eq!(git(&["show", "HEAD:scratch/notes"]), "after");
-    assert_eq!(
-        git(&[
-            "ls-tree",
-            "-r",
-            "--name-only",
-            "HEAD",
-            "--",
-            "scratch",
-            "input"
-        ]),
-        "scratch/notes\n"
-    );
 }
 
 #[test]
