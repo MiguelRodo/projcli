@@ -31,6 +31,35 @@ pub struct Cli {
     command: Commands,
 }
 
+/// Local selection overrides shared by ordinary and machine build-plan queries.
+#[derive(clap::Args)]
+pub struct BuildPlanOptions {
+    /// Inspect development selection instead of production.
+    #[arg(long)]
+    dev: bool,
+    /// Override the active projr profiles, as for build.
+    #[arg(long)]
+    profile: Option<String>,
+    /// Replace the sequence with a JSON array. [] keeps only outer hooks.
+    #[arg(long, value_name = "JSON", value_parser = parse_steps, conflicts_with = "pipeline")]
+    steps: Option<proj::pipeline::Steps>,
+    /// Comma-separated names or globs. Legacy projects also accept false.
+    #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
+    pipeline: Option<proj::pipeline::Selection>,
+}
+
+impl BuildPlanOptions {
+    fn inspect(&self, root: &camino::Utf8Path) -> anyhow::Result<serde_json::Value> {
+        proj::build_plan::inspect(
+            root,
+            self.dev,
+            self.profile.as_deref(),
+            self.steps.as_ref(),
+            self.pipeline.as_ref(),
+        )
+    }
+}
+
 /// The top-level commands available in the `proj` CLI.
 ///
 /// This enum routes execution to specific domain logic such as YAML validation,
@@ -165,6 +194,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: IgnoreCommands,
     },
+    /// List local steps and hooks as JSON, offline. Skips execution and build preflight.
+    BuildPlan(BuildPlanOptions),
     /// Build operations
     Build {
         /// Build a major version
@@ -1050,6 +1081,12 @@ fn main() {
                     Err(error) => fail(format_args!("Error getting path: {error:#}")),
                 }
             }
+        },
+        Commands::BuildPlan(options) => match options.inspect(&root) {
+            Ok(plan) => println!("{plan:#}"),
+            Err(_) => fail(format_args!(
+                "Cannot plan this build. Check configuration, profiles, steps and hook matches."
+            )),
         },
         Commands::Build {
             major,
