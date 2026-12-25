@@ -3,7 +3,12 @@
 use std::{fs, path::Path, process::Command};
 
 fn build(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_proj"))
+    build_command(root, args).output().unwrap()
+}
+
+fn build_command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    command
         .args(["--non-interactive", "--project"])
         .arg(root)
         .args(args)
@@ -12,9 +17,8 @@ fn build(root: &Path, args: &[&str]) -> std::process::Output {
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
         .env_remove("QUARTO_PROFILE")
-        .env_remove("PROJR_CLEAR_OUTPUT")
-        .output()
-        .unwrap()
+        .env_remove("PROJR_CLEAR_OUTPUT");
+    command
 }
 
 /// A project whose scripts and hooks each append their name to `order.txt`.
@@ -172,6 +176,10 @@ fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
         ("'[bd]-hook.py', '!hooks/../[b]-hook.py'", &["d-hook"]),
         ("'[bd]-hook.py', '!./b-hook.py'", &["d-hook"]),
         (
+            "'[bd]-hook.py', '!missing/../[b]-hook.py', '!hooks/../[d]-hook.py/'",
+            &["b-hook", "d-hook"],
+        ),
+        (
             "'[bd]-hook.py', hooks/../b-hook.py, '!hooks/*'",
             &["d-hook"],
         ),
@@ -196,6 +204,14 @@ fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
 fn hook_exclusions_remove_links_without_hiding_their_targets() {
     for (pre, allowed) in [
         ("'hooks/*.py', '!hooks/old.py', '!hooks/outside.py'", true),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/nested/../[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/second/nested/../[r]un.py'",
+            false,
+        ),
         (
             "hooks/run.py, hooks/alias/run.py, '!hooks/alias/run.py'",
             true,
@@ -262,6 +278,45 @@ fn hook_exclusions_remove_links_without_hiding_their_targets() {
 
 #[cfg(unix)]
 #[test]
+fn recursive_hook_exclusions_do_not_follow_directory_cycles() {
+    use std::time::{Duration, Instant};
+
+    let (_temporary, root) = project(
+        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, hooks/skip.py, '!hooks/nested/../**/skip.py']}\n",
+    );
+    let hooks = root.join("hooks");
+    fs::create_dir_all(hooks.join("nested")).unwrap();
+    fs::copy(root.join("own.py"), hooks.join("run.py")).unwrap();
+    fs::copy(root.join("other.py"), hooks.join("skip.py")).unwrap();
+    for link in ["alias", "second"] {
+        std::os::unix::fs::symlink(".", hooks.join(link)).unwrap();
+    }
+    let mut child = build_command(&root, &["build", "--patch"]).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("hook exclusion stalled on linked directories");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(order(&root), ["own"]);
+}
+
+#[test]
+fn hook_exclusions_reject_parent_steps_after_wildcards_before_execution() {
+    let (_temporary, root) =
+        project("build:\n  git: false\n  scripts: []\n  hooks: {pre: [own.py, '!*/../own.py']}\n");
+    let output = build(&root, &["build", "--patch"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("after a wildcard"));
+    assert!(order(&root).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn inactive_hook_link_target_stays_out_of_automatic_analysis() {
     let (_temporary, root) =
         project("build:\n  git: false\ndev:\n  hooks: {pre: [hooks/link.py]}\n");
@@ -292,6 +347,21 @@ fn hook_literal_exclusions_follow_native_case_resolution() {
     assert!(output.status.success(), "{output:?}");
     if same {
         assert!(order(&root).is_empty());
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file("run.py", hooks.join("old.py")) {
+            if error.raw_os_error() == Some(1314) {
+                return; // Creating symbolic links requires a privilege on some Windows hosts.
+            }
+            panic!("{error}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("run.py", hooks.join("old.py")).unwrap();
+        fs::write(root.join("_projr.yml"),
+            "build:\n  git: false\n  scripts: []\n  hooks: {pre: ['hooks/*.py', '!hooks/OLD.py']}\n",
+        ).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), ["own"]);
     } else {
         assert_eq!(order(&root), ["own"]);
     }

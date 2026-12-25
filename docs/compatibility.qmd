@@ -7081,6 +7081,22 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   The round 5 suites passed again on Linux (102 passed, three ignored),
   along with 48 doctests (four ignored) and warnings-as-errors rustdoc.
   Windows, case-insensitive volumes and native projr remain unverified.
+- **Round 7 review (projcli extension).** On `f7dd99f`, two links back to
+  `hooks/` made `!hooks/nested/../**/skip.py` exceed a one-second limit
+  even without a matching file. Hook exclusions now check literal paths
+  directly and match glob suffixes against the selected paths. Parent
+  steps after a wildcard fail preflight because resolving them would
+  require enumerating additional directories. The bounded Unix
+  `test_pipelines` regression checks the cycle and a selected `skip.py`.
+  Ponytail review retained the canonical spelling for ordinary files and
+  the separate link routes, missing-parent and directory-only checks.
+  On non-Unix hosts, an existing link uses the spelling in its parent
+  directory, preferring exact matches. The case test covers `!hooks/OLD.py`
+  on case-insensitive volumes with permission to create links.
+  Windows, case-insensitive volumes and native projr remain unverified.
+  Recursive include expansion and lifecycle order are unchanged.
+  Linux passed the six round 5 suites (104 passed, three ignored),
+  48 doctests (four ignored) and warnings-as-errors rustdoc.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

@@ -213,6 +213,13 @@ to `run.py`. If `hooks/alias` links to `hooks/` and `hooks/nested/` exists,
 It leaves `hooks/run.py` and paths through other links alone. Preflight
 checks every remaining path for symlinks before removing duplicates.
 
+Hook exclusions match the selected paths without searching the tree again.
+For example, `!hooks/nested/../**/skip.py` excludes selected copies of
+`skip.py` under `hooks/` when `nested/` is an ordinary directory.
+A missing `nested/` leaves the selection unchanged. Put any `..` before
+the first wildcard. A hook exclusion such as `!hooks/*/../skip.py`
+fails preflight.
+
 If `pre` and `both` select the same file, it runs once at the start and once
 at the end. Files newly matched after an input fetch or an earlier hook do
 not join the run. Before starting each hook,

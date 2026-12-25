@@ -1,6 +1,7 @@
 use crate::version::{version_get_from, version_set_at_with_sync};
 use crate::yml::ProjConfig;
 use std::fs;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::path::Path;
 
 /// Defines the mode of the build cycle.
@@ -2540,6 +2541,34 @@ struct HookIdentity {
 
 type HookMatch = (HookIdentity, camino::Utf8PathBuf);
 
+// Literal lookup may use a different case on Windows. Prefer an exact
+// directory entry so separate links on case-sensitive volumes stay distinct.
+#[cfg(not(unix))]
+fn hook_link_path(path: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let parent = path
+        .parent()
+        .context("Missing hook link parent")?
+        .canonicalize()?;
+    let name = path.file_name().context("Missing hook link name")?;
+    let folded = name.to_str().context("Non-UTF-8 hook link")?.to_uppercase();
+    let mut candidate = None;
+    let mut ambiguous = false;
+    for entry in fs::read_dir(&parent)? {
+        let entry = entry?;
+        let actual = entry.file_name();
+        if actual == name {
+            return Ok(parent.join(actual));
+        }
+        if actual.to_str().is_some_and(|s| s.to_uppercase() == folded)
+            && entry.file_type()?.is_symlink()
+        {
+            ambiguous |= candidate.replace(actual).is_some();
+        }
+    }
+    anyhow::ensure!(!ambiguous, "Ambiguous hook link {}", path.display());
+    Ok(parent.join(candidate.context("Missing hook link entry")?))
+}
+
 fn hook_identity(path: &Path) -> anyhow::Result<HookIdentity> {
     let mut links = Vec::new();
     for part in path.ancestors() {
@@ -2551,14 +2580,7 @@ fn hook_identity(path: &Path) -> anyhow::Result<HookIdentity> {
                 links.push((metadata.dev(), metadata.ino()));
             }
             #[cfg(not(unix))]
-            {
-                let parent = part.parent().context("Missing hook link parent")?;
-                links.push(
-                    parent
-                        .canonicalize()?
-                        .join(part.file_name().context("Missing hook link name")?),
-                );
-            }
+            links.push(hook_link_path(part)?);
         }
     }
     Ok(HookIdentity {
@@ -2567,26 +2589,27 @@ fn hook_identity(path: &Path) -> anyhow::Result<HookIdentity> {
     })
 }
 
-// Match globs against existing selections without walking linked directories.
-// A parent step can cancel an ordinary directory, never a link.
-fn hook_glob_path(identity: &HookIdentity, file: &camino::Utf8Path) -> anyhow::Result<String> {
-    if identity.links.is_empty() {
-        let native =
-            camino::Utf8Path::from_path(&identity.target).context("Non-UTF-8 hook path")?;
-        return crate::path_safety::tool_path_text(native);
-    }
+// Cancel only existing ordinary directories. Keep the route through links.
+fn hook_route(file: &camino::Utf8Path) -> anyhow::Result<Option<camino::Utf8PathBuf>> {
     let mut route = camino::Utf8PathBuf::new();
     for part in file.components() {
-        if part == camino::Utf8Component::ParentDir
-            && route.file_name().is_some()
-            && !route.symlink_metadata()?.is_symlink()
-        {
-            route.pop();
-        } else {
-            route.push(part.as_str());
+        if part == camino::Utf8Component::ParentDir && route.file_name().is_some() {
+            match route.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {
+                    route.pop();
+                    continue;
+                }
+                Ok(meta) if meta.is_symlink() => {}
+                Ok(_) => return Ok(None),
+                Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
+        route.push(part.as_str());
     }
-    crate::path_safety::tool_path_text(&route)
+    Ok(Some(route))
 }
 
 fn resolve_hook_patterns(
@@ -2610,31 +2633,49 @@ fn resolve_hook_patterns(
     }
 
     // Validate every exclusion before enumeration, including exclusion-only lists.
-    let patterns = excludes
-        .iter()
-        .map(|exclude| {
-            let pattern = script_glob_pattern(project_root, exclude)?;
-            // Preserve trailing directory syntax. Only look up literals (native
-            // case rules) and parent aliases (missing/../file must not match file).
-            let directory = matches!(
-                pattern.rsplit(std::path::is_separator).next(),
-                Some("" | ".")
-            );
-            let lookup = !directory
-                && (!exclude.contains(['*', '?', '['])
-                    || exclude
-                        .split(std::path::is_separator)
-                        .any(|part| part == ".."));
-            let normalized: camino::Utf8PathBuf = if directory {
-                pattern.into()
-            } else {
-                camino::Utf8Path::new(&pattern).components().collect()
-            };
-            let glob = glob::Pattern::new(normalized.as_str())
-                .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))?;
-            Ok((glob, lookup))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut patterns = Vec::new();
+    let mut excluded = std::collections::HashSet::new();
+    let root = camino::Utf8PathBuf::from(crate::path_safety::tool_path_text(project_root)?);
+    for exclude in excludes {
+        glob::Pattern::new(exclude)
+            .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))?;
+        let mut prefix = root.clone();
+        let mut parts = camino::Utf8Path::new(exclude).components().peekable();
+        while let Some(part) = parts.next_if(|p| !p.as_str().contains(['*', '?', '['])) {
+            prefix.push(part.as_str());
+        }
+        let suffix: camino::Utf8PathBuf = parts.collect();
+        anyhow::ensure!(
+            !suffix
+                .components()
+                .any(|p| p == camino::Utf8Component::ParentDir),
+            "Invalid hook exclusion '!{exclude}': '..' after a wildcard"
+        );
+        if matches!(
+            exclude.rsplit(std::path::is_separator).next(),
+            Some("" | "." | "..")
+        ) {
+            continue;
+        }
+        let Some(route) = hook_route(&prefix)? else {
+            continue;
+        };
+        if !suffix.as_str().is_empty() {
+            patterns.push(glob::Pattern::new(&script_glob_pattern(
+                &route,
+                suffix.as_str(),
+            )?)?);
+        } else {
+            match route.metadata() {
+                Ok(meta) if meta.is_file() => {
+                    excluded.insert(hook_identity(route.as_std_path())?);
+                }
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
 
     // Convert patterns to absolute globbing targets
     let mut matched_files = Vec::new();
@@ -2662,28 +2703,23 @@ fn resolve_hook_patterns(
         }
     }
 
-    if excludes.is_empty() || matched_files.is_empty() {
-        return Ok(matched_files);
-    }
-
-    let mut excluded = std::collections::HashSet::new();
-    for (pattern, lookup) in &patterns {
-        if *lookup {
-            for entry in glob::glob(pattern.as_str())? {
-                let path =
-                    entry.with_context(|| format!("Failed to read hook exclusion '{pattern}'"))?;
-                if path.is_file() {
-                    excluded.insert(hook_identity(&path)?);
-                }
+    if !patterns.is_empty() {
+        for (identity, file) in &matched_files {
+            let route = if identity.links.is_empty() {
+                let native =
+                    camino::Utf8Path::from_path(&identity.target).context("Non-UTF-8 hook path")?;
+                crate::path_safety::tool_path_text(native)?
+            } else {
+                hook_route(file)?
+                    .context("Missing hook path")?
+                    .into_string()
+            };
+            if patterns
+                .iter()
+                .any(|pattern| pattern.matches_path(file.as_std_path()) || pattern.matches(&route))
+            {
+                excluded.insert(identity.clone());
             }
-        }
-    }
-    for (identity, file) in &matched_files {
-        let resolved = hook_glob_path(identity, file)?;
-        if patterns.iter().any(|(pattern, _)| {
-            pattern.matches_path(file.as_std_path()) || pattern.matches(&resolved)
-        }) {
-            excluded.insert(identity.clone());
         }
     }
     matched_files.retain(|(identity, _)| !excluded.contains(identity));
