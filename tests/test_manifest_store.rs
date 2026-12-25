@@ -271,6 +271,20 @@ fn existing_gitattributes_lines_are_kept_and_missing_rules_appended() {
     );
 }
 
+#[test]
+fn conflicting_immutable_snapshot_cannot_be_reused_or_overwritten() {
+    let (_dir, root) = temp();
+    let s = root.join("manifests");
+    let rows = [row("docs", "report", "v1", A)];
+    store::write(&s, &rows, None, false).unwrap();
+    let index = store::read_index(&s, Some("docs")).unwrap();
+    let path = s.join(store::snapshot_path(&index[0]));
+    fs::write(&path, b"different").unwrap();
+    let error = store::write(&s, &rows, None, false).unwrap_err();
+    assert!(error.to_string().contains("checksum mismatch"));
+    assert_eq!(fs::read(path).unwrap(), b"different");
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_store_entries_are_rejected() {

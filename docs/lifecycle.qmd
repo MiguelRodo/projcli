@@ -34,8 +34,9 @@ deletion of project files or preparation of a fresh cache.
 
 In development source, [`proj restore`](cli/get.qmd) runs separately from
 these build stages. It keeps displaced inputs until it finishes recording
-recovered snapshots and writing any missing `VERSION` and synchronized
-`DESCRIPTION`. A failure during those writes rolls back the inputs and
+recovered snapshots, repairing missing lists and writing any missing
+`VERSION` and synchronized `DESCRIPTION`. A failure during those writes
+rolls back the inputs and
 affected metadata while leaving unrelated manifest entries in place.
 This includes errors inspecting provisional indexes or verifying existing
 snapshot lists. Only a successful metadata write releases the originals.
@@ -166,7 +167,8 @@ flowchart TB
   that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
   directories those links need to traverse before `..`.
   Remote metadata is read and needed files are downloaded
-  and MD5-verified into private staging, and local edits since the last fetch
+  into private staging. Each file is verified using its recorded digest.
+  Under the default conflict policy, local edits that would be overwritten
   stop the build there. The fetched inputs are installed after the optional R
   snapshot and immediately before start hooks (projr `R/build.R:597`); raw
   directories are not managed state, so a later failure keeps them, as in projr.
