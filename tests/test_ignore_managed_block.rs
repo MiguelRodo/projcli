@@ -362,36 +362,37 @@ fn package_rbuildignore_gets_projr_starter_regexes_once() {
     );
 }
 
+fn git(root: &Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", root.join("empty-git-config"))
+        .env("XDG_CONFIG_HOME", root)
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .status()
+}
+
 #[test]
 fn git_ignores_projr_local_configuration() {
     let temp = project(None);
     refresh(temp.path());
-    let empty = temp.path().join("empty-git-config");
-    fs::write(&empty, "").unwrap();
-    let git = |args: &[&str]| {
-        let mut command = Command::new("git");
-        for (key, _) in std::env::vars_os() {
-            if key
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("GIT_")
-            {
-                command.env_remove(key);
-            }
-        }
-        command
-            .args(args)
-            .current_dir(temp.path())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", &empty)
-            .status()
-    };
-    let Ok(status) = git(&["init", "--quiet"]) else {
+    let Ok(status) = git(temp.path(), &["init", "--quiet"]) else {
         return; // Git is optional for this check.
     };
     assert!(status.success());
     for ignored in ["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"] {
-        let status = git(&["check-ignore", "--quiet", ignored]).unwrap();
+        let status = git(temp.path(), &["check-ignore", "--quiet", ignored]).unwrap();
         assert!(status.success(), "{ignored}");
     }
 }
@@ -486,6 +487,57 @@ fn remove_reports_literal_r_exclusions_and_preserves_git_response() {
             assert!(!stdout.contains(git_message), "{target}: {stdout}");
         }
     }
+}
+
+#[test]
+fn manual_add_preserves_hard_linked_gitignore_backup() {
+    let temp = project(None);
+    let root = temp.path();
+    let original = refresh(root);
+    let path = root.join(".gitignore");
+    let backup = root.join(".gitignore.bak");
+    fs::hard_link(&path, &backup).unwrap();
+
+    let output = run(root, &["ignore", "add", "--type", "git", ".env"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(backup).unwrap(), original.as_bytes());
+    let edited = fs::read_to_string(path).unwrap();
+    let (manual, _) = edited.split_once(START).unwrap();
+    assert!(manual.lines().any(|line| line == ".env"), "{edited}");
+}
+
+#[test]
+fn manual_remove_keeps_git_exceptions_below_a_new_block() {
+    let original = "\u{feff}!_tmp/keep.txt\n";
+    let temp = project(Some(original));
+    let root = temp.path();
+    assert!(git(root, &["init", "--quiet"]).unwrap().success());
+    let args = [
+        "ignore",
+        "remove",
+        "--type",
+        "git",
+        "_tmp/keep.txt",
+        "other.txt",
+    ];
+    let output = run(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let refreshed = refresh(root);
+    for (path, expected) in [("_tmp/keep.txt", 1), ("other.txt", 1), ("_tmp/drop.txt", 0)] {
+        let status = git(root, &["check-ignore", "--quiet", path]).unwrap();
+        assert_eq!(status.code(), Some(expected), "{path}");
+    }
+    assert!(refreshed.starts_with(original), "{refreshed}");
+    assert!(
+        refreshed.ends_with(&format!("{END}\n!_tmp/keep.txt\n!other.txt\n")),
+        "{refreshed}"
+    );
+    let output = run(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read(root.join(".gitignore")).unwrap(),
+        refreshed.as_bytes()
+    );
 }
 
 #[test]
