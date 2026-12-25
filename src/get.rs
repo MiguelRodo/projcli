@@ -1531,10 +1531,30 @@ pub(crate) fn check_github_transport(
 }
 
 fn remote_definition(value: &Value, provider: &str, origin: &str) -> Result<RemoteView> {
-    anyhow::ensure!(
-        provider != "github" || value.is_null() || value.is_object(),
-        "Invalid {origin} GitHub definition"
-    );
+    if provider == "github" {
+        anyhow::ensure!(
+            value.is_null() || value.is_object(),
+            "Invalid {origin} GitHub definition"
+        );
+        for key in ["repo", "tag", "title", "path"] {
+            anyhow::ensure!(
+                value[key].is_null() || value[key].is_string(),
+                "Invalid {origin} GitHub {key}: expected a string"
+            );
+        }
+        anyhow::ensure!(
+            value["structure"].is_null()
+                || matches!(
+                    value["structure"].as_str(),
+                    Some("latest" | "archive" | "cas" | "xet")
+                ),
+            "Invalid {origin} GitHub structure"
+        );
+        anyhow::ensure!(
+            value["path-append-label"].is_null() || value["path-append-label"].is_boolean(),
+            "Invalid {origin} GitHub path-append-label: expected a boolean"
+        );
+    }
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Ok(RemoteView {
         path: text("path"),

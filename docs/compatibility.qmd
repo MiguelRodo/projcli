@@ -364,6 +364,21 @@ claim one.
   The fixes and the subsequent null transport case await execution.
   These are loopback fixtures, with no native R or live GitHub comparison.
 
+### GitHub selectors after round eight (development source)
+
+- **Same intent.** [projr 0.27.0 title validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1172-L1194)
+  checks tag, title, structure and payload layout. The shared GitHub reader
+  checks those selectors and repository type for active and recorded definitions.
+  Omitted and null selectors retain defaults. Local definitions are unchanged.
+- **Ponytail review (full).** A number in `tag` became an absent selector,
+  allowing the registration name to select a different Release. Validate
+  before converting fields so a valid manifest cannot hide a wrong selection.
+- **Verification.** At `ba586208`, the two numeric rejection tests in
+  `tests/test_restore_get.rs` fetched the loopback `archive` Release and
+  overwrote edited CSV bytes in get and restore. The quoted-tag and default
+  control passed. The fix and expanded layout cases await verification.
+  No live GitHub or native R comparison.
+
 ## Manual lines in automatic ignore updates (development source)
 
 - **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)

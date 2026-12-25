@@ -219,7 +219,13 @@ template even if the registration has since changed or disappeared.
 
 In active YAML and Markdown history, a GitHub title can have a mapping or a null value
 (default settings). A scalar or sequence fails before the reader can infer
-a different project from the Release. Both named get and restore accept an
+a different project from the Release. In a selected registration, quote a
+numeric Release tag as `tag: "2026"`. A bare `tag: 2026` stops the read
+before Release lookup. Only omitted or null fields select defaults.
+The reader expects strings for `repo`, `tag`, `title` and `path`, a boolean
+for `path-append-label` and a supported `structure` name.
+
+Both named get and restore accept an
 omitted or null transport or `transport: github`. If the selected registration
 or resolved destination specifies `transport: zenodo` or another unsupported
 transport, the command stops before requesting that Release. This leaves

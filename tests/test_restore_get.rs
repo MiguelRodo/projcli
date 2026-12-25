@@ -1776,11 +1776,15 @@ remotes:
     failure(result);
 }
 
-const NUMERIC_GITHUB_SELECTORS: [&str; 4] = [
+const INVALID_GITHUB_SELECTORS: [&str; 8] = [
     "repo: owner/repo, tag: 2026",
     "repo: 2026, tag: archive",
+    "repo: [owner/study], tag: archive",
     "repo: owner/repo, structure: 2026",
     "repo: owner/repo, title: 2026",
+    "repo: owner/repo, path: 2026",
+    "repo: owner/repo, path-append-label: 2026",
+    "repo: owner/repo, structure: unknown",
 ];
 
 fn github_archive_registration(fields: &str) -> (tempfile::TempDir, Utf8PathBuf) {
@@ -1795,7 +1799,7 @@ fn github_archive_registration(fields: &str) -> (tempfile::TempDir, Utf8PathBuf)
 
 #[test]
 fn github_bundle_named_get_rejects_numeric_selectors_before_overwrite() {
-    for fields in NUMERIC_GITHUB_SELECTORS {
+    for fields in INVALID_GITHUB_SELECTORS {
         let (_temp, root) = github_archive_registration(fields);
         let copy = root.join("copy/raw-data");
         fs::create_dir_all(&copy).unwrap();
@@ -1854,7 +1858,7 @@ fn github_bundle_named_get_distinguishes_quoted_numeric_tag_from_defaults() {
 
 #[test]
 fn github_bundle_restore_rejects_numeric_recorded_selectors_before_clear() {
-    for field in NUMERIC_GITHUB_SELECTORS {
+    for field in INVALID_GITHUB_SELECTORS {
         let (_temp, root) = changed_registration();
         let log = root.join(".projr/BUILDLOG.md");
         let history = fs::read_to_string(&log).unwrap().replace(

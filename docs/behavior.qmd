@@ -1546,7 +1546,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   recorded `remotes.github`, then the recorded `build.github`, then the
   active registry. Live inline archive declarations remain unsupported.
   A selected active or Markdown GitHub definition must be a mapping or null. A scalar
-  or sequence stops the read before project inference. Selected registrations
+  or sequence stops the read before project inference. GitHub repository,
+  tag, title and path selectors must be strings when non-null. The reader
+  checks the layout name and boolean `path-append-label` before applying
+  defaults. Quote numeric tags such as `"2026"`. Selected registrations
   and resolved destinations using Zenodo or another unsupported transport
   stop before GitHub Release lookup. Ordinary get and restore accept an
   omitted, null or explicit `github` transport.
