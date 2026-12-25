@@ -343,6 +343,8 @@ fn analysis(
         build::resolve_fallback_scripts(root, &all_hooks)
     })?;
     scripts.retain(|file| file != &root.join("README.Rmd"));
+    let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
+    let run_analysis = !steps.is_empty();
     let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
         let mut files = Vec::new();
         for stage in [entries, &plan.hooks.both].into_iter().flatten() {
@@ -475,14 +477,13 @@ fn analysis(
             if label.eq_ignore_ascii_case("output-r-data") {
                 // The production build retains curated package files under all clear policies.
                 fs::create_dir_all(path)?;
-            } else if is_managed_output(label) {
+            } else if run_analysis && is_managed_output(label) {
                 empty(root, path)?;
             }
         }
         for path in &sources {
             checked_path(root, path)?;
         }
-        let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
         build::execute_build_pipeline(
             root,
             &steps,
@@ -510,7 +511,7 @@ fn analysis(
         }
         for (label, dest) in dirs
             .iter()
-            .filter(|(label, _)| crate::paths::is_generated_output(label))
+            .filter(|(label, _)| run_analysis && crate::paths::is_generated_output(label))
         {
             let source = checked_path(root, &staged.join(label))?;
             if source.try_exists()? {
@@ -535,7 +536,7 @@ fn analysis(
 
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
 /// Creates a new `destination` checkout, verifies and installs its baseline's
-/// recorded raw inputs, removes stale outputs and cache files in the checkout,
+/// recorded raw inputs, clears managed outputs only for a nonempty analysis,
 /// then compares release paths and MD5s. Omitting the destination leaves
 /// a successful clone in a temporary directory. An explicit destination is
 /// also retained on execution failure for inspection. `branch`, `commit` and `version`

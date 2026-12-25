@@ -4198,3 +4198,29 @@ fn retry_loads_required_environment_from_always_profile() {
         b"result\n84\n"
     );
 }
+
+#[test]
+fn replay_without_analysis_keeps_tracked_outputs_for_post_hooks() {
+    for configured in ["scripts: []", "steps: []", ""] {
+        let f = Fixture::new(false);
+        if configured.is_empty() {
+            fs::remove_file(f.root.join("analysis.py")).unwrap();
+        }
+        let path = f.root.join("_projr.yml");
+        let config = fs::read_to_string(&path).unwrap().replace(
+            "scripts: [analysis.py]",
+            &format!("{configured}\n  hooks: {{post: [post.py]}}"),
+        );
+        fs::write(path, config).unwrap();
+        fs::write(f.root.join("post.py"), "from pathlib import Path\nassert Path('released/previous.csv').read_text() == 'previous\\n21\\n'\n").unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "post hook needs previous results"]);
+        let built = f.build(false);
+        assert!(built.status.success(), "{configured} {built:?}");
+        let replay = f.replay("empty", &["--version", "1.2.4"]);
+        assert!(replay.status.success(), "{configured} {replay:?}");
+        let output = f.root.parent().unwrap().join("empty/released");
+        assert!(output.join("previous.csv").is_file());
+        assert!(!output.join("results.csv").exists());
+    }
+}

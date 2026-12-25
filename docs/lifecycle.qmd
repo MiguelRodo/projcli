@@ -224,6 +224,9 @@ and run `proj build --pipeline false`.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.
 
+In development source, replay also skips clearing and copying generated
+outputs when analysis is empty. End hooks can read tracked results.
+
 On preview.6, use `build.scripts: []` explicitly because empty discovery
 can still clear results or promote old staged files.
 

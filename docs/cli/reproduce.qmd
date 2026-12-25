@@ -28,8 +28,10 @@ raw input files against their recorded MD5s and copies them into the
 clone. A same-commit replay checks the original startup evidence for a changed
 script, hook or effective configuration before invoking any hook. Every raw label in
 the release inventory must have a mapping, including for a different code commit.
-It runs start hooks, checks the raw hashes again before analysis, then clears
-the clone's ordinary output, docs and cache directories. As in a production
+It runs start hooks and checks the raw hashes again. With no analysis steps,
+replay keeps the clone's tracked outputs for end hooks and skips copying
+staged outputs. With analysis, it clears the clone's ordinary output, docs
+and cache directories before running the scripts. As in a production
 build, it retains tracked package datasets in `data/` for the analysis.
 Equality for this role includes retained files. It runs scripts from the clone's
 root, copies staged output trees including empty subdirectories and runs end

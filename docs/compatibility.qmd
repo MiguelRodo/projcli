@@ -7081,6 +7081,15 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   `test_real_git_publication` checks recorded positions, repeated scripts
   and refusal to run unselected hooks or scripts from ordered BUILDLOGs.
   `test_engine_order` checks repeated chapter rejection before rendering.
+- **Replay review.** In disposable Git projects, a post hook could read
+  tracked output after an empty build but replay removed it first. The
+  regression in `test_real_git_publication` covers empty `steps`, empty
+  `scripts` and discovery with no analysis. Replay now checks the engine
+  plan before both clearing managed outputs and copying staged results.
+- **Local checks before the replay correction.** The library and 20 focused
+  suites passed 309 tests with three ignored. Rustdoc passed 48 examples
+  with four ignored. All 16 paired native preview runs matched the pinned
+  plans and expected traces, including the deliberate failure and retry.
 - **Remaining scope.** One-off steps, adapters, parallel groups, stages,
   post-output hooks and projr ordered history are separate. Native R checks
   here exercised previews. Production and replay used Python in disposable
