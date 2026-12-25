@@ -673,6 +673,78 @@ remotes:
 }
 
 #[test]
+fn output_disabled_build_keeps_prior_archives_without_ignoring_the_validation_branch() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories: {scripts: {path: analysis}}
+build:
+  scripts: []
+  output_run: false
+  hooks: {pre: [analysis/start.py]}
+  git: {commit: true, push: false}
+  dest: [arch, fixed]
+remotes:
+  local:
+    arch: {path: 'store/@branch', content: []}
+    fixed: {path: fixed, content: []}
+",
+    )
+    .unwrap();
+    fs::create_dir(f.root.join("analysis")).unwrap();
+    fs::write(
+        f.root.join("analysis/start.py"),
+        "from pathlib import Path
+p = Path('store/branch')
+p.mkdir()
+(p / 'new.txt').write_bytes(b'user data')
+",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join(".gitignore"),
+        "# Start of projr section\nstore/previous/**\n# End of projr section\n",
+    )
+    .unwrap();
+    fs::write(f.root.join(".Rbuildignore"), "").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Disable sends and retain the prior archive"]);
+    fs::create_dir_all(f.root.join("store/previous")).unwrap();
+    let prior = "store/previous/private.csv";
+    fs::write(f.root.join(prior), b"prior release").unwrap();
+    f.git(&["check-ignore", "-q", prior]);
+
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let (_, receipt) = f.pending_receipt();
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&f.git(&["show", &format!("HEAD:./.projr/attempts/{id}.json")]))
+            .unwrap();
+    assert_eq!(snapshot["operations"], serde_json::json!([]));
+    assert!(!f.root.join("store/analysis-fixture").exists());
+    assert!(!f.root.join("fixed").exists());
+    f.git(&["check-ignore", "-q", prior]);
+    f.git(&["check-ignore", "-q", "fixed/private.csv"]);
+    assert_eq!(fs::read(f.root.join(prior)).unwrap(), b"prior release");
+    assert_eq!(
+        fs::read(f.root.join("store/branch/new.txt")).unwrap(),
+        b"user data"
+    );
+    assert_eq!(
+        f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
+        "store/branch/new.txt"
+    );
+    let r = f.text(&["show", "HEAD:.Rbuildignore"]);
+    assert!(r.lines().any(|line| line == "^store/previous$"), "{r}");
+    assert!(!r.contains("store/branch"), "{r}");
+}
+
+#[test]
 fn scripts_only_build_keeps_the_empty_automatic_archive_out_of_git() {
     assert_empty_store_ignored("{path: store}");
 }
