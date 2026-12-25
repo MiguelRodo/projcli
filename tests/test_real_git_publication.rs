@@ -3483,20 +3483,9 @@ fn retry_archive_requires_original_history_even_if_the_tables_are_absent() {
     let (fixture, delivery) = pending_local("archive", None);
     let pending = fixture.pending_publication();
     let mut legacy = pending.clone();
-    // An archive-only receipt predating history protection saved just these fields.
-    legacy["retry"].as_object_mut().unwrap().retain(|key, _| {
-        matches!(
-            key.as_str(),
-            "profile"
-                | "head"
-                | "started_at"
-                | "finished_at"
-                | "source_branch"
-                | "archive"
-                | "plan"
-                | "files"
-        )
-    });
+    // The receipt keeps the original latest-only wire key for both layouts.
+    assert_eq!(legacy["retry"]["latest"].as_array().unwrap().len(), 1);
+    legacy["retry"].as_object_mut().unwrap().remove("latest");
     let file = fixture.pending_file();
     fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert!(!fixture.retry().status.success());
@@ -3510,6 +3499,16 @@ fn retry_archive_requires_original_history_even_if_the_tables_are_absent() {
     );
 
     fs::write(file, serde_json::to_vec(&pending).unwrap()).unwrap();
+    // A writer can leave an empty variant before publishing any history.
+    let empty = delivery.join("output/v1.2.4-empty");
+    fs::create_dir_all(&empty).unwrap();
+    let refused = fixture.retry();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("files changed since preflight"));
+    assert_eq!(fixture.pending_publication(), pending);
+    assert!(!delivery.join("output/v1.2.4").exists());
+    fs::remove_dir(empty).unwrap();
+
     let retry = fixture.retry();
     assert!(
         retry.status.success(),
@@ -3785,6 +3784,8 @@ fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_destination();
+    // Permit the preflight writer claim but block installation after the push.
+    fs::create_dir(delivery.join(".projr")).unwrap();
     fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
     let result = fixture.build(false);
     fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
@@ -4107,6 +4108,8 @@ fn a_retry_resends_the_frozen_code_archive() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_content("[output, code]");
+    // Permit the preflight writer claim but block installation after the push.
+    fs::create_dir(delivery.join(".projr")).unwrap();
     fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
     let result = fixture.build(false);
     fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
@@ -4333,16 +4336,7 @@ fn pending_text_build(fixture: &Fixture) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     let delivery = fixture.with_local_destination();
-    let lock = delivery.join(".projr/build.lock");
-    fs::create_dir_all(lock.parent().unwrap()).unwrap();
-    fs::write(&lock, "busy").unwrap();
-    let build = fixture.build(false);
-    fs::remove_file(lock).unwrap();
-    let error = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        !build.status.success() && error.contains("publication is pending"),
-        "{error}"
-    );
+    block_local_send(fixture, &delivery, "Project: v1.2.3\n");
     let saved = fixture
         .root
         .join(".projr/pending-publications")
