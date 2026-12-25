@@ -250,7 +250,7 @@ Restore is described in [restore and get](get.qmd).
 Ordinary latest/archive restore moved to `proj restore`, with `proj get local` and
 `proj get github` for copying another build's directories; see
 [restore and get](get.qmd). They follow projr 0.9: the checkout's exact build
-version, file digest verification against `.projr/manifests`, an identical-snapshot
+version, MD5 verification against `.projr/manifests`, an identical-snapshot
 fallback and several labels per call. `proj remote restore` now restores only an
 explicit CAS or Xet snapshot (`--title` and `--snapshot` are required); its
 `--position` and `--repository` options were removed with `directories.<label>.source`.
