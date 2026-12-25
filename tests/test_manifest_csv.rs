@@ -924,7 +924,16 @@ fn script_groups_run_without_entering_build_inventory_or_archive() {
             b"result"
         );
         let rows = proj::manifest_store::read_project(path(&root)).unwrap();
+        let history = csv::Reader::from_path(root.join("store/VERSION-history.csv"))
+            .unwrap()
+            .deserialize::<std::collections::BTreeMap<String, String>>()
+            .map(|row| row.unwrap()["directory"].clone())
+            .collect::<Vec<_>>();
+        for label in ["raw", "output"] {
+            assert!(history.iter().any(|name| name == label), "{history:?}");
+        }
         for label in ["scripts", "scripts-extra"] {
+            assert!(!history.iter().any(|name| name == label), "{history:?}");
             assert!(
                 !root.join("store").join(label).exists(),
                 "published {label} with {content:?}"
@@ -1014,6 +1023,53 @@ fn script_groups_are_rejected_by_store_and_one_off_publication() {
             "{error}"
         );
         assert!(!root.join("ran").exists());
+        assert!(!root.join("store").exists());
+    }
+}
+
+#[test]
+fn script_groups_fail_checked_snapshot_content_only_when_selected() {
+    for (provider, options) in [
+        ("local", "structure: xet, path: store"),
+        ("github", "structure: cas, manifest-style: tree"),
+        ("github", "structure: xet"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let config = format!(
+            "directories:
+  scripts-extra: {{path: analysis}}
+  raw: {{path: input}}
+remotes:
+  {provider}:
+    arch: {{{options}, content: [raw, scripts-extra]}}
+build:
+  git: false
+  dest: [arch]
+"
+        );
+        let file = root.join("_projr.yml");
+        fs::write(&file, config.replace("[arch]", "{arch: {content: [raw]}}")).unwrap();
+        success(
+            command(&root, "yml")
+                .args(["get", "--check"])
+                .output()
+                .unwrap(),
+        );
+
+        fs::write(&file, config).unwrap();
+        let output = command(&root, "yml")
+            .args(["get", "--check"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "accepted scripts-extra for {provider} {options}"
+        );
+        let error = proj::yml::merged_configuration_from(path(&root), Some(""), true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("scripts-extra"), "{error}");
         assert!(!root.join("store").exists());
     }
 }
