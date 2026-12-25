@@ -238,6 +238,39 @@ fn manual_remove_keeps_one_bare_cr_rbuildignore_block_across_refreshes() {
 }
 
 #[test]
+fn manual_add_finds_the_first_marker_after_a_bom_with_bare_cr() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, format!("\u{feff}{START}\r{END}\r")).unwrap();
+    let output = run(root, &["ignore", "add", "--type", "rbuild", "notes.txt"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("\u{feff}^notes\\.txt$\n\n{START}\n{END}\n")
+    );
+}
+
+#[test]
+fn manual_commands_reject_invalid_paths_before_changing_either_file() {
+    use proj::ignore::{IgnoreType, add_manual_ignores, remove_manual_ignores};
+
+    let temp = project(Some("scratch/\n"));
+    let canonical = temp.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&canonical).unwrap();
+    fs::write(root.join("DESCRIPTION"), "Package: study\n").unwrap();
+    fs::write(root.join(".Rbuildignore"), "^custom$\n").unwrap();
+    for invalid in ["a\0b", "a\rb", "a\n"] {
+        let paths = ["notes.txt".to_owned(), invalid.to_owned()];
+        assert!(add_manual_ignores(root, &paths, true, IgnoreType::All).is_err());
+        assert!(remove_manual_ignores(root, &paths, IgnoreType::All).is_err());
+        assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\n");
+        assert_eq!(fs::read(root.join(".Rbuildignore")).unwrap(), b"^custom$\n");
+    }
+}
+
+#[test]
 fn refresh_refuses_nul_in_generated_rules_before_changing_either_file() {
     use proj::yml::{IgnoreConfig, ProjConfig, ResolvedDir};
 

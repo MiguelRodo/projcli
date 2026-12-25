@@ -93,17 +93,18 @@ If the rules already match, projcli leaves the file untouched. A NUL byte
 stops the update so you can check the file encoding.
 
 Git needs LF or CRLF to separate rules. If a carriage return (CR) appears
-without a following LF in `.gitignore`, automatic updates stop and leave the
+without a following LF in `.gitignore`, automatic and manual updates stop and leave the
 file untouched. Convert its line endings to LF or CRLF and retry. This check
 does not apply to `.Rbuildignore`. There, projcli uses CRLF at a join if
 a bare CR and a separate LF would otherwise merge and lose the blank line.
 
-Each generated rule must fit on one line. If a path contains CR or LF,
-remove the line break from the path and retry. Automatic refresh checks all
-generated rules before updating either file.
+Automatic refresh checks generated rules and manual commands check supplied
+paths for CR, LF or NUL before updating either file.
 
-These formatting guarantees apply to automatic updates. Manual add entries go
-before the block and manual remove entries go after it.
+Manual commands recognise the same markers even when `.Rbuildignore` uses
+bare CR. They keep a leading byte-order mark and write LF line endings when
+adding entries. Manual add entries go before the block and manual remove
+entries go after it.
 
 ### Starter defaults
 

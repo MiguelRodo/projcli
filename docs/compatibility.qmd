@@ -176,7 +176,9 @@ claim one.
   bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
   Both still accept bare CR in `.Rbuildignore`.
   This supersedes the earlier LF-only limitation for automatic updates.
-  Manual add and remove commands are outside this change.
+  Manual add and remove now share the logical line reader, keeping their
+  existing LF output on edits. Rejecting NUL, CR and LF in supplied manual
+  paths is a local safeguard. Manual command parity remains unverified.
 - **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
   and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
   informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
@@ -198,6 +200,12 @@ claim one.
   Review found that incoming rules could introduce new line breaks and
   adjacent CR and LF endings could merge. Validate both sets of generated
   rules before the first update and preserve two endings at each join.
+- **Round 2 review.** CI job `160017518904` on run `51761488832` reproduced
+  duplicate markers after manual removal from a CR-only R file and acceptance
+  of a NUL in a generated directory rule. Both manual commands now use the
+  refresh reader and all incoming rules reject NUL. Tests also cover manual
+  addition after a byte-order mark and unchanged files for invalid manual
+  paths. Verification of the fixes remains pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
