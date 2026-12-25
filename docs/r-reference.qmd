@@ -108,14 +108,13 @@ projr_build_dev(scripts = c("reports/*.Rmd", "!reports/draft.Rmd"), project = ".
 | Argument | CLI option | Notes |
 |---|---|---|
 | args_engine | --args-engine JSON | Named list. One selected engine takes options directly (list(quiet = TRUE)); several take one list per engine (quarto_project, quarto_document, rmd, bookdown). The CLI accepts only Quarto profile/quiet/execute_params, rmd quiet/params and bookdown quiet. Length-one vectors become JSON scalars; use I() for an array. |
-| pipeline | --pipeline | Names or globs. Legacy projects also accept FALSE for none. |
-| [steps](r-frontend.qmd#choose-steps-for-one-run) | --steps JSON | Requires the development CLI. A character vector or unnamed list replaces the whole selection. Incompatible with pipeline and scripts. |
+| pipeline | --pipeline | Names or globs, or FALSE for none. |
 | archive_github, archive_local | --archive-github, --archive-local | Production only. TRUE for every output, raw and docs label, or directory labels. |
 | always_archive | --always-archive | Production only; sent only when supplied. |
-| scripts (dev) | --scripts | Legacy projects only. Paths, globs or !exclusions; character() or "" runs no scripts. |
+| scripts (dev) | --scripts | Paths, globs or !exclusions; character() or "" runs no scripts. |
 
-The options other than steps require a CLI newer than preview.6.
-Development builds take no archive arguments, as in
+These options need a CLI newer than preview.6. When an older CLI rejects them, the
+error names that requirement. Development builds take no archive arguments, as in
 projr. bump=TRUE on projr_build_dev warns and continues, as in projr 0.9.
 old_dev_remove must stay FALSE because CLI previews never delete earlier development
 caches; projr's default is TRUE. An implicit production bump needs an explicit

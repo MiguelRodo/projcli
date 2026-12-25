@@ -193,44 +193,6 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    fn skip_reason(&self) -> Option<&'static str> {
-        if self.settings.cue == "never" {
-            Some("never")
-        } else if self.project.is_some() && self.content.is_empty() {
-            Some("empty_project")
-        } else {
-            None
-        }
-    }
-
-    /// Report only validated fetch options and names, never a remote definition.
-    pub(crate) fn selection(&self, enabled: bool) -> Value {
-        fn name(text: &str) -> Option<&str> {
-            crate::provenance::reportable_name(text).then_some(text)
-        }
-        let mut labels = self.content.iter().collect::<Vec<_>>();
-        if !self.explicit {
-            labels.sort();
-        }
-        let mut content = Vec::new();
-        for label in labels {
-            let from = if self.download.is_some() {
-                None
-            } else {
-                name(self.producer_label(label))
-            };
-            content.push(serde_json::json!({"label": name(label), "from": from}));
-        }
-        serde_json::json!({
-            "provider": self.provider,
-            "title": name(&self.title),
-            "content": content,
-            "explicit": self.explicit,
-            "settings": self.settings,
-            "skip": if enabled { self.skip_reason() } else { Some("dev") },
-        })
-    }
-
     fn producer_label<'a>(&'a self, local: &'a str) -> &'a str {
         self.from.get(local).map(String::as_str).unwrap_or(local)
     }
@@ -240,8 +202,7 @@ impl Target {
     }
 }
 
-/// Declared raw inputs, including those without a configured source.
-pub(crate) fn raw_labels(config: &ProjConfig) -> Vec<String> {
+fn raw_labels(config: &ProjConfig) -> Vec<String> {
     config
         .directories
         .keys()
@@ -365,11 +326,6 @@ fn targets(config: &ProjConfig, value: &Value) -> Result<Vec<Target>> {
         });
     }
     Ok(result)
-}
-
-/// Production uses configured sources. Development previews require explicit opt-in.
-pub(crate) fn build_enabled(config: &ProjConfig, dev: bool) -> bool {
-    !dev || config.dev.source == Some(true)
 }
 
 /// The remotes selected under `build.source`, validated without any transport.
@@ -513,7 +469,7 @@ struct LabelPlan {
 /// until [`install`] applies them.
 pub(crate) struct Plan {
     labels: Vec<LabelPlan>,
-    workspace: Option<tempfile::TempDir>,
+    _workspace: Option<tempfile::TempDir>,
 }
 
 impl Plan {
@@ -526,7 +482,7 @@ impl Plan {
     pub(crate) fn empty() -> Self {
         Self {
             labels: Vec::new(),
-            workspace: None,
+            _workspace: None,
         }
     }
 }
@@ -1110,34 +1066,6 @@ fn plan_label(
     Ok((plan, conflict))
 }
 
-/// Sources considered before inspecting local files or opening a remote.
-pub(crate) fn active(targets: &[Target]) -> Vec<&Target> {
-    targets
-        .iter()
-        .filter(|target| target.skip_reason().is_none())
-        .collect()
-}
-
-/// Reject duplicate or invalid input labels before resolving write paths.
-pub(crate) fn selected_labels(targets: &[&Target]) -> Result<Vec<String>> {
-    let mut labels = Vec::new();
-    for target in targets {
-        for label in &target.content {
-            anyhow::ensure!(
-                target.project.is_none() || get::is_raw(label),
-                "A producer dev source can only fetch to a declared raw directory: {label}"
-            );
-            anyhow::ensure!(
-                !labels.contains(label),
-                "build.source selects {label} from more than one remote."
-            );
-            labels.push(label.clone());
-        }
-    }
-    get::check_labels(&labels)?;
-    Ok(labels)
-}
-
 /// Plans a fetch for `targets` (projr `.source_plan`): checks every selected
 /// label and downloads what is needed into a private workspace, verified
 /// against the remote's build snapshot. Nothing local changes. Labels supplied
@@ -1151,12 +1079,33 @@ pub(crate) fn plan(
     targets: &[Target],
     credentials: ReadCredentials<'_>,
 ) -> Result<Plan> {
-    let targets = active(targets);
+    let targets: Vec<&Target> = targets
+        .iter()
+        .filter(|target| {
+            target.settings.cue != "never"
+                && (target.project.is_none() || !target.content.is_empty())
+        })
+        .collect();
     if targets.is_empty() {
         return Ok(Plan::empty());
     }
     eprintln!("Checking raw-input sources");
-    let owned = selected_labels(&targets)?;
+    let mut labels: Vec<&String> = Vec::new();
+    for target in &targets {
+        for label in &target.content {
+            anyhow::ensure!(
+                target.project.is_none() || get::is_raw(label),
+                "A producer dev source can only fetch to a declared raw directory: {label}"
+            );
+            anyhow::ensure!(
+                !labels.contains(&label),
+                "build.source selects {label} from more than one remote."
+            );
+            labels.push(label);
+        }
+    }
+    let owned: Vec<String> = labels.iter().map(|label| (*label).clone()).collect();
+    get::check_labels(&owned)?;
     let paths = owned
         .iter()
         .map(|label| config.get_path(root, label))
@@ -1201,7 +1150,7 @@ pub(crate) fn plan(
     }
     Ok(Plan {
         labels: plans,
-        workspace: Some(guard),
+        _workspace: Some(guard),
     })
 }
 
@@ -1233,9 +1182,8 @@ pub struct LabelOutcome {
 /// applied file by file; unchanged files are not touched. A directory that
 /// changed since planning stops the fetch before anything changes, and a failure
 /// part-way undoes the earlier changes. Fetch records are written for current
-/// and updated labels. Consume the plan so private downloads are removed
-/// before hooks or Git staging. Cleanup errors leave installed inputs in place.
-pub(crate) fn install(root: &Utf8Path, plan: Plan) -> Result<Vec<LabelOutcome>> {
+/// and updated labels.
+pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>> {
     let mut stages = Vec::new();
     let labels: Vec<String> = plan.labels.iter().map(|p| p.label.clone()).collect();
     let paths: Vec<Utf8PathBuf> = plan.labels.iter().map(|p| p.path.clone()).collect();
@@ -1306,15 +1254,6 @@ pub(crate) fn install(root: &Utf8Path, plan: Plan) -> Result<Vec<LabelOutcome>> 
             removed: label.delete.len(),
             kept: label.kept.len(),
         });
-    }
-    if let Some(workspace) = plan.workspace {
-        let path = workspace.path().to_owned();
-        workspace.close().with_context(|| {
-            format!(
-                "Source installation finished but could not remove private downloads at {}",
-                path.display()
-            )
-        })?;
     }
     Ok(outcomes)
 }
@@ -1685,7 +1624,7 @@ fn source_with_credentials(
         other => other?,
     };
     Ok(SourceOutcome {
-        labels: install(root, plan)?,
+        labels: install(root, &plan)?,
     })
 }
 

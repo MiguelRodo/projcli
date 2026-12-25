@@ -262,9 +262,9 @@ pub(crate) fn resolve(
     }
 }
 /// One `build.dest` selection: optional `content` and `send` overrides.
-pub(crate) struct Choice {
-    pub(crate) provider: &'static str,
-    pub(crate) title: String,
+struct Choice {
+    provider: &'static str,
+    title: String,
     content: Option<Vec<String>>,
     send: Map<String, Value>,
 }
@@ -272,7 +272,7 @@ pub(crate) struct Choice {
 /// `R/yml-dest.R:615-659`): a name, a list of names or one-entry mappings, or a
 /// mapping of global options and remote names. Inline `build.local`/`build.github`
 /// archives are rejected with projr's guidance.
-pub(crate) fn choices(config: &ProjConfig) -> Result<Vec<Choice>> {
+fn choices(config: &ProjConfig) -> Result<Vec<Choice>> {
     for (provider, value) in [
         ("local", &config.build.local),
         ("github", &config.build.github),

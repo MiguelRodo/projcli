@@ -197,50 +197,34 @@ pub(crate) fn has_base_config(path: &Utf8Path) -> anyhow::Result<bool> {
 
 /// Profiles named by the `profile` key, split by kind.
 ///
-/// projr accepts a string, a list of strings, or a mapping with `projr`,
-/// `quarto` and `renv` entries (`R/profile.R:443-510` at c9c7fc6d).
+/// projr accepts a string, a list of strings, or a mapping with `projr` and
+/// `quarto` entries (`R/profile.R:443-510` at c9c7fc6d). `profile.renv` is an error.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ProfileKey {
     /// Default projr profiles, replaced by a command or environment selection.
     pub projr: Vec<String>,
     /// Profiles appended after the selection, even with an explicit override.
     pub always: Vec<String>,
-    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset or empty.
+    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset.
     pub quarto: Vec<String>,
-    /// Single renv profile, overridden by a nonempty RENV_PROFILE.
-    pub renv: Option<String>,
 }
 
 /// Parses and validates a `profile` key value.
 ///
 /// # Errors
 ///
-/// Fails for invalid renv names, unknown mapping keys, empty strings and non-string entries.
+/// Fails for `profile.renv`, unknown mapping keys, empty strings and non-string entries.
 ///
 /// ```rust
 /// use proj::profile::parse_profile_key;
 /// let key = parse_profile_key(&serde_json::json!({"projr": "a", "quarto": ["print"]})).unwrap();
 /// assert_eq!((key.projr, key.quarto), (vec!["a".to_owned()], vec!["print".to_owned()]));
-/// assert!(parse_profile_key(&serde_json::json!({"renv": ["x"]})).is_err());
+/// assert!(parse_profile_key(&serde_json::json!({"renv": "x"})).is_err());
 /// ```
 pub fn parse_profile_key(value: &Value) -> anyhow::Result<ProfileKey> {
     let mut key = ProfileKey::default();
     apply_profile_key(&mut key, value)?;
     Ok(key)
-}
-
-/// Validate a configured or inherited renv name before deriving its project path.
-pub(crate) fn renv_name(value: &str) -> anyhow::Result<&str> {
-    let name = value.trim();
-    anyhow::ensure!(
-        name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')),
-        "Invalid profile.renv name"
-    );
-    crate::path_safety::portable_relative(name).context("Invalid profile.renv path component")?;
-    Ok(name)
 }
 
 // Apply each present field separately. A null inherits, while [] clears that field.
@@ -265,18 +249,13 @@ fn apply_profile_key(key: &mut ProfileKey, value: &Value) -> anyhow::Result<()> 
     let Value::Object(map) = value else {
         return assign(&mut key.projr, value, "profile");
     };
-    if !value["renv"].is_null() {
-        let name = value["renv"]
-            .as_str()
-            .context("profile.renv must be a string")?;
-        key.renv = Some(renv_name(name)?.to_owned());
-    }
+    anyhow::ensure!(
+        !map.contains_key("renv"),
+        "profile.renv is not supported yet."
+    );
     for name in map.keys() {
         anyhow::ensure!(
-            matches!(
-                name.as_str(),
-                "projr" | "quarto" | "renv" | "default" | "always"
-            ),
+            matches!(name.as_str(), "projr" | "quarto" | "default" | "always"),
             "Unknown profile key '{name}'"
         );
     }

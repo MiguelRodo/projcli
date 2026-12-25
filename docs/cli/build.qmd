@@ -2,10 +2,8 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
-in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
-sequence for a preview. Omit both for automatic discovery. Legacy
-configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
+Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
+for automatic discovery. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -17,173 +15,6 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
-In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
-in YAML includes and exclusions. With `directories.scripts.path: analysis`,
-`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
-scratch script. An excluded directory also skips its hidden files.
-Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
-Unknown script labels stop the build before hooks.
-
-## Offline build plan
-
-In development source, run `proj build-plan` to see which files a production
-build selects. Add `--dev` for the selection used by `proj build-dev`.
-Only the build commands run the files.
-
-```bash
-proj build-plan
-proj build-plan --minor
-proj build-plan --dev --profile fast
-proj build-plan --steps '[]'
-proj build-plan --pipeline 'model-*'
-```
-
-The last example requires a matching pipeline. `--profile`, `--steps` and
-`--pipeline` follow the build rules below. Choose at most one of `--steps`
-and `--pipeline`. An empty array keeps the outer hooks. An invalid selector
-or an unmatched include fails the query.
-
-The JSON object gives the resolved `root`, `mode` (`build` or `dev`), active
-projr `profiles`, ordered `steps`, and `hooks.pre` and `hooks.post`. Paths
-are project-relative with slash separators. Each repeated run has its own
-entry. External paths and names withheld by the startup evidence rules
-appear as `null`. If `starter` is true, the query used starter directories
-in memory without writing configuration or ignore files.
-
-`tools` lists each required executable family once, sorted by name. For
-example, Python analysis with an R hook gives `["Rscript", "python"]` when
-Git commits and other stages are off. The planner includes the following
-requirements when selected.
-
-- `Rscript` runs R scripts and hooks, R Markdown and Bookdown. Production
-  README rendering, package documentation and renv snapshots also need it.
-- `python` covers Python scripts and hooks, regardless of interpreter path.
-- `quarto` renders individual documents and projects. An exclusion-only
-  Quarto project selection needs it to inspect inputs even if none survive.
-- `git` covers configured commits. Starter Git defaults, branch checks and
-  remote operations still depend on build preflight.
-
-The list describes the local plan. It does not test availability, reveal
-configured executable paths or predict dependencies of user code, document
-chunks or output formats. `deferred` includes `tool_availability` and
-`packages` even when `tools` is empty.
-
-`current` comes from VERSION, falling back to DESCRIPTION when VERSION is
-absent. `proposed` is the version scripts would see. Production accepts one
-of `--major`, `--minor` and `--patch` (default). None combines with `--dev`.
-When neither file supplies a version, `current` is null. The CLI seeds
-`v0.0.1`, so a patch build proposes `v0.0.2` and a preview proposes
-`v0.0.1.1` with unversioned staging under `.projr/dev`.
-
-`staging` gives the run directory. A selected cache (`projr: true`) moves
-the base from `.projr` to `<cache>/projr`. A preview at `v1.2.3.4` uses
-the directory name `v1.2.3-4`. Each entry in `directories` gives the
-declared output or docs `label`, its `staging` and `final` mappings and
-its `clear_output` decision. Mappings remain visible even when nothing
-will be copied. External, parent-traversing and redacted paths appear as null.
-
-`inputs` lists each declared raw directory by `label` and `final` path, even
-when it has no configured source. `sources` lists the remotes selected by
-`build.source`. Each entry gives the `provider`, registered `title` and
-effective `settings` for version, cue, inspection, strategy and conflict
-handling. The version is a request. The query omits remote paths, URLs and
-credential names.
-
-In each source, `content` pairs the local `label` with the producer label
-`from`. URL and Zenodo downloads have no producer label. Redacted names and
-absent producer labels appear as null. When `explicit` is false, the list
-defaults to all declared raw labels in alphabetical order.
-
-Check `skip` for each source. A preview without `dev.source: true` reports
-`dev`. A source with `cue: never` reports `never`, and a producer project
-with no selected raw labels reports `empty_project`. A null value leaves
-the decision to the build. For example, the plan shows `cue: if-empty`
-without inspecting local files. `source_labels` in `blocked` means active
-sources selected duplicate or invalid labels.
-
-`clear_output` reports ordinary final output clearing (`pre`, `post` or
-`none`) using settings, the resolved build environment and build configuration.
-Previews, disabled outputs and empty analysis skip it. Curated package data
-is preserved. Fresh document replacement is separate. If only native Quarto
-inspection can establish whether any work survives exclusions, a pending
-clear decision appears as null.
-
-`git.commit`, `git.push` and `git.tag` show the configured Git actions.
-A tag requires a push. The query does not inspect the checkout, upstream
-branch or available tags. In a preview all three flags are false and
-`destinations` is empty.
-
-Each production `destinations` entry gives the selected `provider`, registry
-`title` and `structure` from `build.dest`. For example, selecting
-`github:reports` with the default layout gives
-`{"provider":"github","title":"reports","structure":"archive"}`.
-Destination entries omit physical paths, repository addresses and credentials.
-Path-like titles, known GitHub token prefixes and titles withheld by the
-startup evidence rules appear as null. Use non-sensitive names.
-A selection can still have empty content. With `build.output_run: false`,
-only local CAS and Xet selections remain, since their writers run separately.
-The build determines actual sends and resolves placeholders.
-
-Check `blocked` even if the query succeeds. `version_metadata` means the
-version source could not be read or parsed. `version_overflow` means the
-bump cannot be represented. Both leave the proposed version and all staging
-paths null. `environment` and `clear_policy` leave the clearing decision
-unresolved. An empty list gives no guarantee that preflight will pass.
-
-`build_lock` reports whether the reserved name `.projr/build.lock` is
-occupied. A true value adds `build_lock` to `blocked` in both modes. A link
-or inspection error gives null and adds `build_lock_metadata`. The query
-never reads the claim contents or decides whether the owner is still active.
-
-`pending_publications` lists build UUIDs whose local receipts have unfinished
-sends, including sends with an uncertain outcome. Completed receipts awaiting
-cleanup are omitted. Production adds `pending_publications` to `blocked` for
-a nonempty list. If the directory or a recognized receipt fails inspection,
-the list is null and production adds `publication_metadata`. Previews show
-the same inventory and can proceed regardless of publication status.
-A receipt alone cannot establish whether a retry would succeed.
-
-Read `deferred` before interpreting an empty list. A Quarto or Bookdown
-project can render even when no top-level scripts appear. Explicit chapters
-appear in selection order and may render together. Native project inspection,
-path checks for writes, version changes, actual clearing, tool availability,
-input verification and fetching, Git, recovery and publication wait for a build.
-The query runs no startup code or
-external commands, contacts no services, installs nothing and takes no build
-lock. It grants no approval. A later build reads the project again.
-
-## One-off steps
-
-In development source, `proj build` and `proj build-dev` accept `--steps`
-with a JSON array. It replaces the entire configured sequence for this
-run. Use script paths, globs, `!exclusions`, or single-key `exclude` and
-`pipeline` objects. The same [ordering rules](../configuration.qmd#sequential-steps)
-apply as in YAML. These examples use shell quoting for Bash.
-
-```bash
-proj build-dev --steps '["before.R",{"pipeline":"analysis"},"after.R"]'
-proj build-dev --steps '["*.R",{"exclude":"draft.R"}]'
-proj build-dev --steps '[]'
-```
-
-With `directories.scripts.path: analysis`, the following command selects
-each matching script except the scratch script. The same label works in
-includes and exclusions.
-
-```bash
-proj build-dev --steps '["@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"}]'
-```
-
-Outer hooks still run, even with `[]`. Selected pipelines add their hooks
-in both modes. An empty array skips analysis and leaves production
-versioning and publication available. Do not combine `--steps` with
-`--scripts` or `--pipeline`.
-
-For projects with YAML steps, `--pipeline 'model-*,analysis'` replaces the
-sequence with just those pipelines. It accepts comma-separated names and
-globs. Use `--steps '[]'` to select none. The legacy `--pipeline false`
-and `--scripts` forms require a project without YAML steps.
-
 ## Arguments & Flags
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
@@ -192,10 +23,10 @@ and `--scripts` forms require a project without YAML steps.
   the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
   Both build commands reject `--profile ""`. Use `--profile default` to
   keep only the always profiles, or omit the flag to use normal selection.
-- `--pipeline NAME|GLOB|false` in legacy projects selects pipelines in place of
+- `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
-  runs none. In a legacy preview, pipeline hooks run with this flag,
-  `dev.pipeline` or an explicit reference in `--steps`. See [Pipelines](../configuration.qmd#pipelines).
+  runs none. In a development build, pipeline hooks run only with this flag or
+  `dev.pipeline`. See [Pipelines](../configuration.qmd#pipelines).
 - `--scripts SCRIPT...` (`proj build-dev` only): Scripts in place of `dev.scripts`
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
@@ -240,9 +71,6 @@ and `--scripts` forms require a project without YAML steps.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
-- **renv profiles** select the child `RENV_PROFILE` for both build commands.
-  For a profile other than `default`, set `build.renv: false` in production
-  output builds. See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
@@ -282,12 +110,7 @@ and `--scripts` forms require a project without YAML steps.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
-- **Quarto profiles.** A named file such as `_projr-report.yml` may set
-  `profile: {quarto: [print]}`. When `QUARTO_PROFILE` is unset, local settings
-  win, then active profiles in priority order, then the base. The build uses
-  these names for environment file selection and passes the captured setting
-  to Quarto commands. Scripts and hooks inherit the selected environment
-  values without a new `QUARTO_PROFILE` variable. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
+- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation
@@ -325,14 +148,6 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
-
-In development source, `build.steps: []` skips the entire analysis and all
-pipeline hooks. This allows upload of existing results. `dev.steps: []`
-selects only the outer development hooks. The [shared development example](../compatibility.qmd#native-steps-comparison)
-shows which scripts run for an inherited pipeline, an explicit selection
-and an empty sequence in both projr and proj.
-
-The following combination rules apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
@@ -576,19 +391,7 @@ ID and is removed on normal completion. A crashed process may leave a stale clai
 confirm the project has no active build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. After installing `build.source` inputs,
-the build removes its private downloads before start hooks. A cleanup failure
-stops the build and leaves installed inputs in place. If your temporary directory is in the
-repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
-staging changes. On Unix this also covers the same file under the same
-name through another mount. Other platforms compare canonical paths.
-Independent files with the same name follow the usual Git rules. Keep your
-temporary directory outside output include sources, even empty ones with
-`hash: false`. Copies become independent files before Git staging. A script
-that stages this private file itself blocks the build commit. Review the
-index before committing manually after such a failure. The build checks
-that Git's selected worktree contains your project both before analysis and
-before staging. If it points elsewhere, check `GIT_DIR` and `GIT_WORK_TREE`.
+by the build's optional Git integration. Development-source publication attempt logs are described below.
 
 
 ## Exact development-version recovery

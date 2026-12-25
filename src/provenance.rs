@@ -104,10 +104,6 @@ pub(crate) struct ConfigurationEvidence {
     policy: serde_json::Value,
     policy_blake3: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    ordered_scripts_blake3: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ordered_hooks_blake3: Option<[String; 2]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     effective: Option<crate::config_evidence::Fingerprint>,
 }
 
@@ -118,33 +114,9 @@ impl ConfigurationEvidence {
         execution: crate::build::ExecutionDirectory,
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
-        ordered: Option<(&Utf8Path, &[Utf8PathBuf], &crate::build::StartupHooks)>,
         analysis: Option<crate::config_evidence::Fingerprint>,
-        renv_profile: Option<&str>,
     ) -> Self {
-        // The source inventory observes each file once. Bind every occurrence
-        // separately, without storing paths or growing the record with repeats.
-        let sequence = |root: &Utf8Path, scripts: &[Utf8PathBuf]| {
-            // Windows glob returns ordinary drive paths even when the root is verbatim.
-            let tool_root = crate::path_safety::tool_path_text(root)
-                .map(Utf8PathBuf::from)
-                .unwrap_or_else(|_| root.to_owned());
-            let mut digest = blake3::Hasher::new();
-            for script in scripts {
-                let name = script
-                    .strip_prefix(root)
-                    .or_else(|_| script.strip_prefix(&tool_root))
-                    .unwrap_or(script)
-                    .as_str();
-                digest.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
-                digest.update(&[0]);
-            }
-            digest.finalize().to_hex().to_string()
-        };
-        let ordered_scripts_blake3 = ordered.map(|(root, scripts, _)| sequence(root, scripts));
-        let ordered_hooks_blake3 = ordered
-            .map(|(root, _, hooks)| [sequence(root, &hooks.pre), sequence(root, &hooks.post)]);
-        let mut policy = serde_json::json!({
+        let policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
             "path_representation":format!("{:?}",config.settings.path_representation.unwrap_or(crate::paths::PathFormat::Auto)).to_ascii_lowercase(),
@@ -156,11 +128,6 @@ impl ConfigurationEvidence {
             "hashed_directories":config.directories.iter().filter(|(label,directory)|
                 directory.hash.unwrap_or(!label.to_ascii_lowercase().starts_with("cache"))).count()
         });
-        // Include local and environment overrides without retaining their names.
-        if let Some(name) = renv_profile {
-            policy["renv_profile_blake3"] =
-                blake3::hash(name.as_bytes()).to_hex().to_string().into();
-        }
         let policy_blake3 = blake3::hash(&serde_json::to_vec(&policy).unwrap())
             .to_hex()
             .to_string();
@@ -169,8 +136,6 @@ impl ConfigurationEvidence {
             effective: analysis.map(|value| value.bind_policy(&policy_blake3)),
             policy,
             policy_blake3,
-            ordered_scripts_blake3,
-            ordered_hooks_blake3,
         }
     }
 }
@@ -186,9 +151,6 @@ pub(crate) struct Snapshot {
     source_head: Option<String>,
     selected_sources: Vec<FileEvidence>,
     selected_sources_omitted: usize,
-    // Index the existing deduplicated sources. Never store selection arguments.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    step_order: Option<Vec<usize>>,
     implicit_renderer_project: bool,
     dependency_scope: String,
     dependencies: Vec<FileEvidence>,
@@ -259,23 +221,6 @@ fn observe(
     evidence
 }
 
-/// Return the project-relative source name when safe to report, and whether it is external.
-pub(crate) fn source_name(root: &Utf8Path, path: &Utf8Path) -> (Option<String>, bool) {
-    let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
-    let relative = identity
-        .as_ref()
-        .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
-        .and_then(|path| path.to_str())
-        .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
-    let outside = relative.is_none();
-    (relative.filter(|name| reportable_name(name)), outside)
-}
-
-/// Apply the same redaction to directory labels and project-relative paths.
-pub(crate) fn reportable_name(name: &str) -> bool {
-    name.len() <= 256 && !name.contains([':', '@', '?', '#']) && !name.chars().any(char::is_control)
-}
-
 fn observe_sources(
     root: &Utf8Path,
     sources: &[Utf8PathBuf],
@@ -292,7 +237,18 @@ fn observe_sources(
             omitted += 1;
             continue;
         }
-        let (safe_name, outside) = source_name(root, path);
+        let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
+        let relative = identity
+            .as_ref()
+            .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
+            .and_then(|path| path.to_str())
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+        let outside = relative.is_none();
+        let safe_name = relative.filter(|name| {
+            name.len() <= 256
+                && !name.contains([':', '@', '?', '#'])
+                && !name.chars().any(char::is_control)
+        });
         let name_redacted = safe_name.is_none();
         let name = safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
         selected_sources.push(observe(path, name, outside, name_redacted, budget));
@@ -331,7 +287,6 @@ impl Snapshot {
             source_head,
             selected_sources,
             selected_sources_omitted: omitted,
-            step_order: None,
             implicit_renderer_project,
             dependency_scope: "root_declarations_only".into(),
             dependencies,
@@ -339,54 +294,6 @@ impl Snapshot {
             runners,
             configuration,
         }
-    }
-
-    /// Scripts precede hooks in the observed source list, in first-use order.
-    /// Leave over-limit sequences absent, never a replayable prefix.
-    pub(crate) fn record_step_order(&mut self, scripts: &[Utf8PathBuf]) {
-        if scripts.len() <= MAX_SOURCES {
-            let mut indices = std::collections::HashMap::new();
-            self.step_order = Some(
-                scripts
-                    .iter()
-                    .map(|path| {
-                        let next = indices.len();
-                        *indices.entry(path).or_insert(next)
-                    })
-                    .collect(),
-            );
-        }
-    }
-
-    /// Restore literal paths only when the complete selection was observed.
-    pub(crate) fn replay_steps(&self, root: &Utf8Path) -> anyhow::Result<Vec<Utf8PathBuf>> {
-        use anyhow::Context;
-        let order = self
-            .step_order
-            .as_ref()
-            .filter(|order| order.len() <= MAX_SOURCES && self.selected_sources_omitted == 0)
-            .context("Incomplete startup evidence for one-off steps")?;
-        order
-            .iter()
-            .map(|&index| {
-                let file = self
-                    .selected_sources
-                    .get(index)
-                    .filter(|file| {
-                        !file.name_redacted && !file.outside_project && file.status == "observed"
-                    })
-                    .context("Missing or redacted startup source for one-off steps")?;
-                Ok(root.join(&file.name))
-            })
-            .collect()
-    }
-
-    /// Selected renv libraries cannot yet be reconstructed in a replay checkout.
-    pub(crate) fn selected_renv_profile(&self) -> bool {
-        self.configuration
-            .policy
-            .get("renv_profile_blake3")
-            .is_some()
     }
 
     /// Whether the recorded run routed safe output through a configured cache.
@@ -412,10 +319,6 @@ impl Snapshot {
         anyhow::ensure!(
             self.selected_sources == selected
                 && self.selected_sources_omitted == omitted
-                && (self.configuration.ordered_scripts_blake3.is_none()
-                    || self.configuration.ordered_scripts_blake3 == policy.ordered_scripts_blake3)
-                && (self.configuration.ordered_hooks_blake3.is_none()
-                    || self.configuration.ordered_hooks_blake3 == policy.ordered_hooks_blake3)
                 && !self.implicit_renderer_project,
             "Selected scripts or hooks differ from the recorded startup evidence"
         );

@@ -164,12 +164,8 @@ pub(crate) fn projected_config(
     raw: &Value,
     root: &Utf8Path,
 ) -> anyhow::Result<crate::yml::ValidatedConfig> {
-    validate_projection(raw.clone(), root)
-}
-
-fn validate_projection(raw: Value, root: &Utf8Path) -> anyhow::Result<crate::yml::ValidatedConfig> {
     let mut config: crate::yml::ProjConfig =
-        serde_json::from_value(raw).context("Invalid restore project configuration")?;
+        serde_json::from_value(raw.clone()).context("Invalid restore project configuration")?;
     crate::remote_registry::validate_names(&config)?;
     crate::remote_registry::reject_inline(&config)?;
     // Upload selection never limits restore sources.
@@ -313,22 +309,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
     let raw = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
-    // Keep the original prefix for archive_source. The shared publication
-    // decoder deliberately rejects it until prefixed writes are supported.
-    let mut projection = raw.clone();
-    if let Some(remotes) = projection
-        .pointer_mut("/remotes/github")
-        .and_then(Value::as_object_mut)
-    {
-        for remote in remotes.values_mut() {
-            if !matches!(remote["structure"].as_str(), Some("cas" | "xet"))
-                && let Some(fields) = remote.as_object_mut()
-            {
-                crate::get::github_prefix(fields.remove("prefix").as_ref())?;
-            }
-        }
-    }
-    let config = validate_projection(projection, root)?;
+    let config = projected_config(&raw, root)?;
     let declared: Vec<String> = raw
         .get("directories")
         .and_then(Value::as_object)
@@ -711,14 +692,13 @@ pub(crate) fn archive_source(
                 },
                 tag,
                 token: None,
-                project_prefix: None,
                 prefix: None,
                 append: true,
                 archive: true,
                 direct_tag: false,
             }
         }
-        Some(mut value) => {
+        Some(value) => {
             anyhow::ensure!(
                 !matches!(
                     value.get("structure").and_then(Value::as_str),
@@ -726,13 +706,6 @@ pub(crate) fn archive_source(
                 ),
                 "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
             );
-            // The ordinary reader supports project prefixes independently of publication.
-            let project_prefix = crate::get::github_prefix(
-                value
-                    .as_object_mut()
-                    .and_then(|fields| fields.remove("prefix"))
-                    .as_ref(),
-            )?;
             let definition = definition(&value)?;
             let (repository, tag) = match record.github.get(title) {
                 Some((repository, tag)) => (repository.clone(), tag.clone()),
@@ -751,7 +724,6 @@ pub(crate) fn archive_source(
                     crate::get::ReadCredentials::Registered(_) => definition.token,
                     crate::get::ReadCredentials::Default(_) => None,
                 },
-                project_prefix,
                 prefix: definition.path.clone(),
                 append: definition.path_append_label.unwrap_or(true),
                 archive: !matches!(definition.structure, Some(Layout::Latest)),
@@ -764,7 +736,6 @@ pub(crate) fn archive_source(
                 repository: origin()?,
                 tag: title.to_owned(),
                 token: None,
-                project_prefix: None,
                 prefix: None,
                 append: true,
                 archive: true,

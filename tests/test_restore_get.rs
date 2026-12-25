@@ -1144,160 +1144,6 @@ fn restore_from_github_archive_checks_manifests_and_disagreement() {
     server.finish();
 }
 
-fn flat_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let directory = tempfile::tempdir().unwrap();
-    for (name, bytes) in files {
-        fs::write(directory.path().join(name), bytes).unwrap();
-    }
-    zip_of(&directory.path().canonicalize().unwrap())
-}
-
-#[test]
-fn github_metadata_uses_one_listing_and_the_selected_projects_assets() {
-    let manifest = manifest_zip(&[("data.csv", "abc")]);
-    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
-    let bundle = flat_zip(&[
-        ("manifest.zip", &manifest),
-        ("VERSION.zip", &version),
-        ("CHANGELOG.zip", &flat_zip(&[("CHANGELOG.md", b"Draft")])),
-        ("VERSION-history.csv", b"new"),
-        ("BUILD-history.csv", b"new"),
-    ]);
-    let data = flat_zip(&[("data.csv", b"abc")]);
-    let args = [
-        "--machine",
-        "get",
-        "github",
-        "--repo",
-        "owner/repo",
-        "--tag",
-        "archive",
-        "--out",
-        "copy",
-    ];
-    for prefix in ["", "trial-A-"] {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().canonicalize().unwrap();
-        let server = Server::start(release(
-            "archive",
-            &[
-                (&format!("{prefix}projr.zip"), bundle.clone()),
-                (&format!("{prefix}raw-data-v1.2.4.zip"), data.clone()),
-                (
-                    &format!("{prefix}manifest.zip"),
-                    manifest_zip(&[("data.csv", "old")]),
-                ),
-                (&format!("{prefix}VERSION.zip"), vec![]),
-            ],
-        ));
-        let value = success(github(&server, &root, &args));
-        assert_eq!(value["result"]["get"]["version"], "v1.2.4");
-        assert_eq!(
-            fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
-            b"abc"
-        );
-        let requests = server.finish();
-        assert_eq!(
-            requests.iter().filter(|p| p.contains("/assets?")).count(),
-            1
-        );
-        assert_eq!(
-            requests
-                .iter()
-                .filter_map(|p| p.split_once("/assets/").map(|(_, id)| id))
-                .collect::<Vec<_>>(),
-            ["1", "2"]
-        );
-    }
-
-    let (_temporary, root) = github_project(&[("data.csv", "abc")]);
-    let server = Server::start(release(
-        "archive",
-        &[
-            ("trial-A-projr.zip", bundle),
-            ("trial-A-raw-data-v1.2.4.zip", data),
-            ("other-manifest.zip", vec![]),
-        ],
-    ));
-    let error = failure(github(&server, root.as_std_path(), &args[1..]));
-    assert!(error.contains("several projects"), "{error}");
-    fs::write(root.join("_projr.yml"), "directories: {raw-data: {path: input}}\nremotes:\n  github:\n    archive: {repo: owner/repo, prefix: trial-A}\n").unwrap();
-    success(github(
-        &server,
-        root.as_std_path(),
-        &[
-            "--machine",
-            "get",
-            "github",
-            "--remote",
-            "archive",
-            "--out",
-            "registered",
-        ],
-    ));
-    assert_eq!(
-        fs::read(root.join("registered/raw-data/data.csv")).unwrap(),
-        b"abc"
-    );
-    success(github(
-        &server,
-        root.as_std_path(),
-        &["--machine", "restore", "--destination", "github:archive"],
-    ));
-    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
-    assert!(!server.finish().iter().any(|p| p.ends_with("/assets/3")));
-}
-
-#[test]
-fn github_incomplete_or_invalid_bundles_never_use_superseded_metadata() {
-    let manifest = manifest_zip(&[("data.csv", "abc")]);
-    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\n")]);
-    for bundle in [
-        vec![],
-        flat_zip(&[("manifest.zip", &manifest)]),
-        flat_zip(&[("VERSION.zip", &version)]),
-        flat_zip(&[
-            ("VERSION.zip", &version),
-            ("manifest.zip", &manifest),
-            ("extra", b"?"),
-        ]),
-    ] {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().canonicalize().unwrap();
-        let server = Server::start(release(
-            "archive",
-            &[
-                ("projr.zip", bundle),
-                ("manifest.zip", manifest.clone()),
-                ("VERSION.zip", version.clone()),
-                ("raw-data-v1.2.4.zip", flat_zip(&[("data.csv", b"abc")])),
-            ],
-        ));
-        failure(github(
-            &server,
-            &root,
-            &[
-                "get",
-                "github",
-                "--repo",
-                "owner/repo",
-                "--tag",
-                "archive",
-                "--out",
-                "copy",
-            ],
-        ));
-        assert!(!root.join("copy/raw-data").exists());
-        assert!(
-            server
-                .finish()
-                .iter()
-                .filter(|p| p.contains("/assets/"))
-                .all(|p| p.ends_with("/1"))
-        );
-    }
-}
-
 #[test]
 fn get_github_reads_a_tag_and_a_branch_without_a_local_project() {
     let wanted = [("data.csv", "abc"), ("sub/notes.txt", "nested")];
@@ -2572,6 +2418,33 @@ fn first_restore_adds_the_earliest_matching_version_only_if_absent() {
         assert_eq!(index[1].version, "v1.2.3");
         assert_eq!(index[0].snapshot != index[1].snapshot, keep_earlier);
         assert_eq!(files(&root.join("input")), files(older.as_std_path()));
+    }
+}
+
+#[test]
+fn restore_uses_earlier_project_version_even_when_its_shared_list_is_missing() {
+    for remove_list in [false, true] {
+        let (_temp, root) = project("store");
+        let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");
+        let archive = Utf8Path::from_path(&root).unwrap().join("store");
+        let older = archive.join("raw-data/v1.2.2");
+        fs::create_dir_all(&older).unwrap();
+        fs::write(older.join("data.csv"), b"restored").unwrap();
+        let rows = [tagged_row("v1.2.2"), tagged_row("v1.2.3")];
+        proj::manifest_store::write(&store, &rows, None, false).unwrap();
+        proj::manifest_store::write(&archive.join("manifests"), &rows[1..], None, false).unwrap();
+        let original = files(store.as_std_path());
+        if remove_list {
+            let index = proj::manifest_store::read_index(&store, Some("raw-data")).unwrap();
+            assert_eq!(index[0].snapshot, index[1].snapshot);
+            fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+        }
+        let restore = ["restore", "--destination", "local:arch", "--clear"];
+        success(proj(&root, &restore));
+        assert_eq!(files(&root.join("input")), files(older.as_std_path()));
+        assert_eq!(files(store.as_std_path()), original);
+        fs::rename(archive, root.join("offline")).unwrap();
+        success(proj(&root, &restore));
     }
 }
 

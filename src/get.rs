@@ -347,7 +347,8 @@ pub(crate) enum Kind {
     /// A GitHub Release's flat ZIP assets.
     Github {
         client: Box<GithubReleaseClient>,
-        assets: BTreeMap<String, ReleaseAsset>,
+        tag: String,
+        assets: Vec<ReleaseAsset>,
         prefix: Option<String>,
         append: bool,
         archive: bool,
@@ -425,113 +426,10 @@ pub(crate) struct GithubTarget {
     pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
-    /// projr's project-wide prefix, independent of the payload path below.
-    pub(crate) project_prefix: Option<String>,
     pub(crate) prefix: Option<String>,
     pub(crate) append: bool,
     pub(crate) archive: bool,
     pub(crate) direct_tag: bool,
-}
-
-/// Validate an optional ordinary GitHub read prefix under projr 0.27 R/yml-check.R.
-pub(crate) fn github_prefix(configured: Option<&Value>) -> Result<Option<String>> {
-    if let Some(value) = configured.filter(|value| !value.is_null()) {
-        let prefix = value.as_str().context("GitHub prefix must be a string")?;
-        anyhow::ensure!(
-            prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
-                && prefix
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
-            "Invalid GitHub project prefix"
-        );
-        Ok(Some(prefix.to_owned()))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Select one project's logical names while retaining the actual asset IDs.
-/// projr 0.27 R/get-github-release.R gives bare metadata precedence over inference.
-fn project_assets(
-    assets: Vec<ReleaseAsset>,
-    configured: Option<&str>,
-) -> Result<BTreeMap<String, ReleaseAsset>> {
-    let prefix = if configured.is_some() {
-        configured
-    } else if assets.iter().any(|asset| {
-        matches!(
-            asset.name.as_str(),
-            "projr.zip" | "manifest.zip" | "manifest.csv" | "VERSION.zip"
-        )
-    }) {
-        None
-    } else {
-        let mut candidates = assets.iter().filter_map(|asset| {
-            asset
-                .name
-                .strip_suffix("-projr.zip")
-                .or_else(|| asset.name.strip_suffix("-manifest.zip"))
-                .filter(|prefix| !prefix.is_empty())
-        });
-        let first = candidates.next();
-        anyhow::ensure!(
-            candidates.all(|prefix| Some(prefix) == first),
-            "GitHub Release holds several projects. Set the remote's prefix."
-        );
-        first
-    };
-    let start = prefix
-        .map(|prefix| format!("{prefix}-"))
-        .unwrap_or_default();
-    let mut selected = BTreeMap::new();
-    for asset in assets {
-        if let Some(name) = asset.name.strip_prefix(&start) {
-            anyhow::ensure!(
-                selected.insert(name.to_owned(), asset).is_none(),
-                "Ambiguous GitHub Release asset name"
-            );
-        }
-    }
-    Ok(selected)
-}
-
-/// Keep the two nested ZIPs used by ordinary reads together in the transfer workspace.
-fn unpack_metadata_bundle(metadata: &Utf8Path) -> Result<()> {
-    let archive = metadata.join("projr.zip");
-    // zip indexes by name, so check for duplicate central directory entries
-    // before extract_zip iterates the indexed members.
-    let mut bundle = zip::ZipArchive::new(fs::File::open(&archive)?)?;
-    anyhow::ensure!(bundle.len() <= 5, "Too many projr.zip members");
-    bundle.validate_header_consistency()?;
-    drop(bundle);
-    let extracted = crate::github_zip::extract_zip(&archive, MANIFEST_EXPANDED_LIMIT)?;
-    for entry in fs::read_dir(extracted.path())? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_str().context("Invalid projr.zip member name")?;
-        anyhow::ensure!(
-            entry.file_type()?.is_file(),
-            "Expected flat projr.zip members"
-        );
-        let limit = match name {
-            "manifest.zip" => MANIFEST_ZIP_LIMIT,
-            "VERSION.zip" => METADATA_LIMIT,
-            "CHANGELOG.zip" | "VERSION-history.csv" | "BUILD-history.csv" => continue,
-            _ => anyhow::bail!("Unknown projr.zip member"),
-        };
-        anyhow::ensure!(
-            entry.metadata()?.len() <= limit,
-            "Bundled metadata exceeds byte limit"
-        );
-        fs::copy(entry.path(), metadata.join(name))?;
-    }
-    extracted.close()?;
-    anyhow::ensure!(
-        metadata.join("manifest.zip").try_exists()?,
-        "Missing manifest.zip in projr.zip"
-    );
-    Ok(())
 }
 
 /// Lists a Release and downloads its manifest metadata into the workspace.
@@ -545,38 +443,29 @@ pub(crate) fn github_source(
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
-    let assets = project_assets(assets, target.project_prefix.as_deref())?;
     let metadata = tempfile::Builder::new()
         .prefix("metadata-")
         .tempdir_in(transfer.workspace)?
         .keep();
     let metadata = Utf8PathBuf::try_from(metadata).context("Workspace path must be UTF-8")?;
-    let zip = metadata.join("manifest.zip");
-    if let Some(bundle) = assets.get("projr.zip") {
-        client.download_listed(
-            transfer.workspace,
-            bundle,
-            &metadata.join("projr.zip"),
-            MANIFEST_ZIP_LIMIT,
-        )?;
-        unpack_metadata_bundle(&metadata)?;
-    } else if let Some(asset) = assets.get("manifest.zip") {
-        client.download_listed(transfer.workspace, asset, &zip, MANIFEST_ZIP_LIMIT)?;
-    } else if let Some(asset) = assets.get("manifest.csv") {
-        client.download_listed(
-            transfer.workspace,
-            asset,
-            &metadata.join("manifest.csv"),
-            MANIFEST_ZIP_LIMIT,
-        )?;
-    }
-    if zip.try_exists()? {
+    let limit = MANIFEST_ZIP_LIMIT;
+    if assets.iter().any(|asset| asset.name == "manifest.zip") {
+        let zip = metadata.join("manifest.zip");
+        client.download_asset(transfer.workspace, &target.tag, "manifest.zip", &zip, limit)?;
         let extracted = crate::github_zip::extract_zip(&zip, MANIFEST_EXPANDED_LIMIT)?;
         let installed = Utf8Path::from_path(extracted.path())
             .context("Extraction path must be UTF-8")
             .and_then(|path| crate::github_zip::install_manifest_tree(path, &metadata));
         extracted.close()?;
         installed?;
+    } else if assets.iter().any(|asset| asset.name == "manifest.csv") {
+        client.download_asset(
+            transfer.workspace,
+            &target.tag,
+            "manifest.csv",
+            &metadata.join("manifest.csv"),
+            limit,
+        )?;
     }
     Ok(Some(Source {
         name: format!("github:{}@{}", target.repository, target.tag),
@@ -584,6 +473,7 @@ pub(crate) fn github_source(
         csv: metadata.join("manifest.csv"),
         kind: Kind::Github {
             client: Box::new(client),
+            tag: target.tag,
             assets,
             prefix: target.prefix,
             append: target.append,
@@ -778,6 +668,7 @@ fn fetch(
         }
         Kind::Github {
             client,
+            tag,
             assets,
             prefix,
             append,
@@ -815,7 +706,10 @@ fn fetch(
                     false,
                 )?);
             }
-            let Some(asset) = candidates.iter().find_map(|name| assets.get(name)) else {
+            let Some(name) = candidates
+                .into_iter()
+                .find(|name| assets.iter().any(|asset| &asset.name == name))
+            else {
                 return Ok(false);
             };
             let download = tempfile::Builder::new()
@@ -824,7 +718,7 @@ fn fetch(
             let zip = Utf8Path::from_path(download.path())
                 .context("Workspace path must be UTF-8")?
                 .join("asset.zip");
-            client.download_listed(transfer.workspace, asset, &zip, u64::MAX)?;
+            client.download_asset(transfer.workspace, tag, &name, &zip, u64::MAX)?;
             let extracted = crate::github_zip::extract_zip(&zip, u64::MAX)?;
             let result = (|| {
                 let root = Utf8Path::from_path(extracted.path())
@@ -1481,7 +1375,6 @@ pub(crate) fn install_with_finish(
 #[derive(Default)]
 pub(crate) struct RemoteView {
     pub(crate) path: Option<String>,
-    project_prefix: Option<Value>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) repo: Option<String>,
@@ -1497,7 +1390,6 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
         path: text("path"),
-        project_prefix: value.get("prefix").cloned(),
         tag: text("tag"),
         title: text("title"),
         repo: text("repo"),
@@ -1542,68 +1434,15 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
-/// Track Markdown fences without discarding the body of a YAML block.
-fn outside_fences() -> impl FnMut(&str) -> bool {
-    let mut fence: Option<(char, usize, usize)> = None;
-    move |line| {
-        let mut text = line.trim_start_matches(' ');
-        let indent = line.len() - text.len();
-        let mut max_indent = fence.map_or(3, |(_, _, limit)| limit);
-        if fence.is_none()
-            && indent <= 3
-            && let Some((bullet, rest)) = text.split_once([' ', '\t'])
-            && (matches!(bullet, "-" | "*" | "+")
-                || bullet.strip_suffix(['.', ')']).is_some_and(|n| {
-                    (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
-                }))
-        {
-            // Closing fences can be indented relative to the list item's content.
-            text = rest.trim_start_matches([' ', '\t']);
-            max_indent += line.len() - text.len();
-        }
-        if indent <= max_indent
-            && let Some(marker @ ('`' | '~')) = text.chars().next()
-        {
-            let length = text.chars().take_while(|c| *c == marker).count();
-            if length >= 3 {
-                match fence {
-                    None if marker != '`' || !text[length..].contains('`') => {
-                        fence = Some((marker, length, max_indent))
-                    }
-                    Some((open, n, _))
-                        if open == marker && length >= n && text[length..].trim().is_empty() =>
-                    {
-                        fence = None
-                    }
-                    _ => {}
-                }
-                return false;
-            }
-        }
-        fence.is_none()
-    }
-}
-
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut outside = outside_fences();
-    let mut lines = text
-        .lines()
-        .map(move |line| {
-            let version = if outside(line) {
-                buildlog_version(line)
-            } else {
-                None
-            };
-            (line, version)
-        })
-        .peekable();
+    let mut lines = text.lines().peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|(line, version)| version.map(|v| (line, v)))?;
+            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
         let mut body = Vec::new();
-        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
+        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1615,23 +1454,35 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 }
 
 impl BuildlogEntry<'_> {
-    /// An attempt marker inside a fenced example belongs to the example.
-    pub(crate) fn has_attempt_marker(&self) -> bool {
-        let mut outside = outside_fences();
-        self.body
-            .iter()
-            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
-    }
-
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut outside = outside_fences();
+        let mut fence: Option<(char, usize)> = None;
         self.body
             .iter()
             .copied()
             .enumerate()
             .filter(move |(_, line)| {
-                outside(line) && line.starts_with("**") && line.ends_with("**")
+                let text = line.trim_start_matches(' ');
+                if line.len() - text.len() <= 3
+                    && let Some(marker @ ('`' | '~')) = text.chars().next()
+                {
+                    let length = text.chars().take_while(|c| *c == marker).count();
+                    if length >= 3 {
+                        match fence {
+                            None => fence = Some((marker, length)),
+                            Some((open, n))
+                                if open == marker
+                                    && length >= n
+                                    && text[length..].trim().is_empty() =>
+                            {
+                                fence = None
+                            }
+                            _ => {}
+                        }
+                        return false;
+                    }
+                }
+                fence.is_none() && line.starts_with("**") && line.ends_with("**")
             })
     }
 
@@ -1772,14 +1623,12 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
-    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if outside(&line)
-            && let Some(version) = buildlog_version(&line)
+        if let Some(version) = buildlog_version(&line)
             && version.split('.').count() == 3
             && !version.contains('-')
         {
@@ -2059,17 +1908,22 @@ fn archive_version(text: &str) -> Option<String> {
 
 fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<String>> {
     match &source.kind {
-        Kind::Github { client, assets, .. } => {
-            let zip = source.csv.with_file_name("VERSION.zip");
-            if assets.contains_key("projr.zip") {
-                if !zip.try_exists()? {
-                    return Ok(None);
-                }
-            } else if let Some(asset) = assets.get("VERSION.zip") {
-                client.download_listed(transfer.workspace, asset, &zip, METADATA_LIMIT)?;
-            } else {
+        Kind::Github {
+            client,
+            tag,
+            assets,
+            ..
+        } => {
+            if !assets.iter().any(|asset| asset.name == "VERSION.zip") {
                 return Ok(None);
             }
+            let download = tempfile::Builder::new()
+                .prefix("version-")
+                .tempdir_in(transfer.workspace)?;
+            let zip = Utf8Path::from_path(download.path())
+                .context("Workspace path must be UTF-8")?
+                .join("VERSION.zip");
+            client.download_asset(transfer.workspace, tag, "VERSION.zip", &zip, METADATA_LIMIT)?;
             let extracted = crate::github_zip::extract_zip(&zip, METADATA_LIMIT)?;
             let path = Utf8Path::from_path(extracted.path())
                 .context("Extraction path must be UTF-8")?
@@ -2577,7 +2431,6 @@ pub(crate) fn resolve(
                         token,
                         repository,
                         tag: target,
-                        project_prefix: github_prefix(view.project_prefix.as_ref())?,
                         prefix: view.path.clone(),
                         append: view.append,
                         archive: view.archive,

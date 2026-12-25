@@ -10,7 +10,6 @@ from ._errors import InvalidArgumentError, ProtocolError
 from ._transport import PathLike, cli
 
 Labels = Union[str, Sequence[str], None]
-_Step = Union[str, Dict[str, Union[str, Sequence[str]]]]
 
 _LICENSES = ("ccby", "apache", "cc0", "proprietary")
 _CLEAR = {"none": "none", "never": "none", "pre": "pre", "post": "post"}
@@ -103,29 +102,6 @@ def _native_path(path: str) -> str:
 
 def _transport(project, binary, env, timeout) -> Dict[str, Any]:
     return {"project": project, "binary": binary, "env": env, "timeout": timeout}
-
-
-def _steps(steps, pipeline, scripts=None) -> list:
-    if steps is None:
-        return []
-    if pipeline is not None or scripts is not None:
-        raise _invalid("Use steps without pipeline or scripts.")
-    if not isinstance(steps, (list, tuple)):
-        raise _invalid("steps must be a list of script paths, globs or step objects.")
-    for entry in steps:
-        if isinstance(entry, dict) and entry.keys() == {"pipeline"}:
-            refs = entry["pipeline"]
-            names = refs if isinstance(refs, (list, tuple)) else [refs]
-            if not names or any(not _text(name, "pipeline").strip() for name in names):
-                raise _invalid("A pipeline step needs a name, glob or nonempty list of them.")
-            continue
-        if isinstance(entry, dict):
-            if entry.keys() != {"exclude"}:
-                raise _invalid("A step object must contain only 'pipeline' or 'exclude'.")
-            entry = entry["exclude"]
-        if not _text(entry, "step").strip():
-            raise _invalid("A step needs a nonblank path or glob.")
-    return ["--steps=" + json.dumps(steps)]
 
 
 def _common(
@@ -244,7 +220,6 @@ def build(
     msg: Optional[str] = None,
     profile: Optional[str] = None,
     pipeline: Union[str, Sequence[str], bool, None] = None,
-    steps: Optional[Sequence[_Step]] = None,
     archive_local: Union[bool, str, Sequence[str], None] = None,
     archive_github: Union[bool, str, Sequence[str], None] = None,
     always_archive: Optional[bool] = None,
@@ -263,8 +238,6 @@ def build(
         msg: Build description (``--description``).
         profile: Profile list (``--profile``).
         pipeline: Pipeline names/globs (string or list), or False for none.
-        steps: Replace the entire selection with paths, globs, exclusions and
-            pipeline references. [] skips analysis. Omit pipeline when set.
         archive_local, archive_github: One-off archives: True for every
             output/raw/docs label, or a label/list of labels.
         always_archive: Cue for one-off archives (``--always-archive``).
@@ -285,7 +258,6 @@ def build(
         + _option("profile", profile, "profile")
     )
     args += _common(execution_dir, clear_output, pipeline, args_engine)
-    args += _steps(steps, pipeline)
     args += _archive("archive-local", archive_local, "archive_local")
     args += _archive("archive-github", archive_github, "archive_github")
     if always_archive is not None:
@@ -312,7 +284,6 @@ def build_dev(
     *,
     profile: Optional[str] = None,
     pipeline: Union[str, Sequence[str], bool, None] = None,
-    steps: Optional[Sequence[_Step]] = None,
     scripts: Optional[Sequence[str]] = None,
     args_engine: Optional[Mapping[str, Any]] = None,
     clear_output: Optional[str] = None,
@@ -327,7 +298,6 @@ def build_dev(
     Args:
         scripts: Scripts, globs or ``!exclusions`` replacing dev.scripts and
             build.scripts; an empty list runs no scripts.
-        steps: As for :func:`build`. Omit scripts and pipeline when set.
         profile, pipeline, args_engine, clear_output, execution_dir: As for
             :func:`build`.
         project, binary, env, timeout: Transport options; see :func:`cli`.
@@ -337,7 +307,6 @@ def build_dev(
     """
     args = _option("profile", profile, "profile")
     args += _common(execution_dir, clear_output, pipeline, args_engine)
-    args += _steps(steps, pipeline, scripts)
     if scripts is not None:
         if isinstance(scripts, (str, bytes)) or not isinstance(scripts, Sequence):
             raise _invalid("scripts must be a list of strings.")
