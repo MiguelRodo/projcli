@@ -1397,8 +1397,26 @@ rules also include projr's project-state rules (`/.projr/manifests/.versions.loc
 file (for example `_projr-local.yml` or `.projr/config/local.yml`), `.quarto/**` and
 `index_files/**` when those folders exist, and, for packages, projr's R-build rules
 for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`,
-`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`). Line endings and a byte-order mark are not
-preserved byte-for-byte (files are rewritten with LF), unlike projr.
+`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`).
+Automatic refresh and starter seeding preserve the UTF-8 byte-order mark,
+manual lines and existing delimiters byte for byte, including mixed line endings
+and a missing final newline. New lines use the first line ending in the file,
+defaulting to LF. An unchanged block needs no write. A NUL byte stops the
+update of that file. A bare CR anywhere in `.gitignore` also stops refresh
+and starter seeding before rewriting it. Mixed LF and CRLF remain valid.
+`.Rbuildignore` still accepts bare CR. When separate CR and LF endings meet
+during replacement, the writer uses CRLF for one ending so the blank line
+survives. Automatic refresh rejects generated rules containing CR, LF or NUL
+before updating either file. Manual add and remove reject the same characters
+in supplied paths before trimming. They read the same logical lines, including
+bare CR in `.Rbuildignore`, reject bare CR in `.gitignore` and reject NUL in
+either file. Manual edits retain a leading byte-order mark and use LF on write.
+Both manual commands check marker pairing before editing each file. Manual add
+checks for duplicates only above the start marker so a managed rule can also
+be kept permanently outside the block. Manual remove checks only below the
+end marker, including when creating the block, so later managed rules do
+not override requested Git exceptions. Manual and automatic edits replace
+existing files while preserving the original bytes of hard-linked backups.
 
 
 Production builds and directory initialization refresh the managed Git ignore
