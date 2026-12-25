@@ -373,7 +373,9 @@ by the build's optional Git integration. If your temporary directory is in the
 repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
 staging changes. Other files beside it follow the usual Git rules. A script
 that stages this private file itself blocks the build commit. Review the
-index before committing manually after such a failure.
+index before committing manually after such a failure. The build checks
+that Git's selected worktree contains your project both before analysis and
+before staging. If it points elsewhere, check `GIT_DIR` and `GIT_WORK_TREE`.
 
 
 ## Exact development-version recovery

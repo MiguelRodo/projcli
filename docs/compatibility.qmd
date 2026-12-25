@@ -25,6 +25,12 @@ claim one.
   All three separate temporary-directory probes passed, including the
   outside-repository control. Rustdoc passed 48 examples with four ignored
   and generated API documentation with warnings denied.
+- **Round 1.** Inherited Git settings routed a build outside the selected
+  worktree into a second local repository and changed its HEAD. Check
+  worktree membership during clean preflight and again before staging.
+  The regression compares the other repository's HEAD and index.
+  All 91 selected Linux tests passed with three ignored, including the
+  previously failing two-repository case. All three context probes passed.
 - **Unverified.** Other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 

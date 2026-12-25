@@ -917,6 +917,34 @@ fn nested_fixture() -> Fixture {
 }
 
 #[test]
+fn build_refuses_git_routed_to_another_worktree_before_analysis() {
+    let project = Fixture::new(false);
+    let other = Fixture::new(false);
+    let scratch = other.root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let before = other.git(&["rev-parse", "HEAD"]);
+    let index = other.git(&["ls-files", "--stage"]);
+    let output = project
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("GIT_DIR", other.root.join(".git"))
+        .env("GIT_WORK_TREE", &other.root)
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .output()
+        .unwrap();
+    assert_eq!(other.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(other.git(&["ls-files", "--stage"]), index);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("outside the Git worktree"), "{error}");
+    assert!(!project.root.join("released/results.csv").exists());
+}
+
+#[test]
 fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
     for (nested, staged) in [(false, false), (true, false), (true, true)] {
         let fixture = if nested {

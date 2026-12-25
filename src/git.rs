@@ -90,6 +90,11 @@ impl SystemGit {
 
     // Keep whole-repository scope, excluding reserved live claims at every depth.
     fn writer_exclusion(&self) -> anyhow::Result<Vec<String>> {
+        // An inherited GIT_WORK_TREE can point elsewhere and still report an empty prefix.
+        anyhow::ensure!(
+            self.run_cmd(&["rev-parse", "--is-inside-work-tree"])? == "true",
+            "Project is outside the Git worktree selected for the build"
+        );
         let listed = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)
             .args([
