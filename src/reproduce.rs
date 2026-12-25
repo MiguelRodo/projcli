@@ -56,10 +56,24 @@ pub struct FileComparison {
     pub status: &'static str,
 }
 
+/// A comparison accepts overrides. A replay already has the complete selection.
+#[derive(Clone, Copy)]
+pub(crate) enum Profiles<'a> {
+    Query(Option<&'a str>),
+    Recorded(&'a [String]),
+}
+
 /// Load the effective configuration from a specific checkout.
-fn configuration(root: &Utf8Path, profile: Option<&str>) -> Result<serde_json::Value> {
-    let profiles = crate::run_context::select_profiles(profile, root)?;
-    crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
+fn configuration(root: &Utf8Path, profile: Profiles<'_>) -> Result<serde_json::Value> {
+    let selected;
+    let profiles = match profile {
+        Profiles::Query(value) => {
+            selected = crate::run_context::configuration_profiles_from(root, value)?;
+            &selected
+        }
+        Profiles::Recorded(names) => names,
+    };
+    crate::yml::require_active_configuration_for_profiles(root, profiles)?;
     crate::yml::get_combined_yml(Some(&profiles.join(",")), root)
 }
 
@@ -101,7 +115,7 @@ fn baseline_labels(
     baseline: &Utf8Path,
     source: &get::Source,
     version: &str,
-    profile: Option<&str>,
+    profile: Profiles<'_>,
 ) -> Result<BTreeMap<String, String>> {
     let record = get::local_buildlog_record(baseline, Some(version))?;
     let saved = record
@@ -122,9 +136,9 @@ fn baseline_labels(
 
 fn current_directories(
     root: &Utf8Path,
-    profile: Option<&str>,
+    profile: Profiles<'_>,
 ) -> Result<BTreeMap<String, Utf8PathBuf>> {
-    if profile.is_none()
+    if matches!(profile, Profiles::Query(None))
         && let Some(captured) = crate::run_context::captured_directories(root)?
     {
         return Ok(captured);
@@ -161,7 +175,7 @@ struct RecordedOutput {
 
 impl Baseline {
     /// Read the expected labels and files from the selected release checkout.
-    pub(crate) fn read(root: &Utf8Path, version: &str, profile: Option<&str>) -> Result<Self> {
+    pub(crate) fn read(root: &Utf8Path, version: &str, profile: Profiles<'_>) -> Result<Self> {
         let version = get::check_version(version)?;
         let source = get::metadata_source(root);
         let mut labels = BTreeMap::new();
@@ -231,6 +245,7 @@ pub fn compare(
 ) -> Result<Comparison> {
     let root = crate::resolve_project_root(Some(root))?;
     let baseline = crate::resolve_project_root(Some(baseline))?;
+    let profile = Profiles::Query(profile);
     compare_baseline(&root, Baseline::read(&baseline, version, profile)?, profile)
 }
 
@@ -238,7 +253,7 @@ pub fn compare(
 pub(crate) fn compare_baseline(
     root: &Utf8Path,
     baseline: Baseline,
-    profile: Option<&str>,
+    profile: Profiles<'_>,
 ) -> Result<Comparison> {
     let Baseline {
         version,

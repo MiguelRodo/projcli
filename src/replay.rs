@@ -243,7 +243,7 @@ fn analysis(
 ) -> Result<crate::reproduce::Comparison> {
     let root = &checkout.path;
     let _claim = crate::attempt::Attempt::acquire(root)?;
-    let profile = checkout.profiles.join(",");
+    let profile = checkout.profiles.active.join(",");
     let (raw, layers) = crate::yml::get_combined_layers(Some(&profile), root)?;
     let project: crate::yml::ProjConfig = serde_json::from_value(raw.clone())?;
     let mut cfg = project.validate_and_resolve(root, false)?;
@@ -372,7 +372,7 @@ fn analysis(
     let ctx = crate::run_context::ContextFile::capture(
         root,
         &cfg,
-        checkout.profiles.clone(),
+        &checkout.profiles,
         quarto,
         Some(version.clone()),
         version.clone(),
@@ -400,8 +400,8 @@ fn analysis(
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
-    let mut outputs =
-        crate::reproduce::Baseline::read(baseline, &checkout.version, Some(&profile))?;
+    let recorded = crate::reproduce::Profiles::Recorded(&checkout.profiles.active);
+    let mut outputs = crate::reproduce::Baseline::read(baseline, &checkout.version, recorded)?;
     let inputs = prepare_inputs(
         baseline,
         repository,
@@ -507,7 +507,7 @@ fn analysis(
         None => run,
     };
     saved.restore_result(run)?;
-    crate::reproduce::compare_baseline(root, outputs, Some(&profile))
+    crate::reproduce::compare_baseline(root, outputs, recorded)
 }
 
 /// Replay a Git-recorded local build with its selected production scripts and hooks.

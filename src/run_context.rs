@@ -19,6 +19,8 @@ struct RunContext {
     schema_version: u32,
     root: Utf8PathBuf,
     profiles: Vec<String>,
+    #[serde(default)]
+    always_profiles: Vec<String>,
     /// Configured Quarto render profiles frozen before hooks (empty when QUARTO_PROFILE is set).
     #[serde(default)]
     quarto_profiles: Vec<String>,
@@ -52,7 +54,7 @@ impl ContextFile {
     pub(crate) fn capture(
         root: &Utf8Path,
         config: &ValidatedConfig,
-        profiles: Vec<String>,
+        profiles: &BuildProfiles,
         quarto_profiles: Vec<String>,
         staging_version: Option<ProjVersion>,
         active_version: ProjVersion,
@@ -73,7 +75,8 @@ impl ContextFile {
         let context = RunContext {
             schema_version: 6,
             root: root.to_owned(),
-            profiles,
+            profiles: profiles.active.clone(),
+            always_profiles: profiles.always.clone(),
             quarto_profiles,
             directories,
             staging_version,
@@ -179,7 +182,7 @@ fn read_context(path: &std::path::Path) -> anyhow::Result<RunContext> {
             "Invalid captured safe cache selection"
         );
     }
-    for profile in &context.profiles {
+    for profile in context.profiles.iter().chain(&context.always_profiles) {
         anyhow::ensure!(
             normalized_profiles(profile)? == vec![profile.clone()],
             "Invalid captured profile list"
@@ -339,30 +342,50 @@ pub(crate) fn configuration_profiles_from(
     root: &Utf8Path,
     explicit: Option<&str>,
 ) -> anyhow::Result<Vec<String>> {
-    if explicit.is_none() {
-        if let Some(context) = inherited_for(root)? {
-            return Ok(context.profiles);
-        }
+    if let Some(context) = inherited_for(root)? {
+        return match explicit {
+            Some(value) => with_always(value, &context.always_profiles),
+            None => Ok(context.profiles),
+        };
     }
     select_profiles(explicit, root)
 }
 
-/// projr profile precedence: explicit, nonempty `PROJR_PROFILE`, then the
-/// `profile` key of the local file, then of the default file (projr `R/profile.R:223-252`).
+/// Active layers for a fresh command.
 pub(crate) fn select_profiles(
     explicit: Option<&str>,
     root: &Utf8Path,
 ) -> anyhow::Result<Vec<String>> {
-    if let Some(value) = explicit {
-        return normalized_profiles(value);
-    }
-    if let Some(value) = std::env::var_os("PROJR_PROFILE") {
-        let value = value.to_str().context("Profile selection must be UTF-8")?;
-        if !value.trim().is_empty() {
-            return normalized_profiles(value);
-        }
-    }
-    normalized_profiles(&crate::profile::configured_profiles(root)?.projr.join(","))
+    Ok(build_profiles(explicit, root)?.active)
+}
+
+/// Keep the always list separately for child queries that override the selection.
+pub(crate) struct BuildProfiles {
+    pub(crate) active: Vec<String>,
+    pub(crate) always: Vec<String>,
+}
+
+/// Resolve overrides and always layers together before scripts can change YAML.
+pub(crate) fn build_profiles(
+    explicit: Option<&str>,
+    root: &Utf8Path,
+) -> anyhow::Result<BuildProfiles> {
+    let configured = crate::profile::configured_profiles(root)?;
+    let selected = match explicit {
+        Some(value) => value.to_owned(),
+        None => match std::env::var("PROJR_PROFILE") {
+            Ok(value) if !value.is_empty() => value,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                anyhow::bail!("Profile selection must be UTF-8")
+            }
+            _ => configured.projr.join(","),
+        },
+    };
+    let always = normalized_profiles(&configured.always.join(","))?;
+    Ok(BuildProfiles {
+        active: with_always(&selected, &always)?,
+        always,
+    })
 }
 
 /// Quarto profiles from the configuration `profile` key, used only when the
@@ -384,10 +407,16 @@ pub(crate) fn select_quarto_profiles(
     Ok(configured)
 }
 
-fn normalized_profiles(value: &str) -> anyhow::Result<Vec<String>> {
+/// Validate an exact profile list without adding any layers from disk.
+pub(crate) fn normalized_profiles(value: &str) -> anyhow::Result<Vec<String>> {
+    with_always(value, &[])
+}
+
+fn with_always(value: &str, always: &[String]) -> anyhow::Result<Vec<String>> {
     let mut profiles = Vec::new();
     for profile in value
         .split([',', ';'])
+        .chain(always.iter().map(String::as_str))
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
@@ -397,7 +426,7 @@ fn normalized_profiles(value: &str) -> anyhow::Result<Vec<String>> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid active profile name"
         );
-        if ["default", "local", "required"].contains(&profile) {
+        if ["default", "local"].contains(&profile) {
             continue;
         }
         if !profiles.iter().any(|value| value == profile) {

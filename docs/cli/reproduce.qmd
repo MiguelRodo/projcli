@@ -27,7 +27,10 @@ hooks. A standalone Quarto render honors the checkout's
 `settings.self-contained-html` setting. After a successful document render,
 the staged docs tree replaces the clone's final docs contents. Standalone external
 metadata includes (`metadata-file` and `metadata-files`) fail before hooks.
-Child path and version queries use the selected build.
+Child path and version queries use the selected build. New projcli attempts
+record the ordered `always` list separately when nonempty. During replay,
+a child command such as `proj yml get --profile default` keeps those shared
+profiles. Older attempts without that field have no shared list to reapply.
 A separately checked out copy of the release commit supplies the comparison
 baseline even when `--commit` selects different code. The result gives the
 checkout path, build and code revisions, dependency policy, and file and
@@ -115,6 +118,9 @@ attempt identity. Some older projects committed the previous build's record at t
 next pre-build snapshot. Replay selects the earlier pre-build code whose
 VERSION matches that release. If its code snapshot is missing, supply both
 `--version` and `--commit`. Replay reads profiles from the entry’s Metadata section in their recorded order.
+This list is complete. Replay does not append the checkout’s current `always`
+profiles. Projr logs do not distinguish defaults from always profiles,
+so an explicit child override during replay selects exactly the requested names.
 A projr Pipeline YAML block selects its recorded names, including an explicit
 empty list. Older entries without that block use the code checkout's configured
 production pipeline.

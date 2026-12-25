@@ -6,8 +6,8 @@ every focused PR; do not infer runtime parity from similar source or green Rust 
 
 Relationship labels are **same**, **different**, **new**, and **unverified**.
 Each entry states whether that label concerns documented intent, static source,
-or executed behavior. No comparative R runtime tests have been run for the entries
-below. Local R/Docker workloads have not been run.
+or executed behavior. Only entries that identify a comparative runtime test
+claim one.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
@@ -5563,6 +5563,59 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Default and always profiles (development source)
+
+- **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
+  and [profile tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile.R#L583-L716)
+  support switching analysis profiles while keeping shared settings.
+  Local `default` and `always` lists override base lists independently. Command
+  and environment selections replace defaults. The first occurrence wins.
+- **Executed comparison.** Against the same offline 0.27.0 image,
+  `projr_yml_get(check = TRUE)` and `proj --machine yml get --check` agreed
+  on output and cache paths in 11 of 11 disposable projects, up from 2 at
+  `b913a3f`. Cases included no selection, ordered names, both mapping forms,
+  environment overrides including `default`, repeats, local directory overrides
+  and local default, always and empty always lists. The CLI left fixture files
+  unchanged. This compares directory choices only.
+- **Review regressions.** The extended comparison added empty and single-space
+  `PROJR_PROFILE` values and a YAML profile named `required`. At `89e75c5`
+  only 12 of 14 matched. After the fixes all 14 matched. Check the raw
+  environment value before trimming names
+  and keep `required` in [YAML selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L304-L313).
+  Only [environment overlays](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L88-L101)
+  exclude that name. `test_config_layout` verifies both selection rules and
+  runs a script with `_environment-required` present but inactive.
+- **New in projcli.** Child YAML queries use the captured names even after YAML
+  changes. An explicit child override lost shared parameters on same-commit
+  replay. Keep the original `always` order in the optional `always_profiles`
+  attempt field. A real Git replay now tests a hook resetting the selection to
+  `default` when the active and always lists give opposite precedence to two
+  values. Older attempts and projr logs supply only active names. Replay adds
+  no layers from the checkout.
+- **Different.** Named profile files still cannot select Quarto or renv in
+  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
+  which selects merged overlays. No release or installation changed.
+- **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
+  comparing a replay could select a different output directory. Pass the recorded
+  list through comparison and test a conflicting checkout layer in
+  `test_real_git_publication`. `test_config_layout` covers malformed mappings,
+  independent empty lists, recursion rejection and a script that rewrites the
+  base before querying again with and without an explicit override.
+- **Same input checks as projr 0.27.0.** Reject zero-length strings before
+  splitting [YAML names](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L437-L461)
+  and validate an explicit [build argument](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L438-L442)
+  before selecting layers. `test_config_layout` covers empty scalar and list
+  entries, `[]`, null and rejection before analysis in both build modes.
+- **Ponytail review (full).** A missing profile list bypassed the
+  [environment overlays](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L76-L101)
+  for configured shared profiles. Resolve current names in the common loader
+  only when the caller supplies no list. An explicit saved list stays exact,
+  even when empty. With a required key only in `_environment-shared`,
+  `test_real_git_publication` retries after a successful Git push and a failed local send
+  with a new always profile that would disable the destination.
+  `test_r_housekeeping` exercises `init renv` with an Rscript stub.
+  These are CLI regressions. Native R setup and live publication remain untested here.
+
 ## projr 0.9 configuration layout and profiles (26 November 2026)
 
 Slice 4 of MiguelRodo/issues#910 plus the item 1 ignore follow-ups, against
@@ -6985,28 +7038,7 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
-## Active version in build scripts and hooks (projr 0.27.0)
-
-- **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
-  for [Python scripts](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77).
-  In a native run starting at `v0.0.1`, the patch build exposed `v0.0.2`
-  through `PROJR_BUILD_VERSION` and restored the caller's `v9.9.9`.
-  The projcli patch build exposed the same value.
-- **Different.** The same native preview exposed `v0.0.1`. Projcli exposes
-  `v0.0.1.1` to match its captured preview version and nested `proj version get`.
-  This preserves the existing development counter and formatting policy.
-- **Local verification.** All 15 tests in `test_run_environment`,
-  `test_environment_inputs` and `test_run_context` passed on Linux. The new
-  Python script and pre-hook regression checks both commands with an absent
-  or stale inherited value and a conflicting project assignment. A separate
-  automatic-discovery probe passed all four cases. Concurrent library builds
-  left the parent value unchanged. Native renderer behavior remains unverified.
-- **Ponytail review (full).** Replay already sets the variable. Both ordinary
-  build modes now set it alongside the private run context, using the CLI's
-  dotted version text. The cache key would give a different preview spelling.
-  Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
-
-## Hook selection at preflight (audit item 11)
+## Hook selection at preflight
 
 - **Same.** Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1329-L1338),
   projcli rejects missing literal hooks before execution.
@@ -7143,3 +7175,24 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   script order and real-Git replay of a pipeline override. A local archive probe fetched a
   second matching Python file. The first hook saw it on disk and only the first
   hook ran. Windows and a native projr hook comparison remain unverified.
+
+## Active version in build scripts and hooks (projr 0.27.0)
+
+- **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
+  for [Python scripts](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-python.R#L46-L77).
+  In a native run starting at `v0.0.1`, the patch build exposed `v0.0.2`
+  through `PROJR_BUILD_VERSION` and restored the caller's `v9.9.9`.
+  The projcli patch build exposed the same value.
+- **Different.** The same native preview exposed `v0.0.1`. Projcli exposes
+  `v0.0.1.1` to match its captured preview version and nested `proj version get`.
+  This preserves the existing development counter and formatting policy.
+- **Local verification.** All 15 tests in `test_run_environment`,
+  `test_environment_inputs` and `test_run_context` passed on Linux. The new
+  Python script and pre-hook regression checks both commands with an absent
+  or stale inherited value and a conflicting project assignment. A separate
+  automatic-discovery probe passed all four cases. Concurrent library builds
+  left the parent value unchanged. Native renderer behavior remains unverified.
+- **Ponytail review (full).** Replay already sets the variable. Both ordinary
+  build modes now set it alongside the private run context, using the CLI's
+  dotted version text. The cache key would give a different preview spelling.
+  Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
