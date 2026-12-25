@@ -6153,6 +6153,81 @@ main on 28 November, checked with the commits API), static source:
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
 
+## Restore rollback through metadata writes
+
+- **Same write order.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569)
+  installs the selected files, records recovered manifest rows and writes
+  a missing VERSION. The Rust CLI also honors DESCRIPTION synchronization.
+- **New Rust safeguard in development source.** A missing
+  FORMAT beside an existing index or a denied VERSION write left edited
+  inputs replaced and extra files deleted despite the error. Restore now
+  keeps the original inputs until metadata writes succeed. Only restores
+  recording recovered rows back up manifest entries. Rollback errors
+  retain their own diagnostics and recovery paths.
+- **Ponytail review of the recovery scope.** Removing the
+  entire store to roll back a failed VERSION write could delete unrelated
+  history before encountering a read-only directory. Restore now uses
+  the writer's label grouping and CSV encoding to identify new file lists
+  and saves the affected indexes, FORMAT and .gitattributes. An interrupted
+  import can discard provisional indexes for other labels, so those are
+  included too. Existing directories and immutable lists stay in place.
+  The normal build writer and store format are unchanged.
+- **Ponytail review (full).** Retaining only the input files would still
+  leave a newly created manifest after a denied VERSION write. The installer
+  now runs the metadata writes before releasing its originals. Recovery
+  also skips unchanged DESCRIPTION bytes and permissions so a read-only
+  parent cannot cause a second, misleading write failure. Build lifecycle
+  order is unchanged.
+- **Directory permissions.** Clearing a directory to replace its last
+  file could recreate a private 0700 parent as 0755 on Unix. Keep the
+  parent if an incoming file needs it. Otherwise move emptied directories
+  aside and restore them before their children. Private staging and ZIP
+  extraction folders request 0700 on Unix.
+- **Shared installer review.** Cleanup happens after installation. Turning a
+  cleanup warning into an error would stop `source` before it records the
+  inputs it already installed. Keep the warning and report the retained
+  folder. The restore transaction does not cover source records.
+- **Ponytail review, round 1.** The initial recovery copy allowed Unix
+  mode 0755. A failed rollback now retains a private recovery root (0700).
+  An unreadable provisional index and a truncated unindexed file list both
+  produced false success. Only a missing index counts as absent and the
+  writer compares exact encoded bytes before reusing a list, including
+  after a competing create. The projr CSV encoding is unchanged. Tests
+  preserve the damaged evidence, verify reuse of a valid list and deny
+  VERSION creation after a successful DESCRIPTION update. A second injected
+  failure checks the retained backup mode and original CRLF bytes on Linux.
+- **Ponytail review, round 2.** With one obsolete input and 32 sample
+  directories, the original Linux fixture counted three input directory
+  scans when the samples contained files and 35 when they were empty.
+  The installer now checks exact native spellings of existing parents
+  absent from the file inventory in one pass per containing directory.
+  `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
+  The revised scan counts await CI verification.
+- **Ponytail review, round 3.** Fresh downloads and source staging can
+  install files without deleting any. The shared installer now skips
+  collecting parents in that case. A path-count model for 32 writes to
+  `sample-N/data` found 33 distinct parents including the relative root.
+  The revised rule collects zero without deletions and the same 33 with
+  one obsolete file. This model measures no runtime performance.
+- **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
+  missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
+  absent and unfinished stores, read-only sibling and nested directories,
+  a legacy import, exact prior bytes, original file identity and successful
+  retry. The local run passed 110 tests across `test_restore_get`,
+  `test_source`, `test_local_remote_download`, `test_attempt_writer`,
+  `test_manifest_store`, `test_description_sync`, `test_github_zip` and
+  `test_path_safety`. Eight manifest recovery probes, four installation
+  probes and two directory permission probes passed. Rustdoc passed with
+  warnings denied and 48 doctests passed with four ignored.
+- **Integrated CI evidence.** The named Ubuntu CI results for `efff270`
+  confirmed 113 passing tests across those eight suites, including the three
+  review regressions. Pinned acceptance passed and the documentation built
+  without warnings. Clippy required octal notation for the test directory
+  permissions. It passed on the `41f70fb` integration after that correction.
+- **Limits.** Native projr failure behavior and other operating systems
+  remain unverified.
+  Process interruption and concurrent edits remain outside rollback guarantees.
+
 ## Per-file installation and build.source fingerprint (29 November 2026)
 
 Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).

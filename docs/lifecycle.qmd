@@ -32,6 +32,14 @@ An **output build** means the production `proj build` path. A **preview** means
 `proj build-dev`. Clearing here means final-output clearing, not arbitrary
 deletion of project files or preparation of a fresh cache.
 
+In development source, [`proj restore`](cli/get.qmd) runs separately from
+these build stages. It keeps displaced inputs until it finishes recording
+recovered snapshots and writing any missing `VERSION` and synchronized
+`DESCRIPTION`. A failure during those writes rolls back the inputs and
+affected metadata while leaving unrelated manifest entries in place.
+This includes errors inspecting provisional indexes or verifying existing
+snapshot lists. Only a successful metadata write releases the originals.
+
 ## The three stages
 
 ```{mermaid}

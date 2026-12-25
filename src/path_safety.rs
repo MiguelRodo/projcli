@@ -1,10 +1,21 @@
-//! Read-only identity checks before managed directory deletion or replacement.
+//! Filesystem identity checks and private staging for managed paths.
 use anyhow::Context;
 use camino::Utf8Path;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
+
+/// Restrict access at creation, before downloaded bytes or originals enter the directory.
+pub(crate) fn private_directory(parent: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix(prefix).tempdir_in(parent)
+}
 
 /// Use ordinary drive or UNC syntax for tools such as Git and glob. Keep
 /// canonical identities for all filesystem checks.
