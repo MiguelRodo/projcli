@@ -1,4 +1,5 @@
 pub mod build;
+pub mod build_plan;
 pub mod build_pre;
 pub mod cas;
 pub mod cas_tree;
@@ -14,7 +15,7 @@ pub mod git;
 pub mod ignore;
 pub mod init;
 pub mod init_setup;
-/// projr named pipelines selected by `build.pipeline`, `dev.pipeline` or `--pipeline`.
+/// projr named pipelines selected by steps or `--pipeline`.
 pub mod pipeline;
 pub mod profile;
 /// Guarded project input restrictions for the native Quarto renderer.
