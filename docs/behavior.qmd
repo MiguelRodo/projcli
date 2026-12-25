@@ -63,9 +63,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   expands once in place. Each list retains repeated literal scripts, shares
   glob matches across references and applies its own exclusions. Production
   startup evidence binds `build.steps` and the resolved script order, including
-  repeats. Same-commit replay checks that order before hooks when the record
-  includes it. Only steps active in
-  the selected mode trigger this hook merge. Keep legacy and ordered
+  repeats, and both resolved hook sequences. Same-commit replay checks these
+  sequences before hooks when the record includes them.
+  Only steps active in the selected mode trigger this hook merge. Keep legacy and ordered
   YAML selectors separate. A one-off `--steps` JSON array replaces the whole
   selection in either mode. In ordered projects `--pipeline` is shorthand for
   a list containing a single pipeline reference. Both count as explicit
@@ -1601,7 +1601,8 @@ the start hooks. The caller's source tree and publication destinations remain se
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. For these histories, development source refuses execution when the
 checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
-`steps`, including `[]`. Release headings inside fenced examples cannot select
+`steps`, including `[]`. Release headings inside fenced examples, including
+fences opened by a list marker, cannot select
 a version or split an entry. Attempt markers in fenced examples do not
 disqualify the surrounding entry. Inline code leaves subsequent metadata
 visible. A projcli `steps_override` marker requires same-commit

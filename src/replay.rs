@@ -374,30 +374,17 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
-        let mut files = Vec::new();
-        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
-            files.extend(build::resolve_explicit_scripts(root, stage, &cfg)?);
-        }
-        Ok(files)
-    };
-    let pre = stage_hooks(&plan.hooks.pre)?;
-    let post = stage_hooks(&plan.hooks.post)?;
-    // Build startup evidence resolves the combined hook list in pre/post/both order.
-    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>();
+    let resolved_hooks = build::startup_hooks(root, &plan.hooks, &cfg)?;
     ensure!(
-        pre.iter()
-            .chain(&post)
+        resolved_hooks
+            .pre
+            .iter()
+            .chain(&resolved_hooks.post)
             .all(|path| !crate::engines::is_document(path)),
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::startup_hooks(root, &plan, &validation_hooks, &cfg)?);
+    sources.extend(resolved_hooks.protected.iter().cloned());
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
@@ -452,7 +439,7 @@ fn analysis(
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
             plan.step_pipelines
                 .as_ref()
-                .map(|_| (root.as_path(), scripts.as_slice())),
+                .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
@@ -496,7 +483,7 @@ fn analysis(
         if run_analysis && staged.try_exists()? {
             fs::remove_dir_all(checked_path(root, &staged)?)?;
         }
-        hooks(&pre)?;
+        hooks(&resolved_hooks.pre)?;
         fs::create_dir_all(checked_path(root, &staged)?)?;
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
@@ -551,7 +538,7 @@ fn analysis(
                 crate::copy_dir_recursive(&source, dest)?;
             }
         }
-        hooks(&post)?;
+        hooks(&resolved_hooks.post)?;
         ensure!(
             raw == crate::yml::get_combined_yml(Some(&profile), root)?,
             "Replay configuration changed during execution"
