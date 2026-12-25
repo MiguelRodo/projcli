@@ -157,6 +157,15 @@ claim one.
   to check implicit selection without origins. The JSON origin reader is
   separate work. Both cases await CI on the corrected combined tree.
 
+- **Different, Ponytail self-review (full).** The migrated-first order in
+  [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L89-L95)
+  applies to archive history. Using it for replay labels hid an unhashed
+  output declared in the checkout’s preferred log. Combined CI at `0e1998c`
+  failed `replay_uses_the_selected_buildlog_for_output_labels` in
+  `tests/test_real_git_publication.rs` (missing `output-extra`). Comparison
+  now shares checkout’s first-existing-log order, so the label should appear
+  as unrecorded and prevent an exact match. Corrected tree awaits CI.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

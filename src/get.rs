@@ -1679,8 +1679,13 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
     Ok(Some(record))
 }
 
-fn local_buildlog_path(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
-    for path in [root.join(".projr/BUILDLOG.md"), root.join("BUILDLOG.md")] {
+/// Checkout and replay use the first existing log, even if it lacks the requested entry.
+pub(crate) const LOG_PATHS: [&str; 2] = [".projr/BUILDLOG.md", "BUILDLOG.md"];
+
+/// Locate the checkout's preferred log, propagating inspection errors.
+pub(crate) fn local_buildlog_path(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    for name in LOG_PATHS {
+        let path = root.join(name);
         if crate::yml::configuration_entry_exists(&path)? {
             return Ok(Some(path));
         }
