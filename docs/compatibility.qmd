@@ -7160,6 +7160,14 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   for build, build-dev and reproduce. Lifecycle order is unchanged.
   Windows execution, case-insensitive volumes and native projr remain
   unverified.
+- **Round 10 review (projcli extension).** On `97b45d8`, the Linux CLI
+  regression `canonical_hook_paths_keep_the_project_root_literal` ran
+  `own.py` despite an absolute exclusion containing `/./project [1]/`.
+  Hook includes and exclusions now compare project root components before
+  parsing globs. Ponytail review found that stripping the prefix also drops
+  trailing directory markers. The resolver preserves their meaning, and the
+  regression checks both `/` and `/.` alongside repeated separators and
+  `./` in plain and bracketed roots. Windows and native projr remain unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

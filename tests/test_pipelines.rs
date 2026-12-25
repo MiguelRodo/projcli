@@ -174,6 +174,10 @@ fn canonical_hook_paths_keep_the_project_root_literal() {
         let hook = root.join("own.py").canonicalize().unwrap();
         let glob = hook.with_file_name("o?n.py");
         let invalid = hook.with_file_name("[[");
+        let parent = root.parent().unwrap().display();
+        let sep = std::path::MAIN_SEPARATOR;
+        let dotted = format!("{parent}{sep}.{sep}{name}{sep}own.py");
+        let repeated = format!("{parent}{sep}{sep}{name}{sep}o?n.py");
         #[cfg(windows)]
         let slashes = hook
             .to_str()
@@ -184,6 +188,10 @@ fn canonical_hook_paths_keep_the_project_root_literal() {
         for (include, exclude, valid) in [
             (Path::new("own.py"), hook.as_path(), true),
             (Path::new("own.py"), glob.as_path(), true),
+            (Path::new("own.py"), Path::new(&dotted), true),
+            (Path::new("own.py"), Path::new(&repeated), true),
+            (Path::new(&dotted), Path::new("own.py"), true),
+            (Path::new(&repeated), Path::new("own.py"), true),
             (&hook, Path::new("own.py"), true),
             (&glob, Path::new("o?n.py"), true),
             #[cfg(windows)]
@@ -206,6 +214,15 @@ fn canonical_hook_paths_keep_the_project_root_literal() {
             }
             assert!(!root.join("order.txt").exists(), "{pre}");
         }
+        let pre = format!("own.py, '!{dotted}{sep}.', '!{repeated}{sep}'");
+        fs::write(
+            root.join("_projr.yml"),
+            format!("build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"),
+        )
+        .unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), ["own"], "{pre}");
     }
 }
 

@@ -209,8 +209,10 @@ directory, `pre: ['hook[12].py', 'hooks/../hook1.py', '!hook1.py']` runs only
 `hook2.py`. Using `!hooks/../hook1.py` instead has the same effect.
 A literal such as `!HOOK1.py` also excludes `hook1.py` when both names
 resolve to the same path on that filesystem.
-Hook includes and exclusions accept absolute paths. The exact project root
-stays literal even if its name contains brackets. On Windows, a canonical
+Hook includes and exclusions accept absolute paths. Brackets in the project
+root stay literal even with extra separators or `./` in that root. For example,
+`!/tmp/./project [1]/own.py` excludes `own.py` in `/tmp/project [1]`.
+A trailing `/` or `/.` requires a directory. On Windows, a canonical
 drive or UNC path can start with `\\?\`. The question mark in that prefix
 belongs to the path. Wildcards such as `?` in `!hooks/run?.py` still match
 a single character.

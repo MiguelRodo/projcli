@@ -2634,13 +2634,21 @@ fn resolve_hook_patterns(
         let pattern = crate::path_safety::tool_path_text(camino::Utf8Path::new(raw))?;
         #[cfg(windows)]
         let pattern = pattern.replace('/', "\\");
-        let suffix = pattern
-            .strip_prefix(root.as_str())
-            .filter(|s| s.starts_with(std::path::is_separator));
-        patterns.push(match suffix {
-            Some(s) => s.trim_start_matches(std::path::is_separator).to_owned(),
-            None => pattern,
-        });
+        if let Ok(suffix) = camino::Utf8Path::new(&pattern).strip_prefix(&root) {
+            let mut relative = suffix.to_string();
+            // strip_prefix drops trailing separators and dots that require a directory.
+            if relative.is_empty() {
+                relative.push('.');
+            } else if matches!(
+                pattern.rsplit(std::path::is_separator).next(),
+                Some("" | ".")
+            ) {
+                relative.push(std::path::MAIN_SEPARATOR);
+            }
+            patterns.push(relative);
+        } else {
+            patterns.push(pattern);
+        }
     }
 
     // Validate every exclusion before enumeration, including exclusion-only lists.
