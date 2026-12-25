@@ -9,6 +9,60 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Separate Git and R package directory rules (development source)
+
+- **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)
+  and [resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L44-L83)
+  accept boolean and word settings per target. A general and a specific value
+  must agree in effect. Each omitted target keeps its default.
+- **Different.** Active layers only. projcli retains general target names and
+  lists, package-source exceptions for script groups and the canonical
+  `output-r-data` role. Inactive profile rules remain pending. Rust callers
+  constructing `DirConfig` literals need the two optional fields. Exhaustive
+  matches on `IgnoreConfig` must handle `Targeted`.
+- **Evidence.** The three `targeted_ignore_` tests in
+  `tests/test_script_groups.rs` and `tests/test_yml_queries.rs` failed remotely
+  before implementation. They cover the managed files, conflicts before hooks
+  and writes, equivalent values, invalid settings and checked profile queries.
+  A unit test in `src/yml.rs` distinguishes an omitted Git setting from an
+  explicit opt-out. Post-change execution and direct comparison with projr
+  remain unverified.
+- **Ponytail review (full, static).** Flattening an omitted Git setting into
+  `false` would suppress generated script output rules when only R settings
+  change. Both writers now use the same target resolution and preserve omission.
+  No lifecycle ordering or synchronization conditions changed.
+- **Review round 1, new regression coverage.** At `195f7f4`, the remote
+  `targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild`
+  test failed because Git did not match `./inputs/**`. Both writers now omit
+  current-directory components before escaping directory names. The test checks
+  real Git matches and generated R patterns, including nested paths. Literal
+  brackets and checked query spelling have separate assertions. Post-fix CI
+  and direct R execution remain unverified.
+- **Review round 2.** At `081b69e`, CI job `160023538579` failed both new
+  regressions in `tests/test_ignore_managed_block.rs`. The parent-path case
+  checks Git matching and R patterns for `work/../inputs`. Both writers now
+  resolve paths containing `..` before checking project boundaries. The Unix
+  case checks trailing LF for Git alone and CR for R alone, with both files
+  preserved. Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L182),
+  projcli rejects line breaks. It checks all generated rules for both active
+  files before writing and rejects NUL too. Post-fix execution and direct
+  projr comparison remain unverified.
+
+- **Review round 3, same intent and new regression coverage.** Both
+  `targeted_ignore_` cases added at `a389d193` failed in
+  [remote run 1045](https://github.com/MiguelRodo/projcli/actions/runs/51767772683).
+  As in [projr 0.27.0’s checkout alias test](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-ignore.R#L86-L103),
+  an absolute path through a linked checkout resolves before the project
+  boundary check. The Unix initialization case in `test_ignore_managed_block.rs`
+  covers absent inputs and a genuinely external directory. The fake renderer
+  in `test_engine_order.rs` and the native `tests/acceptance/script_groups.py`
+  fixture cover a parent component and an explicit Git opt-out.
+  **Ponytail review (static)** found that skipping directory rules early
+  also risks skipping a script group's generated reports when only R rules
+  are disabled. The writer now matches planned reports against the same
+  resolved directory before that skip and shares Git escaping. Lifecycle
+  timing is unchanged. Post-fix CI and native comparison remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)
@@ -17,7 +71,7 @@ claim one.
   as disabled. See the [upstream cases](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-ignore.R#L23-L56).
 - **Different.** projcli keeps legacy target names and lists. Explicit opt-outs
   suppress selected generated script rules like `[]`. Only active declarations
-  apply. Separate Git and R-build keys and [inactive profile rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L131-L177)
+  apply. Separate Git and R-build keys are covered above. [Inactive profile rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L131-L177)
   remain pending.
 - **Evidence and gaps.** Before implementation, the new CLI regressions in
   `tests/test_ignore_managed_block.rs` and `tests/test_yml_queries.rs` failed
