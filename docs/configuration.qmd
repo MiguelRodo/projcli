@@ -78,41 +78,8 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-A named file can set either or both tool profiles, for example
-`profile: {quarto: [print, web], renv: paper}`. Only the base and
-local files can select projr profiles.
-
-Builds set `RENV_PROFILE` for child processes. A nonempty value in the
-run environment wins. Otherwise, the first non-null `profile.renv` wins
-in local, active (including always), then base order. Use a single name
-starting with an ASCII letter or digit. Subsequent characters can also
-include dots, underscores and hyphens. Use a portable directory name
-without a trailing dot or reserved device name.
-
-List `RENV_PROFILE` in `_environment.required` only if you expect the
-shell or an environment file to provide it. The CLI checks required keys
-before applying `profile.renv` to the child processes. A YAML profile
-alone cannot satisfy that check.
-
-For `paper`, provide `renv/profiles/paper/renv.lock` or the profile
-directory and `renv/activate.R`. For `default`, provide `renv.lock` or
-`renv/activate.R`. When both files exist, both must be regular files
-inside the project without symlinks. Selected profiles cannot use
-`RENV_PATHS_RENV` or `RENV_PATHS_LOCKFILE` overrides.
-
-With no YAML selection, the CLI only validates an inherited name if the
-project has `renv.lock`, `renv/activate.R` or a `renv/profiles` directory.
-A plain file named `renv` or `renv/profiles` does not count. Keep managed
-destinations separate from `renv/` and `renv.lock`. This includes local
-CAS stores captured by preview recovery even when omitted from `build.dest`.
-Production checks selected local CAS stores even with `build.output_run: false`.
-Standalone documents also write beside their source files. Keep those
-outputs, including `*_files` directories and notebook HTML intermediates,
-outside renv state in both modes.
-
-For a non-default profile use `build-dev` or disable production snapshots
-with `build: {renv: false}`. The CLI passes the selection to child processes.
-It does not set R library paths or restore dependencies.
+A named file can set `profile: {quarto: [print, web]}`. Only the base and
+local files can select projr profiles. Projcli still rejects `profile.renv`.
 
 When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
 The search order is local, selected profiles in the order listed, remaining

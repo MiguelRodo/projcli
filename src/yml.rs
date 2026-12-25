@@ -79,7 +79,7 @@ pub struct ProjConfig {
     #[serde(default)]
     pub metadata: Option<Value>,
     /// Only base and local files select projr profiles. Named files may set
-    /// `profile.quarto` and `profile.renv`. Each layer is validated when read.
+    /// `profile.quarto`. Each layer is validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -353,8 +353,7 @@ pub enum RenvSnapshot {
     Never,
 }
 
-/// Decode the snapshot policy for both pre-starter checks and the full build configuration.
-pub(crate) fn renv_setting<'de, D: serde::Deserializer<'de>>(
+fn renv_setting<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RenvSnapshot, D::Error> {
     match Value::deserialize(deserializer)? {
@@ -1311,7 +1310,7 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named files may set `profile.quarto` and `profile.renv`. Only base and local files may select
+/// Named files may set `profile.quarto`. Only base and local files may select
 /// projr profiles. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
@@ -1372,15 +1371,10 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer
-                    .get("profile")
-                    .is_none_or(
-                        |key| key.as_object().is_some_and(|fields| !fields.is_empty()
-                            && fields
-                                .keys()
-                                .all(|name| matches!(name.as_str(), "quarto" | "renv")))
-                    ),
-                "Only the default and local files can select projr profiles. Use profile.quarto or profile.renv in {}.",
+                layer.get("profile").is_none_or(|key| key
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
+                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
