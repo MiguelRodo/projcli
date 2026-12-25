@@ -136,6 +136,11 @@ impl Definition {
         self.sha256.clone().unwrap_or_else(|| "latest".into())
     }
 
+    /// Stable address for matching a checksum pin, excluding signed queries and fragments.
+    pub(crate) fn location(&self) -> &str {
+        self.url.split(['?', '#']).next().unwrap_or_default()
+    }
+
     /// The relative file name the download is saved as.
     pub(crate) fn path(&self) -> &Utf8Path {
         &self.path

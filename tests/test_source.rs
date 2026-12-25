@@ -477,6 +477,585 @@ fn development_builds_fetch_only_with_dev_source() {
     assert_eq!(record(&root)["version"], "v1.2.4");
 }
 
+fn previous_destination(
+    root: &Path,
+    provider: &str,
+    title: &str,
+    definition: &str,
+    resolved: &str,
+) {
+    fs::create_dir_all(root.join(".projr")).unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        format!(
+            r#"## v1.0.0: Release
+
+**Metadata**
+
+**`projr` config**
+
+```yaml
+remotes:
+  {provider}:
+    {title}: {{{definition}}}
+```
+
+**Resolved archive destinations**
+
+```yaml
+{provider}:
+  {title}: {{{resolved}}}
+```
+"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn pinned_source_follows_a_changed_archive_before_hooks_and_on_demand() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, first) = producer(&base.join("study-a"), &["first"]);
+    let (_, second) = producer(&base.join("study-b"), &["second"]);
+    let source = "  source: {arch: {version: '1.2.4', cue: if-change}}\n";
+    for mode in ["manual", "automatic"] {
+        let root = consumer(&base.join(mode), &first, source);
+        if mode == "manual" {
+            // An old build's recorded destination must not hide the new registration.
+            let path = yaml_path(&first);
+            previous_destination(
+                &root,
+                "local",
+                "arch",
+                &format!("path: {path}"),
+                &format!("destination: {path}"),
+            );
+        }
+        success(proj(&root, &["source"]));
+        let old = record(&root);
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"first");
+        let yaml = root.join("_projr.yml");
+        let config = fs::read_to_string(&yaml).unwrap();
+        fs::write(
+            &yaml,
+            config.replace(&yaml_path(&first), &yaml_path(&second)),
+        )
+        .unwrap();
+        fs::write(
+            root.join("hook.py"),
+            "assert open('input/data.csv').read() == 'second'\n",
+        )
+        .unwrap();
+        if mode == "manual" {
+            let value = success(proj(&root, &["--machine", "source"]));
+            assert_eq!(value["result"]["source"]["labels"][0]["status"], "update");
+        }
+        success(proj(&root, &["build"]));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+        let new = record(&root);
+        assert_eq!(new["version"], old["version"]);
+        assert_ne!(new["source_id"], old["source_id"]);
+        assert!(!new.to_string().contains("study-b"));
+    }
+}
+
+#[test]
+fn source_archive_inside_a_switched_pin_survives_manual_and_build_sync() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, inner) = producer(&base.join("inner"), &["inner"]);
+    let (outer, store) = producer(&base.join("outer"), &[]);
+    copy(&inner, &outer.join("input/arch"));
+    success(proj(&outer, &["build"]));
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    assert_eq!(files(&root.join("input/arch")), files(&inner));
+    let input = files(&root.join("input"));
+    let records = files(&root.join(".projr/source"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(yaml, config.replace(&yaml_path(&store), "input/arch")).unwrap();
+    for command in ["source", "build"] {
+        let output = proj(&root, &[command]);
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        assert!(!root.join("seen.txt").exists());
+        let error = failure(output);
+        assert!(error.contains("overlap local archives"), "{error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn switching_a_pin_to_a_linked_archive_label_preserves_payload_and_record() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, inner) = producer(&base.join("inner"), &["original"]);
+    let (outer, store) = producer(&base.join("outer"), &[]);
+    // The new manifest matches the top-level files. Only the old nested copy
+    // needs deletion, so the planner never downloads the new payload.
+    fs::write(outer.join("input/data.csv"), "original").unwrap();
+    copy(&inner.join("raw-data"), &outer.join("input/payload"));
+    success(proj(&outer, &["build"]));
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    let input = files(&root.join("input"));
+    let records = files(&root.join(".projr/source"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/keep"), "present").unwrap();
+    let label = inner.join("raw-data");
+    let archive = files(&label);
+    let nested = root.join("input/payload");
+    let switched = config.replace(&yaml_path(&store), &yaml_path(&inner));
+    fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
+    // A skipped producer label can still point into another label's install.
+    let mapped = config
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace(
+            "  source: {arch: {",
+            "  source: {other: {content: {raw-copy: raw-data}, cue: if-empty}, arch: {content: [raw-data],",
+        );
+    for (link, payload) in [
+        (label.join("v1.2.4"), nested.join("v1.2.4")),
+        (label.clone(), nested.clone()),
+    ] {
+        let backup = base.join("original");
+        fs::rename(&link, &backup).unwrap();
+        std::os::unix::fs::symlink(&payload, &link).unwrap();
+        assert_eq!(files(&label), archive);
+        fs::write(&yaml, &switched).unwrap();
+        for args in [
+            &["source"][..],
+            &["build"],
+            &["restore", "--destination", "local:arch", "--clear"],
+            &[
+                "get",
+                "local",
+                "--remote",
+                "arch",
+                "--label",
+                "raw-data",
+                "--out",
+                "downloads",
+            ],
+        ] {
+            let error = failure(proj(&root, args));
+            assert!(error.contains("symbolic links"), "{error}");
+            assert_eq!(files(&root.join("input")), input);
+            assert_eq!(files(&root.join(".projr/source")), records);
+            assert!(!root.join("seen.txt").exists());
+            assert!(!root.join("downloads").exists());
+        }
+
+        fs::write(
+            &yaml,
+            format!("{mapped}    other: {{path: {}}}\n", yaml_path(&inner)),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["source"]));
+        assert!(error.contains("symbolic links"), "{error}");
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        assert_eq!(files(&label), archive);
+        fs::remove_file(&link).unwrap();
+        fs::rename(&backup, &link).unwrap();
+    }
+    for (settings, relative) in [
+        ("structure: latest", "raw-data-empty"),
+        ("structure: archive", "raw-data/v1.2.4-empty"),
+        ("path-append-label: false", "v1.2.4"),
+    ] {
+        let link = inner.join(relative);
+        std::os::unix::fs::symlink(&nested, &link).unwrap();
+        fs::write(
+            &yaml,
+            switched.replace("arch: {path:", &format!("arch: {{{settings}, path:")),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["source"]));
+        assert!(error.contains("symbolic links"), "{error}");
+        assert_eq!(files(&root.join("input")), input);
+        assert_eq!(files(&root.join(".projr/source")), records);
+        fs::remove_file(link).unwrap();
+    }
+    // An unrelated version outside the install can coexist with the selected pin.
+    std::os::unix::fs::symlink(store.join("raw-data/v1.2.4"), label.join("v1.2.3")).unwrap();
+    fs::write(&yaml, switched).unwrap();
+    success(proj(&root, &["source"]));
+    assert!(!nested.exists());
+    assert_eq!(files(&root.join("input")), files(&label.join("v1.2.4")));
+}
+
+#[test]
+fn build_protects_the_pinned_archive_from_output_clearing_and_promotion() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original", "later"]);
+    fs::remove_file(store.join("VERSION")).unwrap();
+    for (index, (policy, archive)) in [
+        ("pre", "results/store"),
+        ("post", "results/store"),
+        ("never", "results/store"),
+        #[cfg(unix)]
+        ("pre", "results/required/../../store"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = consumer(
+            &base.join(index.to_string()),
+            Path::new(archive),
+            &format!("  source: {{arch: {{version: '1.2.4'}}}}\n  clear-output: {policy}\n"),
+        );
+        fs::create_dir_all(root.join("results/required")).unwrap();
+        copy(&store, &root.join(archive));
+        fs::write(root.join("analysis.py"), "pass\n").unwrap();
+        let yaml = root.join("_projr.yml");
+        let config = fs::read_to_string(&yaml).unwrap();
+        fs::write(
+            yaml,
+            config.replace("scripts: []", "scripts: [analysis.py]"),
+        )
+        .unwrap();
+        for populated in [false, true] {
+            if populated {
+                fs::create_dir(root.join("input")).unwrap();
+                fs::write(root.join("input/data.csv"), "local").unwrap();
+                success(proj(&root, &["source", "--cue", "if-empty"]));
+            }
+            let error = failure(proj(&root, &["build"]));
+            assert!(error.contains("overlap local archives"), "{error}");
+            assert_eq!(files(&root.join(archive)), files(&store));
+            if populated {
+                assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+            } else {
+                assert!(!root.join("input").exists());
+            }
+            assert!(!root.join(".projr/source").exists());
+            assert!(!root.join("seen.txt").exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn skipped_source_protects_directories_traversed_by_the_archive_symlink() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("alias"),
+        "  source: arch\n  clear-output: pre\n",
+    );
+    fs::create_dir_all(root.join("results/required")).unwrap();
+    copy(&store, &root.join("store"));
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink("results/required/../../store", &alias).unwrap();
+    assert_eq!(files(&alias), files(&store));
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), "local").unwrap();
+    fs::write(root.join("analysis.py"), "pass\n").unwrap();
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+
+    let result = proj(&root, &["build"]);
+    assert_eq!(files(&alias), files(&store));
+    let error = failure(result);
+    assert!(error.contains("symlink"), "{error}");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+}
+
+#[test]
+fn unrelated_build_uuid_keeps_a_source_only_archive_home_relative() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, _) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("~/store"),
+        "  source: {arch: {cue: if-change}}\n",
+    );
+    for _ in 0..2 {
+        success(
+            command(&root)
+                .env("HOME", &base)
+                .args(["--non-interactive", "build"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(files(&root.join("input")), files(&producer.join("input")));
+        assert_eq!(record(&root)["version"], "v1.2.4");
+    }
+}
+
+#[test]
+fn build_protects_a_literal_tilde_archive_when_populated_input_skips_fetch() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let home = base.join("home");
+    fs::create_dir(&home).unwrap();
+    let root = consumer(
+        &base,
+        Path::new("~/saved/@uuid"),
+        "  source: arch\n  clear-output: pre\n",
+    );
+    let build = || {
+        command(&root)
+            .env("HOME", &home)
+            .args(["--non-interactive", "build"])
+            .output()
+            .unwrap()
+    };
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), "original").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+    fs::write(
+        &yaml,
+        "directories:
+  raw-data: {path: input}
+  output: {path: results}
+build:
+  scripts: []
+  git: false
+  dest: [arch]
+  restrictions: {not_behind_remote: false}
+remotes:
+  local:
+    arch: {path: ~/saved/@uuid, content: [raw-data], send: {inspect: file}}
+",
+    )
+    .unwrap();
+    success(build());
+    let archive = root.join("~/saved");
+    let before = files(&archive);
+    assert!(before.iter().any(|(path, bytes)| {
+        path.ends_with("/raw-data/v1.2.4/data.csv") && bytes.as_slice() == b"original"
+    }));
+
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    fs::write(root.join("analysis.py"), "pass\n").unwrap();
+    fs::write(
+        yaml,
+        config
+            .replace("path: results", "path: ~/saved")
+            .replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+    let result = build();
+    assert_eq!(files(&archive), before);
+    let error = failure(result);
+    assert!(error.contains("overlap local archives"), "{error}");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+}
+
+#[cfg(unix)]
+#[test]
+fn source_staging_cannot_create_a_missing_archive_version_directory_before_dotdot() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    fs::remove_file(store.join("VERSION")).unwrap();
+    let root = consumer(&base, &store, "  source: {arch: {version: '1.2.4'}}\n");
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace(
+            "path: input}",
+            "path: ../store/VERSION/../../consumer/input}",
+        ),
+    )
+    .unwrap();
+    for command in ["source", "build"] {
+        let error = failure(proj(&root, &[command]));
+        assert!(error.contains("overlap local archives"), "{error}");
+        assert!(!store.join("VERSION").exists());
+        assert!(!root.join("input").exists());
+        assert!(!root.join(".projr/source").exists());
+        assert!(!root.join("seen.txt").exists());
+    }
+}
+
+#[test]
+fn source_archive_rejects_equal_and_nested_install_paths_even_with_overwrite() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("input/arch"),
+        "  source: {arch: {cue: always, conflict: remote}}\n",
+    );
+    copy(&store, &root.join("input/arch"));
+    let input = files(&root.join("input"));
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    for path in ["input", "input/arch", "input/arch/raw-data"] {
+        fs::write(
+            &yaml,
+            config.replace("path: input}", &format!("path: {path}}}")),
+        )
+        .unwrap();
+        for args in [&["source", "--cue", "always"][..], &["build"]] {
+            let error = failure(proj(&root, args));
+            assert!(error.contains("overlap local archives"), "{error}");
+            assert_eq!(files(&root.join("input")), input);
+            assert!(!root.join(".projr/source").exists());
+            assert!(!root.join("seen.txt").exists());
+        }
+    }
+}
+
+#[test]
+fn source_archive_protects_recorded_paths_from_other_labels_even_when_present() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("saved-@version"),
+        "  source:\n    arch: {content: {raw-copy: raw-data}, cue: if-empty}\n    other: {content: [raw-data], cue: always, conflict: remote}\n",
+    );
+    copy(&store, &root.join("input/arch"));
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/keep"), "present").unwrap();
+    previous_destination(
+        &root,
+        "local",
+        "arch",
+        "path: saved-@version",
+        "destination: input/arch",
+    );
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:");
+    fs::write(yaml, format!("{config}    other: {{path: ../store}}\n")).unwrap();
+    for args in [&["build"][..], &["source", "--conflict", "remote"]] {
+        let error = failure(proj(&root, args));
+        assert!(error.contains("overlap local archives"), "{error}");
+        assert_eq!(files(&root.join("input/arch")), files(&store));
+        assert!(!root.join("input/data.csv").exists());
+        assert_eq!(fs::read(root.join("copy/keep")).unwrap(), b"present");
+        assert!(!root.join(".projr/source").exists());
+        assert!(!root.join("seen.txt").exists());
+    }
+}
+
+#[test]
+fn pinned_source_checks_the_expanded_path_when_the_template_stays_the_same() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = consumer(
+        &base,
+        Path::new("../study-@version/store"),
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    for version in ["v6.0.0", "v6.0.1"] {
+        producer(&base.join(format!("study-{version}")), &[version]);
+        fs::write(root.join("VERSION"), version).unwrap();
+        success(proj(&root, &["source"]));
+        assert_eq!(record(&root)["version"], "v1.2.4");
+        assert_eq!(
+            fs::read(root.join("input/data.csv")).unwrap(),
+            version.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn pinned_source_records_the_selected_build_when_the_label_was_published_earlier() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &["original"]);
+    let yaml = producer.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("content: [raw-data]", "content: [output]");
+    fs::write(yaml, config).unwrap();
+    success(proj(&producer, &["build"]));
+
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.5', cue: if-change}}\n",
+    );
+    let args = [
+        "--machine",
+        "source",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.5",
+    ];
+    let first = success(proj(&root, &args));
+    assert_eq!(files(&root.join("input")), files(&producer.join("input")));
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(first["result"]["source"]["labels"][0]["version"], "v1.2.5");
+    fs::rename(store, base.join("offline")).unwrap();
+    let repeat = success(proj(&root, &args));
+    assert_eq!(repeat["result"]["source"]["labels"][0]["status"], "pinned");
+    success(proj(&root, &["build"]));
+    let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
+    assert!(log.contains(r#""version": "v1.2.5""#));
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    failure(proj(&root, &args));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+}
+
+#[test]
+fn pinned_source_refreshes_legacy_records_once_and_keeps_edit_detection() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {version: '1.2.4', cue: if-change}}\n",
+    );
+    success(proj(&root, &["source"]));
+    let mut old = record(&root);
+    old.as_object_mut().unwrap().remove("source_id");
+    fs::write(root.join(".projr/source/raw-data.json"), old.to_string()).unwrap();
+    let offline = base.join("offline");
+    fs::rename(&store, &offline).unwrap();
+    failure(proj(&root, &["source"]));
+    assert_eq!(record(&root), old);
+    fs::rename(&offline, &store).unwrap();
+    let value = success(proj(&root, &["--machine", "source"]));
+    assert_eq!(value["result"]["source"]["labels"][0]["status"], "current");
+    assert!(record(&root)["source_id"].is_string());
+    fs::rename(store, offline).unwrap();
+    let value = success(proj(&root, &["--machine", "source"]));
+    assert_eq!(value["result"]["source"]["labels"][0]["status"], "pinned");
+    fs::write(root.join("input/data.csv"), b"local").unwrap();
+    failure(proj(&root, &["source"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+}
+
 #[test]
 fn pinned_archive_only_needs_checkout_version_for_a_version_placeholder() {
     let temporary = tempfile::tempdir().unwrap();
@@ -612,6 +1191,8 @@ fn versions_pin_or_follow_and_proj_source_resolves_conflicts() {
     fs::write(root.join(".projr/build.lock"), "held").unwrap();
     let error = failure(proj(&root, &["source", "--conflict", "remote"]));
     assert!(error.contains("another build or restore"), "{error}");
+    let error = failure(proj(&root, &["source", "--cue", "never"]));
+    assert!(error.contains("another build or restore"), "{error}");
     fs::remove_file(root.join(".projr/build.lock")).unwrap();
 }
 
@@ -640,6 +1221,8 @@ fn discovery_names_the_single_publisher_and_propagates_listing_errors() {
     fs::create_dir_all(&missing).unwrap();
     fs::write(missing.join("manifest.csv"), "not,a,manifest\n\"broken").unwrap();
     fs::write(missing.join("VERSION"), "v1.0.0\n").unwrap();
+    let skipped = success(proj(&root, &["--machine", "source", "--cue", "never"]));
+    assert_eq!(skipped["result"]["source"]["labels"], serde_json::json!([]));
     let error = failure(proj(&root, &["source"]));
     assert!(error.contains("Cannot list local:other"), "{error}");
 
@@ -653,6 +1236,124 @@ fn discovery_names_the_single_publisher_and_propagates_listing_errors() {
     );
     success(proj(&root, &["source", "--remote", "local:other"]));
     assert_eq!(record(&root)["remote"], "local:other");
+
+    // A later output-only build does not retire the earlier raw-data publisher.
+    let yaml = producer.join("_projr.yml");
+    let settings = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("content: [raw-data]", "content: [output]");
+    fs::write(yaml, settings).unwrap();
+    success(proj(&producer, &["build"]));
+    let pin = ["source", "--label", "raw-data", "--version", "1.2.4"];
+    let before = record(&root);
+    for args in [&pin[..], &["source"][..]] {
+        let error = failure(proj(&root, args));
+        assert!(
+            error.contains("raw-data is published by local:arch and local:other"),
+            "{error}"
+        );
+        assert_eq!(record(&root), before);
+    }
+    // The output mapping first appears in v1.2.5. CLI pins override get.version.
+    let later = config.replace(
+        "arch: {",
+        "arch: {get: {version: '1.2.5', content: {raw-data: output}}, ",
+    );
+    fs::write(
+        root.join("_projr.yml"),
+        format!("{later}    other: {{path: {}}}\n", yaml_path(&missing)),
+    )
+    .unwrap();
+    success(proj(&root, &pin));
+    assert_eq!(record(&root)["remote"], "local:other");
+    fs::write(root.join("_projr.yml"), config).unwrap();
+    success(proj(&root, &pin));
+    assert_eq!(record(&root)["remote"], "local:arch");
+}
+
+#[test]
+fn discovery_reuses_only_matching_sole_publisher_pins() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["abc"]);
+    let root = consumer(&base, &store, "");
+    let pin = [
+        "--machine",
+        "source",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.4",
+    ];
+    let implicit = ["source", "--version", "1.2.4"];
+    success(proj(&root, &implicit));
+    fs::rename(&store, base.join("offline")).unwrap();
+    let status = |args: &[&str]| {
+        success(proj(&root, args))["result"]["source"]["labels"][0]["status"].clone()
+    };
+    assert_eq!(status(&pin), "pinned");
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("arch: {", "arch: {get: {version: '1.2.4'}, ");
+    fs::write(&yaml, &config).unwrap();
+    assert_eq!(status(&pin[..4]), "pinned");
+    failure(proj(&root, &["source", "--version", "latest"]));
+    fs::write(
+        &yaml,
+        config.replace("get: {", "get: {content: {raw-data: output}, "),
+    )
+    .unwrap();
+    failure(proj(&root, &pin));
+    fs::rename(base.join("offline"), &store).unwrap();
+    let saved = record(&root);
+    let error = failure(proj(&root, &implicit));
+    assert!(
+        error.contains("No registered remote has published"),
+        "{error}"
+    );
+    assert_eq!(record(&root), saved);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    fs::rename(&store, base.join("offline")).unwrap();
+    fs::write(
+        &yaml,
+        config.replace(&yaml_path(&store), &yaml_path(&base.join("other"))),
+    )
+    .unwrap();
+    failure(proj(&root, &pin));
+    let error = failure(proj(&root, &implicit));
+    assert!(
+        error.contains("No registered remote has published"),
+        "{error}"
+    );
+    fs::write(&yaml, &config).unwrap();
+    fs::write(root.join("input/data.csv"), "edit").unwrap();
+    failure(proj(&root, &pin));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edit");
+}
+
+#[test]
+fn exact_source_pin_reads_manifest_without_latest_marker() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["abc"]);
+    let root = consumer(&base, &store, "");
+    fs::remove_file(store.join("VERSION")).unwrap();
+    success(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "1.2.4"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    failure(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "latest"],
+    ));
+    failure(proj(
+        &root,
+        &["source", "--remote", "arch", "--version", "1.2.5"],
+    ));
+    fs::remove_file(root.join(".projr/source/raw-data.json")).unwrap();
+    success(proj(&root, &["source", "--version", "1.2.4"]));
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -726,6 +1427,96 @@ fn configuration_is_validated_and_profile_layers_replace_build_source() {
     fs::rename(&store, base.join("store-away")).unwrap();
     success(proj(&root, &["build"]));
     assert_eq!(record(&root)["remote"], "local:other");
+}
+
+#[test]
+fn current_rejects_download_strategies_before_replacing_edits() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (root, _) = producer(&base, &["published"]);
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    fs::write(root.join("input/private.txt"), "private").unwrap();
+    let before = files(&root.join("input"));
+    for strategy in ["download-missing", "download-all"] {
+        let result = proj(
+            &root,
+            &[
+                "source",
+                "--version",
+                "current",
+                "--remote",
+                "arch",
+                "--strategy",
+                strategy,
+                "--conflict",
+                "remote",
+            ],
+        );
+        assert_eq!(files(&root.join("input")), before, "{strategy}");
+        assert!(failure(result).contains(strategy));
+    }
+}
+
+#[test]
+fn current_cues_protect_populated_labels_even_with_remote_conflict() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (root, _) = producer(&base, &[]);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace("content: [raw-data]", "content: [raw-data, raw-copy]");
+    fs::write(yaml, config).unwrap();
+    fs::create_dir(root.join("copy")).unwrap();
+    fs::write(root.join("copy/data.csv"), "published").unwrap();
+    success(proj(&root, &["build"]));
+    fs::remove_dir_all(root.join("copy")).unwrap();
+    fs::write(root.join("input/extra"), "private edits").unwrap();
+    let before = files(&root.join("input"));
+    let fetch = |cue: &str| {
+        let value = success(proj(
+            &root,
+            &[
+                "--machine",
+                "source",
+                "--version",
+                "current",
+                "--remote",
+                "arch",
+                "--conflict",
+                "remote",
+                "--cue",
+                cue,
+            ],
+        ));
+        assert_eq!(files(&root.join("input")), before, "{cue}");
+        value["result"]["source"]["labels"].clone()
+    };
+    assert_eq!(fetch("never"), serde_json::json!([]));
+    assert!(!root.join("copy").exists());
+    let result = fetch("if-empty");
+    let labels = result.as_array().unwrap();
+    let label = |name: &str| labels.iter().find(|item| item["label"] == name).unwrap();
+    assert_eq!(label("raw-data")["status"], "present");
+    assert_eq!(
+        label("raw-data").get("version"),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(label("raw-copy")["version"], "v1.2.4");
+    assert_eq!(fs::read(root.join("copy/data.csv")).unwrap(), b"published");
+    fs::remove_file(root.join("VERSION")).unwrap();
+    fs::rename(base.join("store"), base.join("offline")).unwrap();
+    fs::write(root.join("DESCRIPTION"), "invalid DCF\n").unwrap();
+    let prior = files(&root);
+    assert!(
+        fetch("if-empty")
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["status"] == "present")
+    );
+    assert_eq!(files(&root), prior);
 }
 
 #[test]
@@ -1082,6 +1873,51 @@ remotes:
 }
 
 #[test]
+fn pinned_source_checks_github_api_and_tag_without_requiring_a_token_offline() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = github_consumer(temporary.path());
+    let api = Server::with_token(release("archive", &github_assets()), Some("fixture-token"));
+    let other = Server::start(release("archive", &github_assets()));
+    let source = |base: &str, token: &str| {
+        command(&root)
+            .env("GITHUB_API_URL", base)
+            .env("GITHUB_PAT", token)
+            .args([
+                "--machine",
+                "source",
+                "--remote",
+                "archive",
+                "--version",
+                "1.2.4",
+            ])
+            .output()
+            .unwrap()
+    };
+    success(source(&api.base, "fixture-token"));
+    let initial = record(&root);
+    let text = initial.to_string();
+    assert!(!text.contains("fixture-token") && !text.contains(&api.base));
+    let base = api.base.clone();
+    drop(api);
+    let result = success(source(&base, ""));
+    assert_eq!(result["result"]["source"]["labels"][0]["status"], "pinned");
+    let result = success(source(&other.base, "new-token"));
+    assert_eq!(result["result"]["source"]["labels"][0]["status"], "current");
+    let refreshed = record(&root);
+    assert_ne!(refreshed["source_id"], initial["source_id"]);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace("owner/repo", "owner/repo, tag: missing"),
+    )
+    .unwrap();
+    failure(source(&other.base, "new-token"));
+    assert_eq!(record(&root), refreshed);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+}
+
+#[test]
 fn build_source_uses_the_frozen_api_origin_and_named_credential() {
     let temporary = tempfile::tempdir().unwrap();
     let root = github_consumer(temporary.path());
@@ -1096,6 +1932,14 @@ fn build_source_uses_the_frozen_api_origin_and_named_credential() {
         ],
     );
     fs::write(root.join("_projr.yml"), "directories:\n  raw-data: {path: input}\nbuild:\n  scripts: []\n  git: false\n  source: archive\n  restrictions: {not_behind_remote: false}\nremotes:\n  github:\n    archive: {token: research-lab}\n").unwrap();
+    // With repo omitted, a past build may have resolved a different Git origin.
+    previous_destination(
+        &root,
+        "github",
+        "archive",
+        "token: research-lab",
+        "repo: other/repo, destination: archive",
+    );
     let api = Server::with_token(release("archive", &github_assets()), Some("scoped-fixture"));
     // Environment files may hold credentials, but only the user chooses the API.
     fs::write(
@@ -1444,4 +2288,18 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join("seen.txt").exists());
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
+}
+
+#[test]
+fn populated_inputs_skip_an_unresolved_archive_without_a_previous_build() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let root = consumer(&base, Path::new("../archive-@uuid"), "  source: arch\n");
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), b"local").unwrap();
+    success(proj(&root, &["source", "--cue", "if-empty"]));
+    success(proj(&root, &["build"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+    assert!(!root.join(".projr/source/raw-data.json").exists());
+    assert_eq!(fs::read_to_string(root.join("seen.txt")).unwrap(), "True");
 }

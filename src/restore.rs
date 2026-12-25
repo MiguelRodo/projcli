@@ -306,6 +306,16 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// If VERSION is missing, restore creates it under its existing writer claim,
 /// honoring the active profiles' DESCRIPTION synchronization policy.
 pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<RestoreOutcome> {
+    restore_with_cue(root, request, false)
+}
+
+/// Apply source's `if-empty` per label under the same claim as installation.
+/// Keep skipped paths in the overlap checks for labels that still need files.
+pub(crate) fn restore_with_cue(
+    root: &Utf8Path,
+    request: &RestoreRequest,
+    if_empty: bool,
+) -> anyhow::Result<RestoreOutcome> {
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
     let raw = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
@@ -348,14 +358,11 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
     let version = restore_version(root, request.version.as_deref())?;
-    let sync = config.settings.sync_description_version.unwrap_or(true);
     let version_path = root.join("VERSION");
-    let missing_version = if version_path.try_exists()? {
-        None
-    } else {
+    let version_absent = !version_path.try_exists()?;
+    if version_absent {
         crate::path_safety::resolve_path(version_path.as_std_path(), true)?;
-        Some(crate::version::prepare_version_write(root, &version, sync)?)
-    };
+    }
     let paths = labels
         .iter()
         .map(|label| config.get_path(root, label))
@@ -373,19 +380,28 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     }
     let mut todo = Vec::new();
     let mut release = Vec::new();
+    let mut present = Vec::new();
     for (index, snapshot) in snapshots.iter().enumerate() {
         let files = snapshot.as_ref().and_then(|s| s.files.as_ref());
-        let matches = match files {
-            Some(files) => {
-                paths[index].is_dir()
-                    && crate::get::hash_dir(&paths[index], &labels[index])? == *files
-            }
-            None => false,
+        let local = if if_empty || files.is_some() {
+            crate::get::hash_dir(&paths[index], &labels[index])?
+        } else {
+            Vec::new()
         };
-        todo.push(!matches);
+        let skip = if_empty && !local.is_empty();
+        let matches = files == Some(&local) && paths[index].is_dir();
+        let needed = !skip && !matches;
+        present.push(skip);
+        todo.push(needed);
         // Recorded empty directories need no remote access.
-        release.push(!matches && files.is_none_or(|files| !files.is_empty()));
+        release.push(needed && files.is_none_or(|files| !files.is_empty()));
     }
+    let sync = config.settings.sync_description_version.unwrap_or(true);
+    let missing_version = if present.contains(&false) && version_absent {
+        Some(crate::version::prepare_version_write(root, &version, sync)?)
+    } else {
+        None
+    };
     let (_guard, workspace) = crate::get::workspace()?;
     let transfer = crate::get::Transfer {
         workspace: &workspace,
@@ -424,6 +440,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
+                source.check_archive_labels(&labels, &version, &paths)?;
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
                 }
@@ -514,7 +531,11 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             None => outcomes.push(crate::get::Installed {
                 label: label.clone(),
                 path: paths[index].clone(),
-                status: "verified",
+                status: if present[index] {
+                    "present"
+                } else {
+                    "verified"
+                },
             }),
         }
     }

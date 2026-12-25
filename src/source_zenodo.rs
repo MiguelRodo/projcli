@@ -153,6 +153,8 @@ impl Definition {
 
 /// Metadata resolved before any file download.
 pub(crate) struct Resolved {
+    /// The API base that supplied this record, independent of file download links.
+    pub(crate) api: String,
     /// The record ID, or `draft:<id>` for a draft (projr's fetch-record version).
     pub(crate) version: String,
     /// A draft can change, so it is never reused without downloading.
@@ -444,6 +446,7 @@ pub(crate) fn resolve(
         });
     }
     Ok(Resolved {
+        api: base,
         version: if draft.is_some() {
             format!("draft:{record_id}")
         } else {
