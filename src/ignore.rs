@@ -398,7 +398,7 @@ pub(crate) fn prior_archives(
         return Ok(Vec::new());
     }
     let text = crate::fs_utils::read_managed_text(&path)?;
-    let lines: Vec<_> = text.lines().collect();
+    let lines = ignore_lines(&path, &text)?.lines;
     let Some((start, end)) = managed_block(&lines, &path)? else {
         return Ok(Vec::new());
     };

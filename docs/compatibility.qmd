@@ -273,6 +273,13 @@ claim one.
   template matching and literal store rules. The regression also checks
   preserved archive bytes and zero recorded sends. Post-fix execution and
   native R comparison remain unverified.
+- **Integration with #335.** At `4e66be50` the isolated Git build returned
+  `command_failed` with a UTF-8 BOM immediately before the first managed
+  marker. Review found that prior archive lookup still used `str::lines`.
+  It now shares the writer's BOM handling, line validation and borrowed
+  lines. Rerun `cargo test --test test_real_git_publication rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block`
+  to check both commits exclude archive payloads and preserve the manual
+  rules. Post-fix execution is pending.
 
 ## Manual lines in automatic ignore updates (development source)
 
