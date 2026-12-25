@@ -7309,6 +7309,23 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   verification of both scanner fixes awaits CI. Full Markdown parsing
   remains outside this change.
 
+## Sequential YAML review, round 8 (25 December 2026)
+
+- **Same selection intent.** [projr 0.27.0 records even an empty selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  The scanner now tracks each consecutive list marker so a compact nested
+  example closes before the generated Pipeline section.
+- **New guard in projcli.** When no Pipeline block resolves, checkout and
+  replay refuse a Pipeline heading followed by fenced YAML inside an
+  unfinished example. A closed example or a heading without YAML leaves
+  the legacy fallback available.
+- **Ponytail review.** Actions job `159989766400`
+  reproduced both early-hook failures in `test_real_git_publication`
+  with the tests from `ba96492`. The correction also distinguishes a YAML
+  terminator from an outer example's closing fence. The expanded fixture
+  covers backticks, tildes and closed examples.
+- **Pending.** Local checks cover formatting and the diff. Runtime checks
+  await CI. This remains a reader for generated BUILDLOG sections.
+
 ## One-off sequential CLI steps in development source (25 December 2026)
 
 - **Same as projr 0.27.0.** A one-off sequence takes precedence over the
