@@ -1,14 +1,6 @@
-//! projr named pipelines: ordered `scripts` and `hooks` under top-level
-//! `pipelines`, selected by `build.pipeline`, `dev.pipeline` or `--pipeline`
-//! (SATVILab/projr@5f915ef `R/pipeline.R`).
-//!
-//! Inline `scripts` and `hooks` combine with the selected pipelines. Whether they
-//! run before or after the pipelines' entries follows their YAML key position
-//! relative to `pipeline` in the highest-precedence layer that sets `pipeline`, as
-//! in projr. **Different from projr (user decision D4, SATVILab/projr#1074):** a
-//! development build that inherits `build.pipeline` runs its scripts but not its
-//! hooks; pipeline hooks run in a development build only when `dev.pipeline` or
-//! `--pipeline` selects them explicitly.
+//! Sequential YAML steps (projr 0.27, R/pipeline.R) expand each named pipeline
+//! at its first reference. The legacy scripts/pipeline form retains its original
+//! placement rules for existing configurations and recorded builds.
 use crate::yml::{HooksConfig, ProjConfig};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -27,9 +19,59 @@ pub struct PipelineConfig {
     /// Script paths, globs and exclusions; omitted adds none.
     #[serde(default, deserialize_with = "crate::yml::script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Pipeline-local script selectors. Nested pipeline references are invalid.
+    #[serde(default, deserialize_with = "crate::yml::script_list")]
+    pub steps: Option<Vec<String>>,
     /// `pre`/`post`/`both` hook paths.
     #[serde(default)]
     pub hooks: Option<HooksConfig>,
+}
+
+/// Ordered outer selection for a production or development build.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Steps(Vec<Step>);
+
+/// Pipeline bodies have their own exclusion and repeated-file scope.
+#[derive(Debug, Clone, PartialEq)]
+enum Step {
+    Script(String),
+    Pipelines(Vec<String>),
+}
+
+impl<'de> Deserialize<'de> for Steps {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let entries = match Value::deserialize(deserializer)? {
+            Value::Array(entries) => entries,
+            one @ Value::String(_) => vec![one],
+            _ => {
+                return Err(D::Error::custom(
+                    "steps requires a script or a list of steps",
+                ));
+            }
+        };
+        let mut steps = Vec::new();
+        for entry in entries {
+            if entry
+                .as_object()
+                .is_some_and(|map| map.len() == 1 && map.contains_key("pipeline"))
+            {
+                let Ok(Selection::Entries(names)) =
+                    serde_json::from_value(entry["pipeline"].clone())
+                else {
+                    return Err(D::Error::custom(
+                        "steps requires a nonempty pipeline name, glob or list",
+                    ));
+                };
+                steps.push(Step::Pipelines(names));
+            } else {
+                steps.push(Step::Script(
+                    crate::yml::script_entry(entry).map_err(D::Error::custom)?,
+                ));
+            }
+        }
+        Ok(Self(steps))
+    }
 }
 
 /// Top-level `pipelines`, in YAML key order. Names cannot be empty or contain
@@ -211,12 +253,48 @@ fn resolve(pipelines: &Pipelines, entries: &[String], key: &str) -> anyhow::Resu
     Ok(names)
 }
 
-/// Checks that `build.pipeline` and `dev.pipeline` match defined pipelines.
+pub(crate) fn uses_steps(config: &ProjConfig) -> bool {
+    config.build.steps.is_some()
+        || config.dev.steps.is_some()
+        || config
+            .pipelines
+            .0
+            .iter()
+            .any(|(_, pipeline)| pipeline.steps.is_some())
+}
+
+/// Checks that the selected syntax is consistent and references defined pipelines.
 ///
 /// # Errors
 ///
 /// Returns projr's "matches no pipeline" error for the first unmatched entry.
 pub fn validate(config: &ProjConfig) -> anyhow::Result<()> {
+    if uses_steps(config) {
+        anyhow::ensure!(
+            config.build.pipeline.is_none()
+                && config.dev.pipeline.is_none()
+                && config.build.scripts.is_none()
+                && config.dev.scripts.is_none()
+                && config
+                    .pipelines
+                    .0
+                    .iter()
+                    .all(|(_, pipeline)| pipeline.scripts.is_none()),
+            "Cannot mix steps with legacy scripts or build.pipeline/dev.pipeline settings"
+        );
+        for (key, steps) in [
+            ("build.steps", &config.build.steps),
+            ("dev.steps", &config.dev.steps),
+        ] {
+            if let Some(Steps(entries)) = steps {
+                for entry in entries {
+                    if let Step::Pipelines(names) = entry {
+                        resolve(&config.pipelines, names, key)?;
+                    }
+                }
+            }
+        }
+    }
     for (key, selection) in [
         ("build.pipeline", &config.build.pipeline),
         ("dev.pipeline", &config.dev.pipeline),
@@ -286,6 +364,8 @@ fn inline_first(key: &str, dev: bool, layers: &[Value]) -> bool {
 /// Placement of inline entries relative to the pipelines' entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
+    /// Pipeline positions are in the ordered YAML steps.
+    Steps,
     /// Inline entries run first.
     InlineFirst,
     /// The pipelines' entries run first.
@@ -304,6 +384,7 @@ impl Placement {
     /// Stable record spelling.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Steps => "steps",
             Self::InlineFirst => "inline_first",
             Self::PipelineFirst => "pipeline_first",
         }
@@ -315,21 +396,47 @@ impl Placement {
 pub struct Plan {
     /// Selected pipelines, in run order; empty without a pipeline.
     pub names: Vec<String>,
-    /// Script entries, or `None` for automatic discovery. With a pipeline this is
-    /// always explicit, so a pipeline without scripts and no inline scripts runs none.
+    /// Outer step selectors or the combined legacy script list.
+    /// Only an omitted selection enables automatic discovery by default.
     pub scripts: Option<Vec<String>>,
     /// Hooks to run. With pipeline hooks, `pre`/`post` hold the combined entries
     /// (each once) and `both` is empty.
     pub hooks: HooksConfig,
     /// Script placement, when a pipeline is selected.
     pub scripts_placement: Option<Placement>,
+    /// For steps, insert each selected pipeline after this many outer includes.
+    pub step_pipelines: Option<Vec<(usize, PipelineConfig)>>,
     /// Hook placement, when pipeline hooks are selected.
     pub hooks_placement: Option<Placement>,
 }
 
-fn stage(hooks: Option<&HooksConfig>, stage: &Option<Vec<String>>) -> Vec<String> {
-    let both = hooks.and_then(|hooks| hooks.both.as_ref());
-    stage.iter().chain(both).flatten().cloned().collect()
+fn combined_hooks(
+    inline: &HooksConfig,
+    pipelines: &[&PipelineConfig],
+    inline_first: bool,
+) -> HooksConfig {
+    let mut groups: Vec<_> = pipelines.iter().filter_map(|p| p.hooks.as_ref()).collect();
+    if inline_first {
+        groups.insert(0, inline);
+    } else {
+        groups.push(inline);
+    }
+    let combine = |select: fn(&HooksConfig) -> &Option<Vec<String>>| {
+        let mut combined = Vec::new();
+        for hooks in &groups {
+            for entry in select(hooks).iter().chain(&hooks.both).flatten() {
+                if !combined.contains(entry) {
+                    combined.push(entry.clone());
+                }
+            }
+        }
+        Some(combined)
+    };
+    HooksConfig {
+        pre: combine(|hooks| &hooks.pre),
+        post: combine(|hooks| &hooks.post),
+        both: None,
+    }
 }
 
 /// Resolves the scripts and hooks for a build.
@@ -341,7 +448,8 @@ fn stage(hooks: Option<&HooksConfig>, stage: &Option<Vec<String>>) -> Vec<String
 ///
 /// # Errors
 ///
-/// Returns an error when a selected entry matches no defined pipeline.
+/// Returns an error for unmatched pipeline selectors or when legacy flags
+/// are supplied alongside YAML steps.
 pub fn plan(
     config: &ProjConfig,
     layers: &[Value],
@@ -357,6 +465,50 @@ pub fn plan(
     } else {
         (config.build.scripts.clone(), config.build.hooks.clone())
     };
+    if uses_steps(config) {
+        anyhow::ensure!(
+            argument.is_none() && scripts.is_none(),
+            "Cannot combine YAML steps with --pipeline or --scripts"
+        );
+    }
+    let steps = if dev { config.dev.steps.as_ref() } else { None }.or(config.build.steps.as_ref());
+    if let Some(Steps(entries)) = steps {
+        let explicit = !dev || config.dev.steps.is_some();
+        let mut names = Vec::new();
+        let mut selected = Vec::new();
+        let mut pipelines = Vec::new();
+        let mut inline = Vec::new();
+        let mut includes = 0;
+        for entry in entries {
+            match entry {
+                Step::Script(value) => {
+                    includes += usize::from(!value.starts_with('!'));
+                    inline.push(value.clone());
+                }
+                Step::Pipelines(patterns) => {
+                    for name in resolve(&config.pipelines, patterns, "steps")? {
+                        if names.contains(&name) {
+                            continue;
+                        }
+                        let pipeline = config.pipelines.get(&name).unwrap();
+                        if explicit {
+                            selected.push(pipeline);
+                        }
+                        pipelines.push((includes, pipeline.clone()));
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        return Ok(Plan {
+            scripts_placement: (!names.is_empty()).then_some(Placement::Steps),
+            hooks_placement: (explicit && !names.is_empty()).then_some(Placement::InlineFirst),
+            names,
+            scripts: Some(inline),
+            hooks: combined_hooks(&inline_hooks, &selected, true),
+            step_pipelines: Some(pipelines),
+        });
+    }
     let inline_scripts = scripts.or(inline_scripts);
     // D4: a development build inherits build.pipeline's scripts, not its hooks.
     let (key, selection, explicit) = match (argument, dev, &config.dev.pipeline) {
@@ -371,6 +523,7 @@ pub fn plan(
             scripts: inline_scripts,
             hooks: inline_hooks,
             scripts_placement: None,
+            step_pipelines: None,
             hooks_placement: None,
         });
     };
@@ -392,33 +545,8 @@ pub fn plan(
     };
     let (hooks, hooks_placement) = if explicit {
         let hooks_first = inline_first("hooks", dev, layers);
-        let combine = |select: fn(&HooksConfig) -> &Option<Vec<String>>| {
-            let own: Vec<String> = pipelines
-                .iter()
-                .filter_map(|pipeline| pipeline.hooks.as_ref())
-                .flat_map(|hooks| stage(Some(hooks), select(hooks)))
-                .collect();
-            let inline = stage(Some(&inline_hooks), select(&inline_hooks));
-            let mut combined: Vec<String> = Vec::new();
-            let ordered = if hooks_first {
-                [inline, own]
-            } else {
-                [own, inline]
-            };
-            // A hook named more than once runs once, at its first position.
-            for hook in ordered.into_iter().flatten() {
-                if !combined.contains(&hook) {
-                    combined.push(hook);
-                }
-            }
-            Some(combined)
-        };
         (
-            HooksConfig {
-                pre: combine(|hooks| &hooks.pre),
-                post: combine(|hooks| &hooks.post),
-                both: None,
-            },
+            combined_hooks(&inline_hooks, &pipelines, hooks_first),
             Some(Placement::from_inline_first(hooks_first)),
         )
     } else {
@@ -428,6 +556,7 @@ pub fn plan(
         names,
         scripts: Some(scripts),
         hooks,
+        step_pipelines: None,
         scripts_placement: Some(Placement::from_inline_first(scripts_first)),
         hooks_placement,
     })

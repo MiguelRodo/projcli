@@ -29,10 +29,52 @@ fn fixture(selection: &str) -> tempfile::TempDir {
     fs::write(temp.path().join("source with spaces/data.csv"), "data").unwrap();
     temp
 }
+
+fn preview_order(root: &std::path::Path, selection: &str, expected: &[&str]) {
+    fs::write(root.join("_projr.yml"), format!(
+        "directories: {{scripts: {{path: 'source with spaces'}}, cache: {{path: cache}}}}\nbuild:\n  git: false\n{selection}\n"
+    )).unwrap();
+    let output = run(root, &["build-dev"]);
+    assert!(output.status.success(), "{selection} {output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("cache/order"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        expected,
+        "{selection}"
+    );
+}
+
+#[test]
+fn each_include_sorts_full_slash_separated_names() {
+    let temp = fixture("[]");
+    for name in ["model", "model0", "model.Z", "model-prep"] {
+        let dir = temp.path().join("source with spaces").join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("run.py"),
+            format!("with open('cache/order', 'a') as f: f.write('{name}\\n')\n"),
+        )
+        .unwrap();
+    }
+    preview_order(
+        temp.path(),
+        "  steps: ['@scripts/skip.py', '@scripts/*/run.py']",
+        &["skip", "model-prep", "model.Z", "model", "model0"],
+    );
+}
+
 #[test]
 fn directory_references_and_globs_keep_order_filter_assets_and_use_zero_depth_double_star() {
     for (selection, expected) in [
         ("[scripts-l1]", vec!["a", "nested/b", "skip"]),
+        ("['@scripts-l1']", vec!["a", "nested/b", "skip"]),
+        (
+            "['source with spaces/*.py', '!@scripts-l1/skip.py']",
+            vec!["a"],
+        ),
+        ("['@scripts-l1', '!@scripts-l1/nested']", vec!["a", "skip"]),
         ("['source with spaces/*.py']", vec!["a", "skip"]),
         (
             "['source with spaces/**/*.py','!source with spaces/skip*']",
@@ -340,4 +382,129 @@ fn metadata_directory_names_follow_windows_case_rules() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("project metadata"));
         assert!(!temp.path().join("cache").exists());
     }
+}
+
+#[test]
+fn label_globs_keep_the_directory_literal_across_steps_and_hooks() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::rename(root.join("source with spaces"), root.join("source [1]")).unwrap();
+    fs::create_dir(root.join("source 1")).unwrap();
+    fs::write(root.join("source 1/wrong.py"), "raise AssertionError").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        r#"
+directories:
+  scripts: {path: 'source [1]'}
+  scripts-side: {path: 'source [1]/nested'}
+  cache: {path: cache}
+build:
+  git: false
+  steps: [{pipeline: normal}]
+pipelines:
+  normal:
+    steps: ['@scripts/*.py', {exclude: '@scripts/sk*.py'}]
+dev:
+  hooks:
+    pre: ['@scripts-side/*.py', '@scripts/skip.py', '!@scripts/sk*.py']
+"#,
+    )
+    .unwrap();
+    let output = run(root, &["build-dev"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("cache/order"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["nested/b", "a"]
+    );
+}
+
+#[test]
+fn bad_label_references_fail_before_even_the_first_hook() {
+    for selection in [
+        "scripts: ['!@scripts-missing/*.py']",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['@scripts-l1/../outside.py']",
+        "steps: ['@scripts-l1//outside.py']",
+        "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
+        "hooks: {pre: outside.py, post: ['!@scripts-missing/*.py']}",
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        fs::write(root.join("outside.py"), "open('ran', 'w').close()").unwrap();
+        let hook = if selection.starts_with("hooks:") {
+            ""
+        } else {
+            "hooks: {pre: outside.py}"
+        };
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  scripts-l1: {{path: 'source with spaces'}}\n  cache: {{path: cache}}\nbuild:\n  git: false\ndev:\n  {hook}\n  {selection}\n"
+        )).unwrap();
+        let output = run(root, &["build-dev"]);
+        assert!(!output.status.success(), "{selection} {output:?}");
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("cache/order").exists());
+    }
+}
+
+#[test]
+fn excluding_a_directory_skips_hidden_scripts_but_keeps_siblings() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::write(
+        root.join("source with spaces/nested/.scratch.py"),
+        "raise AssertionError('excluded scratch script')\n",
+    )
+    .unwrap();
+    preview_order(
+        root,
+        "  steps: ['@scripts', '!@scripts/nested']",
+        &["a", "skip"],
+    );
+}
+
+#[test]
+fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
+    for (hooks, expected) in [
+        ("['@scripts/check[1].py']", "a"),
+        ("['@scripts/check*.py', '!@scripts/check[1].py']", "skip"),
+        ("['@scripts/**/*.py', '!@scripts/*.py']", "nested/b"),
+        ("['@scripts/*.py', '!./source with spaces/check1.py']", "a"),
+        ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
+        ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
+        (
+            "['@scripts/check1.py', '!./source with spaces/check1.py/']",
+            "skip",
+        ),
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        let group = root.join("source with spaces");
+        fs::rename(group.join("a.py"), group.join("check[1].py")).unwrap();
+        fs::rename(group.join("skip.py"), group.join("check1.py")).unwrap();
+        preview_order(
+            root,
+            &format!("  steps: []\ndev:\n  hooks: {{pre: {hooks}}}"),
+            &[expected],
+        );
+    }
+}
+
+#[test]
+fn discovery_skips_the_literal_hook_and_runs_its_neighbour_as_analysis() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::rename(
+        root.join("source with spaces/a.py"),
+        root.join("check[1].py"),
+    )
+    .unwrap();
+    fs::rename(
+        root.join("source with spaces/skip.py"),
+        root.join("check1.py"),
+    )
+    .unwrap();
+    preview_order(root, "dev:\n  hooks: {pre: 'check[1].py'}", &["a", "skip"]);
 }
