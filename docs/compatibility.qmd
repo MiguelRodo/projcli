@@ -7982,3 +7982,36 @@ retry must complete in that same project.
   one-off order reconstruction. Replay still refuses selected renv profiles
   before hooks. The lifecycle diagram includes both preflight checks.
   Rustfmt and diff checks passed. Combined runtime checks remain pending.
+
+## One-off sequential steps from R in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** Preview and production accept a character
+  vector or a list of sequential entries. Omitting `steps` or passing
+  `NULL` leaves the configured selection in place. An empty selection
+  skips analysis. A pipeline selection and a steps override conflict.
+  See [the public arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L37-L45),
+  [the conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L50-L110).
+- **Different.** The adapter keeps the older positional arguments,
+  including preview `scripts`, which also conflicts with `steps`. It sends
+  one JSON array to the development CLI. The CLI owns expansion and
+  execution. Parallel groups and stages remain unsupported.
+- **Ponytail review.** Automatic JSON unboxing would turn one script
+  into a scalar. Convert character vectors to lists before serialization.
+  Quote already supplied production values in `do.call` so a language
+  object cannot execute during option matching. Recorder tests check
+  exact arguments, callbacks and rejection before any CLI query.
+- **Earlier local evidence.** Before integration with the current CLI,
+  a Linux R subprocess probe passed 20 of 20 preview and patch cases, up from 8 of 20. It covered
+  configured defaults, empty selections, repeated scripts and pipelines,
+  exclusions, shorthand, conflicts and malformed mappings.
+  `frontends/r/projcli/tests/parity.R` also checked actual R script and
+  hook order and empty overrides in both modes. Rustdoc passed with warnings
+  denied and 48 examples passed with four ignored.
+- **Integration review.** The adapter preserves mapped exclusions such as
+  `list(exclude = "@scripts/scratch.R")` in the array. Both CLI commands
+  pass them to the shared script resolver. Static review confirmed that
+  `NULL` omits the flag and `list()` sends `--steps=[]`.
+- **Combined check.** [Both adapter jobs](https://github.com/MiguelRodo/projcli/actions/runs/51772112926)
+  passed on Windows and pinned Linux with the combined development CLI.
+  Published binaries and live providers remain unverified.
