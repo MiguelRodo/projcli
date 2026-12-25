@@ -207,6 +207,7 @@ fn command(root: &Path, program: &str) -> Command {
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home"))
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", root.join("home/gitconfig"))
         .env("GIT_TERMINAL_PROMPT", "0");
@@ -1918,10 +1919,7 @@ fn committing_builds_commit_before_uploading_github_archives() {
     server.finish();
 }
 
-#[test]
-fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
-    let server = Server::start();
-    let (_temporary, root) = setup(&server);
+fn push_fixture(root: &Path) -> tempfile::TempDir {
     let remote = tempfile::tempdir().unwrap();
     fs::write(root.join(".gitignore"), "home/\n").unwrap();
     let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
@@ -1930,17 +1928,9 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
         config.replace("  git: false\n", "  git: {commit: true, push: true}\n"),
     )
     .unwrap();
-    let git = |args: &[&str]| {
-        let output = command(&root, "git").args(args).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
+    let git = |args: &[&str]| success(command(root, "git").args(args).output().unwrap());
     let upstream = remote.path().join("upstream.git");
-    let init = command(&root, "git")
+    let init = command(root, "git")
         .args(["init", "--bare", "-q"])
         .arg(&upstream)
         .output()
@@ -1958,34 +1948,105 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
     git(&["add", "-A"]);
     git(&["commit", "-m", "fixture"]);
     git(&["push", "-q", "-u", "fixture-upstream", "HEAD"]);
+    remote
+}
+
+fn fail_first_upload(server: &Server, root: &Path) -> String {
     server.state.lock().unwrap().fail_data = true;
-    let failed = invoke(&server, &root, &["build", "--non-interactive"]);
+    let failed = invoke(server, root, &["build", "--non-interactive"]);
+    server.state.lock().unwrap().fail_data = false;
     assert!(!failed.status.success());
     let diagnostic = String::from_utf8_lossy(&failed.stderr);
     assert!(
         diagnostic.contains("publication is pending"),
         "{diagnostic}"
     );
-    let build = git(&["rev-parse", "HEAD"]);
-    assert_eq!(git(&["rev-parse", "@{upstream}"]), build);
+    let build = revision(root, "HEAD");
+    assert_eq!(revision(root, "@{upstream}"), build);
     assert!(root.join(".projr/pending-publications").is_dir());
+    build
+}
 
-    server.state.lock().unwrap().fail_data = false;
-    success(invoke(
-        &server,
-        &root,
-        &["publish", "retry", "--version", "1.2.4"],
-    ));
-    assert!(
-        server
-            .state
-            .lock()
-            .unwrap()
-            .uploads
-            .contains(&"output-v1.2.4.zip".to_owned())
+fn revision(root: &Path, reference: &str) -> String {
+    let output = command(root, "git")
+        .args(["rev-parse", reference])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
+    for asset in ["output-v1.2.4.zip", "output.zip"] {
+        let server = Server::start();
+        let (_temporary, root) = setup(&server);
+        if asset == "output.zip" {
+            latest(&root);
+        }
+        let _remote = push_fixture(&root);
+        let build = fail_first_upload(&server, &root);
+        success(invoke(
+            &server,
+            &root,
+            &["publish", "retry", "--version", "1.2.4"],
+        ));
+        assert_eq!(
+            members(&server.state.lock().unwrap().assets[asset].1)["result.csv"],
+            b"actual fixture bytes\n"
+        );
+        assert!(!root.join(".projr/pending-publications").exists());
+        assert_eq!(revision(&root, "HEAD"), build);
+        server.finish();
+    }
+}
+
+#[test]
+fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
+    let server = Server::start();
+    let (_first, first) = setup(&server);
+    latest(&first);
+    let _first_remote = push_fixture(&first);
+    fail_first_upload(&server, &first);
+    let receipt = fs::read_dir(first.join(".projr/pending-publications"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("publication.json");
+    let pending = fs::read(&receipt).unwrap();
+
+    let (_second, second) = setup(&server);
+    latest(&second);
+    fs::write(second.join("VERSION"), "v1.2.4\n").unwrap();
+    fs::write(second.join("results/result.csv"), "newer bytes\n").unwrap();
+    let _second_remote = push_fixture(&second);
+    success(invoke(&server, &second, &["build", "--non-interactive"]));
+    let newer = server.state.lock().unwrap().assets.clone();
+    assert_eq!(
+        members(&newer["output.zip"].1)["result.csv"],
+        b"newer bytes\n"
     );
-    assert!(!root.join(".projr/pending-publications").exists());
-    assert_eq!(git(&["rev-parse", "HEAD"]), build);
+    assert_eq!(
+        members(&newer["VERSION.zip"].1)["VERSION"],
+        b"Project: v1.2.5\noutput: v1.2.5*\n"
+    );
+    assert_manifest_zip(&newer["manifest.zip"].1, &second);
+    assert!(newer.contains_key("CHANGELOG.zip"));
+
+    let retry = invoke(&server, &first, &["publish", "retry", "--version", "1.2.4"]);
+    {
+        let state = server.state.lock().unwrap();
+        assert_eq!(
+            members(&state.assets["output.zip"].1)["result.csv"],
+            b"newer bytes\n",
+            "stale retry replaced the latest data"
+        );
+        assert_eq!(state.assets, newer);
+    }
+    assert!(!retry.status.success());
+    assert_eq!(fs::read(receipt).unwrap(), pending);
     server.finish();
 }
 
