@@ -194,7 +194,6 @@ pub enum Commands {
         output_clear_stage: Option<String>,
         /// Pipelines to run (comma-separated names or globs under `pipelines`), or
         /// `false` for none; replaces build.pipeline for this build.
-        /// Cannot be combined with YAML steps.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Also send directories to the GitHub Release `archive` without selecting
@@ -232,13 +231,11 @@ pub enum Commands {
         output_clear_stage: Option<String>,
         /// Pipelines to run (comma-separated names or globs under `pipelines`), or
         /// `false` for none; replaces dev.pipeline and also runs the pipelines' hooks.
-        /// Cannot be combined with YAML steps.
         #[arg(long, value_name = "NAME|GLOB|false", value_parser = parse_pipeline)]
         pipeline: Option<proj::pipeline::Selection>,
         /// Scripts (paths, globs or `!exclusions`) in place of dev.scripts and
         /// build.scripts; they still combine with a selected pipeline. `--scripts`
         /// with no value runs no scripts.
-        /// Cannot be combined with YAML steps.
         #[arg(long, num_args = 0.., value_name = "SCRIPT")]
         scripts: Option<Vec<String>>,
         /// Renderer options per engine as a JSON object, like projr's args_engine:
