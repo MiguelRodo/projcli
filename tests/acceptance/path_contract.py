@@ -421,9 +421,6 @@ def main() -> None:
         args.evidence.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + '\n')
         print(json.dumps(evidence, ensure_ascii=False))
 
-    from recorded_steps import compare
-    compare(binary)
-
 
 if __name__ == '__main__':
     main()

@@ -30,10 +30,9 @@ pub struct Checkout {
 }
 
 /// A projcli attempt records resolved names and placement. Projr replay
-/// distinguishes ordered selections from older name-only or unrecorded ones.
+/// records resolved names, or relies on checkout configuration in older logs.
 pub(crate) enum PipelineRecord {
     Projr(Option<crate::pipeline::Selection>),
-    ProjrSteps,
     Projcli(Option<crate::attempt_log::PipelineEvidence>),
 }
 
@@ -234,7 +233,11 @@ fn projr_build(
         let log = log_at(dir, revision)?;
         let entries: Vec<_> = crate::get::buildlog_entries(&log)
             .filter(|entry| {
-                version.is_none_or(|v| entry.version == v) && !entry.has_attempt_marker()
+                version.is_none_or(|v| entry.version == v)
+                    && !entry
+                        .body
+                        .iter()
+                        .any(|line| line.starts_with("- Attempt: attempt-"))
             })
             .collect();
         if entries.is_empty() {
@@ -298,15 +301,12 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
     profiles.join(",")
 }
 
-fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
+fn projr_pipeline(
+    entry: &crate::get::BuildlogEntry<'_>,
+) -> Result<Option<crate::pipeline::Selection>> {
     use crate::pipeline::Selection;
     let Some(block) = entry.yaml_block("**Pipeline**")? else {
-        anyhow::ensure!(
-            !entry.has_unfinished_example_with("**Pipeline**"),
-            "An unfinished fence hides the Pipeline section in the build log for {}.",
-            entry.version
-        );
-        return Ok(PipelineRecord::Projr(None));
+        return Ok(None);
     };
     let names = match block.get("name") {
         Some(serde_json::Value::String(name)) => vec![name.clone()],
@@ -320,19 +320,11 @@ fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecor
             .collect::<Result<Vec<_>>>()?,
         _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
     };
-    if block.get("steps").is_some_and(|steps| !steps.is_null())
-        || block
-            .get("scripts_placement")
-            .and_then(serde_json::Value::as_str)
-            == Some(crate::pipeline::Placement::StepsOverride.as_str())
-    {
-        return Ok(PipelineRecord::ProjrSteps);
-    }
-    Ok(PipelineRecord::Projr(Some(if names.is_empty() {
+    Ok(Some(if names.is_empty() {
         Selection::None
     } else {
         Selection::Entries(names)
-    })))
+    }))
 }
 
 fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
@@ -528,7 +520,7 @@ pub fn checkout(
                     active: profiles,
                     always: Vec::new(),
                 },
-                projr_pipeline(&entry)?,
+                PipelineRecord::Projr(projr_pipeline(&entry)?),
                 None,
             )
         };

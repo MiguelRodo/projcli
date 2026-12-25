@@ -273,22 +273,6 @@ pub struct RestoreOutcome {
     pub labels: Vec<crate::get::Installed>,
 }
 
-/// The version restore targets: the requested one, else the checkout's completed
-/// VERSION, else the newest completed production build recorded in the checkout
-/// (projr reads `.projr/BUILDLOG.md`; projcli reads `.projr/attempts`, then a
-/// projr BUILDLOG).
-fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<String> {
-    if let Some(version) = version {
-        return crate::get::check_version(version);
-    }
-    if let Some(version) = crate::get::completed_version_file(root)? {
-        return Ok(version);
-    }
-    crate::get::project_record(root, None)?
-        .version
-        .context("No completed build recorded in this checkout. Supply --version.")
-}
-
 /// Restores the raw inputs a checked-out build used (projr `projr_restore`,
 /// SATVILab/projr@5f915ef `R/restore-build.R:27-170`).
 ///
@@ -347,7 +331,15 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     // fails closed on an existing claim, including inside a running build.
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
-    let version = restore_version(root, request.version.as_deref())?;
+    let selected = match request.version.as_deref() {
+        Some(version) => Some(crate::get::check_version(version)?),
+        None => crate::get::completed_version_file(root)?,
+    };
+    let record = crate::get::download_record(root, selected.as_deref())?;
+    let version = record
+        .version
+        .clone()
+        .context("No completed build recorded in this checkout. Supply --version.")?;
     let sync = config.settings.sync_description_version.unwrap_or(true);
     let version_path = root.join("VERSION");
     let missing_version = if version_path.try_exists()? {
@@ -415,14 +407,22 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             )
         });
         let origins = match request.destination {
-            None if !cas_archive => zenodo_origins(root, &raw, &version, &wanted, &sources[0])?,
+            None if !cas_archive => {
+                // projcli attempts keep raw origins in the accompanying Markdown log.
+                let log = if record.uuid.is_some() {
+                    crate::get::attempt_origins(root, &version)?
+                } else {
+                    None
+                };
+                zenodo_origins(log.as_ref().unwrap_or(&record), &raw, &wanted, &sources[0])
+            }
             _ => Vec::new(),
         };
         let covered = !wanted.is_empty()
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
-        match remote_source(root, &raw, &version, request, &transfer) {
+        match remote_source(root, &raw, &record, request, &transfer) {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
@@ -535,22 +535,18 @@ fn origin_label(source: &crate::get::Source) -> &str {
 /// The recorded Zenodo origin of each raw label (projr 0.16.0
 /// `.restore_zenodo_sources`, `R/restore-build.R`): the build log's raw-input
 /// source names `zenodo:<title>` and a record ID or `draft:<id>`. The definition
-/// comes from the build's logged configuration (a projr BUILDLOG), else from
+/// comes from the build's logged configuration, else from
 /// the current one, since projcli logs no raw configuration. Only that exact
 /// record, or the same draft, is eligible; the checkout's manifest still decides
 /// which files and bytes are installed.
 fn zenodo_origins(
-    root: &Utf8Path,
+    record: &crate::get::Record,
     raw: &Value,
-    version: &str,
     labels: &[&str],
     project: &crate::get::Source,
-) -> anyhow::Result<Vec<crate::get::Source>> {
-    let Some(record) = crate::get::local_buildlog_record(root, Some(version))? else {
-        return Ok(Vec::new());
-    };
+) -> Vec<crate::get::Source> {
     let Some(recorded) = record.raw_sources.as_ref() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let environment = crate::run_environment::RunEnvironment::inherited();
     let mut origins = Vec::new();
@@ -565,10 +561,20 @@ fn zenodo_origins(
         let Some(title) = remote.strip_prefix("zenodo:") else {
             continue;
         };
+        let active = &raw["remotes"]["zenodo"][title];
         let config = record.yml.as_ref().unwrap_or(raw);
-        let Some(definition) = config["remotes"]["zenodo"]
-            .get(title)
-            .and_then(|value| crate::source_zenodo::Definition::parse(value).ok())
+        let Some(mut value) = config["remotes"]["zenodo"].get(title).cloned() else {
+            continue;
+        };
+        // A historical configuration can select files but cannot choose a named credential.
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("token");
+            if let Some(token) = active.get("token") {
+                fields.insert("token".into(), token.clone());
+            }
+        }
+        let Some(definition) = crate::source_zenodo::Definition::parse(&value)
+            .ok()
             .and_then(|definition| definition.recorded(release))
         else {
             continue;
@@ -585,7 +591,7 @@ fn zenodo_origins(
             name: remote.to_owned(),
         });
     }
-    Ok(origins)
+    origins
 }
 
 /// The remote `restore --destination` names. A registered GitHub title uses the
@@ -594,18 +600,17 @@ fn zenodo_origins(
 fn remote_source(
     root: &Utf8Path,
     raw: &Value,
-    version: &str,
+    record: &crate::get::Record,
     request: &RestoreRequest,
     transfer: &crate::get::Transfer<'_>,
 ) -> anyhow::Result<Option<crate::get::Source>> {
-    let record = crate::get::project_record(root, Some(version))?;
     let head = crate::template::Templates::checkout(root);
     let templates =
-        crate::template::Templates::for_record(Some(version.to_owned()), head, record.uuid.clone());
+        crate::template::Templates::for_record(record.version.clone(), head, record.uuid.clone());
     archive_source(
         root,
         raw,
-        &record,
+        record,
         &templates,
         request.destination.as_deref().unwrap_or("archive"),
         crate::get::ReadCredentials::Registered(
