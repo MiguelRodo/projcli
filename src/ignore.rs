@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::env;
 
 use crate::yml::{IgnoreConfig, ValidatedConfig};
@@ -479,7 +480,7 @@ fn update_ignore_file(
 /// Other markers (VERSION, Git, DESCRIPTION, ...) are not consulted: when no
 /// configuration exists anywhere above, the starting directory is the root, so a
 /// first build or init writes the starter there. Child directories are never
-/// searched. Invalid paths return `None`.
+/// searched. Invalid paths and configuration inspection errors return `None`.
 ///
 /// ```rust
 /// let project = tempfile::tempdir().unwrap();
@@ -492,15 +493,18 @@ fn update_ignore_file(
 /// assert_eq!(proj::root_from(path), Some(root.canonicalize_utf8().unwrap()));
 /// ```
 pub fn root_from(start_path: &camino::Utf8Path) -> Option<camino::Utf8PathBuf> {
-    let start = camino::Utf8PathBuf::from_path_buf(fs::canonicalize(start_path).ok()?).ok()?;
-    if !start.is_dir() {
-        return None;
+    discover_root(start_path).ok()
+}
+
+fn discover_root(start_path: &camino::Utf8Path) -> anyhow::Result<camino::Utf8PathBuf> {
+    let start = start_path.canonicalize_utf8()?;
+    anyhow::ensure!(start.is_dir(), "Project path '{start}' is not a directory");
+    for path in start.ancestors() {
+        if crate::profile::has_base_config(path)? {
+            return Ok(path.to_owned());
+        }
     }
-    let found = start
-        .ancestors()
-        .find(|path| crate::profile::has_base_config(path))
-        .map(|path| path.to_owned());
-    found.or(Some(start))
+    Ok(start)
 }
 
 /// Seeds projr's editable starter lines and an empty managed block into
@@ -557,15 +561,25 @@ pub(crate) fn seed_ignore_starter(project_root: &camino::Utf8Path) -> anyhow::Re
 /// let result = root();
 /// ```
 pub fn root() -> Option<camino::Utf8PathBuf> {
+    checked_root().ok()
+}
+
+/// Resolves the pinned or discovered root, preserving inspection errors for the CLI.
+pub(crate) fn checked_root() -> anyhow::Result<camino::Utf8PathBuf> {
     if let Some(inherited) = env::var_os(crate::project::PROJECT_ROOT_ENV) {
         let path = std::path::PathBuf::from(inherited);
-        if !path.is_absolute() || !path.is_dir() {
-            return None;
-        }
-        return camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(path).ok()?).ok();
+        anyhow::ensure!(
+            path.is_absolute() && path.is_dir(),
+            "Could not find project root"
+        );
+        return camino::Utf8PathBuf::try_from(fs::canonicalize(path)?)
+            .context("Project root is not valid UTF-8");
     }
-    let current_dir = env::current_dir().ok()?;
-    root_from(camino::Utf8Path::from_path(&current_dir)?)
+    let current_dir = env::current_dir()?;
+    discover_root(
+        camino::Utf8Path::from_path(&current_dir)
+            .context("Current directory is not valid UTF-8")?,
+    )
 }
 
 /// Thin production wrapper: synchronizes ignore rules dynamically across `.gitignore` and `.Rbuildignore`.

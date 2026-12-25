@@ -33,6 +33,13 @@ Each selected configuration file must resolve to a regular file. The reader
 accepts a symbolic link to a regular file and rejects a named pipe without
 waiting for a writer.
 
+When you run a command from a subfolder, current source searches upward for
+the nearest base configuration. A missing base lets the search continue.
+A broken link, directory in place of a base file or permission error during
+inspection stops the search before a parent build can run or clear its
+outputs. Repair the reported path or use `--project` to select a specific
+directory. A managed child command keeps its inherited project root.
+
 ### Choosing profiles
 
 In unreleased source, use `default` for the profiles to start with and

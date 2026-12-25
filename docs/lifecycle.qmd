@@ -83,6 +83,7 @@ flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
   A["[R] Select explicit or discovered<br/>project root"]
+  A -->|"Automatic discovery fails"| STOP["Current source: stop before writes"]
   B["[R] Resolve profiles and<br/>environment; merge config;<br/>settings HOW / build WHAT"]
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
