@@ -422,6 +422,15 @@ claim one.
   on `604b17ce` stopped at compile time because tuple equality required
   receipt names to live for the entire program. The shared iterator now
   lets callers choose the borrow lifetime for the provider names.
+- **Ponytail review, #340 round 2.** Changing only the local state to `done`
+  let retry discard an unsent archive. A local run on `42522495` reproduced
+  this in `retry_archive_refuses_a_missing_or_inconsistent_destination_group`.
+  Both retry and build now reject a completed group with unequal counts of
+  expected results and recorded local histories. This consistency check
+  cannot prove the remote bytes were sent. The unit test
+  `completed_legacy_groups_count_only_recorded_latest_histories` accepts
+  one or zero matching pairs for two older targets because the previous
+  writer saved only `latest` histories and results.
 - **Unverified.** The correction awaits CI. Comparative R execution and GitHub
   retry remain separate. Completed sends rely on metadata, without rehashing data.
 

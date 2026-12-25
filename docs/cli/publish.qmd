@@ -69,8 +69,10 @@ missing from the working tree, restore it before retrying. CSV files always
 require exact bytes. The comparison skips
 `.projr/manifests/.versions.lock` only when absent from the build commit.
 
-An empty destination list makes the receipt invalid and blocks both retry
-and the next production build. A failed retry preflight sends nothing.
+Both retry and the next production build stop if the receipt lists no
+destinations or marks the local group complete with a different number of
+saved results and original histories. Older receipts recorded both only
+for `latest` destinations. A failed retry preflight sends nothing.
 A later failure can leave earlier sends complete. A retry runs no scripts or hooks, never pushes and leaves
 the checkout's version and tracked files unchanged (a local
 destination inside the project is Git-ignored). The settings compared include

@@ -705,6 +705,9 @@ sends the remaining destinations from it once the upstream contains the build
 commit and the destination settings are unchanged. A receipt must list at
 least one destination group. Retry requires the same providers in the same
 order with the same target counts, including groups already marked done.
+Before retry or a new production build accepts a completed local group, its
+saved result count must match its recorded preflight history count. Older
+receipts recorded both only for `latest` destinations.
 
 Before pushing, the build checks that `publication.json` will fit within
 1 MiB including the expected hashes for every ordinary local destination.

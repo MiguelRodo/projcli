@@ -85,6 +85,20 @@ pub(crate) struct Receipt {
     pub(crate) retry: Option<Retry>,
 }
 
+impl Receipt {
+    /// Older writers saved both sets of history only for latest destinations.
+    fn valid_groups(&self) -> bool {
+        !self.destinations.is_empty()
+            && self.destinations.iter().all(|group| {
+                group.provider != "ordinary_local"
+                    || group.state != State::Done
+                    || self.retry.as_ref().is_none_or(|retry| {
+                        retry.expected_local_history.len() == retry.local_history.len()
+                    })
+            })
+    }
+}
+
 /// The build context a retry restores; data only.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -193,7 +207,7 @@ impl Pending {
         freeze: impl FnOnce(&Utf8Path) -> Result<()>,
     ) -> Result<Self> {
         anyhow::ensure!(
-            valid_id(&receipt.id) && !receipt.destinations.is_empty(),
+            valid_id(&receipt.id) && receipt.valid_groups(),
             "Invalid pending publication"
         );
         let directory = root_directory(root)?;
@@ -361,7 +375,7 @@ fn read(path: &Utf8Path) -> Result<Receipt> {
     anyhow::ensure!(
         receipt.format == 1
             && path.file_name() == Some(receipt.id.as_str())
-            && !receipt.destinations.is_empty(),
+            && receipt.valid_groups(),
         "Invalid pending receipt {file}"
     );
     Ok(receipt)
@@ -437,19 +451,47 @@ pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn reserve_all_latest_hashes_within_the_receipt_limit() {
+    fn two_local_targets() -> Receipt {
         let hash = blake3::hash(b"").to_hex().to_string();
         let token =
             serde_json::json!({"seen": [hash, hash, hash], "builds": hash, "inventory": hash});
-        let mut receipt: Receipt = serde_json::from_value(serde_json::json!({
+        serde_json::from_value(serde_json::json!({
             "format": 1, "id": "", "attempt_id": "", "version": "v1.2.4",
             "git": {"branch": "main", "remote": "origin", "reference": "", "remote_id": hash, "commit": ""},
             "destinations": [{"provider": "ordinary_local", "targets": 2, "state": "pending"}],
             "retry": {"started_at": "", "finished_at": "", "source_branch": "main",
                       "archive": crate::one_off_archive::OneOffArchives::default(),
                       "plan": hash, "latest": [token, token], "files": hash}
-        })).unwrap();
+        })).unwrap()
+    }
+
+    #[test]
+    fn completed_legacy_groups_count_only_recorded_latest_histories() {
+        let mut receipt = two_local_targets();
+        receipt.destinations[0].state = State::Done;
+        // One latest and one archive, then two archives.
+        let retry = receipt.retry.as_mut().unwrap();
+        retry.local_history.truncate(1);
+        retry.expected_local_history.insert(
+            local_key(Utf8Path::new("first")),
+            std::array::from_fn(|_| blake3::hash(b"").to_hex().to_string()),
+        );
+        assert!(receipt.valid_groups());
+        receipt.retry.as_mut().unwrap().local_history.clear();
+        assert!(!receipt.valid_groups());
+        receipt
+            .retry
+            .as_mut()
+            .unwrap()
+            .expected_local_history
+            .clear();
+        assert!(receipt.valid_groups());
+    }
+
+    #[test]
+    fn reserve_all_latest_hashes_within_the_receipt_limit() {
+        let hash = blake3::hash(b"").to_hex().to_string();
+        let mut receipt = two_local_targets();
         let mut full = receipt.clone();
         full.destinations[0].state = State::Started;
         for base in ["first", "second"] {
