@@ -27,9 +27,7 @@ impl BuildState {
         // Disposable project cache is not a safe location for recovery bytes.
         let system_temp = fs::canonicalize(std::env::temp_dir())
             .context("Cannot resolve system temporary directory")?;
-        let backup = tempfile::Builder::new()
-            .prefix("proj-build-recovery-")
-            .tempdir_in(system_temp)?;
+        let backup = crate::path_safety::private_directory(&system_temp, "proj-build-recovery-")?;
         let recovery =
             fs::canonicalize(backup.path()).context("Cannot resolve private recovery storage")?;
         let caches = caches

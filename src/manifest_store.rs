@@ -401,13 +401,16 @@ fn index_directories(store: &Utf8Path) -> anyhow::Result<Vec<(String, Utf8PathBu
             continue;
         }
         let index = path.join(INDEX);
-        if fs::symlink_metadata(&index).is_ok() {
-            let name = path
-                .file_name()
-                .context("Manifest directory has no name")?
-                .to_owned();
-            directories.push((name, index));
+        match fs::symlink_metadata(&index) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Cannot inspect manifest index {index}"));
+            }
+            Ok(_) => {}
         }
+        let name = path.file_name().context("Manifest directory has no name")?;
+        directories.push((name.to_owned(), index));
     }
     directories.sort();
     Ok(directories)
@@ -749,16 +752,25 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
     let mut incoming = Vec::new();
     for (version, snapshot, bytes) in snapshots(rows) {
         let target = directory.join(format!("files-{snapshot}.csv"));
-        if regular_bytes(&target)?.is_none() {
-            let staged = stage(directory, &bytes)?;
-            match staged.persist_noclobber(&target) {
-                Ok(_) => {}
-                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        let existing = match regular_bytes(&target)? {
+            Some(existing) => Some(existing),
+            None => match stage(directory, &bytes)?.persist_noclobber(&target) {
+                Ok(_) => None,
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Some(
+                    regular_bytes(&target)?
+                        .with_context(|| format!("Missing manifest snapshot {target}"))?,
+                ),
                 Err(error) => {
                     return Err(error.error)
                         .with_context(|| format!("Cannot write manifest snapshot {target}"));
                 }
-            }
+            },
+        };
+        if let Some(existing) = existing {
+            anyhow::ensure!(
+                existing == bytes,
+                "Manifest snapshot checksum mismatch in {target}"
+            );
         }
         incoming.push(IndexEntry {
             label: label.to_owned(),

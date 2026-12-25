@@ -6169,11 +6169,20 @@ main on 28 November, checked with the commits API), static source:
   cleanup warning into an error would stop `source` before it records the
   inputs it already installed. Keep the warning and report the retained
   folder. The restore transaction does not cover source records.
+- **Ponytail review, round 1.** The initial recovery copy allowed Unix
+  mode 0755. A failed rollback now retains a private recovery root (0700).
+  An unreadable provisional index and a truncated unindexed file list both
+  produced false success. Only a missing index counts as absent and the
+  writer compares exact encoded bytes before reusing a list, including
+  after a competing create. The projr CSV encoding is unchanged. Tests
+  preserve the damaged evidence, verify reuse of a valid list and deny
+  VERSION creation after a successful DESCRIPTION update. A second injected
+  failure checks the retained backup mode and original CRLF bytes on Linux.
 - **Local evidence.** On unprivileged Linux, `test_restore_get` checks
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
   a legacy import, exact prior bytes, original file identity and successful
-  retry. The eight suites passed 110 tests across `test_restore_get`,
+  retry. The eight suites passed 113 tests across `test_restore_get`,
   `test_source`, `test_local_remote_download`, `test_attempt_writer`,
   `test_manifest_store`, `test_description_sync`, `test_github_zip` and
   `test_path_safety`. Eight manifest recovery probes, four installation

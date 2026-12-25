@@ -2138,3 +2138,121 @@ fn matching_and_recorded_empty_inputs_need_no_local_archive_payload() {
         assert!(!root.join("store").exists());
     }
 }
+
+#[test]
+fn restore_rejects_corrupt_unindexed_file_list() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    let label = root.join(".projr/manifests/raw-data");
+    fs::remove_file(label.join("versions.csv")).unwrap();
+    let list = fs::read_dir(&label)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let valid = fs::read(&list).unwrap();
+    fs::write(&list, "").unwrap();
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    let args = ["restore", "--destination", "local:arch", "--clear"];
+    let before = files(&root);
+    let error = failure(proj(&root, &args));
+    assert!(error.contains("checksum mismatch"), "{error}");
+    assert_eq!(files(&root), before);
+    fs::write(&list, valid).unwrap();
+    let original = identity(&list);
+    success(proj(&root, &args));
+    assert_eq!(identity(&list), original);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_rejects_unreadable_provisional_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temporary, root) = project("store");
+    build(&root);
+    let store = root.join(".projr/manifests");
+    fs::write(store.join("FORMAT"), "importing\n").unwrap();
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    let before = files(&root);
+    let folder = store.join("output");
+    let mode = fs::metadata(&folder).unwrap().permissions();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0)).unwrap();
+    let index = folder.join("versions.csv");
+    if fs::symlink_metadata(&index).is_ok() {
+        fs::set_permissions(folder, mode).unwrap();
+        return;
+    }
+    let result = proj(
+        &root,
+        &["restore", "--destination", "local:arch", "--clear"],
+    );
+    fs::set_permissions(folder, mode).unwrap();
+    let error = failure(result);
+    assert!(
+        error.contains("output/versions.csv") && error.contains("Permission denied"),
+        "{error}"
+    );
+    assert_eq!(files(&root), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn restore_recovers_synced_description_and_keeps_failed_backup_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temporary, root) = project("store");
+    build(&root);
+    let shim = rename_fault::rename_fault(temporary.path());
+    fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
+    fs::remove_file(root.join("VERSION")).unwrap();
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    let description = b"Package: example\r\nVersion: 1.2.3\r\n";
+    fs::write(root.join("DESCRIPTION"), description).unwrap();
+    let mut before = files(&root);
+    for retain in [false, true] {
+        let mut run = command(&root);
+        run.args([
+            "restore",
+            "--destination",
+            "local:arch",
+            "--version",
+            "1.2.4",
+            "--clear",
+        ])
+        .env("TMPDIR", temporary.path())
+        .env("LD_PRELOAD", &shim)
+        .env("PROJ_TEST_RENAME_ROOT", &root)
+        .env("PROJ_TEST_FAIL_VERSION", "1")
+        .env_remove("PROJ_TEST_FAIL_ROLLBACK");
+        if retain {
+            run.env("PROJ_TEST_FAIL_ROLLBACK", "1");
+        }
+        let error = failure(run.output().unwrap());
+        assert!(
+            error.contains("denied VERSION after DESCRIPTION sync"),
+            "{error}"
+        );
+        if retain {
+            let backup = fs::read_dir(temporary.path())
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("proj-build-recovery-")
+                })
+                .unwrap();
+            assert!(error.contains(backup.to_str().unwrap()), "{error}");
+            assert!(files(&backup).values().any(|bytes| bytes == description));
+            assert_eq!(
+                fs::metadata(backup).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            before.remove("DESCRIPTION");
+        }
+        assert_eq!(files(&root), before);
+        assert!(!root.join(".projr/manifests").exists());
+    }
+}
