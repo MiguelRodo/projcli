@@ -1094,18 +1094,19 @@ fn study_release() -> BTreeMap<String, (u16, Vec<u8>)> {
     study_release_with_payload("study-raw-data-v1.2.4.zip")
 }
 
+fn project_bundle(name: &str) -> Vec<u8> {
+    let manifest = manifest_zip(&[("data.csv", name)]);
+    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
+    flat_zip(&[("manifest.zip", &manifest), ("VERSION.zip", &version)])
+}
+
 fn study_release_with_payload(asset: &str) -> BTreeMap<String, (u16, Vec<u8>)> {
-    let project = |name: &str| {
-        let manifest = manifest_zip(&[("data.csv", name)]);
-        let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
-        flat_zip(&[("manifest.zip", &manifest), ("VERSION.zip", &version)])
-    };
     release(
         "archive",
         &[
-            ("study-projr.zip", project("study")),
+            ("study-projr.zip", project_bundle("study")),
             (asset, flat_zip(&[("data.csv", b"study")])),
-            ("pilot-projr.zip", project("pilot")),
+            ("pilot-projr.zip", project_bundle("pilot")),
             (
                 "pilot-raw-data-v1.2.4.zip",
                 flat_zip(&[("data.csv", b"pilot")]),
@@ -1728,6 +1729,54 @@ fn github_bundle_restore_rejects_zenodo_in_either_recorded_location() {
 }
 
 #[test]
+fn github_bundle_named_get_rejects_malformed_active_registration_before_inference() {
+    let (_temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    archive: [{prefix: study}]
+",
+    )
+    .unwrap();
+    let copy = root.join("copy/raw-data");
+    fs::create_dir_all(&copy).unwrap();
+    fs::write(copy.join("data.csv"), "study").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("pilot-projr.zip", project_bundle("pilot")),
+            (
+                "pilot-raw-data-v1.2.4.zip",
+                flat_zip(&[("data.csv", b"pilot")]),
+            ),
+        ],
+    ));
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &[
+            "get",
+            "github",
+            "--remote",
+            "archive",
+            "--out",
+            "copy",
+            "--overwrite",
+        ],
+    );
+    let requests = server.finish();
+    assert_eq!(
+        fs::read(copy.join("data.csv")).unwrap(),
+        b"study",
+        "{requests:?}"
+    );
+    assert!(requests.is_empty(), "{requests:?}");
+    failure(result);
+}
+
+#[test]
 fn github_bundle_restore_rejects_malformed_registration_before_inferring_another_project() {
     let (_temp, root) = changed_registration();
     let log = root.join(".projr/BUILDLOG.md");
@@ -2109,30 +2158,43 @@ fn github_metadata_uses_one_listing_and_the_selected_projects_assets() {
     ));
     let error = failure(github(&server, root.as_std_path(), &args[1..]));
     assert!(error.contains("several projects"), "{error}");
-    fs::write(root.join("_projr.yml"), "directories: {raw-data: {path: input}}\nremotes:\n  github:\n    archive: {repo: owner/repo, prefix: trial-A}\n").unwrap();
-    success(github(
-        &server,
-        root.as_std_path(),
-        &[
-            "--machine",
-            "get",
-            "github",
-            "--remote",
-            "archive",
-            "--out",
-            "registered",
-        ],
-    ));
-    assert_eq!(
-        fs::read(root.join("registered/raw-data/data.csv")).unwrap(),
-        b"abc"
-    );
-    success(github(
-        &server,
-        root.as_std_path(),
-        &["--machine", "restore", "--destination", "github:archive"],
-    ));
-    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    for transport in ["", ", transport: github", ", transport: null"] {
+        let (_temporary, root) = github_project(&[("data.csv", "abc")]);
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                "directories: {{raw-data: {{path: input}}}}
+remotes:
+  github:
+    archive: {{repo: owner/repo, prefix: trial-A{transport}}}
+"
+            ),
+        )
+        .unwrap();
+        success(github(
+            &server,
+            root.as_std_path(),
+            &[
+                "--machine",
+                "get",
+                "github",
+                "--remote",
+                "archive",
+                "--out",
+                "registered",
+            ],
+        ));
+        assert_eq!(
+            fs::read(root.join("registered/raw-data/data.csv")).unwrap(),
+            b"abc"
+        );
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["--machine", "restore", "--destination", "github:archive"],
+        ));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    }
     assert!(!server.finish().iter().any(|p| p.ends_with("/assets/3")));
 }
 
