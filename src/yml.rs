@@ -320,6 +320,8 @@ pub struct BuildConfig {
     pub source: Option<Value>,
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     #[serde(default)]
     pub hooks: HooksConfig,
     /// projr `build.pipeline`: names or globs under `pipelines`, or `false`.
@@ -399,9 +401,25 @@ pub struct CiteFiles {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HooksConfig {
+    #[serde(default, deserialize_with = "hook_list")]
     pub pre: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub post: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub both: Option<Vec<String>>,
+}
+
+// Preserve literal hook paths in existing lists, including leading spaces.
+fn hook_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(Value::String(path)) => Ok(Some(vec![path])),
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 /// Production-build restrictions using projr's `build.restrictions` keys.
@@ -552,7 +570,7 @@ where
         .map(Some)
 }
 
-fn script_entry(entry: Value) -> Result<String, &'static str> {
+pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
     match entry {
         // projr trims entries (`.scripts_get_final`).
         Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
@@ -574,6 +592,8 @@ fn script_entry(entry: Value) -> Result<String, &'static str> {
 pub struct DevConfig {
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     pub hooks: Option<HooksConfig>,
     /// projr `dev.pipeline`; when omitted, development builds inherit
     /// `build.pipeline`'s scripts but not its hooks.
@@ -1769,6 +1789,13 @@ build:
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn scalar_and_list_hooks_preserve_literal_paths() {
+        let hooks: HooksConfig = serde_yaml::from_str("pre: ' a.py'\npost: [' a.py']").unwrap();
+        assert_eq!(hooks.pre, Some(vec![" a.py".to_string()]));
+        assert_eq!(hooks.post, hooks.pre);
     }
 
     #[test]
