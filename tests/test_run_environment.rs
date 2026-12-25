@@ -169,7 +169,7 @@ fn configured_git_children_share_the_run_environment_without_mutating_the_parent
     let path = fake_path(
         root,
         "git",
-        "#!/bin/sh\nprintf '%s\\n' \"$PROJCLI_GIT_CONTEXT\" >> \"$PROJ_PROJECT_ROOT/git-seen\"\ncase \"$1\" in\nls-files) exit 0 ;;\nrev-parse) if [ \"$2\" = --absolute-git-dir ]; then printf \"%s/.git\\n\" \"$PROJ_PROJECT_ROOT\"; fi ;;\nconfig) echo fixture ;;\nrev-list) echo 0 ;;\nsymbolic-ref) echo main ;;\nesac\nexit 0\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$PROJCLI_GIT_CONTEXT\" >> \"$PROJ_PROJECT_ROOT/git-seen\"\ncase \"$1\" in\nls-files) exit 0 ;;\nrev-parse) if [ \"$2\" = --is-inside-work-tree ]; then echo true; elif [ \"$2\" = --absolute-git-dir ]; then printf \"%s/.git\\n\" \"$PROJ_PROJECT_ROOT\"; fi ;;\nconfig) echo fixture ;;\nrev-list) echo 0 ;;\nsymbolic-ref) echo main ;;\nesac\nexit 0\n",
     );
     fs::write(
         root.join("_environment"),
