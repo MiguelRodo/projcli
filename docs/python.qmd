@@ -13,7 +13,7 @@ JSON reply. Workflow, paths, rendering and recovery stay in the CLI.
 | Component | Status |
 |---|---|
 | Python package projcli 0.0.0.dev0 | Source in frontends/python in this repository; not on PyPI. |
-| Required command | A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off archives, `args_engine`, per-file restore/get/source) need a matching newer source command. |
+| Required command | A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off steps, one-off archives, `args_engine`, per-file restore/get/source) need a matching newer source command. |
 
 The package has no runtime dependencies beyond the Python standard library, has
 no compiled extension and needs Python 3.10 or newer. It never downloads or
@@ -158,9 +158,9 @@ by accident.
 | `yml_get(profile=None, check=False)` | `yml get` | `projr_yml_get()` |
 | `yml_check(profile=None)` | `yml get --check` | `projr_yml_check()` |
 | `param_get(*keys, profile=None)`, alias `par_get` | `yml parameter` | `projr_par_get()`, `projr_param_get()` |
-| `build(bump, *, msg, profile, pipeline, archive_local, archive_github, always_archive, args_engine, clear_output, execution_dir)` | `build --major/--minor/--patch` | `projr_build()` |
+| `build(bump, *, msg, profile, pipeline, steps, archive_local, archive_github, always_archive, args_engine, clear_output, execution_dir)` | `build --major/--minor/--patch` | `projr_build()` |
 | `build_major(**options)`, `build_minor(**options)`, `build_patch(**options)` | `build --major` and so on | `projr_build_major()` and so on |
-| `build_dev(*, profile, pipeline, scripts, args_engine, clear_output, execution_dir)` | `build-dev` | `projr_build_dev()` |
+| `build_dev(*, profile, pipeline, steps, scripts, args_engine, clear_output, execution_dir)` | `build-dev` | `projr_build_dev()` |
 | `path_get(label, *parts, safe=True, format=None, relative_to=None)` | `path get` | `projr_path_get()` |
 | `version_get()` | `version get --no-v` | `projr_version_get()` |
 | `version_set(version, only_if_exists=True)` | `version set` | `projr_version_set()` |
@@ -188,7 +188,9 @@ paths for some of these). `publish_retry()` returns the published version string
 Argument notes:
 
 - `msg`: any description text (multi-line allowed); it becomes the commit message.
-- `pipeline`: a name or glob, a nonempty list of them, or `False` for none.
+- `pipeline` accepts a name or glob, a nonempty list of them, or `False` for
+  none in legacy projects. With YAML steps, use `steps=[]` to select none.
+- `steps` replaces the entire sequence for one run. See [one-off steps](#one-off-steps).
 - `archive_local`, `archive_github`: `None` or `False` is off; `True` sends every output, raw and docs label,
   or a label or list of labels. `always_archive` sets the one-off cue.
 - `args_engine`: a dict sent as `--args-engine` JSON. proj validates it against
@@ -196,7 +198,8 @@ Argument notes:
   `CommandError` whose reason is in the logs.
 - `labels`: `None` selects the CLI default (for `restore`, every raw label); an
   empty list is an error, as in projr.
-- `scripts`: a list replacing the configured preview scripts; `[]` runs none.
+- `scripts` replaces the configured preview scripts in legacy projects.
+  Pass `[]` to skip them.
 - `clear_output`: `"none"` (or `"never"`), `"pre"` or `"post"`.
 - Labels, profiles and other values are passed as `--option=value`, so values
   that start with `-` stay literal; labels cannot contain commas.
@@ -206,6 +209,28 @@ Argument notes:
 
 Command details are in the [CLI reference](cli/build.qmd),
 [restore and get](cli/get.qmd) and [source](cli/source.qmd).
+
+## One-off steps
+
+With the development CLI, pass `steps` to `build_dev()`, `build()` or any
+bump helper. Omit it or pass `None` to keep the configured selection.
+Use a list or tuple even for a single script. For example, in a project
+with an `analysis` pipeline you can preview these selections independently.
+
+```python
+projcli.build_dev(steps=["before.py", {"pipeline": "analysis"}, "after.py"])
+projcli.build_dev(steps=["*.py", {"exclude": "draft.py"}])
+projcli.build_dev(steps=[])
+```
+
+Script paths, globs and `!exclusions` are strings. A `pipeline` dictionary
+takes one name or glob or a nonempty list of them. An `exclude` dictionary
+takes one path or glob. The CLI receives a single [JSON array](cli/build.qmd#one-off-steps)
+and applies the same ordering rules as in YAML. An empty list skips analysis.
+Outer hooks can still run and production builds can still version and publish.
+
+Combining `steps` with `pipeline` or `scripts`, even `False` or `[]`, raises
+`InvalidArgumentError` before Python starts the CLI.
 
 ## Differences from the R package
 

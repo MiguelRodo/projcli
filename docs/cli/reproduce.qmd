@@ -13,8 +13,17 @@ proj --machine --project ./study reproduce --path ./latest-replay
 In development source, a projcli build using [sequential YAML steps](../configuration.qmd#sequential-steps)
 replays the checked-out steps in order, including repeated scripts. The
 recorded pipeline names and placement must agree with that selection. The
-existing checks on same-commit startup evidence still apply. For a projr
-BUILDLOG, replay stops before hooks or analysis if the checkout uses ordered
+existing checks on same-commit startup evidence still apply.
+
+For [one-off steps](build.qmd#one-off-steps), replay uses the recorded order
+of resolved script files, including repeats, and the selected pipeline
+names for hooks. An empty selection preserves tracked generated outputs.
+Replay requires the same build commit and complete startup evidence.
+Missing, redacted or unobserved script paths, more than 256 script
+occurrences or a BUILDLOG-only `steps_override` marker stop execution
+before hooks. Raw CLI selections are never saved in the record.
+
+For a projr BUILDLOG, replay stops before hooks or analysis if the checkout uses ordered
 steps or the Pipeline block records any non-null `steps` value. Even
 `steps: []` can be a one-off selection that rules out the checkout's scripts.
 A missing or null field keeps the older pipeline-name behavior. Release
