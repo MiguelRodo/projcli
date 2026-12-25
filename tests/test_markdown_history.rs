@@ -26,7 +26,7 @@ fn success(output: Output) {
     );
 }
 
-const CONFIG: &str = "directories:\n  output: {path: released}\npipelines:\n  results:\n    scripts: [private-script.py]\nbuild:\n  git: false\n  pipeline: results\nparameters: {credential: private-value}\n";
+const CONFIG: &str = "directories:\n  output: {path: released}\npipelines:\n  results:\n    steps: [private-script.py]\nbuild:\n  git: false\n  steps: [{pipeline: results}]\nparameters: {credential: private-value}\n";
 
 #[test]
 fn production_writes_readable_history_once_per_release_and_preserves_curated_content() {

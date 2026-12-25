@@ -58,15 +58,19 @@ build:
         (root / f"{name}.R").write_text(script)
 
 
-def run(root, command):
+def invoke(root, command):
     env = {key: os.environ[key] for key in ("PATH", "SystemRoot") if key in os.environ}
     env.update(HOME=str(root), R_USER=str(root), GIT_CONFIG_NOSYSTEM="1",
                OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+    return subprocess.run(command, cwd=root, env=env, capture_output=True,
+                          stdin=subprocess.DEVNULL, timeout=60)
+
+
+def run(root, command):
     # Preview recovery restores pre-existing root files after execution.
     events = root / "events"
     events.unlink(missing_ok=True)
-    result = subprocess.run(command, cwd=root, env=env, capture_output=True,
-                            stdin=subprocess.DEVNULL, timeout=60)
+    result = invoke(root, command)
     trace = events.read_text().split() if events.exists() else []
     return {"exit": result.returncode, "trace": trace,
             "deliberate": b"deliberate failure" in result.stderr}

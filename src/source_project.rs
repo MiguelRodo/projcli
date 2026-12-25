@@ -345,11 +345,8 @@ fn existing_directory(dir: Utf8PathBuf) -> Result<Option<Utf8PathBuf>> {
 }
 
 fn check_claim(root: &Utf8Path) -> Result<()> {
-    let claim = root.join(".projr/build.lock");
-    path_safety::validate_native_names(root, ".projr/build.lock", false)?;
-    path_safety::resolve_path(claim.as_std_path(), true)?;
     anyhow::ensure!(
-        !yml::configuration_entry_exists(&claim)?,
+        !crate::attempt::claim_exists(root)?,
         "Producer has an active build claim: {root}"
     );
     Ok(())

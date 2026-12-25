@@ -458,7 +458,7 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
 - **`steps`** selects [sequential steps](#sequential-steps) in development source.
 - **`scripts`**: An optional list of explicit script paths or glob patterns to execute during the build pipeline.
   - Globbing patterns are supported. An empty list supplies no inline entries.
-    A selected pipeline can still supply entries. See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
+    See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
   - Prefix a pattern with `!` to exclude matching files from execution, or write the entry as `- exclude: scratch.R` (as in projr). An empty entry fails with a hint to quote `"!scratch.R"`, use `- exclude:`, or use `scripts: []`.
   - With no script list and no selected pipeline, discovery renders a Quarto
     or Bookdown project even without top-level scripts. That render alone
@@ -475,8 +475,6 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   - **`pre`**: Scripts executed before the actual build phase.
   - **`post`**: Scripts executed after analysis/promotion, before VERSION and publication.
   - **`both`**: Scripts executed during both `pre` and `post` phases.
-- **`pipeline`**: Named pipelines to run (see [Pipelines](#pipelines)): a name
-  or glob, a list of them, or `false`/`[]` for none.
 - **`cite`** selects existing citation files for production release-version updates.
   Use `true` for all three files or, for example,
   `cite: {cff: true, codemeta: true, inst-citation: false}`. Omitted flags default
@@ -520,13 +518,9 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
 You can define a `dev` block to completely override specific configurations during development builds (`proj build-dev`).
 
 - **`steps`** replaces the whole production sequence, including pipeline references.
-- **`scripts`**: A list of script paths or globs. During development builds, this array entirely overrides `build.scripts`. An explicitly empty array (`[]`) supplies no inline entries. Selected pipelines can still supply scripts. An absent `dev.scripts` inherits `build.scripts`. Hooks can still run.
+- **`scripts`**: A list of script paths or globs. During development builds, this array entirely overrides `build.scripts`. An explicitly empty array (`[]`) supplies no inline entries. An absent `dev.scripts` inherits `build.scripts`. Hooks can still run.
 - **`scripts`** accepts the same `- exclude:` entries and exclusion-only lists as `build.scripts`.
 - **`hooks`**: A mapping identical to `build.hooks`. Development builds run only `dev.hooks`; `build.hooks` never run in a development build, even when `dev.hooks` is omitted (as in projr, because production hooks may publish or notify).
-- **`pipeline`**: As `build.pipeline`, for development builds. When omitted, a
-  development build inherits `build.pipeline`'s scripts but **not** its hooks
-  (as in projr 0.16.0, after SATVILab/projr#1074); set `dev.pipeline` or pass
-  `--pipeline` to run pipeline hooks in a development build.
 - **`source`**: `true` lets development builds fetch `build.source` inputs. They
   do not by default (decision D3; projr also fetches in development builds).
 - **`old_dev_remove`**: Retained configuration field. The current preview protections skip CLI cleanup of prior caches during development builds, even when this is `true`. Scripts and hooks still control their own writes.
@@ -570,9 +564,11 @@ build:
   Startup checks also cover these separate lists. An exclusion in one list
   cannot hide a hook that another list runs from output protection.
 - A pipeline entry accepts a name, a glob or a list such as
-  `{pipeline: ['model-*', report]}`. Globs expand in definition order.
+  `{pipeline: ['model-*', report]}`. Names cannot contain `:` or `,`.
+  Globs expand in definition order with `*` and `?` as wildcards.
   Each pipeline runs once at its first reference. An unknown pipeline or
   a reference inside another pipeline fails before hooks.
+  Discovery skips hook files even for unselected pipelines.
 - Script entries keep their listed order. Within each script glob or directory,
   development source sorts the full relative paths by UTF-8 bytes, using
   `/` between folders. For example, `analysis/*/run.R` selects
@@ -592,48 +588,46 @@ build:
   Selecting a Quarto or Bookdown chapter twice fails before hooks, even
   when a pipeline supplies the second reference.
 
-Keep one selection syntax throughout the merged configuration. With `steps`,
-the CLI rejects legacy `scripts`, `build.pipeline`, `dev.pipeline`,
-`--pipeline` and `--scripts`. Parallel groups, stages and a one-off
-`--steps` override are outside this version. Published preview.6 uses the
-older syntax below.
+Keep one selection syntax throughout the merged configuration. With YAML
+`steps`, the CLI rejects `build.scripts`, `dev.scripts` and `--scripts`.
+A [one-off CLI selection](cli/build.qmd#one-off-steps) takes precedence
+over the configured sequence. For the example above,
+`proj build-dev --pipeline analysis` runs only `prepare.R` and `fit.R`.
+Parallel groups and stages remain unsupported.
 
-### Legacy scripts and pipeline selection
+### Migrating pipeline selectors
 
-Top-level `pipelines` names ordered groups of scripts and hooks, as in projr 0.9
-(`SATVILab/projr@5f915ef:R/pipeline.R`):
+In development source, `proj build`, `proj build-dev`, `proj build-plan` and
+`proj yml get --check` reject `build.pipeline`, `dev.pipeline` and
+`pipelines.<name>.scripts` in the merged configuration.
+Remove these keys even when set to `false` or `null`. Use `proj yml get`
+without `--check` to inspect the merged configuration.
+
+For example, preview.6 accepted the following selectors.
 
 ```yaml
 pipelines:
-  prepare:
-    scripts: [clean.R, {exclude: scratch.R}]
-    hooks: {pre: [fetch.R]}
-  report:
-    scripts: [report.qmd]
-    hooks: {post: [notify.R]}
-build:
-  scripts: [setup.R]
-  pipeline: [prepare, report]
+  report: {scripts: [report.R], hooks: {pre: [prepare.R]}}
+build: {scripts: [setup.R], pipeline: report}
+dev: {scripts: [sample.R], pipeline: false}
 ```
 
-- Each pipeline accepts only `scripts` (entries as in `build.scripts`) and
-  `hooks` (`pre`, `post`, `both`). Names cannot contain `:` or `,`.
-- `build.pipeline` (production) and `dev.pipeline` (development) select names or
-  globs (`*` and `?`; every other character is literal, unlike projr, where
-  characters such as `+` and `|` act as regular expressions). Entries keep their
-  order, a glob's matches keep their order under `pipelines`, and each pipeline
-  runs once. An entry that matches no pipeline fails before any hook.
-- The selected pipelines' scripts and hooks combine with the inline
-  `scripts`/`hooks`. Inline entries run first unless the highest-precedence
-  configuration layer that sets `pipeline` puts `scripts` (or `hooks`) after
-  `pipeline`; above, `setup.R` runs before `clean.R`. A development build checks
-  the `dev` block before the `build` block. `both` hooks join `pre` and `post`,
-  and a hook named more than once runs once, at its first position.
-- A selected pipeline with no scripts and no inline scripts runs no
-  analysis. The same exclusion rules apply to the combined list as to
-  `build.scripts` alone.
-- Hook files of every pipeline are excluded from automatic discovery.
-- Production attempt records list the selected pipeline names and placements.
+Move each pipeline body to `steps` and put its reference at the intended
+position in the outer list. This keeps the preview limited to `sample.R`.
+
+```yaml
+pipelines:
+  report: {steps: [report.R], hooks: {pre: [prepare.R]}}
+build: {steps: [setup.R, {pipeline: report}]}
+dev: {steps: [sample.R]}
+```
+
+Check hook order when migrating. Outer hooks run first in each phase.
+If a preview should inherit production steps without pipeline hooks,
+omit `dev.steps`. To skip all analysis for that mode, set `steps: []`.
+For projects without YAML steps, `build.scripts` and `dev.scripts` remain
+available. [Replay](cli/reproduce.qmd) reads historical pipeline selectors
+from the original checkout without migrating them.
 
 ## Environment Variables
 

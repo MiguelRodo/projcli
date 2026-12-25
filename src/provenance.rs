@@ -180,6 +180,9 @@ pub(crate) struct Snapshot {
     source_head: Option<String>,
     selected_sources: Vec<FileEvidence>,
     selected_sources_omitted: usize,
+    // Index the existing deduplicated sources. Never store selection arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    step_order: Option<Vec<usize>>,
     implicit_renderer_project: bool,
     dependency_scope: String,
     dependencies: Vec<FileEvidence>,
@@ -250,6 +253,23 @@ fn observe(
     evidence
 }
 
+/// Return the project-relative source name when safe to report, and whether it is external.
+pub(crate) fn source_name(root: &Utf8Path, path: &Utf8Path) -> (Option<String>, bool) {
+    let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
+    let relative = identity
+        .as_ref()
+        .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
+        .and_then(|path| path.to_str())
+        .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+    let outside = relative.is_none();
+    (relative.filter(|name| reportable_name(name)), outside)
+}
+
+/// Apply the same redaction to directory labels and project-relative paths.
+pub(crate) fn reportable_name(name: &str) -> bool {
+    name.len() <= 256 && !name.contains([':', '@', '?', '#']) && !name.chars().any(char::is_control)
+}
+
 fn observe_sources(
     root: &Utf8Path,
     sources: &[Utf8PathBuf],
@@ -266,18 +286,7 @@ fn observe_sources(
             omitted += 1;
             continue;
         }
-        let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
-        let relative = identity
-            .as_ref()
-            .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
-            .and_then(|path| path.to_str())
-            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
-        let outside = relative.is_none();
-        let safe_name = relative.filter(|name| {
-            name.len() <= 256
-                && !name.contains([':', '@', '?', '#'])
-                && !name.chars().any(char::is_control)
-        });
+        let (safe_name, outside) = source_name(root, path);
         let name_redacted = safe_name.is_none();
         let name = safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
         selected_sources.push(observe(path, name, outside, name_redacted, budget));
@@ -316,6 +325,7 @@ impl Snapshot {
             source_head,
             selected_sources,
             selected_sources_omitted: omitted,
+            step_order: None,
             implicit_renderer_project,
             dependency_scope: "root_declarations_only".into(),
             dependencies,
@@ -323,6 +333,46 @@ impl Snapshot {
             runners,
             configuration,
         }
+    }
+
+    /// Scripts precede hooks in the observed source list, in first-use order.
+    /// Leave over-limit sequences absent, never a replayable prefix.
+    pub(crate) fn record_step_order(&mut self, scripts: &[Utf8PathBuf]) {
+        if scripts.len() <= MAX_SOURCES {
+            let mut indices = std::collections::HashMap::new();
+            self.step_order = Some(
+                scripts
+                    .iter()
+                    .map(|path| {
+                        let next = indices.len();
+                        *indices.entry(path).or_insert(next)
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// Restore literal paths only when the complete selection was observed.
+    pub(crate) fn replay_steps(&self, root: &Utf8Path) -> anyhow::Result<Vec<Utf8PathBuf>> {
+        use anyhow::Context;
+        let order = self
+            .step_order
+            .as_ref()
+            .filter(|order| order.len() <= MAX_SOURCES && self.selected_sources_omitted == 0)
+            .context("Incomplete startup evidence for one-off steps")?;
+        order
+            .iter()
+            .map(|&index| {
+                let file = self
+                    .selected_sources
+                    .get(index)
+                    .filter(|file| {
+                        !file.name_redacted && !file.outside_project && file.status == "observed"
+                    })
+                    .context("Missing or redacted startup source for one-off steps")?;
+                Ok(root.join(&file.name))
+            })
+            .collect()
     }
 
     /// Whether the recorded run routed safe output through a configured cache.

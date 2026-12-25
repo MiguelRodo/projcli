@@ -7459,62 +7459,6 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   projects and local Git. Project ordering used simulated renderers. No
   release, installed CLI update or live provider verification follows.
 
-## Sequential development steps in projr 0.27.0 {#native-steps-comparison}
-
-The [native development selection rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L280-L290)
-let a preview inherit a production sequence. For example, put the following
-in `_projr.yml` alongside the five named R files.
-
-```yaml
-directories: {output: {path: _output}, cache: {path: cache}}
-pipelines:
-  analysis: {steps: [fit.R], hooks: {pre: [pre.R], post: [post.R]}}
-build:
-  git: false
-  steps: [before.R, {pipeline: analysis}, after.R]
-```
-
-With `projr_build_dev()`, expect `before.R → fit.R → after.R`. Add
-`dev: {steps: [{pipeline: analysis}]}` to run `pre.R → fit.R → post.R`
-instead. The [pipeline selection code](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179)
-adds pipeline hooks only on explicit selection. Use `dev: {steps: []}` to
-skip analysis. Separate development hooks still run.
-
-**New acceptance check.** With Python 3.8+, `Rscript` on PATH and the pinned
-projr package installed with its `RemoteSha` in the default R library search
-path, run the following from the repository root. Choose a new evidence file.
-
-```bash
-python3 tests/acceptance/native_steps.py /path/to/proj --evidence steps.json
-```
-
-The driver copies each disposable project before either tool runs. It compares
-the native plan and both actual traces, including development hooks. It checks
-alphabetical discovery, exclusions, two calls to a repeated script and one
-call to a repeated pipeline. A script that would fail guards against accidental
-discovery outside the automatic case. Each tool reuses its own project and
-cache for the second run. A failed pre-hook must stop before analysis and a
-retry must complete in that same project.
-
-- **Different at baseline.** In a local, offline Linux container, pinned
-  projr matched all 16 expected outcomes. CLI source `b913a3f` lacked
-  `steps` support and exited with code 1 before any marker in all 16 runs.
-  Even the discovery fixture defines an unselected pipeline with `steps`.
-- **Ponytail review.** A nonzero exit alone would count a configuration
-  rejection as the injected failure. Require the deliberate error and exactly
-  the first hook marker. Check fixed expected orders alongside the native plan
-  so a missing selection cannot pass through agreement on empty traces.
-- **Same in the integrated preview.** With CLI source `0d27b43` in the
-  offline Linux container, all 16 comparisons passed. Both tools exited
-  with status 1 after only `devpre` on the deliberate failure. Both retries
-  ran `devpre → pre → fit → devpost → post` and exited successfully.
-- **Fixture review.** Pre-creating an empty trace let preview recovery
-  restore its empty contents after each run. The driver now removes the
-  previous trace before invoking either tool. A missing trace counts as
-  zero markers, which fails every expected sequence in this check.
-- **Unverified here.** Production builds, two-way archive retrieval, parallel
-  groups and adapters are outside this development check.
-
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
@@ -7745,13 +7689,249 @@ retry must complete in that same project.
 - **Pending.** Local checks cover formatting and the diff. Runtime checks
   await CI. This remains a reader for generated BUILDLOG sections.
 
-## Sequential YAML review, round 9 (25 December 2026)
+## One-off sequential CLI steps in development source (25 December 2026)
 
-- **New guard in projcli.** [projr 0.27.0 writes more YAML sections after Pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L557-L565).
-  Checkout and replay now keep a hidden Pipeline flagged until the enclosing
-  example closes, even across System Resources and configuration blocks.
-- **Ponytail review.** Actions job `160002643976` reproduced the early hook
-  running with the fixture from `6e57c27`. The reader now uses the same
-  heading check for all generated YAML blocks and skips each terminator.
-  The fixture also covers a separately closed example. Formatting and diff
-  checks are local. Runtime verification of the fix awaits CI.
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
+- **Integration with `6c01e7a`.** Ponytail review found that the YAML
+  regression did not exercise a production CLI override of legacy scripts.
+  Extended the real Git test to require both production and replay to
+  ignore a new post hook created by analysis with `--steps`. The existing
+  legacy control still expects the new hook to run without the override.
+  Both paths use the shared production hook runner. Rustfmt and diff checks
+  passed. Runtime confirmation remains pending.
+
+## Active YAML pipeline selectors in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** The
+  [build](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L706-L733)
+  and [dev](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1230-L1242)
+  mappings select pipelines inside steps. [Pipeline bodies](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L192-L209)
+  use `steps`. Both build modes and `yml get --check` reject the three
+  [retired keys](configuration.qmd#migrating-pipeline-selectors) in the
+  merged configuration, including unused definitions and explicit nulls.
+  Titled hooks already failed validation.
+- **Different.** Without YAML steps, projcli retains `build.scripts`,
+  `dev.scripts` and the CLI's `--pipeline false`. Stages remain unsupported.
+  This supersedes the earlier acceptance of legacy YAML pipeline selection
+  for new builds. No published or installed version changes here.
+- **Ponytail review (full, static).** Checking the shared decoder would also
+  reject old Git checkouts and publication retries. Check the active mapping
+  before typed decoding in builds, offline plans and checked queries. Preserve the
+  original selectors, key order and fingerprint inputs for historical readers.
+  The two projr replay fixtures in `test_real_git_publication` keep their old
+  YAML. Its live build fixture, Markdown history and empty-analysis fixtures
+  now use ordered steps to continue exercising publication and replay.
+- **Checks.** Before the fix, `obsolete_yaml_pipeline_keys_fail_before_hooks`
+  failed in CI with 17 other pipeline tests passing. Added null, selected
+  profile, unchecked inspection and CLI override cases. Formatting and diff
+  checks only on this revision. Pipeline, empty-analysis, Markdown history,
+  real Git replay and retry tests still require remote verification.
+
+- **Offline plan integration (static Ponytail review).** The plan decoded
+  merged YAML without the active selector check. Both plan modes now call
+  `validate_active` before decoding, leaving historical readers unchanged.
+  CI at `94b0dcd` failed
+  `both_plans_reject_obsolete_pipeline_keys_in_the_selected_profile_without_writes`
+  with five other checkout tests passing. The case covers all three retired
+  keys in a selected profile with an in-memory starter. Post-fix CI is pending.
+
+## Offline build selection in development source (25 December 2026)
+
+- **Same intent.** [projr 0.27.0 build-plan.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L36-L108)
+  selects profiles, uses starter settings in memory and resolves local
+  steps without starting a build. The CLI uses its existing ordered and
+  legacy build selectors in both modes.
+- **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
+  includes packages and publication details. The CLI query lists selected
+  files before native rendering and reports deferred checks. It skips Git
+  inspection even when no base exists.
+- **New.** Ordinary JSON and machine `result.plan` report ordered files and
+  phase hooks. Redacted paths occupy a null slot so repeated selections
+  keep their positions.
+- **Ponytail review.** Full configuration preflight can inspect a configured
+  R executable and read publication stores. The selection query stops short
+  of those checks. The merged startup resolver now returns both the
+  protected inventory and each phase's selections. Inspection uses these
+  directly, removing a duplicate matcher. The new
+  `build_plan_rejects_a_legacy_exclusion_that_hides_an_active_hook` case
+  checks the same cross-phase rejection as production before execution.
+- **Unverified.** The baseline CLI rejected all four configured and starter
+  queries across both modes. New cases in `test_readonly_queries` compare
+  file snapshots, test selection, overrides and redaction, and compare a
+  plan with a separate Python preview. `test_machine_interface` covers
+  capabilities, the query result and static errors. Runtime tests, paired
+  native comparisons and CI remain pending. No release or installation changed.
+- **Plan and named Quarto profiles (integration, unverified).** The combined
+  source failed to compile with E0061. Ponytail review found that the Quarto
+  reader omitted the new base argument. It now reads the project's existing
+  base so a null named setting can inherit [projr's Quarto selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112).
+  Only offline planning supplies a starter in memory. The preview comparison
+  in `test_readonly_queries` checks that the plan lists only the projr profile
+  and execution reads the inherited Quarto environment file. Compilation and
+  runtime checks remain pending.
+
+## Offline version and output planning (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L255)
+  reports current and proposed versions, staging, directories and clearing.
+  The CLI shares its version and cache decisions with the corresponding build.
+- **Different.** Plans retain the CLI's three release components and existing
+  first patch proposal of `v0.0.2`. The CLI reports the effective ordinary
+  output clear stage and project-relative mappings. Native document collection,
+  write validation and build preflight remain deferred.
+- **New.** Static blockers preserve selection when the version source is
+  invalid or a bump overflows. Paths use startup evidence redaction.
+- **Ponytail review.** A file count alone misses automatic project renders.
+  The plan now checks the engine sequence and leaves a clear decision pending
+  when native Quarto exclusions alone decide whether analysis runs. A lookup
+  for undeclared package data must not imply a managed write, so only declared
+  mappings appear. The plan and cleanup share the curated-data exception.
+- **Unverified.** The earlier baseline rejected all four starter/configured
+  queries across production and preview. Added `test_build_plan_paths` cases
+  for the seed, overrides, blockers, redaction, clearing and comparison with
+  separate Python builds. Local review covered formatting and diff checks.
+  Execution, CI and paired native comparisons remain pending. No release or
+  installation changed.
+- **Missing docs mapping (same intent, runtime confirmation pending).**
+  [projr 0.27.0 planning](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L327)
+  [checks selected document destinations](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L165-L178).
+  The CLI reports `missing_docs` for its single required mapping. Ponytail
+  self-review confirmed that automatic Quarto and explicit empty steps can
+  both report zero files. The plan now shares the build's render selection
+  check and keeps native inspection deferred. Before the fix, the automatic
+  Quarto and standalone R Markdown cases in `test_build_plan_paths` failed
+  while the explicit empty selection passed. Rustfmt and diff checks passed
+  after the fix. Remote execution remains pending.
+
+## Offline raw input selection (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L361-L432)
+  reports directory mappings and source decisions. The CLI now reports
+  declared raw paths and effective fetch settings from the merged configuration.
+- **Different.** [Upstream](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L78-L86)
+  supports direct inputs and checks local reuse. The CLI retains its
+  `dev.source` opt-in and defers file presence, reuse, write checks and
+  remote availability. It reports no URLs or remote locations.
+- **New.** `inputs` and `sources` preserve the existing output-only
+  `directories` array. The `source_labels` blocker keeps the selected
+  mappings visible when two active sources claim the same raw label.
+- **Ponytail review.** The previous query validated source settings and
+  discarded them. Testing every configured remote for duplicate labels
+  would incorrectly block a preview or a second source with `cue: never`.
+  The report shares the build's mode, skip and label checks and uses the
+  existing name and path redaction rules.
+- **Unverified.** Added `test_build_plan_inputs` cases for defaults,
+  precedence, redaction, read-only operation, producer selection and mode
+  gates. Local checks cover changed-file rustfmt and diff whitespace only.
+  Execution, paired comparisons and CI remain pending. No release changed.
+
+## Offline tool requirements (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L153-L173)
+  uses planned engines to establish requirements before execution.
+- **Different.** [The upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L223-L236)
+  lists missing tools. The CLI avoids executable and package probes so an
+  offline query works even with an empty search path.
+- **New.** `tools` gives sorted, distinct executable families for selected
+  engines, phase hooks, production R housekeeping and configured Git commits.
+  `tool_availability` and `packages` replace the general `tools` deferral.
+- **Ponytail review.** At `3b4f6db` the planner kept only whether analysis
+  was empty. Reusing the engine sequence captures automatic project renders.
+  Quarto also inspects exclusion-only selections before the surviving
+  chapter list is known, so that case requires Quarto independently.
+  Static review of `build_plan::inspect_mode` and `release_artifacts` found
+  that a generated `package` alone adds no tools to the plan. Documented
+  that `publication` defers those requirements even when `tools` is empty.
+  Production uses `Rscript` to locate `R` for `R CMD build`. This case has
+  not been run.
+- **Unverified.** Added `test_readonly_queries` cases for repeats, overrides,
+  hooks, README rendering, renv, Git and native projects with no tools on PATH.
+  `test_machine_interface` checks the empty preview list. Local review covered
+  formatting and diff checks. Runtime tests, CI and paired upstream comparisons
+  remain pending. No release or installation changed.
+
+## Offline Git and destination selection (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L135-L144)
+  reports Git commit and push intent and selects destinations for production.
+  The CLI uses resolved Git flags and the existing registry selector.
+- **Different.** The [R plan](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L265-L285)
+  can inspect the upstream and [show physical targets and send settings](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L434-L459).
+  The CLI keeps Git and publication checks deferred. Entries describe
+  selections, including empty content, without resolving templates or sends.
+- **New.** The CLI includes tag intent, provider, redacted registry title
+  and structure. It never needs a credential lookup for this projection.
+- **Ponytail review.** Filtering every target on disabled outputs would hide
+  local CAS and Xet writers. Kept those selections visible. Registry names
+  can contain URLs or resemble tokens, so those names become null.
+- **Unverified.** Added `test_build_plan_git` fixtures for production, preview,
+  profile replacement, empty content, disabled outputs, tag gating and redaction.
+  Local checks cover the diff and changed-file formatting only. Execution,
+  native comparisons and CI remain pending. No release or installation changed.
+- **Integration review.** The previous Git plan matched hooks a second time.
+  The combined query now validates the shared startup inventory and lists
+  its pre and post matches alongside Git flags and destinations. Review
+  checked the CLI selector arguments and both parents' diffs. Runtime
+  verification remains pending.
+
+## Offline checkout state (development source)
+
+- **Same intent.** The [projr 0.27.0 plan](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L176-L187)
+  lists pending publications and [reports an existing build claim](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L310-L315).
+- **Different.** The CLI uses its own validated UUID receipts and lists only
+  unfinished sends. A production plan reports them as blockers. A preview
+  reports the IDs for information. Rust recovery uses temporary backups and
+  has no durable index of unresolved recovery, so the plan keeps it deferred.
+- **New.** Inspection failures return null with static blocker codes where
+  the build would refuse to proceed. Claim contents and receipt details stay
+  private. This snapshot makes no prediction about retry or owner liveness.
+- **Ponytail review.** Counting all receipts would block builds after every
+  send succeeded but cleanup failed. The plan shares the production filter
+  and the producer checkout's guarded claim check.
+- **Unverified.** Added `test_build_plan_checkout` for absent and occupied
+  claims, unfinished and completed sends, malformed receipts, redaction and
+  Unix links. Formatting and diff checks only. Execution, CI and paired
+  comparisons remain pending. No release or installation changed.
