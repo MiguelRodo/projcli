@@ -4188,6 +4188,29 @@ fn replay_keeps_interleaved_pipeline_positions_and_literal_repeats() {
     }
 }
 
+fn replay_hook_fixture(configured: &str, body: &str) -> Fixture {
+    let f = Fixture::new(false);
+    let config = format!(
+        "directories: {{output: {{path: released}}}}\nbuild: {{{configured}hooks: {{pre: early.py}}}}\n"
+    );
+    fs::write(f.root.join("_projr.yml"), config).unwrap();
+    fs::write(
+        f.root.join("early.py"),
+        "raise Exception('reached early hook')\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("#### v2.0.1: Completed\n\n{body}"),
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "record pipeline selection"]);
+    f
+}
+
 #[test]
 fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
     for (configured, recorded, reject) in [
@@ -4199,31 +4222,17 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         ("", "steps: null", false),
         ("scripts: [analysis.py], ", "", false),
     ] {
-        let f = Fixture::new(false);
-        fs::write(
-            f.root.join("_projr.yml"),
-            format!("directories: {{output: {{path: released}}}}\nbuild: {{{configured}hooks: {{pre: early.py}}}}\n"),
-        ).unwrap();
-        fs::write(
-            f.root.join("early.py"),
-            "raise Exception('reached early hook')\n",
-        )
-        .unwrap();
-        fs::create_dir_all(f.root.join(".projr")).unwrap();
         let list_example = if configured.is_empty() && recorded == "steps: []" {
-            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n- Example\n  - Detail\n\n  ~~~text\n  sample\n    ~~~\n\n"
+            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n- Example\n  - Detail\n\n  ~~~text\n  sample\n    ~~~\n\n- - ~~~text\n    example\n    ~~~\n\n"
         } else if recorded == "steps: [other.py]" {
             "12. ~~~text\n    example\n    ~~~\n\n"
         } else {
             ""
         };
-        fs::write(
-            f.root.join(".projr/BUILDLOG.md"),
-            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n{list_example}**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
-        ).unwrap();
-        fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
-        f.git(&["add", "-A"]);
-        f.git(&["commit", "-m", "record pipeline selection"]);
+        let body = format!(
+            "```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n{list_example}**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"
+        );
+        let f = replay_hook_fixture(configured, &body);
         if configured.is_empty() && recorded == "steps: []" {
             let example = f.replay("example", &["--version", "1.0.0"]);
             assert!(!example.status.success());
@@ -4261,6 +4270,26 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
             !reject,
             "{configured} {recorded}: {output:?}"
         );
+    }
+}
+
+#[test]
+fn replay_refuses_a_pipeline_hidden_by_an_unfinished_description_fence() {
+    for (section, reject) in [
+        ("", false),
+        ("**Pipeline**\n\n```yaml\nname: []\nsteps: []\n```\n", true),
+    ] {
+        let f = replay_hook_fixture(
+            "",
+            &format!("**Description**\n\n~~~text\nunfinished\n\n**Metadata**\n\n{section}"),
+        );
+        let output = f.replay("unfinished", &["--version", "2.0.1"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(error.contains("reached early hook"), !reject, "{output:?}");
+        if reject {
+            assert!(error.contains("Pipeline"), "{output:?}");
+        }
     }
 }
 
