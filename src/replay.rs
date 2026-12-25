@@ -450,6 +450,9 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
+            plan.step_pipelines
+                .as_ref()
+                .map(|_| (root.as_path(), scripts.as_slice())),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;

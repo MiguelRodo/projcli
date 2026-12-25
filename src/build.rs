@@ -1058,6 +1058,10 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
+                    pipeline_plan
+                        .step_pipelines
+                        .as_ref()
+                        .map(|_| (project_root, resolved_files.as_slice())),
                     analysis_configuration,
                 ),
             );
@@ -2560,8 +2564,9 @@ fn resolve_hook_patterns(
     let mut excludes = Vec::new();
 
     for script in scripts {
-        if script.starts_with('!') {
-            excludes.push(&script[1..]);
+        if let Some(exclude) = script.strip_prefix('!') {
+            anyhow::ensure!(!exclude.is_empty(), "Empty hook exclusion pattern");
+            excludes.push(exclude);
         } else {
             includes.push(script.clone());
         }
@@ -2587,11 +2592,13 @@ fn resolve_hook_patterns(
             }
             script_glob_pattern(base, suffix)?
         };
-        // Compare the same path spelling as glob(), retaining directory-only patterns.
+        // Read the directory-only ending from the original entry, before label expansion.
         let mut normalized: camino::Utf8PathBuf =
             camino::Utf8Path::new(&pattern).components().collect();
         if matches!(
-            pattern.rsplit(std::path::is_separator).next(),
+            value
+                .rsplit(|c| std::path::is_separator(c) || (reference.is_some() && c == '\\'))
+                .next(),
             Some("" | ".")
         ) {
             normalized.push("");
