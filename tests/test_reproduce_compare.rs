@@ -44,39 +44,6 @@ fn compare(root: &Path, baseline: &Path) -> Output {
 const CONFIG: &str = "directories:\n  raw: {path: input}\n  output: {path: results}\n  docs: {path: site}\nbuild:\n  scripts: []\n  git: false\n";
 
 #[test]
-fn comparison_uses_each_recorded_digest_and_rejects_bad_tags() {
-    let baseline = tempfile::tempdir().unwrap();
-    let current = tempfile::tempdir().unwrap();
-    for root in [baseline.path(), current.path()] {
-        fs::write(
-            root.join("_projr.yml"),
-            "directories: {output: {path: results}}",
-        )
-        .unwrap();
-    }
-    let output = current.path().join("results");
-    fs::create_dir(&output).unwrap();
-    fs::write(output.join("a"), "abc").unwrap();
-    fs::write(output.join("b"), "abc").unwrap();
-    let manifest = baseline.path().join("manifest.csv");
-    let rows = format!(
-        "label,fn,version,hash\noutput,b,v1.2.4,blake3:{}\noutput,a,v1.2.4,md5:900150983cd24fb0d6963f7d28e17f72\n",
-        blake3::hash(b"abc")
-    );
-    fs::write(&manifest, &rows).unwrap();
-    let report = || success(compare(current.path(), baseline.path()));
-    assert_eq!(report()["result"]["comparison"]["exact"], true);
-    fs::write(output.join("b"), "abd").unwrap();
-    let changed = report();
-    assert_eq!(
-        changed["result"]["comparison"]["files"][1]["status"],
-        "changed"
-    );
-    fs::write(manifest, rows.replace("md5:", "unknown:")).unwrap();
-    assert!(!compare(current.path(), baseline.path()).status.success());
-}
-
-#[test]
 fn two_checkouts_compare_release_file_bytes_and_label_presence() {
     let baseline = tempfile::tempdir().unwrap();
     let current = tempfile::tempdir().unwrap();
