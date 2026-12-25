@@ -476,6 +476,47 @@ fn production_git_commit_ignores_untracked_credential_files() {
 }
 
 #[test]
+fn scripts_only_build_keeps_the_empty_automatic_archive_out_of_git() {
+    let fixture = Fixture::new(false);
+    fs::create_dir(fixture.root.join("analysis")).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        "directories: {scripts: {path: analysis}}
+build: {scripts: [], git: {commit: true, push: false}, dest: [arch]}
+remotes: {local: {arch: {path: store}}}
+",
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join(".gitignore"),
+        "# Start of projr section\nstore/**\n# End of projr section\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "_projr.yml", ".gitignore"]);
+    fixture.git(&["commit", "-m", "Keep the existing local archive ignored"]);
+    let before = fixture.text(&["rev-parse", "HEAD"]);
+    fs::create_dir(fixture.root.join("store")).unwrap();
+    let archived = fixture.root.join("store/private.csv");
+    fs::write(&archived, b"prior release\n").unwrap();
+    fixture.git(&["check-ignore", "-q", "store/private.csv"]);
+
+    let result = fixture.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_ne!(fixture.text(&["rev-parse", "HEAD"]), before);
+    let tracked = fixture.text(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(
+        !tracked.lines().any(|path| path.starts_with("store/")),
+        "{tracked}"
+    );
+    fixture.git(&["check-ignore", "-q", "store/private.csv"]);
+    assert_eq!(fs::read(archived).unwrap(), b"prior release\n");
+}
+
+#[test]
 fn existing_project_refreshes_ignores_before_a_git_build_with_credentials_present() {
     let fixture = Fixture::new(false);
     let head = fixture.text(&["rev-parse", "HEAD"]);
