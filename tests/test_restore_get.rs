@@ -1149,6 +1149,114 @@ github:
     (temporary, root)
 }
 
+/// Relevant fields from projr 0.27 R/buildlog.R .buildlog_add and .buildlog_get_destinations.
+fn study_record() -> Vec<u8> {
+    serde_json::to_vec_pretty(&serde_json::json!({
+        "version": "v1.2.4",
+        "yml": {
+            "directories": {"raw-data": {"path":"input"}},
+            "remotes": {"github": {"reports": {
+                "repo":"owner/repo", "tag":"archive", "prefix":"study", "token":"foreign"
+            }}}
+        },
+        "destinations": {"github":{"reports":{
+            "title":"archive", "destination":"archive", "repo":"owner/repo",
+            "prefix":"study", "transport":null
+        }}}
+    }))
+    .unwrap()
+}
+
+fn assert_json_record_refused(root: &Utf8Path, server: Server, args: &[&str]) {
+    let error = failure(github(&server, root.as_std_path(), args));
+    assert!(
+        error.contains("v1.2.4.json") && error.contains("unsupported"),
+        "{error}"
+    );
+    assert!(
+        !server
+            .finish()
+            .iter()
+            .any(|path| path.contains("/releases/"))
+    );
+    assert!(!root.join("input/data.csv").exists());
+    assert!(!root.join("copy/raw-data/data.csv").exists());
+    assert!(!root.join(".projr/manifests").exists());
+}
+
+fn native_record_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temp, root) = changed_registration();
+    fs::remove_file(root.join(".projr/BUILDLOG.md")).unwrap();
+    fs::create_dir(root.join(".projr/builds")).unwrap();
+    fs::write(root.join(".projr/builds/v1.2.4.json"), study_record()).unwrap();
+    (temp, root)
+}
+
+#[test]
+fn github_bundle_json_record_blocks_registered_get_fallback() {
+    let (_temp, root) = native_record_checkout();
+    assert_json_record_refused(
+        &root,
+        Server::start(study_release()),
+        &[
+            "get",
+            "github",
+            "--remote",
+            "reports",
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+        ],
+    );
+}
+
+#[test]
+fn github_bundle_json_record_blocks_restore_fallback() {
+    let (_temp, root) = native_record_checkout();
+    assert_json_record_refused(
+        &root,
+        Server::start(study_release()),
+        &["restore", "--destination", "github:reports"],
+    );
+}
+
+#[test]
+fn github_bundle_json_record_blocks_producer_branch_fallback() {
+    let (_temp, root) = changed_registration();
+    let mut routes = study_release();
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    routes.insert(
+        "/repos/owner/repo/git/ref/heads/main".into(),
+        (
+            200,
+            format!(r#"{{"object":{{"type":"commit","sha":"{sha}"}}}}"#).into_bytes(),
+        ),
+    );
+    routes.insert(
+        format!("/repos/owner/repo/contents/_projr.yml?ref={sha}"),
+        (200, fs::read(root.join("_projr.yml")).unwrap()),
+    );
+    routes.insert(
+        format!("/repos/owner/repo/contents/.projr/builds/v1.2.4.json?ref={sha}"),
+        (200, study_record()),
+    );
+    assert_json_record_refused(
+        &root,
+        Server::start(routes),
+        &[
+            "get",
+            "github",
+            "--repo",
+            "owner/repo@main",
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+        ],
+    );
+}
+
 #[test]
 fn github_bundle_registered_get_selects_prefix_by_requested_version() {
     let (_temp, root) = changed_registration();
