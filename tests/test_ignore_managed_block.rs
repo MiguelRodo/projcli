@@ -387,12 +387,143 @@ fn git(root: &Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> 
 fn git_ignores_projr_local_configuration() {
     let temp = project(None);
     refresh(temp.path());
-    let Ok(status) = git(temp.path(), &["init", "--quiet"]) else {
+    assert_git_ignores(
+        temp.path(),
+        &["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"],
+    );
+}
+
+#[test]
+fn targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  raw-data: {path: ./inputs, ignore-git: true, ignore-rbuild: true}
+  raw-extra: {path: nested/./files, ignore-git: ignore, ignore-rbuild: ignore}
+  raw-literal: {path: './.inputs[1]', ignore-git: true, ignore-rbuild: true}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    assert_git_ignores(root, &["inputs/sample.csv", "nested/files/sample.csv"]);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    assert!(git.lines().any(|line| line == r".inputs\[1\]/**"), "{git}");
+    assert!(
+        rbuild.lines().any(|line| line == r"^\.inputs\[1\]$"),
+        "{rbuild}"
+    );
+    for path in ["inputs", "nested/files"] {
+        assert!(
+            git.lines().any(|rule| rule == format!("{path}/**")),
+            "{git}"
+        );
+        for rule in [format!("^{path}$"), format!("^{path}/$")] {
+            assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+        }
+    }
+}
+
+#[test]
+fn targeted_ignore_resolves_parent_components_for_git_and_rbuild() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::create_dir(root.join("work")).unwrap();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  raw-data: {path: work/../inputs, ignore-git: true, ignore-rbuild: true}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    assert_git_ignores(root, &["inputs/sample.csv"]);
+    assert!(git.lines().any(|line| line == "inputs/**"), "{git}");
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    for rule in ["^inputs$", "^inputs/$"] {
+        assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    let root = real.join("study");
+    fs::create_dir_all(&root).unwrap();
+    let alias = temp.path().join("linked");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    fs::create_dir(root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("linked")).unwrap();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:
+  raw-data: {{path: {}, ignore-git: true, ignore-rbuild: true}}
+  raw-extra: {{path: {}, ignore-git: true, ignore-rbuild: true}}
+  raw-linked: {{path: linked/inputs, ignore-git: true, ignore-rbuild: true}}
+",
+            serde_json::to_string(&alias.join("study/inputs")).unwrap(),
+            serde_json::to_string(&alias.join("external")).unwrap(),
+        ),
+    )
+    .unwrap();
+    let git = refresh(&root);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    assert!(!git.contains("external") && !rbuild.contains("external"));
+    assert!(git.lines().any(|rule| rule == "inputs/**"), "{git}");
+    fs::write(root.join("real/inputs/sample.csv"), "sample").unwrap();
+    assert_git_ignores(&root, &["inputs/sample.csv", "real/inputs/sample.csv"]);
+    assert!(git.lines().any(|rule| rule == "real/inputs/**"), "{git}");
+    for rule in [
+        "^inputs$",
+        "^inputs/$",
+        "^real/inputs$",
+        "^real/inputs/$",
+        "^linked/inputs$",
+        "^linked/inputs/$",
+    ] {
+        assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn targeted_ignore_rejects_trailing_line_breaks_before_either_write() {
+    for (path, git, rbuild) in [(r"inputs\n", true, false), (r"inputs\r", false, true)] {
+        let temp = project(Some("scratch/\n"));
+        let root = temp.path();
+        fs::write(root.join(".Rbuildignore"), "^scratch$\r\n").unwrap();
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                "directories:\n  raw-data: {{path: \"{path}\", ignore-git: {git}, ignore-rbuild: {rbuild}}}\n"
+            ),
+        )
+        .unwrap();
+        let output = init(root);
+        assert!(!output.status.success(), "{path}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("line break"));
+        assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\n");
+        assert_eq!(
+            fs::read(root.join(".Rbuildignore")).unwrap(),
+            b"^scratch$\r\n"
+        );
+    }
+}
+
+fn assert_git_ignores(root: &Path, paths: &[&str]) {
+    let Ok(status) = git(root, &["init", "--quiet"]) else {
         return; // Git is optional for this check.
     };
     assert!(status.success());
-    for ignored in ["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"] {
-        let status = git(temp.path(), &["check-ignore", "--quiet", ignored]).unwrap();
+    for ignored in paths {
+        let status = git(root, &["check-ignore", "--quiet", ignored]).unwrap();
         assert!(status.success(), "{ignored}");
     }
 }

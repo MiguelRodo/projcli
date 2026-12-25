@@ -53,8 +53,9 @@ command explains how R treats `!` even when it skips `.Rbuildignore`.
 
 Directory initialization and production builds update the managed ignore rules
 from the active configuration. In development source, a directory's
-[`ignore` setting](../configuration.qmd#directory-ignore) also accepts booleans,
-`ignore`, `no-ignore` and `manual`. Reading configuration (`proj yml read`) and looking up paths
+[automatic settings](../configuration.qmd#directory-ignore) include
+`ignore-git` and `ignore-rbuild` for independent control. Both accept booleans,
+`ignore`, `no-ignore` and `manual` and must agree with any general `ignore` rule. Reading configuration (`proj yml read`) and looking up paths
 leave ignore files unchanged. A preview does not refresh ignore rules, except
 that a build or preview writing the starter `_projr.yml` also seeds the starter
 lines and an empty managed block, as projr does.
@@ -70,6 +71,26 @@ parent folder with a projr configuration, else the current directory. See [proje
 
 These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
+Automatic directory rules skip `.` and resolve `..` from the project root.
+For example, `./inputs` and `work/../inputs` both produce rules for `inputs`.
+For both relative and absolute paths, projcli follows existing symlinks
+even when the input directory has yet to be created. If `linked` points to
+`real` in the checkout, both files use `real/inputs` for a raw directory
+configured as `linked/inputs`. When R exclusions are enabled, `.Rbuildignore`
+also excludes `linked/inputs` because R can list the same files through the
+link. This additional rule uses the configured path only when it is inside
+the checkout and contains no `..` components. Directories that resolve outside
+the project receive no rule.
+
+For a script group at `work/../source/l1`, a planned native report under
+`source/l1/unit` gets a Git rule such as `/source/l1/unit/report.html`.
+Setting `ignore-rbuild: false` keeps this Git default. Use `ignore-git: false`
+to suppress the group’s generated Git rules.
+
+Checked configuration queries
+keep the original spelling. If a generated rule contains a carriage return,
+newline or NUL byte, the refresh stops before updating either ignore file.
+
 Check manual patterns carefully, especially when keeping a file that a parent
 folder rule excludes.
 
