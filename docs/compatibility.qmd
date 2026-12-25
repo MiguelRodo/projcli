@@ -93,6 +93,43 @@ claim one.
   across checkouts or branches and producer previews remain separate comparisons.
   This fixture makes no change to managed write approvals or cleanup.
 
+## Manual lines in automatic ignore updates (development source)
+
+- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
+  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
+  with their original endings and skips identical writes. Automatic updates in
+  projcli now follow this approach so a rule refresh preserves user edits.
+  Both reject files containing NUL bytes and
+  [line breaks in generated rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L179-L182).
+- **Different.** projcli still generates its own rules and requires UTF-8.
+  It refuses a bare CR anywhere in `.gitignore` because Git can read the
+  entire generated block as one comment. The pinned writer can reuse a
+  bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
+  Both still accept bare CR in `.Rbuildignore`.
+  This supersedes the earlier LF-only limitation for automatic updates.
+  Manual add and remove commands are outside this change.
+- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
+  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
+  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
+  Before the fix, CI reproduced altered manual bytes on refresh and starter
+  seeding and rejected a first marker after the byte-order mark. Tests also
+  check unchanged modification times for both files, matching rule endings
+  and refusal of NUL bytes. CI passed the other ten managed block cases
+  and reproduced silent success on a CR-only `.gitignore`. The next CI run
+  passed the bare CR refusal and retention checks but reproduced a generated
+  rule containing CR and a lost blank separator in `.Rbuildignore`.
+  The expanded Unix test checks both files stay unchanged for paths containing
+  CR or LF, including an R-only rule. The separator test checks exact bytes
+  across two refreshes for both joins and deletion. Verification of these
+  corrections and a paired native run remain pending.
+- **Ponytail review.** The preview starter had a second LF-only writer.
+  Both paths now use the same guarded update. Seeding still leaves an
+  existing managed block alone. Checking each delimiter during that shared
+  scan also catches a bare CR after the first line without another file read.
+  Review found that incoming rules could introduce new line breaks and
+  adjacent CR and LF endings could merge. Validate both sets of generated
+  rules before the first update and preserve two endings at each join.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -650,8 +687,8 @@ claim one.
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
 - **Different (since the Zenodo slice).** Pinned reuse also requires the
-  recorded files to match the selected names. Extracted ZIPs have the
-  limitations described above under ordinary manifest file digests.
+  recorded files to match the `path`/`extract` selection, so changing either
+  with the same `sha256` downloads again. projr keeps the earlier files.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
@@ -1120,137 +1157,6 @@ remain blockers to production-safety claims; arbitrary external script effects
 are outside managed rollback. No mechanical edition upgrade or CAS redesign is
 claimed. This review uses the actual Ponytail full-mode skill to prioritize root
 causes and data-preservation checks over cosmetic rewriting.
-
-## Ordinary manifest file digests (development source)
-
-- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
-  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
-  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
-  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
-  files and `R/source.R:2002–2014,2079–2088` checks local files against
-  the relevant record. Get, restore and source now apply these checks.
-  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
-- **Different.** New projcli captures still use bare MD5. Publication
-  comparisons and CAS identities are unchanged. Tagged writes by projcli
-  and live providers remain unverified here.
-- **New CLI coverage.** Replay checks raw inputs before analysis and
-  compares outputs using the recorded format per file. A Git snapshot ID
-  alone can identify a bare MD5 list locally. Tagged lists need the manifest
-  from Git or an archive. URL and published Zenodo pins follow the same
-  file check as `R/source.R:1564–1577`, retaining remote, version and
-  selection checks. Zenodo still reads metadata.
-- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
-  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
-  a corrupt second payload with both destinations preserved, offline restore
-  and source, and refusal after local edits. `tests/test_source.rs` checks
-  the previous fetch's SHA-256 against both original and edited inputs when
-  the next archive uses bare MD5. A separate two-version local probe using
-  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
-  4 of 16 cases on `df10681` and all 16 after the change.
-- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
-  each read both producers' local archives (8/8). The separate explicit
-  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
-  snapshots unverified. Those runs predate the replay and pin changes.
-- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
-  as changed, an offline URL pin retried the download, and a published
-  Zenodo pin made an extra file request. Reused the existing per-file
-  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
-  entries. `test_real_git_publication` checks tagged replay, including
-  an input list recovered by its Git snapshot ID and a rejected hook edit.
-  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
-  records, local edits and metadata-only reuse with unchanged selection.
-- **Round 2 review.** On `755f13a`, narrowing a tagged Zenodo selection
-  with `extract: true` kept an unselected CSV. Replay tried GitHub when
-  only an older local version supplied Git's tagged list. Require exact
-  names when no ZIP is extracted. Check exact-version identities before
-  looking up a missing list by project ID, then use its per-file formats.
-  `test_source_zenodo` checks removal under sync-diff. `test_source_url`
-  checks that extracted ZIPs refresh with tagged digests and preserve bare
-  MD5 reuse. The record lacks ZIP identity, so changes between extracted
-  ZIP selections can still require `cue: always` with legacy records.
-  `test_real_git_publication` covers local v1.9.0 recovery for v2.0.0,
-  rejection of a conflicting v2.0.0 identity and the post-hook input check.
-  The six focused suites passed 130 tests (3 ignored), plus 48 doctests
-  (4 ignored) and all 16 cases of the separate archive probe. These
-  fixtures use local Git and loopback HTTP only.
-- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
-  member to a direct download named `data.csv` reused the member. A
-  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
-  list. Both regressions failed locally before the fixes. The direct
-  download check now uses the URL pin or Zenodo checksum alongside the
-  saved digest. The URL and Zenodo suites cover same-name switches,
-  matching pins and a fresh download when a tagged record lacks a
-  published checksum. `test_restore_get` verifies that a conflicting
-  exact ID stops installation, the earlier list keeps its exact CRLF
-  bytes and original ID, and both payload and metadata-only repairs
-  permit offline verification. `test_manifest_store` covers an existing
-  immutable list with conflicting bytes. Seven Linux suites passed 142
-  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
-  all 16 local archive probes.
-- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
-  fixture's temporary path through the `/var` symlink. The fixture now
-  resolves its physical root before writing the project manifest. The
-  path guard is unchanged. On Linux, `test_real_git_publication` passed
-  again (65 passed, 3 ignored) and the tagged replay passed separately
-  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
-- **Ponytail review (full).** Shared the selected download and checksum
-  between reuse and transfer, and reused the installer's archive lookup.
-  Repair checks an existing project ID under the restore claim, writes
-  the missing CSV without replacing a competing file and leaves the
-  index alone. No build lifecycle order changed. Live providers and
-  cross-platform runs remain unverified for these fixes.
-- **New restore safeguard (Ponytail review, full).** The initial integration
-  wrote missing lists before verifying every payload. A corrupt
-  second payload left both lists behind. The first list remained after a
-  denied second list write or a failed VERSION write. Restore now runs
-  repairs alongside recovered rows in the installer's final step, following
-  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
-  When only lists need repair, rollback tracks the exact list paths so it
-  can leave read-only indexes untouched. `test_restore_get` covers all
-  three failures, retry and offline reuse. Seven Linux suites passed 155
-  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
-  eight local restore checks. Equivalent native failure handling remains
-  unverified. Process interruption is outside the rollback guarantee.
-- **Round 4 review, new safeguards.** Ubuntu run `159943402784` on
-  combined `80feb2e` reproduced all four cases from `fe746e4`.
-  In `test_source_zenodo`, a repeated filename hid a removed selection.
-  The parser now rejects repeats before lookup. In `test_restore_get`,
-  a first restore re-encoded a CRLF list and the second restore rejected
-  its new ID. The writer now preserves indexed bytes and rollback tracks
-  the exact list path. A producer with only the ID can use an agreed
-  exact archive list to verify its own files. A legacy archive can supply
-  an earlier payload matching the canonical ID. Both cases previously
-  failed with no matching files. The exact-version disagreement check
-  still precedes fallback. The tests also cover offline repeats and
-  a denied VERSION write. Post-fix verification and equivalent native
-  behavior on these edge cases remain pending against the 0.27.0 pin above.
-- **Round 5 review (new regression).** Ubuntu run `159957263376` on
-  `0b304fd` reproduced a failure in `test_restore_get` only when the
-  checkout lacked its shared list. The archive supplied the v1.2.3 list
-  but only the checkout linked that ID to the v1.2.2 data. The shared reader
-  now retains matching index versions through the requested version even
-  without a list. Ponytail review confirmed that both cases use the same
-  ordering and cutoff, with exact source agreement still checked before
-  recovery. The fixture checks restored data, unchanged manifest bytes and
-  an offline repeat. Post-fix tests and native parity for this split with
-  projr 0.27.0 at the pin above remain unverified.
-- **Ponytail review, round 7.** In CI run `159987528677`, both partial archive
-  records in `test_source` incorrectly returned `pinned` without fetching
-  `sub/notes.txt`. CI run `159994109388` reproduced both failures and
-  confirmed that `sync-diff` with `--conflict remote` deleted `local.csv`
-  while expanding a restricted receiver. The full tagged record worked
-  offline in both runs. Review found that both pin checks and the sync
-  deletion plan need the same restriction, so the reader records it once.
-  Following the projr 0.27.0 pin above (`R/source-select.R:204–211` and
-  `R/source.R:629–640,1241–1250,1564–1577`), a non-null `selection` or
-  `receiver` rules out whole-label pin reuse and sync deletions for this
-  fetch. Keep per-file evidence for conflict checks. The `if-empty` cue
-  still checks local presence. This change adds no selection syntax or
-  producer identity checks. Post-fix verification awaits CI.
-- **Ponytail review (full).** Found that comparing digest strings directly
-  when a producer changes algorithms would report a false conflict. Recheck
-  touched files with the prior algorithm only when it differs. Reuse the
-  guarded inventory walker, its streaming buffer and the existing installer.
 
 ## Active configuration and unsupported fields (prepared change)
 
@@ -6541,16 +6447,6 @@ main on 28 November, checked with the commits API), static source:
   `sample-N/data` found 33 distinct parents including the relative root.
   The revised rule collects zero without deletions and the same 33 with
   one obsolete file. This model measures no runtime performance.
-- **Ponytail review, round 6.** The round 3 shortcut missed existing empty
-  parents. Only a missing destination can skip the grouped parent checks
-  when there are no deletions. A write could also overwrite a local edit
-  under a different spelling. The shared installer now checks the exact
-  filename by binary search in the sorted inventory before replacing a file.
-  This is a Rust safeguard beyond the pinned projr comparison.
-  Before the fix, `download_missing_preserves_an_edited_file_with_different_case`
-  and `restore_refuses_a_native_alias_of_an_empty_parent_without_deletions`
-  failed on macOS and Windows. The Linux case-sensitive controls passed.
-  Verification of the fix awaits CI.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
