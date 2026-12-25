@@ -697,6 +697,49 @@ fn invalid_recorded_local_path_cannot_select_the_default_archive() {
     }
 }
 
+fn active_archive(remote: serde_json::Value) -> tempfile::TempDir {
+    let temp = project();
+    let root = temp.path();
+    fs::rename(root.join("archives/v1.10.0"), root.join("_archive")).unwrap();
+    let config = json!({
+        "directories":{"raw-data":{"path":"input"}},
+        "remotes":{"local":{"arch":remote}}
+    });
+    fs::write(root.join("_projr.yml"), config.to_string()).unwrap();
+    temp
+}
+
+#[test]
+fn invalid_active_local_path_cannot_select_the_default_archive() {
+    let temp = active_archive(json!({"path":["broken"]}));
+    assert_named_overwrite_refused(temp.path());
+}
+
+#[test]
+fn invalid_active_local_structure_cannot_select_the_default_archive() {
+    let temp = active_archive(json!({"structure":46}));
+    assert_named_overwrite_refused(temp.path());
+}
+
+#[test]
+fn invalid_active_local_append_cannot_select_the_default_archive() {
+    let temp = active_archive(json!({"path-append-label":"nope"}));
+    assert_named_overwrite_refused(temp.path());
+}
+
+#[test]
+fn active_local_defaults_accept_null_and_empty_registrations() {
+    for remote in [json!(null), json!({})] {
+        let temp = active_archive(remote);
+        let root = temp.path();
+        installed(
+            named_overwrite(root, "out"),
+            &root.join("out/raw-data/file.txt"),
+            "v1.10.0",
+        );
+    }
+}
+
 fn assert_named_overwrite_refused(root: &Path) {
     let file = root.join("out/raw-data/file.txt");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
