@@ -38,6 +38,8 @@ recovered snapshots, repairing missing lists and writing any missing
 `VERSION` and synchronized `DESCRIPTION`. A failure during those writes
 rolls back the inputs and
 affected metadata while leaving unrelated manifest entries in place.
+This includes errors inspecting provisional indexes or verifying existing
+snapshot lists. Only a successful metadata write releases the originals.
 
 ## The three stages
 

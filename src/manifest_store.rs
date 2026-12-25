@@ -401,13 +401,16 @@ fn index_directories(store: &Utf8Path) -> anyhow::Result<Vec<(String, Utf8PathBu
             continue;
         }
         let index = path.join(INDEX);
-        if fs::symlink_metadata(&index).is_ok() {
-            let name = path
-                .file_name()
-                .context("Manifest directory has no name")?
-                .to_owned();
-            directories.push((name, index));
+        match fs::symlink_metadata(&index) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Cannot inspect manifest index {index}"));
+            }
+            Ok(_) => {}
         }
+        let name = path.file_name().context("Manifest directory has no name")?;
+        directories.push((name.to_owned(), index));
     }
     directories.sort();
     Ok(directories)

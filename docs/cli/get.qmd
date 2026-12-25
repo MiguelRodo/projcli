@@ -111,7 +111,12 @@ lists added by the failed restore and brings back files removed by `--clear`.
 Rollback leaves unrelated manifest files in place, even inside a label
 directory that restore updates. If a legacy import was in progress, rollback
 also restores the provisional indexes it discarded.
+An unreadable provisional index stops the import. Restore checks that
+an existing file list matches the expected CSV bytes before reusing it.
+A mismatch leaves the file list untouched and triggers rollback.
 If recovery itself fails, check the reported backup paths before retrying.
+On Unix, the CLI requests mode 0700 for the recovery folder, including
+when it retains a backup for manual recovery.
 
 Restore and get also reject destinations at or below the project's `VERSION`
 and `DESCRIPTION` paths, including case variants. This check runs before
