@@ -7173,3 +7173,36 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   temporary parent on that revision. It now resolves the parent first.
   The focused Linux rerun, native comparison and macOS rerun are pending
   at this commit. No released or installed binary changed.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
