@@ -1603,10 +1603,11 @@ template expansion when its recorded address settings still match. An omitted
 GitHub repository follows the current origin. Historical `get` and `restore`
 lookups retain their own rules.
 For local archive targets, source, get and replay treat a leading `~/` as
-literal under the producer root when the selected projcli attempt supplies
-a build UUID. Without that UUID, including projr BUILDLOG history, `~` and
-`~/` require an absolute `HOME`. The same location governs reads and
-overlap checks.
+literal under the producer root only when the selected projcli attempt
+records that local title and expanded path. Otherwise, including projr
+BUILDLOG history, `~` and `~/` require an absolute `HOME`. The same location
+governs reads and overlap checks. Before managed writes, source preflight
+rejects symlinks along the archive base even when fetching skips every label.
 
 Before reusing pins or staging source files, the planner checks every selected
 raw destination against every selected local archive. Equal paths and nesting

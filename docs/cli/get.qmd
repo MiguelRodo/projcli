@@ -149,8 +149,9 @@ Without `--label`, the labels recorded for the build are copied. Without
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
   recorded destinations. A local archive path beginning with `~/` stays
-  literal under the producer root for a projcli attempt with a build UUID.
-  With projr history, `~/` expands using an absolute `HOME`.
+  literal under the producer root only when the projcli attempt records
+  that local title and expanded path. Otherwise `~/` expands using an
+  absolute `HOME`.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.

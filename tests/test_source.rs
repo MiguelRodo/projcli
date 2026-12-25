@@ -778,7 +778,7 @@ fn skipped_source_protects_directories_traversed_by_the_archive_symlink() {
     let result = proj(&root, &["build"]);
     assert_eq!(files(&alias), files(&store));
     let error = failure(result);
-    assert!(error.contains("overlap local archives"), "{error}");
+    assert!(error.contains("symlink"), "{error}");
     assert!(!root.join("seen.txt").exists());
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
 }

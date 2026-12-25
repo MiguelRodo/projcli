@@ -798,10 +798,16 @@ claim one.
   test found an empty archive after the second build. Pre-clear removed the
   producer's literal `~/saved/@uuid` while the guard checked under `HOME`.
   Source, get and replay now share the path rule from #336 at `5c7be3c8`.
-  A projcli attempt UUID selects literal paths. Without it the reader follows
-  [projr home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
-  and requires an absolute `HOME` for home-relative paths. Post-fix runtime
-  verification is pending.
+  The initial rule used the attempt UUID alone to select literal paths.
+  Otherwise the reader follows [projr home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  and requires an absolute `HOME` for home-relative paths.
+- **Ponytail review, round 12.** On `4bdee2a1` a second source-only build
+  failed to find the home archive's manifest. The Unix skipped-fetch fixture
+  also lost access through a link traversing a cleared output. The reader
+  now checks both title and expanded path against the projcli destination
+  before treating a tilde as literal. Source preflight applies the manifest
+  reader's link guard to the archive base before managed writes. Post-fix
+  runs of both `test_source` regressions and the round 11 control are pending.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped

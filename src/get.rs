@@ -2190,9 +2190,14 @@ fn expand_home(path: &str) -> Result<Utf8PathBuf> {
 }
 
 impl Record {
-    /// Anchor a read at the producer. A projcli attempt stores literal paths.
-    pub(crate) fn local_path(&self, root: &Utf8Path, target: &str) -> Result<Utf8PathBuf> {
-        if self.uuid.is_some() {
+    /// Only a matching projcli destination proves a leading tilde was literal.
+    pub(crate) fn local_path(
+        &self,
+        root: &Utf8Path,
+        title: &str,
+        target: &str,
+    ) -> Result<Utf8PathBuf> {
+        if self.uuid.is_some() && self.local.get(title).is_some_and(|path| path == target) {
             Ok(root.join(target))
         } else {
             Ok(root.join(expand_home(target)?))
@@ -2210,18 +2215,21 @@ fn remote_target(
     title: &str,
     view: Option<&RemoteView>,
     producer: &Producer,
+    use_recorded: bool,
     version: Option<&str>,
     optional: bool,
 ) -> Result<Option<(String, Option<String>)>> {
-    match provider {
-        Provider::Github => {
-            if let Some((repository, tag)) = producer.record.github.get(title) {
-                return Ok(Some((tag.clone(), repository.clone())));
+    if use_recorded {
+        match provider {
+            Provider::Github => {
+                if let Some((repository, tag)) = producer.record.github.get(title) {
+                    return Ok(Some((tag.clone(), repository.clone())));
+                }
             }
-        }
-        Provider::Local => {
-            if let Some(path) = producer.record.local.get(title) {
-                return Ok(Some((path.clone(), None)));
+            Provider::Local => {
+                if let Some(path) = producer.record.local.get(title) {
+                    return Ok(Some((path.clone(), None)));
+                }
             }
         }
     }
@@ -2386,13 +2394,14 @@ pub(crate) fn replay_local_archives(
             &title,
             view.as_ref(),
             &producer,
+            true,
             Some(version),
             true,
         )?
         else {
             continue;
         };
-        let path = producer.record.local_path(producer_root, &target)?;
+        let path = producer.record.local_path(producer_root, &title, &target)?;
         sources.push(local_source(
             format!("local:{title}"),
             path,
@@ -2492,9 +2501,9 @@ impl Producer {
         let (target, recorded_repository) = address;
         match provider {
             Provider::Local => {
-                let base = self
-                    .record
-                    .local_path(self.root.as_deref().unwrap_or(root), &target)?;
+                let base =
+                    self.record
+                        .local_path(self.root.as_deref().unwrap_or(root), title, &target)?;
                 Ok(Archive::Local {
                     base,
                     archive: view.archive,
@@ -2552,7 +2561,7 @@ pub(crate) fn source_archive(
     optional: bool,
 ) -> Result<Option<Archive>> {
     let profiles = crate::run_context::select_profiles(profile, root)?;
-    let mut producer = local_producer(root, Some(&profiles.join(",")), None)?;
+    let producer = local_producer(root, Some(&profiles.join(",")), None)?;
     let view = remote_view(&producer.yml, provider_key, title)
         .with_context(|| format!("Unknown {provider_key} remote: {title}"))?;
     let previous = producer
@@ -2560,18 +2569,19 @@ pub(crate) fn source_archive(
         .yml
         .as_ref()
         .and_then(|yml| remote_view(yml, provider_key, title));
-    let provider = if provider_key == "local" {
-        if previous.is_none_or(|old| old.path != view.path) {
-            producer.record.local.remove(title);
-        }
-        Provider::Local
+    // Keep the recorded path for comparison even when expanding the active template.
+    let (provider, use_recorded) = if provider_key == "local" {
+        (
+            Provider::Local,
+            previous.is_some_and(|old| old.path == view.path),
+        )
     } else {
-        if previous.is_none_or(|old| {
-            old.repo != view.repo || old.tag != view.tag || old.title != view.title
-        }) {
-            producer.record.github.remove(title);
-        }
-        Provider::Github
+        (
+            Provider::Github,
+            previous.is_some_and(|old| {
+                old.repo == view.repo && old.tag == view.tag && old.title == view.title
+            }),
+        )
     };
     // An omitted GitHub repo follows the checkout's current origin, even when
     // a previous build supplies the tag.
@@ -2580,6 +2590,7 @@ pub(crate) fn source_archive(
         title,
         Some(&view),
         &producer,
+        use_recorded,
         producer.version.as_deref(),
         optional,
     )?
@@ -2737,6 +2748,7 @@ pub(crate) fn resolve(
                 &title,
                 view.as_ref(),
                 &producer,
+                true,
                 version.as_deref().or(producer.version.as_deref()),
                 direct_source,
             )?,

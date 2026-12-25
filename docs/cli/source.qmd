@@ -121,10 +121,12 @@ before hooks. A missing template value such as an unrecorded `@uuid` can
 remain unresolved until a fetch is needed.
 
 For example, a projcli build that publishes to `~/saved/@uuid` creates a
-literal `~` directory under the project. When that attempt supplies the
-UUID, setting the output to `~/saved` would put the archive at risk. The
-build refuses this overlap even with populated inputs. For projr history,
-`~/` resolves under the absolute `HOME` directory.
+literal `~` directory under the project. When the recorded local title and
+expanded path match, the build refuses an output at `~/saved` even with
+populated inputs. A build that only reads this archive supplies no such
+destination evidence. Without a match, `~/` resolves under the absolute
+`HOME` directory. Keep symlinks out of the archive base path. A build could
+otherwise clear a directory needed to follow a link during the next fetch.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
