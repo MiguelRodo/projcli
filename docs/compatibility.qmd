@@ -6309,6 +6309,16 @@ main on 28 November, checked with the commits API), static source:
   `sample-N/data` found 33 distinct parents including the relative root.
   The revised rule collects zero without deletions and the same 33 with
   one obsolete file. This model measures no runtime performance.
+- **Ponytail review, round 6.** The round 3 shortcut missed existing empty
+  parents. Only a missing destination can skip the grouped parent checks
+  when there are no deletions. A write could also overwrite a local edit
+  under a different spelling. The shared installer now checks the exact
+  filename by binary search in the sorted inventory before replacing a file.
+  This is a Rust safeguard beyond the pinned projr comparison.
+  Before the fix, `download_missing_preserves_an_edited_file_with_different_case`
+  and `restore_refuses_a_native_alias_of_an_empty_parent_without_deletions`
+  failed on macOS and Windows. The Linux case-sensitive controls passed.
+  Verification of the fix awaits CI.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,

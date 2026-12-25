@@ -949,7 +949,6 @@ fn create_dirs(path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
 /// Applies stage number `position` to `path`: deletions first, then writes. A
 /// local file is moved aside before it is overwritten or deleted.
 fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
-    create_dirs(path, changes)?;
     let base = Utf8Path::from_path(stage.directory.path()).context("Staging path must be UTF-8")?;
     let set_aside = |name: &str, changes: &mut Vec<Change>| -> Result<()> {
         let target = path.join(name);
@@ -970,7 +969,8 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
     };
     // Keep parents needed by incoming files, even when deletion of the
     // last old file temporarily leaves a private directory empty.
-    let parents: HashSet<_> = if stage.delete.is_empty() {
+    // Even without deletions, existing empty folders can alias incoming parents.
+    let parents: HashSet<_> = if stage.delete.is_empty() && missing(path)? {
         HashSet::new()
     } else {
         stage
@@ -1029,6 +1029,7 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
             }
         }
     }
+    create_dirs(path, changes)?;
     for name in &stage.delete {
         set_aside(name, changes)?;
         // Move empty parents too. Recreating them on rollback can expose
@@ -1049,7 +1050,17 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         create_dirs(target.parent().context("Invalid file path")?, changes)?;
         crate::path_safety::resolve_path(target.as_std_path(), true)?;
         if !missing(&target)? {
-            refuse_directory_overwrite(&target)?;
+            if fs::symlink_metadata(&target)?.is_dir() {
+                refuse_directory_overwrite(&target)?;
+            } else {
+                anyhow::ensure!(
+                    stage
+                        .existing
+                        .binary_search_by(|(file, _)| file.cmp(name))
+                        .is_ok(),
+                    "Ambiguous native filesystem alias in store destination: {target}"
+                );
+            }
             set_aside(name, changes)?;
         }
         fs::rename(new.join(name), &target).with_context(|| format!("Cannot install {target}"))?;

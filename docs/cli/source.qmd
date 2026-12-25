@@ -50,6 +50,9 @@ are downloaded into private staging and checked against that build's
 [per-file digests](get.qmd). Development source keeps the recorded tags
 in the fetch record and checks them on offline reuse. When a producer changes
 algorithms, local edits are checked against the previous fetch's algorithm.
+On case-insensitive volumes, if a planned write of `data.csv` would replace
+a local `Data.csv`, the fetch stops and keeps the local file. This applies
+even to `download-missing`.
 
 In development source, a pin such as `--version 1.2.4` selects the producer
 build. A fixed archive path works even if the consumer's VERSION is malformed.

@@ -195,10 +195,11 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   be moved back is kept and its staging folder reported. In development
   source, the CLI requests mode 0700 on Unix when creating staging folders
   and the temporary folder for ZIP extraction. A folder
-  needed for incoming files keeps its permissions. Before deleting files,
-  the CLI rejects a parent name that resolves to an existing folder under
-  a different spelling, such as `Private` and `private` on a case-insensitive
-  volume. Other folders emptied by deletions move aside so rollback
+  needed for incoming files keeps its permissions. The CLI checks existing
+  parent names even if the folder is empty and no files will be deleted.
+  It refuses to write through another spelling of an existing parent or
+  replace a file under another spelling, such as `Data.csv` and `data.csv`
+  on a case-insensitive volume. Other folders emptied by deletions move aside so rollback
   restores the originals. If a folder cannot be restored, its files stay
   in the reported staging folder. Restore the folder with its original
   permissions before moving those files back.
