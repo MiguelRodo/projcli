@@ -957,7 +957,6 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
-        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -1439,7 +1438,7 @@ pub fn build_project_with_policies(
                 }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                let sources = crate::source::install(project_root, source_plan)?;
+                let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 for hooks in [&hooks_config.pre, &hooks_config.both]
                     .into_iter()
@@ -1955,7 +1954,7 @@ pub fn build_project_with_policies(
                 backup.restore_result(finish)
             } else {
                 match finish {
-                    Ok(()) => backup.discard(),
+                    Ok(()) => Ok(()),
                     Err(error) => Err(backup.restore(error)),
                 }
             };
@@ -2022,22 +2021,14 @@ pub fn build_project_with_policies(
             let version_tag =
                 (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
             let publication = (|| -> anyhow::Result<()> {
-                // Once disposal starts, the backup may be incomplete. Keep the local
-                // release on failure and never proceed to staging or sending.
-                let mut begin_distribution = || -> anyhow::Result<()> {
-                    if let Some(backup) = publication_backup.take() {
-                        distribution_started = true;
-                        backup.discard()?;
-                    }
-                    Ok(())
-                };
                 let mut committed_transition = None;
                 if commit_first {
                     if let Some(target) = &push_target {
                         crate::git::validate_push_target_in(project_root, &environment, target)?;
                     }
                     log.seal_git_with_plan(&plan)?;
-                    begin_distribution()?;
+                    distribution_started = true;
+                    drop(publication_backup.take());
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2205,7 +2196,8 @@ pub fn build_project_with_policies(
                         ordinary.len(),
                         |pending| {
                             if !ordinary.is_empty() {
-                                begin_distribution()?;
+                                distribution_started = true;
+                                drop(publication_backup.take());
                             }
                             crate::publication::publish_local(
                                 project_root,
@@ -2223,7 +2215,8 @@ pub fn build_project_with_policies(
                         github.len(),
                         |_| {
                             if !github.is_empty() {
-                                begin_distribution()?;
+                                distribution_started = true;
+                                drop(publication_backup.take());
                             }
                             crate::github_publication::publish(
                                 project_root,
@@ -2249,7 +2242,8 @@ pub fn build_project_with_policies(
                                 "cas",
                                 1,
                                 |_| {
-                                    begin_distribution()?;
+                                    distribution_started = true;
+                                    drop(publication_backup.take());
                                     crate::cas::ingest_directory(
                                         project_root,
                                         &remote.path,
@@ -2273,7 +2267,8 @@ pub fn build_project_with_policies(
                         crate::cas_remote::provider(target),
                         1,
                         |_| {
-                            begin_distribution()?;
+                            distribution_started = true;
+                            drop(publication_backup.take());
                             crate::cas_remote::publish(
                                 project_root,
                                 target,
@@ -2290,7 +2285,8 @@ pub fn build_project_with_policies(
                         "xet_local",
                         1,
                         |_| {
-                            begin_distribution()?;
+                            distribution_started = true;
+                            drop(publication_backup.take());
                             crate::xet_remote::publish(
                                 project_root,
                                 target,
@@ -2306,7 +2302,8 @@ pub fn build_project_with_policies(
                         "xet_github",
                         1,
                         |_| {
-                            begin_distribution()?;
+                            distribution_started = true;
+                            drop(publication_backup.take());
                             crate::configured_xet_github::publish(
                                 project_root,
                                 target,
@@ -2322,7 +2319,8 @@ pub fn build_project_with_policies(
                         "cas_github",
                         1,
                         |_| {
-                            begin_distribution()?;
+                            distribution_started = true;
+                            drop(publication_backup.take());
                             crate::configured_cas_github::publish(
                                 project_root,
                                 target,
@@ -2337,7 +2335,8 @@ pub fn build_project_with_policies(
                     committed_transition
                 } else if config.git.commit {
                     log.seal_git()?;
-                    begin_distribution()?;
+                    distribution_started = true;
+                    drop(publication_backup.take());
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2411,7 +2410,7 @@ pub fn build_project_with_policies(
         })();
         if let Some(backup) = publication_backup {
             return match publication_result {
-                Ok(()) => backup.discard(),
+                Ok(()) => Ok(()),
                 Err(error) => Err(backup.restore(error)),
             };
         }
@@ -3547,7 +3546,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
+rev-parse) exit 0 ;;
 config)
  for key do :; done
  case "$key" in

@@ -249,8 +249,7 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits. The project must
-be inside the selected Git worktree at preflight and staging. No-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -273,12 +272,6 @@ Restore exact captured bytes/presence on both success and failure; restoration
 failure makes preview fail and reports retained recovery data when available.
 Declared cache is disposable and excluded from recovery; preview/cache artifacts
 remain there. No Git/publication operations execute in preview.
-
-In development source, the build enters publication by discarding the
-private recovery copy before staging or sending. If cleanup fails, the build
-stops and preserves the local release because the backup may be incomplete.
-Successful recovery also removes its copy and reports cleanup errors alongside
-any original failure. Failed restoration still retains available recovery data.
 
 Recovery uses private temporary storage outside project cache. Unsafe linked or
 overlapping recovery paths fail before analysis; file-based/worktree VCS pointers
@@ -625,13 +618,9 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging.
-The build also excludes its exact temporary child context from whole-repository
-staging, including when the temporary directory is beside a nested project.
-Unix builds also exclude paths with the same generated filename, device and
-inode, including a second mount of the temporary directory. Other platforms
-compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes only reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
+existing whole-repository staging scope. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -1300,7 +1289,10 @@ selected Rscript. Package installation is outside project rollback.
 ## Script source groups (candidate)
 
 A configured scripts or scripts-<name> resource is a source, never an output or
-cache. build.scripts may select its name, a project-relative directory, source
+cache. Development source excludes these labels from production inventory and
+automatic publication. An explicit hash setting or a request to publish one of
+these labels fails before hooks. Selected source evidence remains separate.
+build.scripts may select its name, a project-relative directory, source
 files, or globs. Directories recurse; patterns expand lexically in include order,
 duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;
 **/*.R includes current and nested files. Data and assets are not executed.
@@ -1497,8 +1489,6 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
-  After installation, projcli removes the fetch plan's private downloads.
-  Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   MD5s): a file the fetch would overwrite or delete that differs from the last
