@@ -25,7 +25,10 @@ use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+};
 
 /// A snapshot's files: sorted `(path, md5)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
@@ -951,32 +954,58 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
     };
     // Keep parents needed by incoming files, even when deletion of the
     // last old file temporarily leaves a private directory empty.
-    let parents: std::collections::HashSet<_> = stage
+    let parents: HashSet<_> = stage
         .write
         .iter()
         .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
         .collect();
     if !stage.delete.is_empty() && !parents.is_empty() {
         // The rechecked inventory already supplies exact native spellings.
-        let known: std::collections::HashSet<_> = stage
+        let known: HashSet<_> = stage
             .existing
             .iter()
             .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
             .collect();
+        // Every ancestor is already in parents. Check each unknown existing
+        // component against one listing shared by all its siblings.
+        let mut siblings = HashMap::<_, HashSet<_>>::new();
         for parent in parents.difference(&known) {
+            let Some(name) = parent.file_name() else {
+                continue;
+            };
+            let mut target = path.join(parent);
             // A missing parent cannot alias a native entry. Mirror writes
             // may also replace a file blocking this path.
-            match fs::symlink_metadata(path.join(parent)) {
-                Ok(_) => crate::path_safety::validate_native_names(path, parent.as_str(), true)?,
+            match fs::symlink_metadata(&target) {
+                Ok(_) => {
+                    target.pop();
+                    siblings.entry(target).or_default().insert(name);
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                     ) => {}
                 Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("Cannot inspect {}", path.join(parent)));
+                    return Err(error).with_context(|| format!("Cannot inspect {target}"));
                 }
+            }
+        }
+        for (directory, mut names) in siblings {
+            for entry in fs::read_dir(&directory)
+                .with_context(|| format!("Cannot inspect native names at {directory}"))?
+            {
+                let entry =
+                    entry.with_context(|| format!("Cannot read native name at {directory}"))?;
+                if let Some(name) = entry.file_name().to_str() {
+                    names.remove(name);
+                }
+            }
+            if let Some(alias) = names.into_iter().next() {
+                anyhow::bail!(
+                    "Ambiguous native filesystem alias in store destination: {}",
+                    directory.join(alias)
+                );
             }
         }
     }
