@@ -337,6 +337,16 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
             }
             _ => {}
         }
+        // Rollback must remove the archive's actual list even when its spelling differs.
+        if store == "partial" {
+            let remote = Utf8Path::from_path(&root).unwrap().join("store/manifests");
+            let bytes = format!(
+                "fn,hash\r\ndata.csv,md5:{:x}\r\nsub/notes.txt,md5:{:x}\r\n",
+                md5::compute(b"abc"),
+                md5::compute(b"nested")
+            );
+            replace_list(&remote, "raw-data", &bytes);
+        }
         if store == "importing" {
             fs::write(manifests.join("FORMAT"), "importing\n").unwrap();
             fs::write(manifests.join(".gitattributes"), "user rule\n").unwrap();
@@ -839,6 +849,21 @@ fn get_local_copies_verified_directories_from_another_analysis() {
         files(&remote_out.join("raw-data")),
         files(&root.join("input"))
     );
+
+    // Only the producer has the payload and only its archive has the tagged list.
+    let producer = Utf8Path::from_path(&root).unwrap();
+    let bytes = format!(
+        "fn,hash\r\nresult.txt,sha256:{}\r\n",
+        proj::manifest_store::sha256_hex(b"first")
+    );
+    let list = replace_list(&producer.join(".projr/manifests"), "output", &bytes);
+    fs::remove_file(&list).unwrap();
+    replace_list(&producer.join("store/manifests"), "output", &bytes);
+    fs::remove_dir_all(root.join("store/output/v1.2.4")).unwrap();
+    fs::remove_dir_all(out.join("output")).unwrap();
+    success(get(&[]));
+    assert_eq!(files(&out.join("output")), files(&root.join("results")));
+    assert!(!list.exists());
 }
 
 #[test]
@@ -2316,6 +2341,79 @@ fn tagged_snapshots_verify_each_file_before_install_and_on_offline_reuse() {
     assert_eq!(fs::read(root.join("input/n.csv")).unwrap(), b"edited");
 }
 
+// A valid alternate CSV spelling has its own ID. Re-encoding it would change history.
+fn replace_list(store: &Utf8Path, label: &str, bytes: &str) -> Utf8PathBuf {
+    let mut index = proj::manifest_store::read_index(store, Some(label)).unwrap();
+    assert_eq!(index.len(), 1);
+    fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+    index[0].snapshot = proj::manifest_store::sha256_hex(bytes.as_bytes());
+    fs::write(
+        store.join(label).join("versions.csv"),
+        proj::manifest_store::encode_index(&index),
+    )
+    .unwrap();
+    let list = store.join(proj::manifest_store::snapshot_path(&index[0]));
+    fs::write(&list, bytes).unwrap();
+    list
+}
+
+fn tagged_row(version: &str) -> proj::manifest::ManifestRow {
+    proj::manifest::ManifestRow {
+        label: "raw-data".into(),
+        r#fn: "data.csv".into(),
+        version: version.into(),
+        hash: format!("sha256:{}", proj::manifest_store::sha256_hex(b"restored")),
+    }
+}
+
+#[test]
+fn first_restore_preserves_exact_archive_list_for_a_second_restore() {
+    let (_temp, root) = project("store");
+    let archive = Utf8Path::from_path(&root).unwrap().join("store");
+    let remote = archive.join("manifests");
+    let payload = archive.join("raw-data/v1.2.3");
+    fs::create_dir_all(&payload).unwrap();
+    fs::write(payload.join("data.csv"), b"restored").unwrap();
+    let row = tagged_row("v1.2.3");
+    let bytes = format!("fn,hash\r\ndata.csv,{}\r\n", row.hash);
+    proj::manifest_store::write(&remote, &[row], None, false).unwrap();
+    let list = replace_list(&remote, "raw-data", &bytes);
+    let restore = ["restore", "--destination", "local:arch", "--clear"];
+    success(proj(&root, &restore));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"restored");
+    fs::remove_dir_all(root.join("input")).unwrap();
+    success(proj(&root, &restore));
+    assert_eq!(files(&root.join("input")), files(payload.as_std_path()));
+    let local = root
+        .join(".projr/manifests/raw-data")
+        .join(list.file_name().unwrap());
+    assert_eq!(fs::read(local).unwrap(), bytes.as_bytes());
+    fs::rename(archive, root.join("offline")).unwrap();
+    success(proj(&root, &restore));
+}
+
+#[test]
+fn earlier_legacy_archive_supplies_tagged_list_and_payload() {
+    let (_temp, root) = project("store");
+    let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");
+    let archive = Utf8Path::from_path(&root).unwrap().join("store");
+    let older = archive.join("raw-data/v1.9.0");
+    fs::create_dir_all(&older).unwrap();
+    fs::write(older.join("data.csv"), b"restored").unwrap();
+    fs::write(root.join("VERSION"), "v2.0.0\n").unwrap();
+    proj::manifest::write(&archive.join("manifest.csv"), &[tagged_row("v1.9.0")]).unwrap();
+    proj::manifest_store::write(&store, &[tagged_row("v2.0.0")], None, false).unwrap();
+    let original = files(store.as_std_path());
+    let index = proj::manifest_store::read_index(&store, Some("raw-data")).unwrap();
+    fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+    let restore = ["restore", "--destination", "local:arch", "--clear"];
+    success(proj(&root, &restore));
+    assert_eq!(files(&root.join("input")), files(older.as_std_path()));
+    assert_eq!(files(store.as_std_path()), original);
+    fs::rename(archive, root.join("offline")).unwrap();
+    success(proj(&root, &restore));
+}
+
 #[test]
 fn tagged_list_from_earlier_archive_repairs_only_the_missing_project_snapshot() {
     let (_temp, root) = project("store");
@@ -2326,40 +2424,24 @@ fn tagged_list_from_earlier_archive_repairs_only_the_missing_project_snapshot() 
     fs::create_dir_all(&older).unwrap();
     fs::write(root.join("VERSION"), "v2.0.0\n").unwrap();
     fs::write(older.join("data.csv"), "restored").unwrap();
-    let row = |version: &str| proj::manifest::ManifestRow {
-        label: "raw-data".into(),
-        r#fn: "data.csv".into(),
-        version: version.into(),
-        hash: format!("sha256:{}", proj::manifest_store::sha256_hex(b"restored")),
-    };
-    proj::manifest_store::write(&project, &[row("v2.0.0")], None, false).unwrap();
-    proj::manifest_store::write(&archive.join("manifests"), &[row("v1.9.0")], None, false).unwrap();
-    // A valid alternate CSV spelling has its own ID. Re-encoding it would change history.
-    let bytes = format!("fn,hash\r\ndata.csv,{}\r\n", row("v2.0.0").hash);
-    let id = proj::manifest_store::sha256_hex(bytes.as_bytes());
+    proj::manifest_store::write(&project, &[tagged_row("v2.0.0")], None, false).unwrap();
+    proj::manifest_store::write(
+        &archive.join("manifests"),
+        &[tagged_row("v1.9.0")],
+        None,
+        false,
+    )
+    .unwrap();
+    let bytes = format!("fn,hash\r\ndata.csv,{}\r\n", tagged_row("v2.0.0").hash);
     let remote = archive.join("manifests");
-    for store in [&project, &remote] {
-        let mut index = proj::manifest_store::read_index(store, Some("raw-data")).unwrap();
-        fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
-        index[0].snapshot = id.clone();
-        fs::write(
-            store.join("raw-data/versions.csv"),
-            proj::manifest_store::encode_index(&index),
-        )
-        .unwrap();
-        fs::write(
-            store.join(proj::manifest_store::snapshot_path(&index[0])),
-            &bytes,
-        )
-        .unwrap();
-    }
-    let missing = project.join(format!("raw-data/files-{id}.csv"));
+    let missing = replace_list(&project, "raw-data", &bytes);
+    replace_list(&remote, "raw-data", &bytes);
     let original = files(project.as_std_path());
     let restore = ["restore", "--destination", "local:arch", "--clear"];
     fs::remove_file(&missing).unwrap();
     let index = remote.join("raw-data/versions.csv");
     let before = fs::read(&index).unwrap();
-    proj::manifest_store::write(&remote, &[row("v2.0.0")], None, false).unwrap();
+    proj::manifest_store::write(&remote, &[tagged_row("v2.0.0")], None, false).unwrap();
     let inputs = files(&root.as_std_path().join("input"));
     assert!(failure(proj(root.as_std_path(), &restore)).contains("Sources disagree"));
     assert_eq!(files(&root.as_std_path().join("input")), inputs);

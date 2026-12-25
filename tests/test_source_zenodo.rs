@@ -271,10 +271,25 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     success(proj(&root, &["build"], &env));
     assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
 
-    // Extraction changes no filenames when the narrower selection has no ZIP.
     let mut saved = record(&root);
     saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
     fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    // Repeating one name cannot stand in for the other file in a two-file pin.
+    consumer(
+        &root,
+        "{record: 11, files: [data.csv, data.csv]}",
+        "{study: {cue: if-change}}",
+    );
+    fs::remove_file(root.join("seen.txt")).unwrap();
+    let before = api.requests().len();
+    let error = failure(proj(&root, &["build"], &env));
+    assert!(error.contains("data.csv"), "{error}");
+    assert_eq!(api.requests().len(), before);
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(record(&root), saved);
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+
+    // Extraction changes no filenames when the narrower selection has no ZIP.
     consumer(
         &root,
         "{record: 11, files: [data.csv], extract: true}",
