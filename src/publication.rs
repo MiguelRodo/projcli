@@ -239,9 +239,25 @@ pub(crate) fn ignore_paths(
     templates: &crate::template::Templates,
 ) -> anyhow::Result<Vec<Utf8PathBuf>> {
     let mut paths = Vec::new();
+    let mut patterns = Vec::new();
     for (_, definition) in selected.local.iter().flatten() {
         let path = definition.get("path").and_then(Value::as_str);
-        paths.push(local_base(root, path, templates)?.1);
+        let (expanded, base) = local_base(root, path, templates)?;
+        if let Some(path) = path
+            && expanded != path
+            && base.starts_with(root)
+            && let Ok(relative) = identity(&root.join(path))?.strip_prefix(root)
+        {
+            let template = relative.iter().collect::<Vec<_>>().join("/");
+            patterns.extend(crate::template::archive_pattern(&template));
+        }
+        paths.push(base);
+    }
+    if !patterns.is_empty() {
+        paths.extend(crate::ignore::prior_archives(
+            root,
+            &regex::RegexSet::new(patterns)?,
+        )?);
     }
     let legacy = config
         .remotes

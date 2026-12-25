@@ -159,16 +159,7 @@ pub(crate) fn update_ignores_for_generated(
                     path_str
                 };
                 if should_git {
-                    let literal = path_str
-                        .chars()
-                        .flat_map(|character| {
-                            if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                                vec!['\\', character]
-                            } else {
-                                vec![character]
-                            }
-                        })
-                        .collect::<String>();
+                    let literal = git_literal(&path_str);
                     let git_pattern = format!("{}/**", literal.trim_end_matches('/'));
                     git_dirs.push(git_pattern);
                 }
@@ -303,16 +294,7 @@ pub(crate) fn update_ignores_for_generated(
                 } else {
                     relative.to_string()
                 };
-                let escaped = value
-                    .chars()
-                    .flat_map(|c| {
-                        if matches!(c, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                            vec!['\\', c]
-                        } else {
-                            vec![c]
-                        }
-                    })
-                    .collect::<String>();
+                let escaped = git_literal(&value);
                 git_ignores.push(format!("/{escaped}"));
             }
         }
@@ -331,6 +313,53 @@ pub(crate) fn update_ignores_for_generated(
     }
 
     Ok(())
+}
+
+fn git_literal(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+/// Recover concrete local paths only from our managed directory rules. Re-escaping
+/// must reproduce the rule exactly, so a wildcard can never become a directory.
+pub(crate) fn prior_archives(
+    root: &camino::Utf8Path,
+    patterns: &regex::RegexSet,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let path = root.join(".gitignore");
+    if !path.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let text = crate::fs_utils::read_managed_text(&path)?;
+    let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+    let Some((start, end)) = managed_block(&lines, &path)? else {
+        return Ok(Vec::new());
+    };
+    let mut paths = Vec::new();
+    for line in &lines[start + 1..end] {
+        let Some(rule) = line.strip_suffix("/**") else {
+            continue;
+        };
+        let mut literal = String::new();
+        let mut chars = rule.chars();
+        while let Some(c) = chars.next() {
+            literal.push(if c == '\\' {
+                chars.next().unwrap_or(c)
+            } else {
+                c
+            });
+        }
+        if patterns.is_match(&literal) && git_literal(&literal) == rule {
+            paths.push(root.join(literal));
+        }
+    }
+    Ok(paths)
 }
 
 /// Start line written for a new managed block, byte-identical to projr's.

@@ -1434,6 +1434,9 @@ Production builds keep selected local destinations inside the project in the
 managed Git and applicable R build ignore blocks. This includes one-off archives
 and stores whose automatic content selection yields no labels. An empty selection
 creates no send. A local destination cannot ignore the project root.
+Selected ordinary path templates retain matching concrete directory rules
+from the previous managed Git block on both applicable surfaces. Unrelated
+rules in the managed block are regenerated from the current configuration.
 
 Known gaps (the `profile` key, short `.projr/config/` names, pipelines, restore
 from recorded destinations and `build.source` fetching are implemented):

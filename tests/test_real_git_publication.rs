@@ -476,6 +476,89 @@ fn production_git_commit_ignores_untracked_credential_files() {
 }
 
 #[test]
+fn rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings() {
+    for template in ["@version", "@uuid", "@branch", "[team]-@branching-@version"] {
+        let f = Fixture::new(false);
+        let store = f.root.join("store");
+        fs::create_dir(&store).unwrap();
+        fs::write(store.join("README"), "tracked").unwrap();
+        fs::create_dir(f.root.join("input")).unwrap();
+        fs::write(f.root.join("input/prior.csv"), "prior release").unwrap();
+        fs::write(
+            f.root.join(".gitignore"),
+            "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n",
+        )
+        .unwrap();
+        fs::write(f.root.join(".Rbuildignore"), "").unwrap();
+        fs::write(f.root.join("start.py"),
+            "from pathlib import Path\np = Path('store/v1notes')\np.mkdir(exist_ok=True)\n(p / 'new.txt').write_text('new sibling')\n").unwrap();
+        fs::write(
+            f.root.join("_projr.yml"),
+            format!(
+                "directories: {{raw-data: {{path: input}}}}
+build:
+  scripts: []
+  hooks: {{pre: [start.py]}}
+  git: {{commit: true, push: false}}
+  restrictions: {{not_behind: false, not_behind_remote: false}}
+  dest: [arch]
+remotes:
+  local:
+    arch: {{path: 'store/{template}', structure: archive, content: [raw-data]}}
+"
+            ),
+        )
+        .unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "select rotating archive"]);
+        let mut archives = Vec::new();
+        for version in ["v1.2.4", "v1.2.5"] {
+            if version == "v1.2.5" && template == "@branch" {
+                f.git(&["checkout", "-b", "second/branch"]);
+            }
+            let result = f.build(false);
+            assert!(
+                result.status.success(),
+                "{template}: {}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            let folder = fs::read_dir(&store)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .find(|name| {
+                    store
+                        .join(name)
+                        .join(format!("raw-data/{version}/prior.csv"))
+                        .is_file()
+                })
+                .unwrap();
+            assert!(!archives.contains(&folder));
+            archives.push(folder);
+            assert_eq!(
+                f.text(&["ls-tree", "-r", "--name-only", "HEAD", "store"]),
+                "store/README\nstore/v1notes/new.txt",
+                "{template}"
+            );
+            let git = fs::read_to_string(f.root.join(".gitignore")).unwrap();
+            assert!(git.lines().any(|line| line == "manual/"));
+            assert!(!git.contains("other/v1.2.3/**"));
+            let rbuild = fs::read_to_string(f.root.join(".Rbuildignore")).unwrap();
+            for (directory, release) in archives.iter().zip(["v1.2.4", "v1.2.5"]) {
+                let path = format!("store/{directory}/raw-data/{release}/prior.csv");
+                assert_eq!(fs::read(f.root.join(&path)).unwrap(), b"prior release");
+                f.git(&["check-ignore", "-q", &path]);
+                let rule = format!("^{}$", regex::escape(&format!("store/{directory}")));
+                assert_eq!(
+                    rbuild.lines().filter(|line| *line == rule).count(),
+                    1,
+                    "{rbuild}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn scripts_only_build_keeps_the_empty_automatic_archive_out_of_git() {
     assert_empty_store_ignored("{path: store}");
 }

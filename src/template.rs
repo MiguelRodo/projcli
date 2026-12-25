@@ -140,6 +140,30 @@ fn placeholder(after: &str) -> Option<&'static str> {
     })
 }
 
+/// Match prior concrete archive names without treating literal text as a pattern.
+pub(crate) fn archive_pattern(text: &str) -> Option<String> {
+    let mut pattern = String::from("^");
+    let mut start = 0;
+    for (at, _) in text.match_indices('@') {
+        let Some(token) = placeholder(&text[at + 1..]) else {
+            continue;
+        };
+        pattern.push_str(&regex::escape(&text[start..at]));
+        pattern.push_str(match token {
+            "version" => r"v[0-9]+([.-][0-9]+)*",
+            "branch" => "[a-z0-9_-]+",
+            _ => "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        });
+        start = at + 1 + token.len();
+    }
+    if start == 0 {
+        return None;
+    }
+    pattern.push_str(&regex::escape(&text[start..]));
+    pattern.push('$');
+    Some(pattern)
+}
+
 /// Whether expansion needs a project version, respecting placeholder boundaries.
 pub(crate) fn needs_version(text: &str) -> bool {
     text.match_indices('@')
@@ -240,6 +264,22 @@ mod tests {
         assert_eq!(t.expand("a@b@version").unwrap(), "a@bv1.2.3");
         assert_eq!(t.raw_branch().unwrap(), "feature/foo");
     }
+    #[test]
+    fn prior_archive_patterns_require_literal_text_and_complete_tokens() {
+        assert!(archive_pattern("store/@branching/@git-tag").is_none());
+        let pattern = archive_pattern("store/[team].@branching-@branch/@version").unwrap();
+        let matches = regex::Regex::new(&pattern).unwrap();
+        assert!(matches.is_match("store/[team].@branching-feature_2ffoo/v1.2.3"));
+        for path in [
+            "store/tX@branching-feature/v1.2.3",
+            "store/[team].@branching-feature/v1notes",
+            "store/[team].@branching-feature/sub/v1.2.3",
+            "other/store/[team].@branching-feature/v1.2.3",
+        ] {
+            assert!(!matches.is_match(path), "{path}");
+        }
+    }
+
     #[test]
     fn detached_and_missing_checkouts_follow_projr() {
         let sha = "a".repeat(40);

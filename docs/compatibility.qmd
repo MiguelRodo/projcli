@@ -215,7 +215,6 @@ claim one.
 - **Ponytail review (full).** A separate startup count used the old cache-only
   exception. It now uses the inventory selector. Review also found separate
   legacy CAS selection, which now checks the effective publication list.
-
 - **Round 5, same for ordinary local archives.** [projr 0.27.0
   ignore-auto.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L503-L531)
   applies directory rules by selected local title. [CI run 1046](https://github.com/MiguelRodo/projcli/actions/runs/51767867990)
@@ -230,6 +229,22 @@ claim one.
   check the full committed tree, Git ignore state and preserved bytes. The
   corrected runs, Xet and legacy CAS cases remain unverified. Lifecycle order
   and publication eligibility are unchanged.
+- **Different for rotating local paths.** [projr 0.27.0
+  dir-ignore.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L224)
+  emits template patterns. On `c4b64b08`, a disposable second Git build
+  committed ten files from the previous archive with either `@version` or
+  `@uuid`. A fixed path added none. To avoid hiding unrelated siblings
+  such as `store/v1notes` with a Git glob, projcli carries forward exact
+  managed Git directory rules matching the selected ordinary templates,
+  then regenerates the applicable Git and R rules. Self-review identified
+  that snapshot paths and `@branching` must stay literal. Git rules must
+  round-trip with literal escaping. The match does not establish who created
+  a rule or infer missing, wildcard or deselected rules. Each distinct
+  retained directory adds a rule, including previous UUIDs.
+  `rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings`
+  checks two commits, branch changes, escaped literals, sibling inclusion
+  and R rules. `prior_archive_patterns_require_literal_text_and_complete_tokens`
+  checks matching boundaries. Both await CI. Native R execution is unverified.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

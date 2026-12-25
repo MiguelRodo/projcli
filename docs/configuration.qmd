@@ -433,6 +433,15 @@ expanded.
 `@version`, `@uuid` and `@branch` archive is found again; see
 [restore and get](cli/get.qmd).
 
+For local archives inside the project, a production build writes concrete
+directory rules to the managed Git block and the R build block when applicable.
+For example, `store/@version` keeps `store/v1.2.4/**` alongside
+`store/v1.2.5/**` on the next build. A matching earlier concrete rule must
+still exist in the managed Git block. The build does not scan the store or
+recover missing rules from history. It does not ignore every sibling under
+`store/`. If you change or deselect the template, protect any old archives
+you want to keep excluded with manual rules outside the managed block.
+
 A single production build can also send to the title `archive` without listing
 it under `build.dest`: `proj build --archive-local` or `--archive-github`
 (projr's `archive_local`/`archive_github`, with `--always-archive`; see
