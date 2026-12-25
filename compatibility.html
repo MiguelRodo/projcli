@@ -557,6 +557,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#projr-compatibility-and-change-log" id="toc-projr-compatibility-and-change-log" class="nav-link active" data-scroll-target="#projr-compatibility-and-change-log">projr compatibility and change log</a>
   <ul class="collapse">
+  <li><a href="#checkout-ownership-during-a-nested-build-development-source" id="toc-checkout-ownership-during-a-nested-build-development-source" class="nav-link" data-scroll-target="#checkout-ownership-during-a-nested-build-development-source">Checkout ownership during a nested build (development source)</a></li>
   <li><a href="#publication-retry-with-git-line-endings-audit-8-development-source" id="toc-publication-retry-with-git-line-endings-audit-8-development-source" class="nav-link" data-scroll-target="#publication-retry-with-git-line-endings-audit-8-development-source">Publication retry with Git line endings (audit 8, development source)</a></li>
   <li><a href="#temporary-storage-and-production-inventories-development-source" id="toc-temporary-storage-and-production-inventories-development-source" class="nav-link" data-scroll-target="#temporary-storage-and-production-inventories-development-source">Temporary storage and production inventories (development source)</a></li>
   <li><a href="#release-artifacts-slice-a-projr-0.16.10.16.2" id="toc-release-artifacts-slice-a-projr-0.16.10.16.2" class="nav-link" data-scroll-target="#release-artifacts-slice-a-projr-0.16.10.16.2">Release artifacts, slice A (projr 0.16.1/0.16.2)</a></li>
@@ -779,6 +780,15 @@ ul.task-list li input[type="checkbox"] {
 <h1>projr compatibility and change log</h1>
 <p>The <a href="./behavior.html">behavior contract</a> owns current product decisions. This log records comparison evidence, implementation differences and gaps. Update it in every focused PR; do not infer runtime parity from similar source or green Rust CI.</p>
 <p>Relationship labels are <strong>same</strong>, <strong>different</strong>, <strong>new</strong>, and <strong>unverified</strong>. Each entry states whether that label concerns documented intent, static source, or executed behavior. Only entries that identify a comparative runtime test claim one.</p>
+<section id="checkout-ownership-during-a-nested-build-development-source" class="level2">
+<h2 class="anchored" data-anchor-id="checkout-ownership-during-a-nested-build-development-source">Checkout ownership during a nested build (development source)</h2>
+<ul>
+<li><strong>Same intent, static comparison.</strong> <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80">projr 0.27.0 build-lock.R</a> and <code>src/attempt.rs</code> require a fresh claim for each build and leave a rewritten claim in place on exit. The <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-lock.R#L1-L135">upstream tests</a> cover both replacement and a script handling a nested build refusal.</li>
+<li><strong>Different.</strong> projr includes process and host details. projcli stores only the opaque attempt ID and compares the exact claim bytes at release.</li>
+<li><strong>Ponytail review (full).</strong> The existing competing process test clears the run context. The new preview script in <code>tests/test_attempt_writer.rs</code> inherits it, catches the refusal, checks unchanged ownership and reads the preview version. Separate scripts prevent recursion and both child calls have timeouts. A second test checks the exact replacement bytes after exit. The existing stale claim test remains separate.</li>
+<li><strong>Unverified.</strong> Runtime checks await remote CI. These fixtures cover one CLI checkout and do not exercise R parallel workers or cross-tool contention.</li>
+</ul>
+</section>
 <section id="publication-retry-with-git-line-endings-audit-8-development-source" class="level2">
 <h2 class="anchored" data-anchor-id="publication-retry-with-git-line-endings-audit-8-development-source">Publication retry with Git line endings (audit 8, development source)</h2>
 <ul>
