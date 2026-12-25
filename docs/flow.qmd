@@ -26,7 +26,8 @@ Project identity and the folder where a script executes are separate choices.
 These checks are not necessarily offline: Git checks can contact a remote, and
 optional package setup can require separate consent. A check is not a security
 sandbox. Reading configuration and looking up paths do not create directories or
-edit ignore files.
+edit ignore files. In development source, [directory ignore settings](configuration.qmd#directory-ignore)
+are resolved from the merged active configuration during validation.
 
 ## Prepare and run the analysis {#local-production-build-and-restoration-boundary}
 

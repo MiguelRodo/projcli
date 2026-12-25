@@ -78,9 +78,29 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-Projcli still rejects `profile.renv` and a `profile` key in a named profile
-file. `QUARTO_PROFILE` does not select projr profiles.
-It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
+A named file can set `profile: {quarto: [print, web]}`. Only the base and
+local files can select projr profiles. Projcli still rejects `profile.renv`.
+
+When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
+The search order is local, selected profiles in the order listed, remaining
+always profiles, then base. An empty list clears lower settings. For example,
+if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
+selects `draft` instead of `print` when `fast` is first and local has no
+override.
+
+Projcli reads `_environment.local` first. It keeps inherited values but
+allows the file to fill an empty `QUARTO_PROFILE`. Projcli ignores
+`QUARTO_PROFILE=` in any environment file, so an unset variable stays
+unset for scripts and hooks unless another file supplies a value. It then
+uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
+`_environment-<profile>` files, followed by projr profiles and finally
+`_environment`. Quarto names can include `local` and `default` and never
+select projr layers. A whitespace-only value overrides the YAML choice
+but selects no Quarto environment files. Each profile file loads once,
+skipping `required`.
+A later assignment of `QUARTO_PROFILE` can fill an unset or empty value for
+rendering without changing which files load.
+
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,
 `_environment-<profile>` and `_environment.local`. Builds set
@@ -88,7 +108,7 @@ Projcli ignores API destinations such as `GITHUB_API_URL`,
 different value. Quarto's own loading of these files for rendered code is
 unchanged.
 
-Quarto reads `QUARTO_PROFILE` itself. When it is unset, a build records the configured Quarto
+Quarto reads `QUARTO_PROFILE` itself. When it is unset or empty, a build records the configured Quarto
 profiles in its frozen run context before hooks and passes them to every Quarto
 command it runs (render and inspection), as projr passes them to
 `quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given
@@ -167,6 +187,36 @@ existing configuration.
 Generated files have a framework staging directory even without a configured
 cache. Storage content labels still require explicit declarations.
 
+## Directory ignore settings (development source) {#directory-ignore}
+
+Set `directories.<label>.ignore` to control automatic rules for the active
+directory in Git and R source packages.
+
+```yaml
+directories:
+  raw-data: {path: inputs, ignore: true}
+  docs: {path: site, ignore: no-ignore}
+  output: {path: results, ignore: git}
+```
+
+| Setting | Automatic rules |
+|---|---|
+| `true`, `ignore`, `all` | Both Git and R build |
+| `false`, `no-ignore`, `manual`, `[]` | Neither |
+| `git` or `rbuild` | Only the named target |
+
+Use unquoted booleans. The three new words are case-sensitive. Lists such as
+`[git, rbuild]` still accept only the legacy names `all`, `git` and `rbuild`,
+which are case-insensitive. Omitting the setting keeps the directory default.
+For example, script sources stay visible to Git while planned generated outputs
+receive rules. Explicit `manual` suppresses those automatic rules too. It adds
+no negation, so other rules can still exclude files.
+
+Only the merged active configuration contributes directory rules. Inactive
+profiles and the keys `ignore-even-if-inactive`, `ignore-git` and
+`ignore-rbuild` remain unsupported. See [automatic updates](cli/ignore.qmd#when-automatic-rules-are-updated)
+for when the files change.
+
 ## Including directories in an output
 
 Use `include` on an output to collect complete copies of declared raw, docs or
@@ -239,6 +289,11 @@ The `_projr.yml` file supports a top-level `parameters` block for arbitrary nest
 
 The configuration engine also supports several aliases for this block: `parameter`, `params`, and `param`. However, **multiple alias conflicts within the same configuration file are structurally rejected during validation** to prevent mapping confusion.
 
+In development source, [`proj yml parameter`](cli/yml.qmd) returns JSON
+`null` when no selected layer defines the block. If the merged value is an empty
+mapping or sequence, the query returns `{}` or `[]`, respectively.
+Setting `parameters: {}` in a local override preserves inherited mapping keys.
+
 ## Remotes Configuration
 
 Define named storage locations under `remotes.local` or `remotes.github`.
@@ -282,7 +337,9 @@ commit and before sending:
   requires `build.git.commit`.
 - `package` is the `R CMD build --no-build-vignettes --no-manual
   --no-resave-data` source tarball of the build commit, or of the project
-  directory when `build.git.commit` is off. It requires a root `DESCRIPTION`
+  directory when `build.git.commit` is off. In the latter case, the development
+  branch checks before hooks that the system temporary directory is outside
+  the project. Package generation requires a root `DESCRIPTION`
   and R; `R` is the executable beside the configured `Rscript`. With
   `settings.sync-description-version` (the default) the tarball carries the
   build version.
