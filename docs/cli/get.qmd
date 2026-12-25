@@ -9,6 +9,18 @@ SATVILab/projr@5f915ef `R/restore-build.R`, `R/get.R`, `R/get-install.R`,
 `R/get-project.R`) and share one download path. Every file is checked against the
 build's manifest (MD5 per file) before any destination changes.
 
+## Local build history in development source
+
+`proj restore` and `proj get local` use destinations from a completed projcli
+attempt first. Otherwise they look for the selected version in projr 0.27's
+`.projr/builds/v<version>.json`. When history selects the build, the highest
+numeric JSON version wins, so v1.10.0 comes after v1.9.0. An exact selection
+skips unrelated records. Only a missing record permits looking for a matching
+entry in `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
+These history files must be regular files without symbolic links, at most
+16 MiB each. A damaged selected record stops the download before replacement.
+These commands leave the build history unchanged.
+
 ## proj restore
 
 ```bash
@@ -31,8 +43,7 @@ proj restore --clear                       # replace local changes
 
 The version is the checkout's `VERSION` when it names a completed build. On a
 development version, it is the newest completed production build recorded in
-`.projr/attempts` (projr reads `.projr/BUILDLOG.md`; projcli also reads a projr
-BUILDLOG when no attempt record exists). A missing VERSION permits the
+`.projr/attempts`, then local projr history. A missing VERSION permits the
 same fallback. In development source, if VERSION exists but is unreadable
 or malformed, implicit restoration stops before changing inputs. Restore
 can read a linked VERSION if it resolves to a regular file and the link
@@ -56,17 +67,23 @@ Other labels come from the destination:
 - An unregistered name is a Release tag in the checkout's repository (its Git
   `origin`). Both its archive asset (`<label>-v<version>.zip`) and its latest
   asset (`<label>.zip`) are tried.
-- `local:<title>` reads a registered local remote at its recorded path (or its
-  path template with the recorded `@uuid`). In development source, keep every
+- `local:<title>` uses the recorded path when available. In development source,
+  restore takes the path template, layout and label placement from the build's
+  local definition, falling back to the current registration. This also works
+  if you removed the local registration after publishing the build. Keep every
   selected directory separate from that archive. Restore stops before the
   first replacement if a directory equals, contains or lies inside the
   archive. This also protects it when `--clear` restores an empty snapshot
   without downloading files. For a changed directory, the selected local
   title must resolve even when no payload is needed.
 
+In development source, if a selected JSON archive uses an unsupported transport
+such as Zenodo, restore stops before contacting GitHub. Select a different
+destination to use an ordinary local copy of the same build.
+
 Without `--destination`, a raw label whose build fetched it from a Zenodo
 record or draft (`build.source` with a `remotes.zenodo` remote, as named under
-**Raw-input sources** in `.projr/BUILDLOG.md`) can also come from that exact
+`raw_sources` in JSON or **Raw-input sources** in Markdown) can also come from that exact
 record, as in projr 0.16.0. The archive is tried first. If it cannot be read
 at all (for example, without a Git origin) and every label needing a download has a
 recorded Zenodo origin, restore continues without it. A recorded record ID
@@ -74,8 +91,8 @@ is fetched as that record, even when the remote now names a concept with a
 newer version; a recorded draft is used only while the remote still names
 the same draft, and needs `ZENODO_TOKEN` (or its named token). The
 remote's `files` and `extract` come from the build's logged configuration
-in a projr BUILDLOG, else from the current configuration (projcli logs no
-raw configuration). The downloaded files must match the checkout's
+in JSON or Markdown, else from the current configuration (projcli logs no
+raw configuration). Only an active registration can select a named credential. The downloaded files must match the checkout's
 manifest exactly ("Zenodo <id> files for <label> do not match the build
 manifest" otherwise), so a changed draft or selection stops the restore
 before anything is installed, even with `--clear`.
@@ -138,14 +155,19 @@ Without `--label`, the labels recorded for the build are copied. Without
 
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
-  recorded destinations.
+  recorded destinations. In development source, each producer directory uses
+  its recorded path when available, otherwise its current path. Keep downloads
+  outside both locations, including directories outside the producer's root.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.
 - `--tag` reads one Release directly; with `--remote` it replaces that remote's
   own tag.
-- `--remote` names a remote registered in the current project. For GitHub,
-  its active registration can select a named credential even when a historical
+- For `get local --remote` in development source, omit `--version` to use
+  the current registration. With `--version`, the selected build's definition
+  takes priority. In either case, an actual destination recorded for that
+  title takes precedence over a configured path template.
+- For `get github --remote`, the active registration can select a named credential even when a historical
   BUILDLOG supplies the tag. With `--repo`, reads use the caller’s default
   credentials throughout producer discovery and download.
 
@@ -155,6 +177,77 @@ analysis, a local remote, or the current project's `.git`, `.projr` or `_projr` 
 an error. Labels, whether given or read from remote metadata, must be distinct
 directory names, as in projr: no leading `.`, no trailing `.` or space, none of
 `/\:*?"<>|`, and no two that differ only by case.
+
+### GitHub projects on a shared Release
+
+In development source, `get github` and ordinary `restore` can read projr
+0.27's `projr.zip` layout. **File rows must use bare MD5 hashes**
+(32 hexadecimal characters). This revision rejects tagged hashes, including
+projr 0.27's default `blake3:` rows and tagged `md5:` rows.
+
+The bundle supplies `manifest.zip` and, when needed,
+`VERSION.zip`. A damaged or incomplete bundle cannot borrow missing metadata
+from separate assets. The reader rejects duplicate member names in the
+bundle and the metadata ZIPs it opens. If the Release lists
+`projr-manifest.lock`, wait for the publisher to finish before reading
+any project on that Release.
+
+Releases without a bundle still use separate metadata files. The reader
+reserves `projr.zip` for metadata. An older single-label `latest` remote
+with `path: projr` and `path-append-label: false` uses that name for data.
+Publish the data under a different path before using this reader.
+Each source uses the asset IDs listed when it was selected. If an asset
+disappears, the download fails.
+
+For a Release with both `study-projr.zip` and `pilot-projr.zip`, use
+`proj get github --remote reports` with the following read configuration.
+
+```yaml
+remotes:
+  github:
+    reports: {repo: owner/analysis, tag: archive, prefix: study}
+```
+
+The study's archived raw data might be `study-raw-data-v1.2.4.zip`.
+This prefix applies to the whole project. A named GitHub get without
+`--version` uses the active registration. With `--version`, get uses the
+selected build’s recorded definition when available. Restore also uses
+that definition’s project prefix, structure, path and `path-append-label`,
+even if the registration has since been removed. For example, a recorded
+`structure: latest` uses `study-raw-data.zip` even if the active registration
+now uses `archive`. Without a recorded definition, the active registration
+supplies these settings. Only the caller’s active configuration can select
+a named credential.
+
+For historical definitions, get and restore search for the requested entry in
+`.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md` and `BUILDLOG.md`, in that
+order. The recorded destination takes precedence. If the log records only
+the remote definition, restore uses its repository and expands its tag
+template even if the registration has since changed or disappeared.
+
+If the selected version has a projr JSON build record such as
+`.projr/builds/v1.2.4.json`, a versioned registered get, producer branch
+lookup or restore needing GitHub data stops before reading the Release.
+This prevents a changed registration from selecting another project.
+Without `--destination`, restore can still use recorded Zenodo origins
+when they cover every required download. It then skips GitHub entirely.
+Without `--version`, branch discovery first checks `.projr/builds` at the
+selected commit. A versioned JSON record stops discovery even when VERSION
+is missing or under development. If the listing reaches GitHub’s 1,000-entry
+limit, supply `--version` to check only the requested record.
+
+Branch discovery skips CAS and Xet registrations. Selecting one explicitly
+for an ordinary read fails. If a configured project already uses the
+producer’s `archive` Release, discovery skips the implicit second read of
+that Release. Distinct registered projects remain eligible.
+
+The older `path` setting only changes label payload names.
+Without a prefix, unprefixed metadata takes precedence. Otherwise the reader
+infers a single prefix from `*-projr.zip` or `*-manifest.zip` and rejects
+multiple candidates. Use a registered remote for explicit selection.
+
+The build and source configuration schema still rejects an explicit GitHub
+`prefix`. This read support does not enable bundle publication or split ZIPs.
 
 ## Guarantees and limits
 
