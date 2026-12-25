@@ -8172,3 +8172,44 @@ retry must complete in that same project.
   one-off order reconstruction. Replay still refuses selected renv profiles
   before hooks. The lifecycle diagram includes both preflight checks.
   Rustfmt and diff checks passed. Combined runtime checks remain pending.
+
+## Offline build selection in development source (25 December 2026)
+
+- **Same intent.** [projr 0.27.0 build-plan.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L36-L108)
+  selects profiles, uses starter settings in memory and resolves local
+  steps without starting a build. The CLI uses its existing ordered and
+  legacy build selectors in both modes.
+- **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
+  includes versions, paths, packages and publication details. This first
+  CLI query lists selected files before native rendering and reports
+  deferred checks. It skips Git inspection even when no base exists.
+- **New.** Ordinary JSON and machine `result.plan` report ordered files and
+  phase hooks. Redacted paths occupy a null slot so repeated selections
+  keep their positions.
+- **Ponytail review.** Full configuration preflight can inspect a configured
+  R executable and read publication stores. The selection query stops short
+  of those checks. The merged startup resolver now returns both the
+  protected inventory and each phase's selections. Inspection uses these
+  directly, removing a duplicate matcher. The new
+  `build_plan_rejects_a_legacy_exclusion_that_hides_an_active_hook` case
+  checks the same cross-phase rejection as production before execution.
+- **Unverified.** The baseline CLI rejected all four configured and starter
+  queries across both modes. New cases in `test_readonly_queries` compare
+  file snapshots, test selection, overrides and redaction, and compare a
+  plan with a separate Python preview. `test_machine_interface` covers
+  capabilities, the query result and static errors. Runtime tests, paired
+  native comparisons and CI remain pending. No release or installation changed.
+- **Plan and named Quarto profiles (integration, unverified).** The combined
+  source failed to compile with E0061. Ponytail review found that the Quarto
+  reader omitted the new base argument. It now reads the project's existing
+  base so a null named setting can inherit [projr's Quarto selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112).
+  Only offline planning supplies a starter in memory. The preview comparison
+  in `test_readonly_queries` checks that the plan lists only the projr profile
+  and execution reads the inherited Quarto environment file. Compilation and
+  runtime checks remain pending.
+- **Integration with #332 and one-off steps at `364473c9`.** Ponytail review
+  confirmed that the plan and build share projr profile selection and layer
+  parsing. A named layer can also select [renv](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421).
+  The query checks the YAML name and leaves environment and project marker
+  checks to execution. Added `build_plan_checks_renv_syntax_but_defers_project_markers`
+  to distinguish these cases. Runtime verification remains pending.
