@@ -26,6 +26,34 @@ claim one.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
 
+## External output lookup from a preview child
+
+- **Same intent, static comparison.** [projr 0.27.0 directory lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L49-L83)
+  distinguishes staged and final paths. Compare with `create = FALSE` and
+  `format = "absolute"`. projcli spells the staged target `safe` and always
+  performs a read-only lookup.
+- **Different.** [projr file lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L145-L175)
+  joins and normalizes the last part. Its [directory join](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/path.R#L76-L90)
+  uses `file.path`. projcli accepts a configured absolute external root and
+  rejects absolute and parent fragments to keep each lookup under its label.
+- **Verified on pinned Linux.** `tests/acceptance/path_contract.py`
+  adds `external-lookup` to the pinned Linux evidence. A preview child changes
+  cwd and checks both absolute targets and both refusals through the CLI and
+  the checked-out Python and R subprocess adapters.
+  The [acceptance evidence](https://github.com/MiguelRodo/projcli/actions/runs/51743585019)
+  records all three callers agreeing on the staged and external final paths.
+  All 18 queries preserved the fixture entries and the external sentinel.
+- **Ponytail review (full).** Preview recovery could hide a modified sentinel.
+  Check its bytes and the fixture entries immediately after every query.
+  Record the two matching paths relative to the disposable fixture.
+  Round 1 found that adapter-only pull requests skipped this comparison.
+  The path workflow now includes both adapter source trees. Static review
+  confirmed the filters cover `R/project.R` and `projcli/_api.py`.
+- **Unverified.** Native projr joins by platform, `projr_path_get_staging()`,
+  `projr_path_get_staging_dir()`, `projr_path_get_files()`, shared caches
+  across checkouts or branches and producer previews remain separate comparisons.
+  This fixture makes no change to managed write approvals or cleanup.
+
 ## Manual lines in automatic ignore updates (development source)
 
 - **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
