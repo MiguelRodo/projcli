@@ -896,7 +896,6 @@ remotes:
   local:
     arch:
       path: store
-      send: {{inspect: file}}
       {content}
 "
         ),
@@ -909,9 +908,13 @@ fn script_groups_run_without_entering_build_inventory_or_archive() {
     for content in ["", "content: true"] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        script_archive(&root, content);
+        script_archive(&root, &format!("send: {{inspect: file}}\n      {content}"));
         success(invoke(&root, "build"));
         assert!(root.join("ran").exists());
+        let attempt = record(&root, "v1.2.4");
+        let startup = &attempt["startup_provenance"];
+        assert_eq!(startup["configuration"]["policy"]["hashed_directories"], 2);
+        assert_eq!(startup["selected_sources"].as_array().unwrap().len(), 1);
         assert_eq!(
             fs::read(root.join("store/raw/v1.2.4/a.csv")).unwrap(),
             b"abc"
@@ -939,7 +942,10 @@ fn script_groups_in_explicit_archive_content_fail_before_execution() {
     for label in ["scripts", "scripts-extra"] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        script_archive(root, &format!("content: [raw, {label}]"));
+        script_archive(
+            root,
+            &format!("send: {{inspect: file}}\n      content: [raw, {label}]"),
+        );
         let output = invoke(root, "build");
         assert!(
             !root.join("ran").exists(),
@@ -969,5 +975,31 @@ fn script_groups_cannot_set_hash_even_when_false() {
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(error.contains(label) && error.contains("hash"), "{error}");
         }
+    }
+}
+
+#[test]
+fn script_groups_are_rejected_by_store_and_one_off_publication() {
+    for (content, args) in [
+        ("structure: cas\n      content: [scripts-extra]", &[][..]),
+        (
+            "structure: cas\n      content: [scripts-extra]\n      inspect: file",
+            &[][..],
+        ),
+        ("structure: xet\n      content: [scripts-extra]", &[][..]),
+        ("content: false", &["--archive-local", "scripts-extra"][..]),
+        ("content: false", &["--archive-github", "scripts-extra"][..]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        script_archive(root, content);
+        let output = command(root, "build").args(args).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("scripts-extra"),
+            "{error}"
+        );
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("store").exists());
     }
 }
