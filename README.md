@@ -131,7 +131,6 @@ selects no analysis scripts.
 ## More detail
 
 - [Configuration](docs/configuration.qmd) and [command reference](docs/cli/build.qmd).
-- [Directory ignore settings (development source)](docs/configuration.qmd#directory-ignore).
 - [Behavior contract](docs/behavior.qmd): intended behavior and known gaps.
 - [Compatibility log](docs/compatibility.qmd): comparison with `projr`.
 

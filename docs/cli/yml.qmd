@@ -69,11 +69,6 @@ shared parameter aliases normalize per layer before merging. Parameter queries
 apply runtime validation; get applies it only with --check. Unchecked get still
 requires a mapping and rejects malformed or conflicting aliases.
 
-In development source, `yml get --check` preserves the merged spelling and type
-of each [directory ignore setting](../configuration.qmd#directory-ignore).
-For example, `ignore: false` returns a JSON boolean even though it has the same
-effect as `ignore: []`.
-
 CLI profile flags select merged overlays. Without an explicit profile, queries
 inside a build retain its captured profile order for that project. Configuration
 contents are read at query time; fingerprints do not freeze every analysis input.
