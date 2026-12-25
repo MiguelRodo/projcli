@@ -1503,6 +1503,19 @@ Amended exact-head CI and independent re-review remain required.
   `private_storage_cannot_enter_promoted_staging_or_selected_cas_sources`
   also checks that no start hook ran, no inventory appeared and the scratch
   directory survived. Remote verification of the correction is pending.
+- **Ponytail review, round 11.** At [e7384291](https://github.com/MiguelRodo/projcli/blob/e738429120a5c98af3647b6ed7b608273709a7fc/src/build.rs#L2221-L2246)
+  the legacy local CAS path discarded recovery before rejecting a retained
+  source with `hash: false`. The new test
+  `legacy_cas_rejects_retained_sources_before_hooks_and_output_clearing`
+  reproduced an empty final directory on `b3b84724`. Production now checks
+  resolved snapshot sources during preflight for legacy CAS and planned CAS
+  and Xet transfers. This projcli safeguard keeps the ingestion check.
+  The legacy and tree CAS regressions also check the start hook, VERSION
+  and store contents.
+  The configuration guide now distinguishes missing bracketed hook includes
+  from exclusions, as exercised by
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis`.
+  Runtime verification of the correction is pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 

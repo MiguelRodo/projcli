@@ -903,10 +903,10 @@ pub fn build_project_with_policies(
             &config,
             &includes,
             is_dev,
+            publication_sources.map(|(_, source)| source),
             staged_outputs
                 .iter()
                 .map(|(staged, _)| staged)
-                .chain(publication_sources.map(|(_, source)| source))
                 // Even a no-op send can inventory the existing local destination.
                 .chain(
                     ordinary
@@ -2680,7 +2680,7 @@ fn resolve_hook_patterns(
         let pattern = if target.is_file() {
             glob::Pattern::escape(&crate::path_safety::tool_path_text(&target)?)
         } else {
-            // Only legacy, unlabelled hook globs accept bracket classes on a missing path.
+            // Exclusions still compile bracket classes when the literal file is absent.
             if active.is_some_and(|plan| reference.is_some() || plan.step_pipelines.is_some())
                 && include
                 && !suffix.contains(['*', '?'])

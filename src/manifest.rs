@@ -277,12 +277,13 @@ fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&
     })
 }
 
-/// Reject private storage under any tree the build inventories or copies.
+/// Reject retained snapshot roots and private storage under trees the build inventories or copies.
 pub(crate) fn validate_temporary_directory<'a>(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     includes: &crate::directory_include::Includes,
     is_dev: bool,
+    snapshot_sources: impl Iterator<Item = &'a camino::Utf8PathBuf>,
     transfer_sources: impl Iterator<Item = &'a camino::Utf8PathBuf>,
 ) -> anyhow::Result<()> {
     let check = crate::path_safety::temporary_directory_check()?;
@@ -301,6 +302,10 @@ pub(crate) fn validate_temporary_directory<'a>(
                 .with_context(|| format!("Cannot use inventoried directory '{label}'"))?;
         }
     }
+    let check_snapshot = |path: &Utf8Path| check(&crate::path_safety::build_source(path)?);
+    for path in snapshot_sources {
+        check_snapshot(path)?;
+    }
     // Legacy local CAS uses configured content directly, without a tree plan.
     if let Some(remotes) = &config.remotes.local {
         for target in &config.dest {
@@ -308,7 +313,7 @@ pub(crate) fn validate_temporary_directory<'a>(
                 .get(target)
                 .context("Validated publication target disappeared")?;
             for label in &remote.content {
-                check(&config.get_path(root, label)?)?;
+                check_snapshot(&config.get_path(root, label)?)?;
             }
         }
     }

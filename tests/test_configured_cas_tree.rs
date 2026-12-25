@@ -604,13 +604,25 @@ fn legacy_name_list_and_mapping_subset_preserve_existing_flat_ids_and_label_spel
 
 #[test]
 fn legacy_cas_rejects_retained_sources_before_hooks_and_output_clearing() {
+    assert_retained_source_rejected(
+        json!({"path":"../store","structure":"cas","content":["raw"],"inspect":"file"}),
+    );
+}
+
+#[test]
+fn tree_cas_rejects_retained_sources_before_hooks_and_output_clearing() {
+    assert_retained_source_rejected(
+        json!({"path":"../store","structure":"cas","content":["raw"],"manifest":"remote"}),
+    );
+}
+
+fn assert_retained_source_rejected(remote: Value) {
     let (_temp, root, mut config) = setup("auto");
     let retained = "old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output";
     fs::create_dir_all(root.join(retained)).unwrap();
     fs::write(root.join(retained).join("failed.csv"), b"discarded").unwrap();
     config["directories"]["raw"] = json!({"path":retained,"hash":false});
-    config["remotes"]["local"]["snapshots"] =
-        json!({"path":"../store","structure":"cas","content":["raw"],"inspect":"file"});
+    config["remotes"]["local"]["snapshots"] = remote;
     config["build"]["scripts"] = json!(["analysis.py"]);
     config["build"]["hooks"] = json!({"pre":["start.py"]});
     config["build"]["clear-output"] = json!("pre");

@@ -574,10 +574,12 @@ build:
   cannot hide a hook that another list runs from output protection.
   Both build modes and replay keep the hook paths selected at startup.
   A file created during analysis cannot join a post hook glob.
-  Existing hook filenames with brackets match literally. With ordered steps
-  or an `@scripts` label, use `*` or `?` for wildcard selection. Only legacy
-  unlabelled hooks accept a pattern such as `hook[12].py` when there is no
-  literal file by that name.
+  Existing hook filenames with brackets match literally. If no file named
+  `hook[12].py` exists, only a legacy unlabelled hook include can use that
+  pattern alone to select `hook1.py` and `hook2.py`. With ordered steps or
+  an `@scripts` label, a wildcard include needs `*` or `?`. Exclusions still
+  treat brackets as a character class when the literal file is absent.
+  For example, `['hook*.py', '!hook[12].py']` then excludes both files.
 - A pipeline entry accepts a name, a glob or a list such as
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
