@@ -546,6 +546,15 @@ fn restore_accepts_a_recorded_local_title_removed_from_current_configuration() {
 
 #[test]
 fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
+    protect_producer_inputs("@version", &["@version", "v1.10.0"], "overlaps the source");
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_git_tag_producer_inputs() {
+    protect_producer_inputs("@git-tag", &["v1.10.0"], "@git-tag");
+}
+
+fn protect_producer_inputs(token: &str, outputs: &[&str], reason: &str) {
     let producer = project();
     let root = producer.path();
     let consumer = tempfile::tempdir().unwrap();
@@ -557,7 +566,7 @@ fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
     .unwrap();
     let build = json!({
         "version":"v1.10.0",
-        "yml":{"directories":{"raw-data":{"path":base.join("@version/raw-data")}}}
+        "yml":{"directories":{"raw-data":{"path":base.join(token).join("raw-data")}}}
     });
     fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
     fs::write(
@@ -566,7 +575,7 @@ fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
     )
     .unwrap();
     // Keep the expanded path absent during the literal case so the empty list matches.
-    for directory in ["@version", "v1.10.0"] {
+    for &directory in outputs {
         let file = base.join(directory).join("raw-data/new.txt");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "new input").unwrap();
@@ -587,7 +596,7 @@ fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
         assert_eq!(fs::read(&file).unwrap(), b"new input");
         assert!(!result.status.success());
         let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains("overlaps the source"), "{error}");
+        assert!(error.contains(reason), "{error}");
     }
 }
 
@@ -629,4 +638,117 @@ fn invalid_recorded_local_path_cannot_select_the_default_archive() {
         assert_eq!(fs::read(&file).unwrap(), b"edited");
         assert!(!result.status.success());
     }
+}
+
+#[test]
+fn empty_restore_protects_home_relative_recorded_archive() {
+    let temp = project();
+    let root = temp.path();
+    let home = tempfile::tempdir().unwrap();
+    let archive = home.path().canonicalize().unwrap().join("store");
+    fs::create_dir(&archive).unwrap();
+    let backup = archive.join("backup.csv");
+    fs::write(&backup, "only copy").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        json!({"directories":{"raw-data":{"path":archive}}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\nraw-data,,v1.10.0,\n",
+    )
+    .unwrap();
+    let build = json!({
+        "version":"v1.10.0","destinations":[],
+        "yml":{"remotes":{"local":{"arch":{"path":"~/store"}}}}
+    });
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_proj"))
+        .env_clear()
+        .env("HOME", home.path())
+        .current_dir(root)
+        .args(["restore", "--destination", "local:arch", "--clear"])
+        .output()
+        .unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), b"only copy");
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("overlaps the source"), "{error}");
+}
+
+#[test]
+fn ordinary_get_excludes_recorded_cas_and_xet_archives() {
+    let producer = project();
+    let root = producer.path();
+    let consumer = tempfile::tempdir().unwrap();
+    let out = consumer.path().canonicalize().unwrap();
+    let file = out.join("raw-data/file.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "edited").unwrap();
+    for structure in ["cas", "xet"] {
+        let build = json!({
+            "version":"v1.10.0","destinations":[],
+            "yml":{"remotes":{"local":{"arch":{"structure":structure,"path":"archives/v1.10.0"}}}}
+        });
+        fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+        for selection in [["--remote", "arch"], ["--path", root.to_str().unwrap()]] {
+            let result = run(
+                root,
+                &[
+                    "get",
+                    "local",
+                    selection[0],
+                    selection[1],
+                    "--version",
+                    "1.10.0",
+                    "--out",
+                    out.to_str().unwrap(),
+                    "--label",
+                    "raw-data",
+                    "--overwrite",
+                ],
+            );
+            assert_eq!(
+                fs::read(&file).unwrap(),
+                b"edited",
+                "{structure} {selection:?}"
+            );
+            assert!(!result.status.success());
+        }
+    }
+}
+
+#[test]
+fn get_local_reads_manifest_verified_literal_producer_input() {
+    let producer = project();
+    let root = producer.path();
+    let consumer = tempfile::tempdir().unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  raw-data: {path: '@version/raw-data'}\n",
+    )
+    .unwrap();
+    let literal = root.join("@version/raw-data");
+    fs::create_dir_all(&literal).unwrap();
+    fs::write(literal.join("file.txt"), "v1.10.0").unwrap();
+    installed(
+        run(
+            consumer.path(),
+            &[
+                "get",
+                "local",
+                "--path",
+                root.to_str().unwrap(),
+                "--version",
+                "1.10.0",
+                "--out",
+                "out",
+                "--label",
+                "raw-data",
+            ],
+        ),
+        &consumer.path().join("out/raw-data/file.txt"),
+        "v1.10.0",
+    );
 }

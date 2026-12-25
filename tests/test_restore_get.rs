@@ -2433,3 +2433,36 @@ fn restore_accepts_default_github_registrations_in_json_history() {
         assert_eq!(fs::read(root.join("input/file.txt")).unwrap(), b"abc");
     }
 }
+
+#[test]
+fn empty_restore_refuses_explicit_zenodo_without_requests_or_clearing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  raw-data: {path: input}\n",
+    )
+    .unwrap();
+    fs::write(root.join("VERSION"), "v1.2.4\n").unwrap();
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\nraw-data,,v1.2.4,\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    let file = root.join("input/local.csv");
+    fs::write(&file, "edited").unwrap();
+    let server = Server::start(BTreeMap::new());
+    let result = github(
+        &server,
+        root,
+        &["restore", "--destination", "zenodo:archive", "--clear"],
+    );
+    assert!(server.finish().is_empty());
+    assert_eq!(fs::read(file).unwrap(), b"edited");
+    let error = failure(result).to_lowercase();
+    assert!(
+        error.contains("zenodo") && error.contains("transport"),
+        "{error}"
+    );
+}
