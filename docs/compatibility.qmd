@@ -23,11 +23,17 @@ claim one.
   loose CSV. This avoids combining evidence from different publications.
   Explicit project prefixes apply to get and ordinary restore only. Build
   and source configuration still use the existing registry schema.
-- **New regression coverage, execution unverified.** The loopback tests in
+- **New regression coverage.** Both new loopback tests passed in combined
+  CI at `6471254`. The tests in
   `tests/test_restore_get.rs` exercise a single listing, nested metadata at
   v1.2.4, stale loose assets, missing and invalid members, inferred and
   explicit projects, and ambiguity. No live provider, history validation,
   split payload, publication or archive preflight parity claim follows.
+- **CI follow-up.** The registered-title restore fixture in
+  `tests/test_github_release_assets.rs` expected another tag lookup after
+  the first asset listing. CI observed a direct request for asset 2.
+  The fixture now expects that request and retains the redirect, valid
+  payload and corrupt payload checks. The corrected fixture awaits a rerun.
 - **Ponytail review (full).** Name-based downloads listed assets again and
   could switch IDs. The shared ordinary reader now downloads the selected
   IDs directly. The ZIP library indexes by name, so the bundle reader checks
