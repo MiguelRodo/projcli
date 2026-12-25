@@ -510,7 +510,7 @@ const MANIFEST_LOCK: &str = "projr-manifest.lock";
 /// would leave an empty Release if preparation then failed); it has no manifest
 /// to protect, and the first upload creates it.
 fn claim_manifest_lock(target: &Target) -> anyhow::Result<Option<u64>> {
-    if target.client.assets_if_exists(&target.tag)?.is_none() {
+    if target.client.release_note(&target.tag)?.is_none() {
         return Ok(None);
     }
     let mut claim = tempfile::Builder::new()

@@ -405,10 +405,17 @@ claim one.
   preservation of the failed v1.2.4 receipt. Controls cover unchanged
   latest and archive retries. A second regression replaces an asset with
   identical bytes and a different ID as the retry takes its claim.
+  The corrected baseline at `c62dfe27` replaced the newer data on retry.
+  At `8dcdf892`, all 37 tests in this suite passed locally, including both
+  regressions and the successful retry control.
 - **Ponytail review.** A preflight check alone left a gap before the writer
   claim. Both send paths now reuse the catalog read under that claim and
-  require its exact ID before staging. Formatting and diff checks only on
-  the correction so far. Remote verification remains pending. No live
+  require its exact ID before staging. After the local run, review found
+  that the initial Release existence check also fetched and discarded all
+  asset pages. It now uses the exact-tag lookup alone. The claim upload
+  still checks the full catalog before writing, and the sender reads it
+  again under the claim. This optimization has only static review and
+  formatting checks so far. Remote verification remains pending. No live
   provider or native R comparison, per-asset byte verification, archive
   protection or isolation from writers ignoring the claim is implied.
 
