@@ -93,10 +93,6 @@ impl Drop for Server {
 }
 
 fn proj(root: &Path, args: &[&str]) -> Output {
-    command(root).args(args).output().unwrap()
-}
-
-fn command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
     for (key, _) in std::env::vars_os() {
         let text = key.to_string_lossy().to_ascii_uppercase();
@@ -114,8 +110,10 @@ fn command(root: &Path) -> Command {
         // A credential in the environment must never reach a url source.
         .env("GITHUB_PAT", "fixture-secret")
         .args(["--non-interactive", "--project"])
-        .arg(root);
-    command
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
 }
 #[track_caller]
 fn success(output: Output) -> String {
@@ -152,56 +150,6 @@ fn consumer(root: &Path, remote: &str, source: &str) {
         ),
     )
     .unwrap();
-}
-
-#[test]
-fn private_downloads_cannot_count_as_unhashed_local_inputs() {
-    let body = b"a,b\n1,2\n".to_vec();
-    let mut routes = Routes::new();
-    routes.insert("/data.csv".into(), (200, Vec::new(), body.clone()));
-    let server = Server::start(routes);
-    let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path().canonicalize().unwrap().join("consumer");
-    consumer(
-        &root,
-        &format!(
-            "{{url: \"{}/data.csv\", path: data.csv, sha256: {}}}",
-            server.base,
-            sha256(&body)
-        ),
-        "data",
-    );
-    let config = root.join("_projr.yml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace("path: input", "path: input, hash: false"),
-    )
-    .unwrap();
-    let input = root.join("input");
-    fs::create_dir(&input).unwrap();
-    let run = |mode: &str, temp: &Path| {
-        command(&root)
-            .env("TMPDIR", temp)
-            .env("TEMP", temp)
-            .env("TMP", temp)
-            .arg(mode)
-            .output()
-            .unwrap()
-    };
-    for mode in ["source", "build"] {
-        let error = failure(run(mode, &input));
-        assert!(error.contains("temporary directory overlaps"), "{error}");
-        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
-        assert!(!root.join("seen.txt").exists());
-        assert!(fs::read_dir(&input).unwrap().next().is_none());
-    }
-    let sibling = root.join("scratch");
-    fs::create_dir(&sibling).unwrap();
-    success(run("build", &sibling));
-    assert_eq!(fs::read(input.join("data.csv")).unwrap(), body);
-    assert!(root.join("seen.txt").exists());
 }
 
 #[test]

@@ -1400,15 +1400,54 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
+/// Track Markdown fences without discarding the body of a YAML block.
+fn outside_fences() -> impl FnMut(&str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    move |line| {
+        let text = line.trim_start_matches(' ');
+        if line.len() - text.len() <= 3
+            && let Some(marker @ ('`' | '~')) = text.chars().next()
+        {
+            let length = text.chars().take_while(|c| *c == marker).count();
+            if length >= 3 {
+                match fence {
+                    None if marker != '`' || !text[length..].contains('`') => {
+                        fence = Some((marker, length))
+                    }
+                    Some((open, n))
+                        if open == marker && length >= n && text[length..].trim().is_empty() =>
+                    {
+                        fence = None
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+        }
+        fence.is_none()
+    }
+}
+
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut lines = text.lines().peekable();
+    let mut outside = outside_fences();
+    let mut lines = text
+        .lines()
+        .map(move |line| {
+            let version = if outside(line) {
+                buildlog_version(line)
+            } else {
+                None
+            };
+            (line, version)
+        })
+        .peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+            .find_map(|(line, version)| version.map(|v| (line, v)))?;
         let mut body = Vec::new();
-        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1420,35 +1459,23 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 }
 
 impl BuildlogEntry<'_> {
+    /// An attempt marker inside a fenced example belongs to the example.
+    pub(crate) fn has_attempt_marker(&self) -> bool {
+        let mut outside = outside_fences();
+        self.body
+            .iter()
+            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
+    }
+
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut fence: Option<(char, usize)> = None;
+        let mut outside = outside_fences();
         self.body
             .iter()
             .copied()
             .enumerate()
             .filter(move |(_, line)| {
-                let text = line.trim_start_matches(' ');
-                if line.len() - text.len() <= 3
-                    && let Some(marker @ ('`' | '~')) = text.chars().next()
-                {
-                    let length = text.chars().take_while(|c| *c == marker).count();
-                    if length >= 3 {
-                        match fence {
-                            None => fence = Some((marker, length)),
-                            Some((open, n))
-                                if open == marker
-                                    && length >= n
-                                    && text[length..].trim().is_empty() =>
-                            {
-                                fence = None
-                            }
-                            _ => {}
-                        }
-                        return false;
-                    }
-                }
-                fence.is_none() && line.starts_with("**") && line.ends_with("**")
+                outside(line) && line.starts_with("**") && line.ends_with("**")
             })
     }
 
@@ -1589,12 +1616,14 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
+    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if let Some(version) = buildlog_version(&line)
+        if outside(&line)
+            && let Some(version) = buildlog_version(&line)
             && version.split('.').count() == 3
             && !version.contains('-')
         {

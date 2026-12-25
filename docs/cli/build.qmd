@@ -2,8 +2,10 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
-for automatic discovery. `proj build` is a production build: it can change
+In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
+in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
+sequence for a preview. Omit both for automatic discovery. Legacy
+configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -15,6 +17,78 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
+In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
+in YAML includes and exclusions. With `directories.scripts.path: analysis`,
+`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
+scratch script. An excluded directory also skips its hidden files.
+Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
+Unknown script labels stop the build before hooks.
+
+## Offline build plan
+
+In development source, run `proj build-plan` to see which files a production
+build selects. Add `--dev` for the selection used by `proj build-dev`.
+Only the build commands run the files.
+
+```bash
+proj build-plan
+proj build-plan --dev --profile fast
+proj build-plan --steps '[]'
+proj build-plan --pipeline 'model-*'
+```
+
+The last example requires a matching pipeline. `--profile`, `--steps` and
+`--pipeline` follow the build rules below. Choose at most one of `--steps`
+and `--pipeline`. An empty array keeps the outer hooks. An invalid selector
+or an unmatched include fails the query.
+
+The JSON object gives the resolved `root`, `mode` (`build` or `dev`), active
+projr `profiles`, ordered `steps`, and `hooks.pre` and `hooks.post`. Paths
+are project-relative with slash separators. Each repeated run has its own
+entry. External paths and names withheld by the startup evidence rules
+appear as `null`. If `starter` is true, the query used starter directories
+in memory without writing configuration or ignore files.
+
+Read `deferred` before interpreting an empty list. A Quarto or Bookdown
+project can render even when no top-level scripts appear. Explicit chapters
+appear in selection order and may render together. Native project inspection,
+path checks for writes, versioning, clearing, tools, inputs, Git, recovery
+and publication wait for a build. The query runs no startup code or
+external commands, contacts no services, installs nothing and takes no build
+lock. It grants no approval. A later build reads the project again.
+
+## One-off steps
+
+In development source, `proj build` and `proj build-dev` accept `--steps`
+with a JSON array. It replaces the entire configured sequence for this
+run. Use script paths, globs, `!exclusions`, or single-key `exclude` and
+`pipeline` objects. The same [ordering rules](../configuration.qmd#sequential-steps)
+apply as in YAML. These examples use shell quoting for Bash.
+
+```bash
+proj build-dev --steps '["before.R",{"pipeline":"analysis"},"after.R"]'
+proj build-dev --steps '["*.R",{"exclude":"draft.R"}]'
+proj build-dev --steps '[]'
+```
+
+With `directories.scripts.path: analysis`, the following command selects
+each matching script except the scratch script. The same label works in
+includes and exclusions.
+
+```bash
+proj build-dev --steps '["@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"}]'
+```
+
+Outer hooks still run, even with `[]`. Selected pipelines add their hooks
+in both modes. An empty array skips analysis and leaves production
+versioning and publication available. Do not combine `--steps` with
+`--scripts` or `--pipeline`.
+
+For projects with YAML steps, `--pipeline 'model-*,analysis'` replaces the
+sequence with just those pipelines. It accepts comma-separated names and
+globs. Use `--steps '[]'` to select none. The legacy `--pipeline false`
+and `--scripts` forms require a project without YAML steps.
+
 ## Arguments & Flags
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
@@ -23,10 +97,10 @@ environment.
   the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
   Both build commands reject `--profile ""`. Use `--profile default` to
   keep only the always profiles, or omit the flag to use normal selection.
-- `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
+- `--pipeline NAME|GLOB|false` in legacy projects selects pipelines in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
-  runs none. In a development build, pipeline hooks run only with this flag or
-  `dev.pipeline`. See [Pipelines](../configuration.qmd#pipelines).
+  runs none. In a legacy preview, pipeline hooks run with this flag,
+  `dev.pipeline` or an explicit reference in `--steps`. See [Pipelines](../configuration.qmd#pipelines).
 - `--scripts SCRIPT...` (`proj build-dev` only): Scripts in place of `dev.scripts`
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
@@ -110,7 +184,12 @@ environment.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
-- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
+- **Quarto profiles.** A named file such as `_projr-report.yml` may set
+  `profile: {quarto: [print]}`. When `QUARTO_PROFILE` is unset, local settings
+  win, then active profiles in priority order, then the base. The build uses
+  these names for environment file selection and passes the captured setting
+  to Quarto commands. Scripts and hooks inherit the selected environment
+  values without a new `QUARTO_PROFILE` variable. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation
@@ -148,6 +227,11 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
+
+In development source, `build.steps: []` skips the entire analysis and all
+pipeline hooks. This allows upload of existing results. `dev.steps: []`
+selects only the outer development hooks. The following combination rules
+apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
@@ -341,28 +425,6 @@ version, first version with the same files, snapshot) and immutable
 whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
-
-Choose a system temporary directory **outside the Git worktree and all
-input, staging and publication trees**. For example, use a private temporary
-directory under your home folder if it lies outside those trees.
-
-On the development branch, builds and previews stop before hooks if the
-temporary directory equals or lies inside an output include source, a reserved
-include destination or a selected `build.source` fetch destination. This includes
-destinations retained from an earlier preview and inputs with `hash: false`.
-When generating `package` without a Git commit, keep temporary storage outside
-the entire project. R reads the live project while recovery copies still exist.
-Previews and builds with `output_run: false` copy raw inputs from their
-configured paths and managed outputs and docs from the selected version’s
-staging tree. Production builds also check sources selected for inventory,
-promotion or CAS/Xet publication. Keep temporary files outside active local
-latest and archive stores too. Even `upload-missing` with no new files can
-record a catalogue of the existing destination. The check applies to the
-whole selected local store during an output-enabled production build. An included or published source can be
-copied even with `hash: false`. Keep other mounts of
-the same temporary directory outside those trees too. This check leaves
-Git staging rules unchanged. Existing cache and output safeguards still apply.
-
 See [configuration](../configuration.qmd#production-file-inventory)
 and [limits](../storage-design.qmd#compatible-csv-inventory).
 This is included in preview.3; verification evidence is recorded in the compatibility log and PR175.

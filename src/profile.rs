@@ -205,7 +205,7 @@ pub struct ProfileKey {
     pub projr: Vec<String>,
     /// Profiles appended after the selection, even with an explicit override.
     pub always: Vec<String>,
-    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset.
+    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset or empty.
     pub quarto: Vec<String>,
 }
 
