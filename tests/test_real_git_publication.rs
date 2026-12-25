@@ -2604,7 +2604,11 @@ fn repaired_clone_preview_keeps_the_exact_git_witness_for_the_next_build() {
     ] {
         let f = Fixture::new(false);
         fs::create_dir_all(f.root.join(".projr")).unwrap();
-        fs::write(f.root.join(".projr/BUILDLOG.md"), "## v1.2.3: release\n").unwrap();
+        fs::write(
+            f.root.join(".projr/BUILDLOG.md"),
+            "~~~markdown\n## v9.9.9: example\n~~~\n## v1.2.3: release\n",
+        )
+        .unwrap();
         let release = format!("Version: v1.2.3{}\n", " ".repeat(5000));
         fs::write(f.root.join("VERSION"), &release).unwrap();
         fs::write(
@@ -4089,6 +4093,72 @@ fn retry_conversion_preserves_a_latin1_attributes_comment() {
 }
 
 #[test]
+fn ignored_preview_steps_do_not_change_production_hook_counts() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "scripts: [analysis.py]",
+        "hooks: {pre: [check.py], both: [check.py]}",
+    );
+    fs::write(path, config).unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    fs::write(f.root.join("_projr-local.yml"), "dev: {steps: []}\n").unwrap();
+    fs::write(
+        f.root.join("check.py"),
+        "with open('../calls', 'a') as f: f.write('x')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "ignore preview overrides"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let calls = f.root.parent().unwrap().join("calls");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
+    fs::remove_file(&calls).unwrap();
+    let replay = f.replay("hooks", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert!(
+        !f.root
+            .parent()
+            .unwrap()
+            .join("hooks/_projr-local.yml")
+            .exists()
+    );
+    assert_eq!(fs::read_to_string(calls).unwrap(), "xxx");
+}
+
+#[test]
+fn replay_excludes_scratch_through_a_declared_script_label() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap()
+        .replace("directories:", "directories:\n  scripts: {path: analysis}")
+        .replace("scripts: [analysis.py]", "steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]\n  hooks: {pre: '@scripts/hooks/check.py'}");
+    fs::write(path, config).unwrap();
+    fs::create_dir_all(f.root.join("analysis/hooks")).unwrap();
+    fs::rename(f.root.join("analysis.py"), f.root.join("analysis/main.py")).unwrap();
+    fs::write(f.root.join("analysis/hooks/check.py"), "pass\n").unwrap();
+    fs::write(
+        f.root.join("analysis/scratch.py"),
+        "raise AssertionError('excluded scratch script')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "exclude scratch by label"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let replay = f.replay("labels", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert!(
+        f.root
+            .parent()
+            .unwrap()
+            .join("labels/released/results.csv")
+            .exists()
+    );
+}
+
+#[test]
 fn replay_keeps_interleaved_pipeline_positions_and_literal_repeats() {
     let f = Fixture::new(false);
     let path = f.root.join("_projr.yml");
@@ -4142,16 +4212,31 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         fs::write(
             f.root.join(".projr/BUILDLOG.md"),
-            format!("#### v2.0.1: Completed\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
+            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n```\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
         ).unwrap();
         fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
         f.git(&["add", "-A"]);
         f.git(&["commit", "-m", "record pipeline selection"]);
+        if configured.is_empty() && recorded == "steps: []" {
+            let example = f.replay("example", &["--version", "1.0.0"]);
+            assert!(!example.status.success());
+            assert!(
+                String::from_utf8_lossy(&example.stderr).contains("No matching committed build"),
+                "{example:?}"
+            );
+        }
         if recorded == "steps: [other.py]" {
             let checkout = f
                 .command(env!("CARGO_BIN_EXE_proj"))
                 .args(["reproduce", "checkout", "--version", "2.0.1", "--path"])
-                .arg(f.root.parent().unwrap().join("inspect"))
+                .arg(
+                    f.root
+                        .parent()
+                        .unwrap()
+                        .canonicalize()
+                        .unwrap()
+                        .join("inspect"),
+                )
                 .output()
                 .unwrap();
             assert!(checkout.status.success(), "{checkout:?}");
