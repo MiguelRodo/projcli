@@ -9,6 +9,28 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Combined history and Release readers (development source)
+
+- **Same intent.** Follow [projr 0.27 JSON selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L212-L224)
+  and [historical title lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180).
+  Local history supplies named GitHub get and restore as well as local get.
+  This supersedes the separate branches’ temporary refusals of local JSON
+  and recorded project prefixes. Remote branch discovery still rejects JSON.
+- **Different.** A recorded project prefix can come from either the historical
+  definition or the concrete destination. Conflicting prefixes stop the read.
+  An explicit project with no matching assets cannot fall back to bare assets.
+- **Ponytail review (full, self-review).** Both branches decoded recorded
+  titles. Keep one lookup with per-title legacy fallback, native empty lists
+  and selector checks. Project active transport and prefix before both
+  restore decoders. The loopback cases in `test_restore_get` cover changed
+  registrations, missing and conflicting prefixes, and selected payload bytes.
+- **Ponytail review of tagged reads.** The Release guide still required bare
+  MD5. Align it with the [projr 0.27 digest reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/hash.R).
+  `github_bundle_json_restore_verifies_tagged_payload_before_clear_and_offline`
+  pairs a JSON record with a shared Release and tagged SHA-256. It checks a
+  rejected payload before replacement, a successful recovery and offline reuse.
+  Formatting and diff checks only. Combined execution and native parity remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)
@@ -47,6 +69,125 @@ claim one.
   removal while both exclusions remained. Rustfmt and `git diff --check`
   passed locally. The corrected response and R package contents remain
   unverified.
+
+## Local projr build records for restore and get (development source)
+
+- **Same, static comparison.** [projr 0.27.0 JSON writer and reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L46-L143),
+  [selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L211-L229)
+  and [legacy lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L69-L85)
+  supply exact or numerically latest JSON before searching each Markdown
+  location for a match. Restore reads recorded destinations and raw origins.
+- **Different.** Completed projcli attempts retain priority. Implicit restore
+  still checks VERSION first. Download history reads reject links, nonregular
+  files and records over 16 MiB. Named credentials come from active registration.
+- **Ponytail review (full).** The shared producer reader also serves replay
+  and source. Restricting the new lookup to restore and local get preserves
+  those callers and GitHub branch reads. Restore reuses the selected record
+  so an origin cannot silently come from a conflicting Markdown entry.
+- **Evidence.** Before the fix, four selection and
+  damage tests in `tests/test_local_build_history.rs` failed remotely and the
+  attempt control passed. Added oversized and linked record cases and a
+  loopback origin and credential case in `tests/test_source_zenodo.rs`.
+  The [Linux suite](https://github.com/MiguelRodo/projcli/actions/runs/51750014612)
+  passed all eight cases. A comparison with a native producer is pending.
+  No live service was used.
+- **Round 1, same intent by static comparison.** [Local get selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L372-L408)
+  and [recorded restore titles](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L992-L1025)
+  distinguish current named reads from historical locations. Prefer recorded
+  producer paths and exact local layouts, including removed registrations.
+  A concrete destination still takes precedence over a path template.
+- **Different.** projcli falls back per label to active mappings and guards
+  both sets against overlap. Restore rejects a selected [Zenodo publishing target](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-zenodo.R#L518-L546)
+  before GitHub access. Ordinary local copies and recorded Zenodo raw sources
+  remain separate. Historical credentials do not select a token.
+- **Ponytail review and evidence.** The [combined pre-fix CI run](https://github.com/MiguelRodo/projcli/actions/runs/51756121186/job/160000185854)
+  failed four location cases in `test_local_build_history` and the transport
+  case in `test_restore_get`. A separate GitHub-read refusal in that combined
+  tree masked the transport error and also blocked the raw-source control.
+  The loopback regression now checks default and explicit archive selection,
+  zero requests and a working local copy. Post-fix execution, integration and
+  direct comparison with a native producer remain unverified.
+- **Round 2, same intent by static comparison.** Use the [producer's version and branch](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105)
+  for lookup and overlap protection. Use the [recorded layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L403-L408)
+  for GitHub assets, even without a current registration. Ignore [publication fields](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1027-L1041)
+  when reading a recorded Zenodo origin.
+- **Different.** projcli rejects an [explicit Zenodo archive](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-restore-checked-build.R#L452-L482)
+  before GitHub access. A malformed recorded path, structure or label setting
+  fails before a default can select another archive.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51760500895/job/160014351791)
+  reproduced six failures across `test_local_build_history`, `test_restore_get`
+  and `test_source_zenodo`. An empty snapshot deleted a new producer file.
+  Lookup and protection now share the expanded paths. The fixtures also check
+  branch expansion, invalid layout fields and ignored historical credentials.
+  Post-fix runs, native comparison and live providers remain unverified.
+- **Round 3, same intent by static comparison.** [Title lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L174-L181)
+  and [discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  check recorded registrations before older inline definitions per title.
+  A present null uses defaults. Native R JSON also accepts an empty list.
+  Markdown YAML requires a mapping or null.
+- **Ponytail review.** CI snapshot 1027 failed both historical local reads
+  in `test_local_build_history`. The shared reader now checks both recorded
+  sections for lookup and discovery without admitting live inline definitions.
+  The tests also check `get local --path` with no current registration.
+- **Different.** Until the reader supports [shared Release prefixes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-prefix.R#L56-L99),
+  refuse a recorded project prefix before lookup. Check the selected definition
+  as well as its destination because a [Zenodo definition](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L642-L659)
+  can exist without a resolved upload. Protect the literal active input path
+  alongside expanded paths because projcli inventories it literally.
+- **Evidence and review.** CI snapshot 1029 reproduced all six pre-fix failures
+  across `test_local_build_history` and `test_restore_get`. It contacted the
+  mock GitHub API for a Zenodo definition and accepted another project's data.
+  The literal path case failed with a missing archive instead of an overlap
+  error. It now runs first so an existing expanded directory cannot mask the
+  overwrite. Prefix tests cover each location independently and together.
+  Post-fix runtime checks and native comparison remain unverified.
+
+- **Round 4, same intent by static comparison.** Use [projr's home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  before checking a recorded local archive against restore destinations.
+  A projcli attempt keeps its literal path. Refuse an explicit Zenodo archive
+  before deciding whether any payload is needed.
+- **Different.** projr [resolves Git tags](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L143-L153).
+  Reject `@git-tag` in producer directory and unresolved recorded local archive
+  templates until custom tags are supported. Ordinary get skips CAS/Xet in
+  discovery and refuses explicit reads instead of attempting ordinary layout.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51767732132)
+  reproduced three deletions, an ordinary CAS read and an unreadable literal
+  input across `test_local_build_history` and `test_restore_get`. The literal
+  path was protected but unavailable for reads. Reuse the verified candidate
+  search only where no recorded path overrides the label. Post-fix execution,
+  native comparison and live providers remain unverified.
+
+- **Round 5, same intent by static comparison.** Prefer the
+  [selected build's layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L264-L279)
+  and exclude [CAS from Zenodo fallback](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L444-L449).
+  Check [string selectors](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1171-L1185)
+  before applying Release defaults. Only active registrations can select a credential.
+- **Different.** Check transport offline before clearing an empty input.
+  Protect current and recorded archive locations independently of which
+  supplies bytes. Preserve a manifest-verified literal `@branch` directory
+  outside Git when history leaves the mapping unspecified.
+- **Ponytail review and evidence.** CI snapshot 1075 reproduced six failures
+  at `2eae4230` across `test_local_build_history`, `test_restore_get` and
+  `test_source_zenodo`. An older empty snapshot erased a newer archive file
+  and a recorded Zenodo destination allowed a local edit to be deleted.
+  Check the selected layout before fallback and keep the archive overlap
+  guard separate from source selection. Added a Markdown registration test
+  to distinguish invalid YAML arrays from native JSON defaults. Post-fix
+  execution, native comparison and live providers remain unverified.
+
+- **Different, local overwrite protection.** In addition to [projr's selected
+  source checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105),
+  exact `get local --path` checks the concrete destinations from the same
+  completed record an unversioned get would choose. This adds no new
+  manifest or payload source.
+- **Ponytail review and evidence.** At `db03c230` the isolated Linux run of
+  `test_local_build_history` passed 22 tests and failed both
+  `empty_snapshot_overwrite_protects_current_version_archive_after_move`
+  and `empty_snapshot_overwrite_protects_current_uuid_archive_after_move`.
+  Expanding the active template for 1.10.0 missed the 1.11.0 destination.
+  Both records now use the same path guard, retaining the distinction
+  between literal attempt paths and home-relative projr paths. Post-fix
+  execution and native comparison remain pending.
 
 ## Checkout ownership during a nested build (development source)
 
@@ -161,6 +302,208 @@ claim one.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
+
+## Ordinary GitHub metadata reads (development source)
+
+- **Same intent.** projr 0.27.0
+  [selects a project](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-github-release.R#L38-L83)
+  before [reading its bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-github-bundle.R#L13-L111).
+  Ordinary reads prefer the selected bundle to loose metadata. The allowlist
+  also accepts `CHANGELOG.zip`, `VERSION-history.csv` and `BUILD-history.csv`.
+  This reader does not interpret those three members.
+- **Different.** projr can list a
+  [history-only bundle](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-github-bundle.R#L5-L32).
+  For data reads projcli requires a bundled manifest, even beside a legacy
+  loose CSV. This avoids combining evidence from different publications.
+  Explicit project prefixes apply to get and ordinary restore only. Build
+  and source configuration still use the existing registry schema.
+- **New regression coverage.** Both new loopback tests passed in combined
+  CI at `6471254`. The tests in
+  `tests/test_restore_get.rs` exercise a single listing, nested metadata at
+  v1.2.4, stale loose assets, missing and invalid members, inferred and
+  explicit projects, and ambiguity. No live provider, history validation,
+  split payload, publication or archive preflight parity claim follows.
+- **CI follow-up.** The registered-title restore fixture in
+  `tests/test_github_release_assets.rs` expected another tag lookup after
+  the first asset listing. CI observed a direct request for asset 2.
+  The fixture now expects that request and retains the redirect, valid
+  payload and corrupt payload checks. The corrected fixture awaits a rerun.
+- **Ponytail review (full).** Name-based downloads listed assets again and
+  could switch IDs. The shared ordinary reader now downloads the selected
+  IDs directly. The ZIP library indexes by name, so the bundle reader checks
+  header consistency before extraction to catch duplicate entries.
+
+### Ordinary reads after review (development source)
+
+- **Same intent.** Follow [projr 0.27.0 registered get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
+  for active versus versioned definitions and its
+  [pending publication check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-recovery.R#L260-L281)
+  before downloading assets. Restore pairs the recorded destination with
+  its recorded project prefix when available. Credentials stay local.
+- **Different from earlier projcli reads.** A legacy latest payload named
+  `projr.zip` now receives a reserved-name error. Publication is unchanged.
+- **Ponytail review (full).** The implicit archive lookup could reopen a
+  selected Release without its prefix. Skip that fallback while keeping
+  separate registered projects. Exclude CAS and Xet from ordinary reads.
+  Checking only the outer ZIP missed duplicate nested names, so apply
+  header checks to the manifest and version archives when opening them.
+- **Unverified corrections.** Combined CI at `0aee014` reproduced all
+  seven failures from `61fb2d4` in the `github_bundle_` loopback cases in
+  `tests/test_restore_get.rs`. The other 38 tests in that suite passed.
+  The corrected source awaits CI. No live GitHub or native R comparison
+  was run for these corrections.
+
+### Historical GitHub reads after round two (development source)
+
+- **Same intent, static comparison.** Follow [projr 0.27.0 versioned get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L486-L493)
+  for payload names. Restore uses the recorded project prefix, layout, path
+  and append flag together. Only the active registration can name a credential.
+- **Different.** projr [writes JSON build records](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L43-L99).
+  Until this reader supports them, an exact JSON record stops historical
+  GitHub lookup before the active registration can select another project.
+  The loopback bundles use bare MD5. Tagged rows, including
+  [the default BLAKE3](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L127-L145)
+  [hash format](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/hash.R#L145-L170),
+  remain a separate change (#320).
+- **Ponytail review (full).** Restore used archive defaults for a removed
+  latest registration. Reuse the get reader’s remote view, preserving both
+  CAS/Xet checks. Check for JSON at the producer’s pinned commit or in the
+  checkout only for the selected version. Offline matches skip remote lookup.
+- **Unverified corrections.** Combined CI at `67d2800` reproduced all three
+  `github_bundle_json_record_blocks_*` failures and the recorded latest
+  payload failure in `tests/test_restore_get.rs`. The other 45 tests passed.
+  Corrected code awaits CI. Tagged bundle integration remains unverified.
+
+### Historical GitHub reads after round three (development source)
+
+- **Same intent, static comparison.** Follow projr 0.27.0’s
+  [Markdown search order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L89-L95)
+  and [recorded destination precedence](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L68-L109).
+  Restore keeps the logged repository and tag template with the project
+  prefix when a concrete destination is missing. Credentials stay local.
+- **Different.** [projr branch discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L211-L260)
+  can read JSON and fall back to a tree listing. Without an explicit version,
+  this reader stops on a versioned JSON file or a listing of 1,000 entries.
+  An explicit version needs only the exact record check.
+- **Ponytail review (full).** A missing or development VERSION let the active
+  project’s Release choose the build. Check history first at the pinned commit,
+  reusing the bounded Contents reader. Both Markdown readers now continue
+  past logs lacking the requested entry. Restore resolves one target from the
+  best available history, including removed registrations.
+- **Unverified corrections.** Combined CI at `351d640` reproduced seven
+  failures in `tests/test_restore_get.rs` at `8ebc3e5` covering branch JSON
+  discovery, migrated logs and changed or removed registrations. The other
+  49 tests passed. Corrections and the added missing, 999 and 1,000 entry
+  listing controls await CI. All fixtures use loopback HTTP.
+
+- **Ponytail integration review (full).** Combined CI at `1391ae5` (tree `b2f030f`) failed
+  `restore_uses_native_json_origin_with_only_the_active_named_credential`
+  in `tests/test_source_zenodo.rs`. The GitHub history check ran before
+  restore could use the recorded Zenodo origins. Apply the check during
+  archive resolution so the existing fallback handles complete coverage
+  without a GitHub request. Explicit GitHub selection and incomplete coverage
+  still fail. Extended `github_bundle_json_record_blocks_restore_fallback`
+  to check implicit selection without origins. The JSON origin reader is
+  separate work. Both cases await CI on the corrected combined tree.
+
+- **Different, Ponytail self-review (full).** The migrated-first order in
+  [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L89-L95)
+  applies to archive history. Using it for replay labels hid an unhashed
+  output declared in the checkout’s preferred log. Combined CI at `0e1998c`
+  failed `replay_uses_the_selected_buildlog_for_output_labels` in
+  `tests/test_real_git_publication.rs` (missing `output-extra`). Comparison
+  now shares checkout’s first-existing-log order, so the label should appear
+  as unrecorded and prevent an exact match. Corrected tree awaits CI.
+
+### Historical GitHub reads after round four (development source)
+
+- **Same intent, static comparison.** In projr 0.27.0, a named get without a
+  version selects the [active repository](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L548-L550)
+  and keeps a [resolved tag](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L96-L102).
+  Historical GitHub [get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180)
+  and [restore](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L990-L1002)
+  use older inline definitions only for titles missing from the recorded registry.
+  Active syntax and credential selection stay unchanged.
+- **Different.** [projr selects JSON before Markdown](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L664-L674).
+  Without a completed VERSION or attempt, this reader requires an explicit
+  version when it finds JSON history. Otherwise an old empty snapshot could
+  erase current inputs under `--clear`.
+- **Ponytail review (full).** Checking only the selected JSON path missed
+  newer builds. Reuse the producer branch filename check for local discovery.
+  The same historical title lookup now covers removed registrations during
+  branch discovery and named reads.
+- **Verification.** [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51761230248)
+  at `ab127b0` reproduced all three regressions from `fce5287` in
+  `tests/test_restore_get.rs`. The other 57 tests passed. The corrected code
+  and extended migrated get fixtures await CI. No live GitHub or native R
+  execution was used for this comparison.
+
+### Historical GitHub tag overrides after round five (development source)
+
+- **Same tag selection, different repository precedence.** projr 0.27.0
+  [takes an explicit tag first](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L86-L102)
+  and [chooses the repository separately](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L548-L550).
+  Projcli keeps the resolved repository on historical named reads.
+- **Ponytail review (full).** Returning the repository together with the
+  tag dropped it on an explicit override. Resolve the repository separately
+  and keep the active registration rule for unversioned named reads.
+- **Verification.** [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51764886117)
+  at `8c783a3` showed `github_bundle_versioned_tag_override_keeps_the_recorded_repository`
+  requesting the fork when given the same tag explicitly. The corrected
+  loopback case awaits CI. No live provider or native R execution.
+
+### Implicit producer selection after round five (development source)
+
+- **Different.** [projr 0.27.0 selects the producer record](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L324-L340)
+  using [JSON before Markdown](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L212-L224).
+  Without a selected version or completed attempt, projcli stops on versioned
+  JSON history because it cannot read those records.
+- **Ponytail review (full).** The restore-only check left local downloads
+  and named GitHub tag selection exposed. Move it to the shared log lookup.
+  Registered source discovery and downloads also use that implicit lookup,
+  even when the requested data version is pinned.
+- **Verification.** The first local fixture at `8c783a3` stopped on unrelated
+  validation. [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51765998945)
+  at `f00c297` included the isolated fixture from `129e8398`.
+  In `tests/test_restore_get.rs`, `local_get_never_overwrites_from_an_older_markdown_release`
+  lost the edited CSV and the tag override requested the fork. The other
+  60 cases passed. Both fixes and the new loopback check
+  `github_bundle_named_get_never_inherits_an_older_markdown_tag` await CI.
+
+### GitHub archive selection after round six (development source)
+
+- **Same distinction, different support.** projr 0.27.0 [dispatches by transport](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L439-L446)
+  and [records transport on resolved destinations](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L291-L299).
+  Projcli declines Zenodo archives before GitHub Release lookup.
+  [Null registrations select defaults](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180).
+  Projcli requires a mapping or null for the selected Markdown GitHub title.
+- **Ponytail review (full).** The ordinary layout check lost transport.
+  A malformed sequence also lost the recorded prefix and allowed a different
+  project to supply the recovered manifest. Check shape before conversion
+  and transport before opening the Release.
+- **Verification.** At `2260f935`, 24 loopback bundle tests passed.
+  `github_bundle_named_zenodo_get_never_requests_a_release` requested
+  `draft-9` and `github_bundle_restore_rejects_malformed_registration_before_inferring_another_project`
+  installed pilot data. Both fixes and
+  `github_bundle_restore_rejects_zenodo_in_either_recorded_location` await
+  execution. No live provider or native R comparison.
+
+### Active GitHub titles after round seven (development source)
+
+- **Same default, explicit validation.** As in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180),
+  a null registration selects defaults. Projcli checks the selected active
+  and Markdown title before inferring a project. Restore accepts an explicit
+  GitHub or null transport in its read configuration. Publication is unchanged.
+- **Ponytail review (full).** Only historical lookup checked title shape.
+  Both paths now check it during conversion. Restore decoded the same title
+  twice with different field sets. Both validation passes now share one
+  projection that checks transport and project prefix.
+- **Verification.** At `7ffe6881`, `github_bundle_named_get_rejects_malformed_active_registration_before_inference`
+  overwrote study bytes with pilot data. In
+  `github_metadata_uses_one_listing_and_the_selected_projects_assets`,
+  restore failed configuration validation for `transport: github`.
+  The fixes and the subsequent null transport case await execution.
+  These are loopback fixtures, with no native R or live GitHub comparison.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
@@ -719,8 +1062,8 @@ claim one.
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
 - **Different (since the Zenodo slice).** Pinned reuse also requires the
-  recorded files to match the `path`/`extract` selection, so changing either
-  with the same `sha256` downloads again. projr keeps the earlier files.
+  recorded files to match the selected names. Extracted ZIPs have the
+  limitations described above under ordinary manifest file digests.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
@@ -1189,6 +1532,177 @@ remain blockers to production-safety claims; arbitrary external script effects
 are outside managed rollback. No mechanical edition upgrade or CAS redesign is
 claimed. This review uses the actual Ponytail full-mode skill to prioritize root
 causes and data-preservation checks over cosmetic rewriting.
+
+## Ordinary manifest file digests (development source)
+
+- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
+  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
+  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
+  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
+  files and `R/source.R:2002–2014,2079–2088` checks local files against
+  the relevant record. Get, restore and source now apply these checks.
+  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
+- **Different.** New projcli captures still use bare MD5. Publication
+  comparisons and CAS identities are unchanged. Tagged writes by projcli
+  and live providers remain unverified here.
+- **New CLI coverage.** Replay checks raw inputs before analysis and
+  compares outputs using the recorded format per file. A Git snapshot ID
+  alone can identify a bare MD5 list locally. Tagged lists need the manifest
+  from Git or an archive. URL and published Zenodo pins follow the same
+  file check as `R/source.R:1564–1577`, retaining remote, version and
+  selection checks. Zenodo still reads metadata.
+- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
+  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
+  a corrupt second payload with both destinations preserved, offline restore
+  and source, and refusal after local edits. `tests/test_source.rs` checks
+  the previous fetch's SHA-256 against both original and edited inputs when
+  the next archive uses bare MD5. A separate two-version local probe using
+  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
+  4 of 16 cases on `df10681` and all 16 after the change.
+- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
+  each read both producers' local archives (8/8). The separate explicit
+  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
+  snapshots unverified. Those runs predate the replay and pin changes.
+- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
+  as changed, an offline URL pin retried the download, and a published
+  Zenodo pin made an extra file request. Reused the existing per-file
+  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
+  entries. `test_real_git_publication` checks tagged replay, including
+  an input list recovered by its Git snapshot ID and a rejected hook edit.
+  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
+  records, local edits and metadata-only reuse with unchanged selection.
+- **Round 2 review.** On `755f13a`, narrowing a tagged Zenodo selection
+  with `extract: true` kept an unselected CSV. Replay tried GitHub when
+  only an older local version supplied Git's tagged list. Require exact
+  names when no ZIP is extracted. Check exact-version identities before
+  looking up a missing list by project ID, then use its per-file formats.
+  `test_source_zenodo` checks removal under sync-diff. `test_source_url`
+  checks that extracted ZIPs refresh with tagged digests and preserve bare
+  MD5 reuse. The record lacks ZIP identity, so changes between extracted
+  ZIP selections can still require `cue: always` with legacy records.
+  `test_real_git_publication` covers local v1.9.0 recovery for v2.0.0,
+  rejection of a conflicting v2.0.0 identity and the post-hook input check.
+  The six focused suites passed 130 tests (3 ignored), plus 48 doctests
+  (4 ignored) and all 16 cases of the separate archive probe. These
+  fixtures use local Git and loopback HTTP only.
+- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
+  member to a direct download named `data.csv` reused the member. A
+  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
+  list. Both regressions failed locally before the fixes. The direct
+  download check now uses the URL pin or Zenodo checksum alongside the
+  saved digest. The URL and Zenodo suites cover same-name switches,
+  matching pins and a fresh download when a tagged record lacks a
+  published checksum. `test_restore_get` verifies that a conflicting
+  exact ID stops installation, the earlier list keeps its exact CRLF
+  bytes and original ID, and both payload and metadata-only repairs
+  permit offline verification. `test_manifest_store` covers an existing
+  immutable list with conflicting bytes. Seven Linux suites passed 142
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  all 16 local archive probes.
+- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
+  fixture's temporary path through the `/var` symlink. The fixture now
+  resolves its physical root before writing the project manifest. The
+  path guard is unchanged. On Linux, `test_real_git_publication` passed
+  again (65 passed, 3 ignored) and the tagged replay passed separately
+  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
+- **Ponytail review (full).** Shared the selected download and checksum
+  between reuse and transfer, and reused the installer's archive lookup.
+  Repair checks an existing project ID under the restore claim, writes
+  the missing CSV without replacing a competing file and leaves the
+  index alone. No build lifecycle order changed. Live providers and
+  cross-platform runs remain unverified for these fixes.
+- **New restore safeguard (Ponytail review, full).** The initial integration
+  wrote missing lists before verifying every payload. A corrupt
+  second payload left both lists behind. The first list remained after a
+  denied second list write or a failed VERSION write. Restore now runs
+  repairs alongside recovered rows in the installer's final step, following
+  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
+  When only lists need repair, rollback tracks the exact list paths so it
+  can leave read-only indexes untouched. `test_restore_get` covers all
+  three failures, retry and offline reuse. Seven Linux suites passed 155
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  eight local restore checks. Equivalent native failure handling remains
+  unverified. Process interruption is outside the rollback guarantee.
+- **Round 4 review, new safeguards.** Ubuntu run `159943402784` on
+  combined `80feb2e` reproduced all four cases from `fe746e4`.
+  In `test_source_zenodo`, a repeated filename hid a removed selection.
+  The parser now rejects repeats before lookup. In `test_restore_get`,
+  a first restore re-encoded a CRLF list and the second restore rejected
+  its new ID. The writer now preserves indexed bytes and rollback tracks
+  the exact list path. A producer with only the ID can use an agreed
+  exact archive list to verify its own files. A legacy archive can supply
+  an earlier payload matching the canonical ID. Both cases previously
+  failed with no matching files. The exact-version disagreement check
+  still precedes fallback. The tests also cover offline repeats and
+  a denied VERSION write. Post-fix verification and equivalent native
+  behavior on these edge cases remain pending against the 0.27.0 pin above.
+- **Round 5 review (new regression).** Ubuntu run `159957263376` on
+  `0b304fd` reproduced a failure in `test_restore_get` only when the
+  checkout lacked its shared list. The archive supplied the v1.2.3 list
+  but only the checkout linked that ID to the v1.2.2 data. The shared reader
+  now retains matching index versions through the requested version even
+  without a list. Ponytail review confirmed that both cases use the same
+  ordering and cutoff, with exact source agreement still checked before
+  recovery. The fixture checks restored data, unchanged manifest bytes and
+  an offline repeat. Post-fix tests and native parity for this split with
+  projr 0.27.0 at the pin above remain unverified.
+- **Ponytail review, round 7.** In CI run `159987528677`, both partial archive
+  records in `test_source` incorrectly returned `pinned` without fetching
+  `sub/notes.txt`. CI run `159994109388` reproduced both failures and
+  confirmed that `sync-diff` with `--conflict remote` deleted `local.csv`
+  while expanding a restricted receiver. The full tagged record worked
+  offline in both runs. Review found that both pin checks and the sync
+  deletion plan need the same restriction, so the reader records it once.
+  Following the projr 0.27.0 pin above (`R/source-select.R:204–211` and
+  `R/source.R:629–640,1241–1250,1564–1577`), a non-null `selection` or
+  `receiver` rules out whole-label pin reuse and sync deletions for this
+  fetch. Keep per-file evidence for conflict checks. The `if-empty` cue
+  still checks local presence. This change adds no selection syntax or
+  producer identity checks. Post-fix verification awaits CI.
+- **Ponytail review, producer changes.** CI run `160002589585` reproduced
+  loss of `old.csv` after changing `from` from `raw-old` to `raw-new`.
+  The control without a prior record passed. Following the same projr
+  0.27.0 selection and sync checks above, the reader now compares the
+  recorded producer label and scope once for both pin reuse and deletion.
+  An absent record leaves ordinary sync rules intact. The older mapping
+  test assumed a switch discarded the previous producer's files. It now
+  checks both files' bytes in both directions and retains its lookup,
+  offline pin, record and BUILDLOG assertions. Post-fix CI is pending.
+- **Ponytail review, round 8.** CI run `51760385460` on `f3a2d0f` showed
+  that `files: []` let Zenodo sync delete an unchanged `data.csv` after a
+  tagged one-file fetch. Following projr 0.27.0 at the pin above
+  (`R/remote-download.R:71–81`), the shared parser now treats an empty list
+  like omitted or null `files`, selecting every listed file. Nonempty lists
+  retain filename and duplicate checks. The loopback test
+  `records_select_files_verify_md5_and_send_the_token_only_to_the_api`
+  checks both files' bytes and the two-entry record. Post-fix CI is pending.
+- **Ponytail review, round 9.** CI run `51764587059` reproduced both
+  unexpected overwrites in `test_source` with `--conflict error`. Following
+  the same projr pin (`R/source-reuse.R:34–89`, `R/source.R:976–980,2049–2072`,
+  `R/stage-run.R:3–5`), compare the recorded location before pin or conflict
+  reuse. Keep requested hashes for pins and prior fetch hashes for retained
+  files. Review found that rewriting a current record could lose unknown
+  origins, so repeated syncs also preserve that history. The tests cover
+  known and unknown origins, a profile change, matching locations and legacy
+  records without locations. **Different:** projcli still uses one record
+  per label, without projr's versioned record lookup. **Unverified:** post-fix
+  CI, native R location digests and non-ASCII or external path spellings.
+  A location mismatch discards the baseline.
+- **Ponytail review, round 10.** Remote run 1050 on `00b05873` reproduced a
+  conflict after undoing an edit and lost version attribution for unchanged
+  bytes. Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source-reuse.R#L44-L89),
+  keep prior file origins across changes of remote, version or producer
+  identity. Existing history, including unknown origins, takes precedence.
+  **Different:** projcli preserves a prior projr identity digest in history
+  without generating its own. It also keeps the baseline for a local edit
+  on a repeat request because a kept file without history reads as unknown.
+  The two `test_source` regressions exercise real version changes, equal and
+  changed requested hashes, synthetic remote and identity changes, and a
+  repeat request. Post-fix CI and native R interoperability remain unverified.
+- **Ponytail review (full).** Found that comparing digest strings directly
+  when a producer changes algorithms would report a false conflict. Recheck
+  touched files with the prior algorithm only when it differs. Reuse the
+  guarded inventory walker, its streaming buffer and the existing installer.
 
 ## Active configuration and unsupported fields (prepared change)
 
@@ -6550,6 +7064,25 @@ main on 28 November, checked with the commits API), static source:
   `sample-N/data` found 33 distinct parents including the relative root.
   The revised rule collects zero without deletions and the same 33 with
   one obsolete file. This model measures no runtime performance.
+- **Ponytail review, round 6.** The round 3 shortcut missed existing empty
+  parents. Only a missing destination can skip the grouped parent checks
+  when there are no deletions. A write could also overwrite a local edit
+  under a different spelling. The shared installer now checks the exact
+  filename by binary search in the sorted inventory before replacing a file.
+  This is a Rust safeguard beyond the pinned projr comparison.
+  Before the fix, `download_missing_preserves_an_edited_file_with_different_case`
+  and `restore_refuses_a_native_alias_of_an_empty_parent_without_deletions`
+  failed on macOS and Windows. The Linux case-sensitive controls passed.
+  Verification of the fix awaits CI.
+- **PR 320 Ponytail review, round 11.** Rollback could rename an empty
+  `Data.csv` directory to the incoming file's spelling, `data.csv`. The
+  shared installer now checks directory targets alongside their parents
+  before moving originals. This extends the Rust safeguard above.
+  At `8c4ec286`, `restore_refuses_a_native_alias_of_an_empty_directory_at_a_file_target`
+  failed on macOS and Windows and passed on case-sensitive Linux. It lists
+  the actual names after failure. The same-spelling replacement control is
+  `restore_replaces_a_local_directory_where_the_build_has_a_file`.
+  Verification of the correction awaits CI.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
