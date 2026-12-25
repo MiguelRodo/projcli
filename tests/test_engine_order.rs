@@ -265,6 +265,8 @@ fn quarto_profiles_reach_quarto_with_the_staging_output_directory() {
         ("profile:\n  quarto: [print, a4]\n", None, "print,a4"),
         ("profile:\n  quarto: [print]\n", Some("env"), "env"),
         ("profile: report\n", None, "web,compact"),
+        ("profile: report\n", Some(""), "web,compact"),
+        ("profile: report\n", Some(" "), " "),
     ] {
         let (_temp, root) = project("  scripts: [index.qmd, a.R]\n", &["a.R", "index.qmd"]);
         let config = fs::read_to_string(root.join("_projr.yml")).unwrap();

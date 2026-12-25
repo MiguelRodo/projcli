@@ -67,10 +67,7 @@ impl RunEnvironment {
         // Only the inherited and local values select files (projr R/env.R:75-84).
         environment.load_file(&root.join("_environment.local"))?;
         let active = environment.text("PROJR_PROFILE").unwrap_or_default();
-        let quarto = match environment
-            .text("QUARTO_PROFILE")
-            .filter(|value| !value.trim().is_empty())
-        {
+        let quarto = match environment.quarto_override() {
             Some(value) => value
                 .split(',')
                 .map(str::trim)
@@ -166,18 +163,21 @@ impl RunEnvironment {
     /// Applies configured `profile.quarto` names to every `quarto` command, as
     /// projr passes them to `quarto::quarto_render(profile =)`
     /// (SATVILab/projr@5f915ef `R/build-engines.R:29-51`). The caller selects them
-    /// only when the run environment sets no `QUARTO_PROFILE`; other programs,
-    /// such as scripts and hooks, are unaffected.
+    /// when `QUARTO_PROFILE` is unset or empty. An explicit engine argument
+    /// takes precedence. Scripts and hooks are unaffected.
     pub(crate) fn set_quarto_profiles(&mut self, profiles: &[String]) {
         self.quarto_profiles = profiles.to_vec();
     }
 
+    // projr checks the raw value before trimming individual names (R/env.R:103-109).
+    fn quarto_override(&self) -> Option<&str> {
+        self.text("QUARTO_PROFILE")
+            .filter(|value| !value.is_empty())
+    }
+
     /// Whether Quarto commands run with a profile (`QUARTO_PROFILE` or `profile.quarto`).
     pub(crate) fn quarto_profile_active(&self) -> bool {
-        !self.quarto_profiles.is_empty()
-            || self
-                .text("QUARTO_PROFILE")
-                .is_some_and(|value| !value.trim().is_empty())
+        !self.quarto_profiles.is_empty() || self.quarto_override().is_some()
     }
 
     pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {

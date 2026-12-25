@@ -21,7 +21,7 @@ struct RunContext {
     profiles: Vec<String>,
     #[serde(default)]
     always_profiles: Vec<String>,
-    /// Configured Quarto render profiles frozen before hooks (empty when QUARTO_PROFILE is set).
+    /// Configured Quarto render profiles frozen before hooks (empty for nonempty QUARTO_PROFILE).
     #[serde(default)]
     quarto_profiles: Vec<String>,
     directories: BTreeMap<String, Utf8PathBuf>,

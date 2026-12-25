@@ -100,7 +100,7 @@ For a non-default profile use `build-dev` or disable production snapshots
 with `build: {renv: false}`. The CLI passes the selection to child processes.
 It does not set R library paths or restore dependencies.
 
-When `QUARTO_PROFILE` is unset, the first non-null `profile.quarto` wins.
+When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
 The search order is local, selected profiles in the order listed, remaining
 always profiles, then base. An empty list clears lower settings. For example,
 if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
@@ -111,7 +111,9 @@ Projcli reads `_environment.local` first, keeping inherited values. It then
 uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
 `_environment-<profile>` files, followed by projr profiles and finally
 `_environment`. Quarto names can include `local` and `default` and never
-select projr layers. Each profile file loads once, skipping `required`.
+select projr layers. A whitespace-only value overrides the YAML choice
+but selects no Quarto environment files. Each profile file loads once,
+skipping `required`.
 A later assignment of `QUARTO_PROFILE` can supply a missing value for
 rendering without changing which files load.
 
@@ -122,7 +124,7 @@ Projcli ignores API destinations such as `GITHUB_API_URL`,
 different value. Quarto's own loading of these files for rendered code is
 unchanged.
 
-Quarto reads `QUARTO_PROFILE` itself. When it is unset, a build records the configured Quarto
+Quarto reads `QUARTO_PROFILE` itself. When it is unset or empty, a build records the configured Quarto
 profiles in its frozen run context before hooks and passes them to every Quarto
 command it runs (render and inspection), as projr passes them to
 `quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given

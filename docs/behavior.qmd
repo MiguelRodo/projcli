@@ -329,7 +329,9 @@ the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. After reading `_environment.local` with inherited
 values taking priority, projcli selects environment files once. The
-comma-separated `QUARTO_PROFILE` takes precedence over `profile.quarto`.
+comma-separated `QUARTO_PROFILE` takes precedence over `profile.quarto`
+when nonempty. Whitespace alone overrides YAML and reaches Quarto unchanged
+but selects no Quarto environment files.
 Quarto names (including `local` and `default`) select `_environment-<profile>`
 files before the projr names and never select projr layers. A profile file
 or the final `_environment` may supply a missing `QUARTO_PROFILE` for
@@ -339,7 +341,7 @@ destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,
 `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
 `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION`, `PROJR_BUILD_*`), as in projr
 0.16.0; Quarto's own loading of these files for the code it renders is unchanged. The key's `quarto` entry is frozen into the run context when
-QUARTO_PROFILE is unset and passed to every Quarto command (not to scripts or hooks),
+QUARTO_PROFILE is unset or empty and passed to every Quarto command (not to scripts or hooks),
 with `--output-dir` for project renders whenever a Quarto profile applies.
 The private per-run PROJ_RUN_CONTEXT snapshot carries only root, effective profiles,
 validated final directory mappings, active version and mode. Child path/version
