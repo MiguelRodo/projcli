@@ -22,6 +22,7 @@ struct State {
     deleted: Vec<String>,
     fail_version: bool,
     fail_data: bool,
+    replace_on_claim: Option<String>,
     locks: Vec<&'static str>,
     /// Release notes in the order they were set (creation body, then updates).
     notes: Vec<String>,
@@ -130,6 +131,12 @@ impl Server {
                         let id = data.next;
                         // projr's manifest writer claim is recorded apart from data/metadata uploads.
                         if name == "projr-manifest.lock" {
+                            // Another writer finished between retry preflight and our claim.
+                            if let Some(replaced) = data.replace_on_claim.take() {
+                                data.next += 1;
+                                let replacement = data.next;
+                                data.assets.get_mut(&replaced).unwrap().0 = replacement;
+                            }
                             data.locks.push("claim")
                         } else {
                             data.uploads.push(name.clone())
@@ -2047,6 +2054,34 @@ fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
     }
     assert!(!retry.status.success());
     assert_eq!(fs::read(receipt).unwrap(), pending);
+    server.finish();
+}
+
+#[test]
+fn retry_github_latest_rechecks_asset_identity_under_the_writer_claim() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    seed(&server, "extra.zip", b"same bytes".to_vec());
+    let _remote = push_fixture(&root);
+    fail_first_upload(&server, &root);
+    server.state.lock().unwrap().replace_on_claim = Some("extra.zip".into());
+    let retry = invoke(&server, &root, &["publish", "retry"]);
+    assert!(!retry.status.success());
+    let diagnostic = String::from_utf8_lossy(&retry.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest history changed"),
+        "{diagnostic}"
+    );
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.replace_on_claim.is_none());
+        assert_eq!(state.locks, ["claim", "release", "claim", "release"]);
+        assert!(state.uploads.is_empty() && state.deleted.is_empty());
+        assert_eq!(state.assets.len(), 1);
+        assert_eq!(state.assets["extra.zip"].1, b"same bytes");
+    }
+    assert!(root.join(".projr/pending-publications").is_dir());
     server.finish();
 }
 

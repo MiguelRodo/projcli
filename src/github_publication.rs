@@ -2,7 +2,7 @@
 //! All selected bytes, merged data ZIPs and metadata stage before remote writes.
 use crate::local_store::StoreStrategy;
 use crate::{
-    github_release::GithubReleaseClient,
+    github_release::{GithubReleaseClient, ReleaseAsset},
     github_zip::{GithubStructure, MetadataKind},
 };
 use anyhow::Context;
@@ -33,6 +33,8 @@ pub(crate) struct Target {
     pub(crate) repository: String,
     /// Release ID when this build created the Release up front.
     created: Option<u64>,
+    /// Original Release and asset identities for a push-first latest send.
+    generation: Option<String>,
 }
 impl Target {
     /// Whether sending writes projcli references under the project's
@@ -54,7 +56,7 @@ impl Target {
     }
     /// The settings that decide what a send does, without credentials.
     pub(crate) fn fingerprint(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "title": self.spec.title,
             "api": self.client.api(),
             "repository": self.repository,
@@ -68,12 +70,50 @@ impl Target {
             "strategy": self.spec.strategy,
             "inspection": self.spec.inspection,
             "always": self.spec.always,
-        })
+        });
+        if let Some(generation) = &self.generation {
+            value["generation"] = generation.clone().into();
+        }
+        value
+    }
+    /// Original latest generation, when this build saves a retry receipt.
+    pub(crate) fn generation(&self) -> Option<String> {
+        self.generation.clone()
+    }
+    /// Restore evidence in send-plan order before verifying the plan digest.
+    pub(crate) fn restore_generation(
+        &mut self,
+        saved: &mut std::slice::Iter<'_, String>,
+    ) -> anyhow::Result<()> {
+        if self.spec.latest {
+            let original = saved.next().context(
+                "Missing GitHub latest publication history. Inspect the destination before sending",
+            )?;
+            self.generation = Some(original.clone());
+        }
+        Ok(())
+    }
+    fn check_generation(&self, release: u64, assets: &mut [ReleaseAsset]) -> anyhow::Result<()> {
+        if let Some(expected) = &self.generation {
+            anyhow::ensure!(
+                *expected == generation(release, assets)?,
+                "GitHub latest history changed for {}; inspect the Release before retrying",
+                self.tag
+            );
+        }
+        Ok(())
     }
     /// Configured entry name.
     pub(crate) fn title(&self) -> &str {
         &self.spec.title
     }
+}
+// A replacement gets a new asset ID even if its name and size stay the same.
+fn generation(release: u64, assets: &mut [ReleaseAsset]) -> anyhow::Result<String> {
+    assets.sort_unstable_by_key(|asset| asset.id);
+    let mut digest = blake3::Hasher::new();
+    serde_json::to_writer(&mut digest, &(release, assets))?;
+    Ok(digest.finalize().to_hex().to_string())
 }
 pub(crate) fn tag_format(text: &str) -> String {
     text.trim_matches(' ').replace(' ', "-")
@@ -337,6 +377,7 @@ pub(crate) fn capture(
             tag,
             repository,
             created: None,
+            generation: None,
         });
     }
     Ok(targets)
@@ -354,18 +395,43 @@ fn pending_note(version: &str) -> String {
 /// existing Release still carrying a pending note (from an earlier failed build) is
 /// also marked, so the next successful publication replaces that note. Every
 /// Release to create must have a token before the first is created. Created tags are
-/// appended to `created` as each one succeeds.
+/// appended to `created` as each one succeeds. Push-first builds record the
+/// starting latest catalog. Retry verifies that catalog before any creation.
 pub(crate) fn prepare_releases(
     targets: &mut [Target],
     version: &str,
     created: &mut Vec<crate::attempt_log::CreatedRelease>,
+    push_first: bool,
 ) -> anyhow::Result<()> {
     let mut missing = Vec::new();
     for (index, target) in targets.iter_mut().enumerate() {
         match target.client.release_note(&target.tag)? {
-            None => missing.push(index),
-            Some((id, note)) if note.starts_with(PENDING_NOTE) => target.created = Some(id),
-            Some(_) => {}
+            None => {
+                anyhow::ensure!(
+                    target.generation.is_none(),
+                    "GitHub latest Release {} is missing",
+                    target.tag
+                );
+                missing.push(index);
+            }
+            Some((id, note)) => {
+                if target.spec.latest && (push_first || target.generation.is_some()) {
+                    let mut assets = target.client.assets_for_release(id)?;
+                    anyhow::ensure!(
+                        !assets.iter().any(|a| a.name == MANIFEST_LOCK),
+                        "GitHub latest Release {} is busy",
+                        target.tag
+                    );
+                    if push_first {
+                        target.generation = Some(generation(id, &mut assets)?);
+                    } else {
+                        target.check_generation(id, &mut assets)?;
+                    }
+                }
+                if note.starts_with(PENDING_NOTE) {
+                    target.created = Some(id);
+                }
+            }
         }
     }
     anyhow::ensure!(
@@ -381,6 +447,9 @@ pub(crate) fn prepare_releases(
             .create_release(&target.tag, &pending_note(version))
             .with_context(|| format!("Cannot create GitHub Release {}", target.tag))?;
         target.created = Some(id);
+        if push_first && target.spec.latest {
+            target.generation = Some(generation(id, &mut [])?);
+        }
         created.push(crate::attempt_log::CreatedRelease {
             repository: target.repository.clone(),
             tag: target.tag.clone(),
@@ -643,16 +712,29 @@ pub(crate) fn publish(
     let mut claimed: Vec<(&Target, u64)> = Vec::new();
     let result = (|| -> anyhow::Result<()> {
         for target in targets {
-            if let Some(id) = claim_manifest_lock(target)? {
+            let claim = claim_manifest_lock(target)?;
+            if let Some(id) = claim {
                 claimed.push((target, id));
             }
-            let catalog: Vec<_> = target
-                .client
-                .assets_if_exists(&target.tag)?
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|asset| asset.name != MANIFEST_LOCK)
-                .collect();
+            let catalog = if let Some((id, _)) = target.client.release_note(&target.tag)? {
+                let mut assets = target.client.assets_for_release(id)?;
+                if target.generation.is_some() {
+                    anyhow::ensure!(
+                        claim.is_some() && assets.iter().any(|asset| asset.name == MANIFEST_LOCK && Some(asset.id) == claim),
+                        "Missing GitHub latest writer claim on {}", target.tag
+                    );
+                }
+                assets.retain(|asset| asset.name != MANIFEST_LOCK);
+                target.check_generation(id, &mut assets)?;
+                assets
+            } else {
+                anyhow::ensure!(
+                    target.generation.is_none(),
+                    "GitHub latest Release {} is missing",
+                    target.tag
+                );
+                Vec::new()
+            };
             let mut actual = BTreeSet::new();
             for asset in &catalog {
                 anyhow::ensure!(
