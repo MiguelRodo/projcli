@@ -9,6 +9,26 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Manual ignore exceptions (development source)
+
+- **Same for simple Git filenames, different for R patterns (static).**
+  [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-unignore.R#L109-L173)
+  and `src/ignore.rs` both write `!notes.txt` for Git. For R, projr writes
+  `!^notes\.txt$` and projcli writes `^!notes\.txt$`.
+  [R combines exclusions](https://github.com/wch/r-source/blob/trunk/src/library/tools/R/build.R#L67-L81)
+  so neither cancels a match. The latter can exclude `!notes.txt`.
+- **Ponytail review (full).** The guide, help and Rust docs promised forced
+  tracking. They now explain Git exceptions and how to narrow R exclusions.
+  The success message also claimed removal for R. The CLI now explains
+  literal `!` for `rbuild` and `all`, preserving Git-only output and all writes.
+- **Evidence.** Before the message fix, CI snapshot 47 passed the help test
+  `remove_help_distinguishes_r_exclusions_from_git_exceptions` and failed
+  `remove_reports_literal_r_exclusions_and_preserves_git_response` in
+  `tests/test_ignore_managed_block.rs` because `rbuild` reported successful
+  removal while both exclusions remained. Rustfmt and `git diff --check`
+  passed locally. The corrected response and R package contents remain
+  unverified.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)

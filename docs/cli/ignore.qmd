@@ -17,14 +17,29 @@ Unlike automatic configurations driven by `_projr.yml`, these manual entries rep
 
 ## `proj ignore remove`
 
-Manually forces paths to be tracked by appending negated syntax (e.g. `!path/` or `^!pattern$`).
+Appends patterns below the managed block. Existing rules stay in place.
+A successful command does not guarantee that Git tracks a file or that an R
+source package includes it. With `--type rbuild` or the default `all`, the
+command explains how R treats `!` even when it skips `.Rbuildignore`.
 
-These unignore entries represent permanent, user-specified negations and are placed strictly *below* the `# End of projr section` line in `.gitignore` and `.Rbuildignore` files.
+- **Git** recognises `!` as an exception. For example, run
+  `proj ignore remove --type git notes.txt` to append `!notes.txt`.
+  If a parent directory is ignored, add exceptions for the parents too.
+  Check with `git check-ignore -v notes.txt` and use `git add` to start tracking.
+- **R** excludes a path if any exclusion matches.
+  `proj ignore remove --type rbuild notes.txt` writes `^!notes\.txt$`.
+  This can exclude a file named `!notes.txt` and cannot undo `^notes\.txt$`.
+  Narrow or remove each matching manual rule. For a configured directory,
+  adjust its `ignore` setting in `_projr.yml` and refresh the managed block
+  with `proj init directories`. Check the contents of the resulting
+  [R source package](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Building-package-tarballs)
+  after running `R CMD build .`.
 
 ### Arguments & Flags
 
-- `<PATHS>...`: One or more raw file or directory paths to force tracking.
-- `--type`: Optional filter selection (`all` [default], `git`, `rbuild`). Determines which ignore file receives the negated entries. Note that `.Rbuildignore` is skipped entirely if no `DESCRIPTION` file exists at the project root.
+- `<PATHS>...` accepts one or more file or directory paths.
+- `--type` selects `git`, `rbuild` or `all` (default). Without a root
+  `DESCRIPTION`, the command skips `.Rbuildignore`.
 
 ## When automatic rules are updated
 
