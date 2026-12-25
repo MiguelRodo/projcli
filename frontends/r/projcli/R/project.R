@@ -150,42 +150,6 @@
   values <- .proj_names_arg(pipeline, "pipeline (or FALSE)")
   paste0("--pipeline=", paste(values, collapse = ","))
 }
-.proj_steps_arg <- function(steps, pipeline, scripts = NULL) {
-  if (is.null(steps)) {
-    return(character())
-  }
-  if (!is.null(pipeline) || !is.null(scripts)) {
-    .proj_error("invalid_arguments", "Use steps without pipeline or scripts.")
-  }
-  if (is.character(steps) && is.null(dim(steps))) {
-    steps <- as.list(unname(steps))
-  }
-  single <- function(x) .proj_strings(x, scalar = TRUE, empty = FALSE)
-  valid <- function(entry) {
-    if (is.list(entry) && identical(names(entry), "pipeline")) {
-      refs <- entry[[1L]]
-      if (is.list(refs) && is.null(names(refs))) {
-        return(length(refs) > 0L && all(vapply(refs, single, logical(1))))
-      }
-      return(.proj_strings(refs, empty = FALSE))
-    }
-    if (is.list(entry) && identical(names(entry), "exclude")) {
-      entry <- entry[[1L]]
-    }
-    single(entry)
-  }
-  if (
-    !is.list(steps) ||
-      !is.null(names(steps)) ||
-      !all(vapply(steps, valid, logical(1)))
-  ) {
-    .proj_error(
-      "invalid_arguments",
-      "Use a character vector or a list of paths, pipeline or exclude entries."
-    )
-  }
-  paste0("--steps=", jsonlite::toJSON(steps, auto_unbox = TRUE))
-}
 .proj_archive_arg <- function(value, name) {
   # projr treats NULL like FALSE.
   if (is.null(value) || identical(value, FALSE)) {
@@ -237,8 +201,7 @@
   archive_local = FALSE,
   always_archive = TRUE,
   clear_output = NULL,
-  execution_dir = NULL,
-  steps = NULL
+  execution_dir = NULL
 ) {
   list(
     msg = msg,
@@ -250,7 +213,6 @@
     always_archive = always_archive,
     clear_output = clear_output,
     execution_dir = execution_dir,
-    steps = steps,
     provided = names(match.call())[-1L]
   )
 }
@@ -287,7 +249,6 @@
     if (!is.null(stage)) {
       paste0("--output-clear-stage=", if (stage == "never") "none" else stage)
     },
-    .proj_steps_arg(options$steps, options$pipeline),
     .proj_pipeline_arg(options$pipeline),
     .proj_archive_arg(options$archive_github, "archive_github"),
     .proj_archive_arg(options$archive_local, "archive_local"),
@@ -322,19 +283,16 @@
       )
     )
   }
-  options <- tryCatch(
-    do.call(.proj_build_options, args, quote = TRUE),
-    error = function(e) {
-      .proj_error(
-        "unsupported_arguments",
-        paste0(
-          "Unsupported build arguments; the CLI wrapper accepts msg, ",
-          "args_engine, profile, pipeline, archive_github, archive_local, ",
-          "always_archive, clear_output, execution_dir and steps."
-        )
+  options <- tryCatch(do.call(.proj_build_options, args), error = function(e) {
+    .proj_error(
+      "unsupported_arguments",
+      paste0(
+        "Unsupported build arguments; the CLI wrapper accepts msg, ",
+        "args_engine, profile, pipeline, archive_github, archive_local, ",
+        "always_archive, clear_output and execution_dir."
       )
-    }
-  )
+    )
+  })
   argv <- .proj_build_argv(component, options)
   .proj_build_root(project, binary, env, timeout)
   .proj_complete(.proj_newer_options(
@@ -353,8 +311,7 @@
 #' @param bump_component Explicit major, minor or patch.
 #' @param ... Build options, as in projr 0.9: `msg`, `args_engine`, `profile`,
 #'   `pipeline`, `archive_github`, `archive_local`, `always_archive`,
-#'   `clear_output`, plus `execution_dir` and one-off `steps` as in
-#'   projr_build_dev.
+#'   `clear_output`, plus the projcli option `execution_dir`.
 #' @param backend,project,binary,env,timeout See projr_yml_get.
 #' @return Invisible TRUE on CLI success; callback results stay unchanged.
 #' @export
@@ -428,7 +385,6 @@ projr_build_patch <- function(
   pipeline,
   clear_output,
   execution_dir,
-  steps,
   supplied
 ) {
   if (
@@ -465,7 +421,6 @@ projr_build_patch <- function(
         if (clear_output == "never") "none" else clear_output
       )
     },
-    .proj_steps_arg(steps, pipeline, scripts),
     .proj_pipeline_arg(pipeline),
     if (none) {
       "--scripts"
@@ -483,9 +438,6 @@ projr_build_patch <- function(
 #'
 #' @param scripts NULL for configured scripts, paths/globs/exclusions to run
 #'   instead, or `character()`/`""` to run no scripts.
-#' @param steps NULL to inherit selection, a character vector or an unnamed
-#'   list of paths, globs, pipeline or exclude entries. Use character() or
-#'   list() for no analysis. Incompatible with scripts and pipeline.
 #' @param bump TRUE warns and runs an ordinary development build (projr 0.9).
 #' @param old_dev_remove FALSE (projr's default is TRUE); TRUE requires an
 #'   existing R callback because CLI previews never delete earlier
@@ -510,8 +462,7 @@ projr_build_dev <- function(
   binary = NULL,
   env = character(),
   timeout = Inf,
-  execution_dir = NULL,
-  steps = NULL
+  execution_dir = NULL
 ) {
   supplied <- names(match.call())[-1L]
   values <- list(
@@ -522,8 +473,7 @@ projr_build_dev <- function(
     profile = profile,
     pipeline = pipeline,
     clear_output = clear_output,
-    execution_dir = execution_dir,
-    steps = steps
+    execution_dir = execution_dir
   )
   if (is.function(backend)) {
     return(.proj_callback(
@@ -559,7 +509,6 @@ projr_build_dev <- function(
     pipeline,
     clear_output,
     execution_dir,
-    steps,
     supplied
   )
   .proj_build_root(project, binary, env, timeout)
