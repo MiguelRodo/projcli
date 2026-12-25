@@ -37,6 +37,13 @@ claim one.
   compares the device and inode, while other platforms compare canonical
   paths. The real Git regression uses a same-name hard link in a sibling
   directory and keeps an independent file with the same name.
+- **Round 3.** An output include can copy temporary files into new files
+  that Git cannot identify by inode. The include preflight in #322 rejects
+  this overlap even for an empty raw directory with `hash: false`. A local
+  probe committed three files before the guard and none with it, for both
+  direct and nested temporary paths. An unrelated path still allowed a
+  commit. The new real Git regression checks HEAD, index and existing output
+  bytes and requires the combined source with #322.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
