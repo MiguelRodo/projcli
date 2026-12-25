@@ -21,8 +21,8 @@ fn metadata_component(value: &str) -> bool {
 }
 
 enum Exclusion {
-    Path(Utf8PathBuf),
-    Pattern(Utf8PathBuf, glob::Pattern),
+    File(Utf8PathBuf),
+    Pattern(glob::Pattern),
 }
 
 pub(crate) fn supported(path: &Utf8Path) -> bool {
@@ -100,93 +100,14 @@ fn walk(
     Ok(())
 }
 
-/// Keep the declared directory literal and apply glob syntax only to its suffix.
-pub(crate) fn directory_reference(
-    root: &Utf8Path,
-    config: &crate::yml::ValidatedConfig,
-    value: &str,
-    allow_bare: bool,
-) -> anyhow::Result<Option<(Utf8PathBuf, String)>> {
-    let explicit = value.strip_prefix('@');
-    let (label, rest) = match explicit {
-        Some(body) => body.split_once(['/', '\\']).unwrap_or((body, "")),
-        None if allow_bare => (value, ""),
-        None => return Ok(None),
-    };
-    if !is_scripts(label) {
-        return Ok(None);
-    }
-    // An undeclared bare name can still be a literal project path.
-    if explicit.is_none()
-        && !config
-            .directories
-            .keys()
-            .any(|key| key.eq_ignore_ascii_case(label))
-    {
-        return Ok(None);
-    }
-    let path = Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
-        config.get_path(root, label)?.as_std_path(),
-        true,
-    )?)
-    .map_err(|_| anyhow::anyhow!("Scripts path must be UTF-8"))?;
-    anyhow::ensure!(
-        path.starts_with(root) && path != root,
-        "Scripts directory must be inside the project: {label}"
-    );
-    let pattern = if rest.is_empty() {
-        ".".to_owned()
-    } else {
-        portable(&rest.replace('\\', "/"))?
-    };
-    Ok(Some((path, pattern)))
-}
-
-/// Resolve each list independently, then interleave whole include matches.
-/// An outer exclusion beside a pipeline never triggers discovery.
-pub(crate) fn resolve(
-    root: &Utf8Path,
-    plan: &crate::pipeline::Plan,
-    config: &crate::yml::ValidatedConfig,
-    discover: impl Fn() -> anyhow::Result<Vec<Utf8PathBuf>>,
-) -> anyhow::Result<Vec<Utf8PathBuf>> {
-    let Some(entries) = &plan.scripts else {
-        return discover();
-    };
-    let repeats = plan.step_pipelines.is_some();
-    let mut outer = resolve_list(root, entries, config, repeats, || {
-        if repeats && !plan.names.is_empty() {
-            Ok(Vec::new())
-        } else {
-            discover()
-        }
-    })?
-    .into_iter();
-    let mut files = Vec::new();
-    let mut position = 0;
-    for (index, pipeline) in plan.step_pipelines.iter().flatten() {
-        files.extend(outer.by_ref().take(index - position).flatten());
-        position = *index;
-        let entries = pipeline.steps.as_deref().unwrap_or_default();
-        files.extend(
-            resolve_list(root, entries, config, true, &discover)?
-                .into_iter()
-                .flatten(),
-        );
-    }
-    files.extend(outer.flatten());
-    Ok(files)
-}
-
 /// Frozen directory declarations resolve names; ordinary relative patterns use the project root.
 /// An exclusion-only selection filters `discover()` (automatic discovery), as in projr.
-fn resolve_list(
+pub(crate) fn resolve(
     root: &Utf8Path,
     selection: &[String],
     config: &crate::yml::ValidatedConfig,
-    repeats: bool,
     discover: impl FnOnce() -> anyhow::Result<Vec<Utf8PathBuf>>,
-) -> anyhow::Result<Vec<Vec<Utf8PathBuf>>> {
+) -> anyhow::Result<Vec<Utf8PathBuf>> {
     let metadata_directory = |path: &Utf8Path| {
         path.strip_prefix(root).is_ok_and(|relative| {
             relative
@@ -207,9 +128,22 @@ fn resolve_list(
             );
         }
     }
-    let text = |value: &str| -> anyhow::Result<(Utf8PathBuf, String)> {
-        if let Some(reference) = directory_reference(root, config, value, true)? {
-            return Ok(reference);
+    let text = |value: &str| -> anyhow::Result<String> {
+        if let Some(label) = config
+            .directories
+            .keys()
+            .find(|label| is_scripts(label) && label.eq_ignore_ascii_case(value))
+        {
+            let path = Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
+                config.get_path(root, label)?.as_std_path(),
+                true,
+            )?)
+            .map_err(|_| anyhow::anyhow!("Scripts path must be UTF-8"))?;
+            anyhow::ensure!(
+                path.starts_with(root) && path != root,
+                "Scripts directory must be inside the project: {label}"
+            );
+            return Ok(path.strip_prefix(root)?.as_str().replace('\\', "/"));
         }
         if root.join(value).is_file() {
             let path = Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
@@ -217,15 +151,13 @@ fn resolve_list(
                 true,
             )?)
             .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))?;
-            return Ok((
-                root.to_owned(),
-                path.strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_owned()
-                    .into_string(),
-            ));
+            return Ok(path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_owned()
+                .into_string());
         }
-        Ok((root.to_owned(), portable(value)?))
+        portable(value)
     };
     let options = glob::MatchOptions {
         case_sensitive: true,
@@ -235,11 +167,10 @@ fn resolve_list(
     // Parse every exclusion first, even an exclusion-only selection.
     let mut exclusions = Vec::new();
     for value in selection.iter().filter_map(|value| value.strip_prefix('!')) {
-        let (base, value) = text(value)?;
-        let target = base.join(&value);
-        if target.is_file() || target.is_dir() {
-            // A literal directory excludes every descendant, even hidden entries.
-            exclusions.push(Exclusion::Path(
+        let mut value = text(value)?;
+        let target = root.join(&value);
+        if target.is_file() {
+            exclusions.push(Exclusion::File(
                 Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
                     target.as_std_path(),
                     true,
@@ -247,34 +178,34 @@ fn resolve_list(
                 .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))?,
             ));
         } else {
+            if target.is_dir() {
+                value = format!("{}/**", glob::Pattern::escape(value.trim_end_matches('/')));
+            }
             exclusions.push(Exclusion::Pattern(
-                base,
                 glob::Pattern::new(&value)
                     .with_context(|| format!("Invalid script/hook exclusion pattern '!{value}'"))?,
             ));
         }
     }
     let excluded = |file: &Utf8Path| {
+        let relative = file.strip_prefix(root).unwrap_or(file);
         exclusions.iter().any(|exclude| match exclude {
-            Exclusion::Path(path) => file.starts_with(path),
-            Exclusion::Pattern(base, pattern) => file
-                .strip_prefix(base)
-                .is_ok_and(|relative| pattern.matches_path_with(relative.as_std_path(), options)),
+            Exclusion::File(path) => path == file,
+            Exclusion::Pattern(pattern) => {
+                pattern.matches_path_with(relative.as_std_path(), options)
+            }
         })
     };
     if !exclusions.is_empty() && selection.iter().all(|value| value.starts_with('!')) {
         let mut discovered = discover()?;
         discovered.retain(|file| !excluded(file));
-        return Ok(vec![discovered]);
+        return Ok(discovered);
     }
     let mut selected = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut literals = std::collections::HashSet::new();
     for value in selection.iter().filter(|value| !value.starts_with('!')) {
-        let (base, value) = text(value)?;
-        let target = base.join(&value);
+        let value = text(value)?;
+        let target = root.join(&value);
         let mut files = Vec::new();
-        let mut literal = false;
         if target.exists() {
             crate::path_safety::resolve_path(target.as_std_path(), true)?;
             if target.is_dir() {
@@ -292,7 +223,6 @@ fn resolve_list(
                     target.is_file() && supported(&target),
                     "Unsupported selected script: {value}"
                 );
-                literal = true;
                 files.push(target);
             }
         } else {
@@ -303,7 +233,7 @@ fn resolve_list(
                 .iter()
                 .position(|part| part.chars().any(|c| matches!(c, '*' | '?' | '[')))
                 .unwrap_or(parts.len().saturating_sub(1));
-            let mut directory = base.clone();
+            let mut directory = root.to_owned();
             for part in &parts[..first] {
                 directory.push(part);
             }
@@ -322,7 +252,7 @@ fn resolve_list(
                 walk(&directory, depth, &blocked, &mut files)?;
                 files.retain(|file| {
                     pattern
-                        .matches_path_with(file.strip_prefix(&base).unwrap().as_std_path(), options)
+                        .matches_path_with(file.strip_prefix(root).unwrap().as_std_path(), options)
                 });
             }
         }
@@ -341,17 +271,12 @@ fn resolve_list(
                 .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        // Within an include the prefix is common. Compare UTF-8 bytes with '/' separators.
-        #[cfg(not(windows))]
-        files.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-        #[cfg(windows)]
-        files.sort_by_cached_key(|file| file.as_str().replace('\\', "/"));
-        // A glob match does not count as an earlier literal.
-        files.retain(|file| {
-            let repeated = repeats && literal && !literals.insert(file.clone());
-            (seen.insert(file.clone()) || repeated) && !excluded(file)
-        });
-        selected.push(files);
+        files.sort();
+        for file in files {
+            if !excluded(&file) && !selected.contains(&file) {
+                selected.push(file);
+            }
+        }
     }
     Ok(selected)
 }

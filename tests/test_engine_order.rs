@@ -264,10 +264,18 @@ fn quarto_profiles_reach_quarto_with_the_staging_output_directory() {
     for (configured, environment, expected) in [
         ("profile:\n  quarto: [print, a4]\n", None, "print,a4"),
         ("profile:\n  quarto: [print]\n", Some("env"), "env"),
+        ("profile: report\n", None, "web,compact"),
+        ("profile: report\n", Some(""), "web,compact"),
+        ("profile: report\n", Some(" "), " "),
     ] {
         let (_temp, root) = project("  scripts: [index.qmd, a.R]\n", &["a.R", "index.qmd"]);
         let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
         fs::write(root.join("_projr.yml"), format!("{configured}{config}")).unwrap();
+        fs::write(
+            root.join("_projr-report.yml"),
+            "profile: {quarto: [web, compact]}\n",
+        )
+        .unwrap();
         fs::write(root.join("_quarto.yml"), "project:\n  type: default\n").unwrap();
         succeeded(&build(&root, environment));
         assert_eq!(
@@ -377,42 +385,5 @@ fn unsupported_args_engine_options_fail_before_hooks() {
             fs::read_to_string(root.join("VERSION")).unwrap(),
             "v1.2.3\n"
         );
-    }
-}
-
-#[test]
-fn steps_render_once_at_the_last_chapter_across_a_pipeline() {
-    let (_temp, root) = project(
-        "  steps: [first.qmd, {pipeline: middle}, second.qmd]\npipelines:\n  middle: {steps: fit.R}\n",
-        &["first.qmd", "fit.R", "second.qmd"],
-    );
-    fs::write(root.join("_quarto.yml"), "project: {type: default}\n").unwrap();
-    succeeded(&build(&root, None));
-    assert_eq!(
-        order(&root),
-        [
-            "r:fit.R",
-            "project:first.qmd,second.qmd profile= outdir=None"
-        ]
-    );
-}
-
-#[test]
-fn steps_reject_repeated_project_chapters_before_hooks() {
-    for (config, chapter) in [("_quarto.yml", "first.qmd"), ("_bookdown.yml", "first.Rmd")] {
-        let (_temp, root) = project(
-            &format!(
-                "  steps: [{chapter}, {{pipeline: middle}}]\n  hooks: {{pre: start.R}}\npipelines:\n  middle: {{steps: [fit.R, {chapter}]}}\n"
-            ),
-            &[chapter, "fit.R", "start.R"],
-        );
-        fs::write(root.join(config), "{}\n").unwrap();
-        let output = build(&root, None);
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success() && error.contains("repeated") && error.contains(chapter),
-            "{chapter}: {output:?}"
-        );
-        assert!(order(&root).is_empty());
     }
 }
