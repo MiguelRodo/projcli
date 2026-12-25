@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::env;
 
 use crate::yml::{IgnoreConfig, ValidatedConfig};
@@ -486,7 +487,7 @@ fn update_ignore_file(
 /// Other markers (VERSION, Git, DESCRIPTION, ...) are not consulted: when no
 /// configuration exists anywhere above, the starting directory is the root, so a
 /// first build or init writes the starter there. Child directories are never
-/// searched. Invalid paths return `None`.
+/// searched. Invalid paths and configuration inspection errors return `None`.
 ///
 /// ```rust
 /// let project = tempfile::tempdir().unwrap();
@@ -499,15 +500,18 @@ fn update_ignore_file(
 /// assert_eq!(proj::root_from(path), Some(root.canonicalize_utf8().unwrap()));
 /// ```
 pub fn root_from(start_path: &camino::Utf8Path) -> Option<camino::Utf8PathBuf> {
-    let start = camino::Utf8PathBuf::from_path_buf(fs::canonicalize(start_path).ok()?).ok()?;
-    if !start.is_dir() {
-        return None;
+    discover_root(start_path).ok()
+}
+
+fn discover_root(start_path: &camino::Utf8Path) -> anyhow::Result<camino::Utf8PathBuf> {
+    let start = start_path.canonicalize_utf8()?;
+    anyhow::ensure!(start.is_dir(), "Project path '{start}' is not a directory");
+    for path in start.ancestors() {
+        if crate::profile::has_base_config(path)? {
+            return Ok(path.to_owned());
+        }
     }
-    let found = start
-        .ancestors()
-        .find(|path| crate::profile::has_base_config(path))
-        .map(|path| path.to_owned());
-    found.or(Some(start))
+    Ok(start)
 }
 
 /// Seeds projr's editable starter lines and an empty managed block into
@@ -564,15 +568,25 @@ pub(crate) fn seed_ignore_starter(project_root: &camino::Utf8Path) -> anyhow::Re
 /// let result = root();
 /// ```
 pub fn root() -> Option<camino::Utf8PathBuf> {
+    checked_root().ok()
+}
+
+/// Resolves the pinned or discovered root, preserving inspection errors for the CLI.
+pub(crate) fn checked_root() -> anyhow::Result<camino::Utf8PathBuf> {
     if let Some(inherited) = env::var_os(crate::project::PROJECT_ROOT_ENV) {
         let path = std::path::PathBuf::from(inherited);
-        if !path.is_absolute() || !path.is_dir() {
-            return None;
-        }
-        return camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(path).ok()?).ok();
+        anyhow::ensure!(
+            path.is_absolute() && path.is_dir(),
+            "Could not find project root"
+        );
+        return camino::Utf8PathBuf::try_from(fs::canonicalize(path)?)
+            .context("Project root is not valid UTF-8");
     }
-    let current_dir = env::current_dir().ok()?;
-    root_from(camino::Utf8Path::from_path(&current_dir)?)
+    let current_dir = env::current_dir()?;
+    discover_root(
+        camino::Utf8Path::from_path(&current_dir)
+            .context("Current directory is not valid UTF-8")?,
+    )
 }
 
 /// Thin production wrapper: synchronizes ignore rules dynamically across `.gitignore` and `.Rbuildignore`.
@@ -631,6 +645,7 @@ fn format_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String> {
     }
 }
 
+/// Retains the legacy `^!` prefix. R treats `!` as a literal in exclusion regexes.
 fn format_unignore_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String> {
     let stripped = path_str.trim_start_matches('!');
     let mut trimmed = stripped.trim_end_matches('/').trim().to_string();
@@ -724,10 +739,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
     Ok(())
 }
 
-/// Appends unignore (negated) entries to an ignore file strictly below the managed block.
-///
-/// Modifies the ignore file by appending user-specified manual negations
-/// strictly below the `# End of projr section` block.
+/// Appends manual `remove` entries below the managed block, creating it if absent.
 fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Result<()> {
     if ignores.is_empty() {
         return Ok(());
@@ -885,21 +897,18 @@ pub fn add_manual_ignores(
     Ok(())
 }
 
-/// Manually forces paths to be tracked by appending negated patterns.
+/// Appends patterns for `paths` below the managed block in the selected ignore
+/// files at `project_root`. Existing rules stay in place. Missing files are
+/// created, except that `.Rbuildignore` is skipped without a root `DESCRIPTION`.
 ///
-/// Converts a list of raw string paths into properly formatted negated regular expressions
-/// or pattern rules (stripping duplicate negation tokens), and injects them into
-/// `.gitignore` or `.Rbuildignore` below the `# End of projr section` block.
-///
-/// Skips `.Rbuildignore` if no `DESCRIPTION` file exists in the project root.
-/// If the target ignore file does not exist, it will be created and the negated paths
-/// appended below the empty block position.
+/// Git treats `!path` as an exception if parent directories are visible.
+/// R treats the `!` in `^!path$` literally. To include a path excluded by
+/// `.Rbuildignore`, narrow or remove every matching exclusion.
 ///
 /// # Validation & Errors
 ///
-/// Paths will be pre-processed to remove duplicate negation `!` operators.
-/// Returns an error if an I/O exception occurs while attempting to read or write
-/// to the configuration files.
+/// Leading `!` characters are stripped before formatting each pattern.
+/// Returns an error if an ignore file cannot be read or written.
 ///
 /// ```rust
 /// use std::fs;

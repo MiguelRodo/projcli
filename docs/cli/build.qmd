@@ -2,8 +2,10 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
-for automatic discovery. `proj build` is a production build: it can change
+In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
+in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
+sequence for a preview. Omit both for automatic discovery. Legacy
+configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -15,10 +17,32 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
+In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
+in YAML includes and exclusions. With `directories.scripts.path: analysis`,
+`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
+scratch script. An excluded directory also skips its hidden files.
+Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
+Unknown script labels stop the build before hooks.
+Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
+such as `!@scripts_alt/scratch.py` stops the build before hooks.
+
+Production and preview builds select start and end hooks at startup.
+For example, if analysis creates `hooks/02.py`, a post hook pattern of
+`hooks/*.py` runs only files already selected at startup. Each selected
+hook must still be a regular file inside the project, with no symbolic
+links in its path, when it runs. The file contents can change.
+
 ## Arguments & Flags
 
+The selection flags `--pipeline` and `--scripts` apply only to legacy
+configurations. Combining either with YAML `steps` fails before hooks.
+
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
-- `--profile`: An optional profile to configure execution context.
+- `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
+  appends [always profiles](../configuration.qmd#choosing-profiles) and passes
+  the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
+  Both build commands reject `--profile ""`. Use `--profile default` to
+  keep only the always profiles, or omit the flag to use normal selection.
 - `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
   runs none. In a development build, pipeline hooks run only with this flag or
@@ -97,7 +121,7 @@ environment.
   If you move your cache, recursive script selection still skips retained
   attempts in the old cache. Selecting a script, directory or glob base
   inside a retained attempt stops the build before analysis.
-  Hook patterns such as `hook[12].py` select files at preflight. Retained
+  Hook patterns such as `hook*.py` select files at preflight. Retained
   outputs and new matches created during analysis cannot join that run.
   Recursive hook globs ignore read errors inside retained attempts, even
   in a former cache. A read error elsewhere or a selected pattern with no
@@ -141,7 +165,12 @@ environment.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
-- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
+- **Quarto profiles.** A named file such as `_projr-report.yml` may set
+  `profile: {quarto: [print]}`. When `QUARTO_PROFILE` is unset, local settings
+  win, then active profiles in priority order, then the base. The build uses
+  these names for environment file selection and passes the captured setting
+  to Quarto commands. Scripts and hooks inherit the selected environment
+  values without a new `QUARTO_PROFILE` variable. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation
@@ -179,6 +208,11 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
+
+In development source, `build.steps: []` skips the entire analysis and all
+pipeline hooks. This allows upload of existing results. `dev.steps: []`
+selects only the outer development hooks. The following combination rules
+apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
@@ -373,6 +407,28 @@ version, first version with the same files, snapshot) and immutable
 whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
+
+Choose a system temporary directory **outside the Git worktree and all
+input, staging and publication trees**. For example, use a private temporary
+directory under your home folder if it lies outside those trees.
+
+On the development branch, builds and previews stop before hooks if the
+temporary directory equals or lies inside an output include source, a reserved
+include destination or a selected `build.source` fetch destination. This includes
+destinations retained from an earlier preview and inputs with `hash: false`.
+When generating `package` without a Git commit, keep temporary storage outside
+the entire project. R reads the live project while recovery copies still exist.
+Previews and builds with `output_run: false` copy raw inputs from their
+configured paths and managed outputs and docs from the selected version’s
+staging tree. Production builds also check sources selected for inventory,
+promotion or CAS/Xet publication. Keep temporary files outside active local
+latest and archive stores too. Even `upload-missing` with no new files can
+record a catalogue of the existing destination. The check applies to the
+whole selected local store during an output-enabled production build. An included or published source can be
+copied even with `hash: false`. Keep other mounts of
+the same temporary directory outside those trees too. This check leaves
+Git staging rules unchanged. Existing cache and output safeguards still apply.
+
 See [configuration](../configuration.qmd#production-file-inventory)
 and [limits](../storage-design.qmd#compatible-csv-inventory).
 This is included in preview.3; verification evidence is recorded in the compatibility log and PR175.
@@ -394,14 +450,35 @@ required before treating this candidate as delivered evidence.
 
 ## One build writer per project
 
-Builds and previews claim .projr/build.lock for their full lifetime, including
-recovery and final version changes. Concurrent builds fail with a clear ownership
-error; read-only queries remain available. The claim uses a fresh opaque attempt
-ID and is removed on normal completion. A crashed process may leave a stale claim:
-confirm the project has no active build before removing that single file.
+Builds and previews claim `.projr/build.lock` for their full lifetime, including
+recovery and final version changes. A second build in the same checkout fails
+with an ownership error, even when a running script starts it. The script can
+handle that error and continue. Read-only queries such as `proj version get`
+remain available. Each claim contains a fresh opaque attempt ID. On exit,
+the build removes only its own unchanged claim.
+A crashed process may leave a stale claim. Confirm the project has no active
+build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. Development-source publication attempt logs are described below.
+by the build's optional Git integration. After installing `build.source` inputs,
+the build removes its private downloads before start hooks. A cleanup failure
+stops the build and leaves installed inputs in place.
+
+At publication, the build removes its recovery copy before Git staging or
+the first send. If removal fails, the build keeps the local release and stops.
+Check the reported location for private files before committing manually.
+
+If your temporary directory is in the
+repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
+staging changes. On Unix this also covers the same file under the same
+name through another mount. Other platforms compare canonical paths.
+Independent files with the same name follow the usual Git rules. Keep your
+temporary directory outside output include sources, even empty ones with
+`hash: false`. Copies become independent files before Git staging. A script
+that stages this private file itself blocks the build commit. Review the
+index before committing manually after such a failure. The build checks
+that Git's selected worktree contains your project both before analysis and
+before staging. If it points elsewhere, check `GIT_DIR` and `GIT_WORK_TREE`.
 
 
 ## Exact development-version recovery
@@ -432,7 +509,11 @@ No tokens, environment dumps, remote URLs, command arguments or subprocess outpu
 are copied into these records. Production records include publication-enabled
 builds and successful plain local builds without Git or publication.
 Successful plain production builds retain a completed record after hooks and the
-next-dev transition. Earlier owned production failures retain local-only JSON
+next-dev transition. If removing the recovery copy then fails, the command
+reports the cleanup error and exits unsuccessfully. `proj history` still lists
+one completed local build. No publication was requested.
+
+Earlier owned production failures retain local-only JSON
 diagnostics in .projr/logs/local-failures/, visible through proj history as failed
 attempts with no successful release. Only that reserved directory is ignored by
 Git; successful and distributed-failure records retain their normal Git behaviour.

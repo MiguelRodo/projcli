@@ -68,7 +68,7 @@ impl Binding {
 pub(crate) struct Target {
     title: String,
     namespace: Utf8PathBuf,
-    sources: Vec<(String, Utf8PathBuf)>,
+    pub(crate) sources: Vec<(String, Utf8PathBuf)>,
     frozen: Option<Vec<u8>>,
     binding: Option<Binding>,
     client: GithubReleaseClient,

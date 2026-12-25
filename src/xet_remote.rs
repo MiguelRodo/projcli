@@ -37,7 +37,7 @@ pub(crate) struct Selection {
 pub(crate) struct Target {
     pub(crate) base: Utf8PathBuf,
     project: Utf8PathBuf,
-    sources: Vec<(String, Utf8PathBuf)>,
+    pub(crate) sources: Vec<(String, Utf8PathBuf)>,
     engine: Option<crate::xet::Engine>,
 }
 fn physical(path: &Utf8Path) -> Result<Utf8PathBuf> {

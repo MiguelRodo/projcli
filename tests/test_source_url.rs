@@ -93,7 +93,11 @@ impl Drop for Server {
 }
 
 fn proj(root: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    command(root).args(args).output().unwrap()
+}
+
+fn isolated(root: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let text = key.to_string_lossy().to_ascii_uppercase();
         if ["GIT_", "GH_", "GITHUB_", "PROJR_", "PROJCLI_"]
@@ -107,13 +111,24 @@ fn proj(root: &Path, args: &[&str]) -> Output {
         .current_dir(root)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            root.parent().unwrap().join("empty-git-config"),
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
+fn command(root: &Path) -> Command {
+    let mut command = isolated(root, env!("CARGO_BIN_EXE_proj"));
+    command
         // A credential in the environment must never reach a url source.
         .env("GITHUB_PAT", "fixture-secret")
         .args(["--non-interactive", "--project"])
-        .arg(root)
-        .args(args)
-        .output()
-        .unwrap()
+        .arg(root);
+    command
 }
 #[track_caller]
 fn success(output: Output) -> String {
@@ -150,6 +165,205 @@ fn consumer(root: &Path, remote: &str, source: &str) {
         ),
     )
     .unwrap();
+}
+
+#[test]
+fn private_downloads_cannot_count_as_unhashed_local_inputs() {
+    let body = b"a,b\n1,2\n".to_vec();
+    let mut routes = Routes::new();
+    routes.insert("/data.csv".into(), (200, Vec::new(), body.clone()));
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/data.csv\", path: data.csv, sha256: {}}}",
+            server.base,
+            sha256(&body)
+        ),
+        "data",
+    );
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("path: input", "path: input, hash: false"),
+    )
+    .unwrap();
+    let input = root.join("input");
+    fs::create_dir(&input).unwrap();
+    let run = |mode: &str, temp: &Path| {
+        command(&root)
+            .env("TMPDIR", temp)
+            .env("TEMP", temp)
+            .env("TMP", temp)
+            .arg(mode)
+            .output()
+            .unwrap()
+    };
+    for mode in ["source", "build"] {
+        let error = failure(run(mode, &input));
+        assert!(error.contains("temporary directory overlaps"), "{error}");
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!root.join("seen.txt").exists());
+        assert!(fs::read_dir(&input).unwrap().next().is_none());
+    }
+    let sibling = root.join("scratch");
+    fs::create_dir(&sibling).unwrap();
+    success(run("build", &sibling));
+    assert_eq!(fs::read(input.join("data.csv")).unwrap(), body);
+    assert!(root.join("seen.txt").exists());
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = isolated(root, "git").args(args).output().unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn git_consumer(root: &Path, body: &[u8]) -> Server {
+    let mut routes = Routes::new();
+    routes.insert("/data.csv".into(), (200, Vec::new(), body.to_vec()));
+    let server = Server::start(routes);
+    consumer(
+        root,
+        &format!(
+            "{{url: \"{}/data.csv\", path: data.csv, sha256: {}}}",
+            server.base,
+            sha256(body)
+        ),
+        "data",
+    );
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("git: false", "git: {commit: true, push: false}"),
+    )
+    .unwrap();
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    fs::write(scratch.join("notes"), "before").unwrap();
+    fs::write(root.join(".gitignore"), "/input/\n").unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "from pathlib import Path\nPath('scratch/notes').write_bytes(b'after')\n",
+    )
+    .unwrap();
+    git(root, &["init"]);
+    git(root, &["config", "user.name", "Fixture"]);
+    git(root, &["config", "user.email", "fixture@example.invalid"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "initial fixture"]);
+    server
+}
+
+#[test]
+fn git_commits_sibling_edit_without_private_source_downloads() {
+    let body: &[u8] = b"a,b\n1,2\n";
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let _server = git_consumer(&root, body);
+    let scratch = root.join("scratch");
+    success(
+        command(&root)
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .arg("build")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+    assert_eq!(git(&root, &["show", "HEAD:scratch/notes"]), "after");
+    assert_eq!(
+        git(
+            &root,
+            &[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "HEAD",
+                "--",
+                "scratch",
+                "input"
+            ]
+        ),
+        "scratch/notes\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_download_cleanup_keeps_inputs_but_stops_hooks_and_git() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let body = b"a,b\n1,2\n";
+    let _server = git_consumer(&root, body);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let index = git(&root, &["ls-files", "--stage"]);
+    let scratch = root.join("scratch");
+    let python = temporary.path().join("python");
+    // The version probe runs after planning. Any later invocation is the start hook.
+    fs::write(
+        &python,
+        r#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then
+    set -- scratch/projr-get-*
+    test "$#" = 1
+    test -f "$1/files/raw-data/data.csv"
+    chmod 0500 "$1"
+    echo 'Python 3.99.1'
+else
+    echo invoked > scratch/notes
+fi
+"#,
+    )
+    .unwrap();
+    let original = fs::metadata(&python).unwrap().permissions();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = command(&root)
+        .env("PROJR_PYTHON", &python)
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .arg("build")
+        .output();
+    fs::set_permissions(&python, original).unwrap();
+    let workspace = fs::read_dir(&scratch)
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("projr-get-")
+        })
+        .map(|entry| entry.path());
+    if let Some(path) = &workspace {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    let error = failure(output.unwrap());
+    let workspace = workspace.expect("unprivileged cleanup should leave the workspace");
+    assert!(
+        error.contains(&format!(
+            "could not remove private downloads at {}",
+            workspace.display()
+        )),
+        "{error}"
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+    assert!(root.join(".projr/source/raw-data.json").is_file());
+    assert_eq!(fs::read(scratch.join("notes")).unwrap(), b"before");
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&root, &["ls-files", "--stage"]), index);
 }
 
 #[test]

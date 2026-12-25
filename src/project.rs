@@ -16,7 +16,7 @@ pub const PROJECT_ROOT_ENV: &str = "PROJ_PROJECT_ROOT";
 /// Selects an explicit directory or resolves the inherited/discovered project root.
 ///
 /// An explicit directory needs no VERSION or configuration marker. Otherwise
-/// the existing discovery policy is used. Missing directories, files used as
+/// discovery stops on configuration inspection errors. Missing directories, files used as
 /// directories and non-UTF-8 paths return errors. The result is absolute.
 ///
 /// ```rust
@@ -28,11 +28,18 @@ pub const PROJECT_ROOT_ENV: &str = "PROJ_PROJECT_ROOT";
 pub fn resolve_project_root(explicit: Option<&Utf8Path>) -> anyhow::Result<Utf8PathBuf> {
     let candidate = match explicit {
         Some(path) => path.to_owned(),
-        None => crate::run_context::inherited_root()?.or_else(crate::ignore::root).context("Could not find project root")?,
+        None => match crate::run_context::inherited_root()? {
+            Some(root) => root,
+            None => return crate::ignore::checked_root(),
+        },
     };
     let absolute = std::fs::canonicalize(&candidate)
         .with_context(|| format!("Cannot select project directory '{}'", candidate))?;
-    anyhow::ensure!(absolute.is_dir(), "Project path '{}' is not a directory", candidate);
+    anyhow::ensure!(
+        absolute.is_dir(),
+        "Project path '{}' is not a directory",
+        candidate
+    );
     Utf8PathBuf::from_path_buf(absolute)
         .map_err(|_| anyhow::anyhow!("Project root is not valid UTF-8"))
 }

@@ -62,6 +62,11 @@ pub(crate) fn check(
             fs::symlink_metadata(root.join("DESCRIPTION")).is_ok_and(|m| m.is_file()),
             "Publishing package requires an R package DESCRIPTION at the project root"
         );
+        // Without a commit R reads the live project while recovery copies still exist.
+        if !commits {
+            let check = crate::path_safety::temporary_directory_check()?;
+            check(root).context("Cannot use the project directory as the package source")?;
+        }
         r_executable(environment)?;
     }
     Ok(())

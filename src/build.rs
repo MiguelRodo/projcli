@@ -251,6 +251,7 @@ pub fn build_project_with_clear_stage(
 }
 
 /// Applies explicit command overrides above merged runtime settings.
+/// An explicitly empty profile is invalid. Omit it to use the configured selection.
 pub fn build_project_with_policies(
     project_root: &camino::Utf8Path,
     mode: BuildMode,
@@ -283,18 +284,15 @@ pub fn build_project_with_policies(
         // STEP A: Resolve Per-Run Environment
         // ==========================================
         // Configuration errors preserve project inputs; owned production failures retain local diagnostics.
-        let profiles = crate::run_context::select_profiles(cli_profile, project_root)?;
-        let profile_text = profiles.join(",");
+        anyhow::ensure!(cli_profile != Some(""), "Build profile must not be empty");
+        let profiles = crate::run_context::build_profiles(cli_profile, project_root)?;
+        let profile_text = profiles.active.join(",");
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
         // A first build writes projr's starter configuration (user decision, 25 November).
         crate::profile::write_starter(project_root, &environment)?;
-        let quarto_profiles = crate::run_context::select_quarto_profiles(
-            environment.text("QUARTO_PROFILE"),
-            project_root,
-        )?;
-        environment.set_quarto_profiles(&quarto_profiles);
+        let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
@@ -302,10 +300,7 @@ pub fn build_project_with_policies(
 
         // 1. Config Audit
         let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
-        crate::yml::require_active_configuration_for_profiles(
-            project_root,
-            &crate::profile::parse_active_profiles(selected_profile),
-        )?;
+        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
         let (combined, layers) =
             crate::yml::get_combined_layers(Some(selected_profile), project_root)
                 .context("Failed to read project configuration")?;
@@ -424,37 +419,38 @@ pub fn build_project_with_policies(
         let include_order = crate::directory_include::ordered(&project_config.directories)?;
         let build = project_config.build;
         let profile = Some(profile_text.clone());
-        let build_scripts = pipeline_plan.scripts.clone();
-
+        let build_scripts = &pipeline_plan.scripts;
         // Pre-flight Environment Verification
-        let exclusions_only = build_scripts.as_ref().is_some_and(|scripts| {
+        let exclusions_only = |scripts: &[String]| {
             !scripts.is_empty() && scripts.iter().all(|item| item.starts_with('!'))
-        });
-        let quarto_exclusions = exclusions_only && quarto_exists && !bookdown_exists;
-        let mut resolved_files = if let Some(scripts) = &build_scripts {
-            // An exclusion-only list means automatic discovery minus the exclusions.
-            if bookdown_exists && exclusions_only {
-                anyhow::bail!(
-                    "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
-                );
-            }
-            crate::script_selection::resolve(project_root, scripts, &config, || {
-                let mut files = resolve_fallback_scripts(project_root, &all_hooks)?;
-                if quarto_exclusions {
+        };
+        let outer_exclusions = build_scripts.as_deref().is_some_and(exclusions_only)
+            && (pipeline_plan.step_pipelines.is_none() || pipeline_plan.names.is_empty());
+        let quarto_exclusions = outer_exclusions && quarto_exists && !bookdown_exists;
+        if bookdown_exists && outer_exclusions {
+            anyhow::bail!(
+                "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
+            );
+        }
+        if (bookdown_exists || quarto_exists)
+            && pipeline_plan
+                .step_pipelines
+                .iter()
+                .flatten()
+                .any(|(_, pipeline)| pipeline.steps.as_deref().is_some_and(exclusions_only))
+        {
+            anyhow::bail!(
+                "Exclusion-only pipeline steps require explicit chapters in a Quarto or Bookdown project"
+            );
+        }
+        let mut resolved_files =
+            crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
+                let mut files = resolve_fallback_scripts(project_root, &all_hooks, &config)?;
+                if quarto_exists || bookdown_exists {
                     files.retain(|file| !crate::engines::is_document(file));
                 }
                 Ok(files)
-            })?
-        } else if !quarto_exists && !bookdown_exists {
-            resolve_fallback_scripts(project_root, &all_hooks)?
-        } else {
-            // An automatic project build renders the project, then runs the
-            // top-level scripts (projr `R/engines.R:17-27,44-45`).
-            resolve_fallback_scripts(project_root, &all_hooks)?
-                .into_iter()
-                .filter(|file| !crate::engines::is_document(file))
-                .collect()
-        };
+            })?;
         let (native_inspection, native_chapters) = if quarto_exclusions {
             // Selecting the effective profile can change which project inputs exist.
             // Validate the complete engine options once the surviving steps are known.
@@ -475,18 +471,14 @@ pub fn build_project_with_policies(
                 }
             }
             let inspection = crate::embedding::inspect(project_root, project_root, &environment)?;
-            let chapters = crate::script_selection::resolve(
-                project_root,
-                build_scripts.as_deref().unwrap(),
-                &config,
-                || {
+            let chapters =
+                crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
                     let mut inputs =
                         crate::embedding::project_paths(project_root, &inspection, "input")?;
                     let readme = project_root.join("README.Rmd");
                     inputs.retain(|p| p != &readme);
                     Ok(inputs)
-                },
-            )?;
+                })?;
             (Some(inspection), Some(chapters))
         } else {
             (None, None)
@@ -507,7 +499,10 @@ pub fn build_project_with_policies(
             }
         }
 
-        let hooks = resolve_hooks(project_root, &pipeline_plan.hooks)?;
+        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &config)?;
+        for hook in &resolved_hooks.protected {
+            check_captured_hook(project_root, hook)?;
+        }
 
         if quarto_exists
             && bookdown_exists
@@ -542,9 +537,16 @@ pub fn build_project_with_policies(
                 .cloned()
                 .collect()
         });
+        let mut seen_chapters = std::collections::HashSet::new();
+        for chapter in &chapters {
+            anyhow::ensure!(
+                seen_chapters.insert(chapter),
+                "Quarto and Bookdown projects do not support repeated renders of individual documents: {chapter}"
+            );
+        }
         let standalone_documents: Vec<camino::Utf8PathBuf> = resolved_files
             .iter()
-            .filter(|file| crate::engines::is_document(file) && !chapters.contains(file))
+            .filter(|file| crate::engines::is_document(file) && !seen_chapters.contains(file))
             .cloned()
             .collect();
         let quarto_exists = project_engine == Some(crate::engines::ProjectEngine::Quarto);
@@ -578,7 +580,7 @@ pub fn build_project_with_policies(
                 .context("Document rendering requires a declared docs directory")?;
         }
         let mut validation_files = resolved_files.clone();
-        validation_files.extend(hooks.inputs.iter().cloned());
+        validation_files.extend(resolved_hooks.protected.iter().cloned());
         for file in &validation_files {
             if !crate::script_selection::supported(file) {
                 anyhow::bail!(
@@ -586,8 +588,8 @@ pub fn build_project_with_policies(
                 );
             }
         }
-        if hooks
-            .inputs
+        if resolved_hooks
+            .protected
             .iter()
             .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")))
         {
@@ -833,16 +835,6 @@ pub fn build_project_with_policies(
                 },
             )?;
         }
-        // Plan raw-input fetches before any project or remote change, as projr does:
-        // verified downloads go to private staging only, and local edits since the
-        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
-        let source_plan = crate::source::plan(
-            project_root,
-            &config,
-            Some(&profile_text),
-            &source_targets,
-            crate::get::ReadCredentials::Registered(&environment),
-        )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
         let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())
@@ -858,16 +850,90 @@ pub fn build_project_with_policies(
             !version_stage.try_exists()? || version_stage.is_dir(),
             "Build staging path is not a directory: {version_stage}"
         );
+        let mut staged_outputs = Vec::new();
+        let mut moving = Vec::new();
+        if !is_dev && run_analysis {
+            for label in config
+                .directories
+                .keys()
+                .filter(|label| crate::paths::is_generated_output(label))
+            {
+                let staged = version_stage.join(label);
+                let identity = crate::path_safety::resolve_path(staged.as_std_path(), true)?;
+                if staged.try_exists()? {
+                    anyhow::ensure!(
+                        staged.is_dir(),
+                        "Staged output is not a directory: {staged}"
+                    );
+                    moving.push(identity);
+                }
+                staged_outputs.push((staged, config.get_path(project_root, label)?));
+            }
+        }
+        if !moving.is_empty() {
+            let check = |path: &Path| crate::path_safety::resolve_avoiding(path, false, &moving);
+            check(&caller_directory)?;
+            check(&std::env::temp_dir())?;
+            if let Some(path) = &rscript {
+                check(path)?;
+            }
+            // Joining onto a verbatim Windows root would erase ".." before the prefix check.
+            let mapping_root = crate::path_safety::tool_path_text(project_root)?;
+            for directory in config.directories.values() {
+                check(&Path::new(&mapping_root).join(&directory.path))?;
+            }
+        }
+        let mut includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            &version_stage,
+            output_build,
+        )?;
+        let publication_sources = cas_trees
+            .iter()
+            .flat_map(|target| &target.labels)
+            .chain(github_cas.iter().flat_map(|target| &target.sources))
+            .chain(xet.iter().flat_map(|target| &target.sources))
+            .chain(github_xet.iter().flat_map(|target| &target.sources));
+        crate::manifest::validate_temporary_directory(
+            project_root,
+            &config,
+            &includes,
+            is_dev,
+            staged_outputs
+                .iter()
+                .map(|(staged, _)| staged)
+                .chain(publication_sources.map(|(_, source)| source))
+                // Even a no-op send can inventory the existing local destination.
+                .chain(
+                    ordinary
+                        .iter()
+                        .filter(|_| output_build)
+                        .map(|target| &target.base),
+                ),
+        )?;
+        // Plan raw-input fetches before any project or remote change, as projr does:
+        // verified downloads go to private staging only, and local edits since the
+        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
+        let source_plan = crate::source::plan(
+            project_root,
+            &config,
+            Some(&profile_text),
+            &source_targets,
+            crate::get::ReadCredentials::Registered(&environment),
+        )?;
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
-            profiles,
+            &profiles,
             quarto_profiles,
             staging_version,
             initial_version.clone(),
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -943,49 +1009,11 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
-        let mut staged_outputs = Vec::new();
-        let mut moving = Vec::new();
-        if !is_dev && run_analysis {
-            for label in config
-                .directories
-                .keys()
-                .filter(|label| crate::paths::is_generated_output(label))
-            {
-                let staged = version_stage.join(label);
-                let identity = crate::path_safety::resolve_path(staged.as_std_path(), true)?;
-                if staged.try_exists()? {
-                    anyhow::ensure!(
-                        staged.is_dir(),
-                        "Staged output is not a directory: {staged}"
-                    );
-                    moving.push(identity);
-                }
-                staged_outputs.push((staged, config.get_path(project_root, label)?));
-            }
-        }
         if !moving.is_empty() {
-            let check = |path: &Path| crate::path_safety::resolve_avoiding(path, false, &moving);
-            check(&caller_directory)?;
-            check(&std::env::temp_dir())?;
-            if let Some(path) = &rscript {
-                check(path)?;
-            }
             for input in &protected_inputs {
-                check(input.as_std_path())?;
-            }
-            // Joining onto a verbatim Windows root would erase ".." before the prefix check.
-            let mapping_root = crate::path_safety::tool_path_text(project_root)?;
-            for directory in config.directories.values() {
-                check(&Path::new(&mapping_root).join(&directory.path))?;
+                crate::path_safety::resolve_avoiding(input.as_std_path(), false, &moving)?;
             }
         }
-        let mut includes = crate::directory_include::Includes::capture(
-            project_root,
-            &config,
-            include_order,
-            &version_stage,
-            output_build,
-        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
@@ -1070,6 +1098,10 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
+                    pipeline_plan
+                        .step_pipelines
+                        .as_ref()
+                        .map(|_| (project_root, resolved_files.as_slice(), &resolved_hooks)),
                     analysis_configuration,
                 ),
             ))
@@ -1387,6 +1419,21 @@ pub fn build_project_with_policies(
         let mut attempt_inventory = None;
         let mut document_stage = None;
         let mut project_embedding = None;
+        let run_hooks = |selected: &[camino::Utf8PathBuf]| -> anyhow::Result<()> {
+            for hook in selected {
+                check_captured_hook(project_root, hook)?;
+                execute_script(
+                    project_root,
+                    hook,
+                    profile.as_deref(),
+                    resolved_python_cmd.as_deref(),
+                    &environment,
+                    execution,
+                    None,
+                )?;
+            }
+            Ok(())
+        };
         let local_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
                 if !staged_outputs.is_empty() {
@@ -1404,19 +1451,9 @@ pub fn build_project_with_policies(
                 }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                let sources = crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hook in &hooks.pre {
-                    execute_script(
-                        project_root,
-                        hook,
-                        profile.as_deref(),
-                        resolved_python_cmd.as_deref(),
-                        &environment,
-                        execution,
-                        None,
-                    )?;
-                }
+                run_hooks(&resolved_hooks.pre)?;
                 for (file, expected_target, expected_assets, expected_intermediate) in
                     &native_layouts
                 {
@@ -1805,20 +1842,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let run_end_hooks = || -> anyhow::Result<()> {
-            for hook in &hooks.post {
-                execute_script(
-                    project_root,
-                    hook,
-                    profile.as_deref(),
-                    resolved_python_cmd.as_deref(),
-                    &environment,
-                    execution,
-                    None,
-                )?;
-            }
-            Ok(())
-        };
+        let run_end_hooks = || run_hooks(&resolved_hooks.post);
         let end_hooks = |transition: Option<&crate::git::DevTransition>| {
             let finish = || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
@@ -1845,7 +1869,7 @@ pub fn build_project_with_policies(
             crate::attempt_log::AttemptLog::prepare(
                 project_root,
                 &attempt,
-                crate::profile::parse_active_profiles(&profile_text),
+                profiles.active,
                 version_before.clone(),
                 initial_version.to_string(true),
                 match mode {
@@ -1864,7 +1888,8 @@ pub fn build_project_with_policies(
                 startup_provenance.clone(),
             )
             .map(|log| {
-                log.with_destinations(resolved_destinations.clone())
+                log.with_always_profiles(profiles.always)
+                    .with_destinations(resolved_destinations.clone())
                     .with_pipelines(&pipeline_plan)
             })
         };
@@ -1899,6 +1924,8 @@ pub fn build_project_with_policies(
                         version_get_from(project_root).map(|version| version.to_string(true)),
                         outputs,
                     )?;
+                    // Cleanup can still fail, but this attempt already has a history entry.
+                    diagnostic_allowed = false;
                 }
                 Ok(())
             })) {
@@ -1909,7 +1936,7 @@ pub fn build_project_with_policies(
                 backup.restore_result(finish)
             } else {
                 match finish {
-                    Ok(()) => Ok(()),
+                    Ok(()) => backup.discard(),
                     Err(error) => Err(backup.restore(error)),
                 }
             };
@@ -1976,14 +2003,22 @@ pub fn build_project_with_policies(
             let version_tag =
                 (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
             let publication = (|| -> anyhow::Result<()> {
+                // Once disposal starts, the backup may be incomplete. Keep the local
+                // release on failure and never proceed to staging or sending.
+                let mut begin_distribution = || -> anyhow::Result<()> {
+                    if let Some(backup) = publication_backup.take() {
+                        distribution_started = true;
+                        backup.discard()?;
+                    }
+                    Ok(())
+                };
                 let mut committed_transition = None;
                 if commit_first {
                     if let Some(target) = &push_target {
                         crate::git::validate_push_target_in(project_root, &environment, target)?;
                     }
                     log.seal_git_with_plan(&plan)?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2151,8 +2186,7 @@ pub fn build_project_with_policies(
                         ordinary.len(),
                         |pending| {
                             if !ordinary.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::publication::publish_local(
                                 project_root,
@@ -2170,8 +2204,7 @@ pub fn build_project_with_policies(
                         github.len(),
                         |_| {
                             if !github.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::github_publication::publish(
                                 project_root,
@@ -2197,8 +2230,7 @@ pub fn build_project_with_policies(
                                 "cas",
                                 1,
                                 |_| {
-                                    distribution_started = true;
-                                    drop(publication_backup.take());
+                                    begin_distribution()?;
                                     crate::cas::ingest_scoped(
                                         crate::path_safety::SnapshotScope::Build,
                                         project_root,
@@ -2223,8 +2255,7 @@ pub fn build_project_with_policies(
                         crate::cas_remote::provider(target),
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::cas_remote::publish(
                                 project_root,
                                 target,
@@ -2241,8 +2272,7 @@ pub fn build_project_with_policies(
                         "xet_local",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::xet_remote::publish(
                                 project_root,
                                 target,
@@ -2258,8 +2288,7 @@ pub fn build_project_with_policies(
                         "xet_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_xet_github::publish(
                                 project_root,
                                 target,
@@ -2275,8 +2304,7 @@ pub fn build_project_with_policies(
                         "cas_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_cas_github::publish(
                                 project_root,
                                 target,
@@ -2291,8 +2319,7 @@ pub fn build_project_with_policies(
                     committed_transition
                 } else if config.git.commit {
                     log.seal_git()?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2366,7 +2393,7 @@ pub fn build_project_with_policies(
         })();
         if let Some(backup) = publication_backup {
             return match publication_result {
-                Ok(()) => Ok(()),
+                Ok(()) => backup.discard(),
                 Err(error) => Err(backup.restore(error)),
             };
         }
@@ -2541,44 +2568,89 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
 }
 
-/// Phase order for execution and the distinct inputs in startup record order.
-pub(crate) struct ResolvedHooks {
-    pub(crate) pre: Vec<camino::Utf8PathBuf>,
-    pub(crate) post: Vec<camino::Utf8PathBuf>,
-    pub(crate) inputs: Vec<camino::Utf8PathBuf>,
+/// Recheck a selected hook at launch without discovering new glob matches.
+pub(crate) fn check_captured_hook(
+    root: &camino::Utf8Path,
+    hook: &camino::Utf8Path,
+) -> anyhow::Result<()> {
+    let path = crate::path_safety::resolve_path(hook.as_std_path(), true)?;
+    anyhow::ensure!(
+        path.starts_with(root.as_std_path()) && path.is_file(),
+        "Selected hook must be a regular file inside the project: {hook}"
+    );
+    Ok(())
 }
 
-/// Freeze hook matches for build and replay before moving any staged output.
-/// Exclusions apply only inside their group. The shared group runs last in
-/// both phases but only contributes each file once to the startup record.
-pub(crate) fn resolve_hooks(
+/// Distinct protected inputs and the ordered hooks for each phase.
+pub(crate) struct StartupHooks {
+    pub(crate) protected: Vec<camino::Utf8PathBuf>,
+    pub(crate) pre: Vec<camino::Utf8PathBuf>,
+    pub(crate) post: Vec<camino::Utf8PathBuf>,
+}
+
+/// Freeze each group before any staging move and record distinct files in first-use order.
+pub(crate) fn startup_hooks(
     root: &camino::Utf8Path,
-    hooks: &crate::yml::HooksConfig,
-) -> anyhow::Result<ResolvedHooks> {
-    let resolve = |phase: &Option<Vec<String>>| {
-        resolve_hook_patterns(root, phase.as_deref().unwrap_or_default(), true)
+    plan: &crate::pipeline::Plan,
+    config: &crate::yml::ValidatedConfig,
+) -> anyhow::Result<StartupHooks> {
+    let hooks = &plan.hooks;
+    let resolve = |entries: &Option<Vec<String>>| {
+        resolve_hook_patterns(
+            root,
+            entries.as_deref().unwrap_or_default(),
+            config,
+            Some(plan),
+        )
     };
     let mut pre = resolve(&hooks.pre)?;
     let mut post = resolve(&hooks.post)?;
     let both = resolve(&hooks.both)?;
     let mut seen = std::collections::HashSet::new();
-    let inputs = pre
+    let protected: Vec<_> = pre
         .iter()
         .chain(&post)
         .chain(&both)
         .filter(|path| seen.insert(*path))
         .cloned()
         .collect();
-    pre.extend(both.iter().cloned());
+    // Ordered steps reject cross-phase exclusions that would hide an active hook.
+    if plan.step_pipelines.is_some() {
+        let entries = [&hooks.pre, &hooks.post, &hooks.both]
+            .into_iter()
+            .flatten()
+            .flatten();
+        if entries.clone().any(|entry| entry.starts_with('!')) {
+            let combined = resolve_hook_patterns(
+                root,
+                &entries.cloned().collect::<Vec<_>>(),
+                config,
+                Some(plan),
+            )?;
+            for path in &protected {
+                anyhow::ensure!(
+                    combined.contains(path),
+                    "Hook exclusion hides an active hook from startup checks: {path}"
+                );
+            }
+        }
+    }
+    pre.extend_from_slice(&both);
     post.extend(both);
-    Ok(ResolvedHooks { pre, post, inputs })
+    Ok(StartupHooks {
+        protected,
+        pre,
+        post,
+    })
 }
 
 fn resolve_hook_patterns(
     project_root: &camino::Utf8Path,
     scripts: &[String],
-    selected: bool,
+    config: &crate::yml::ValidatedConfig,
+    active: Option<&crate::pipeline::Plan>,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let selected = active.is_some();
     if scripts.is_empty() {
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
@@ -2587,18 +2659,55 @@ fn resolve_hook_patterns(
     let mut excludes = Vec::new();
 
     for script in scripts {
-        if script.starts_with('!') {
-            excludes.push(&script[1..]);
+        if let Some(exclude) = script.strip_prefix('!') {
+            anyhow::ensure!(!exclude.is_empty(), "Empty hook exclusion pattern");
+            excludes.push(exclude);
         } else {
             includes.push(script.clone());
         }
     }
 
+    let glob_pattern = |value: &str, include: bool| -> anyhow::Result<String> {
+        let reference =
+            crate::script_selection::directory_reference(project_root, config, value, false)?;
+        let (base, suffix) = match &reference {
+            Some((directory, suffix)) => (directory.as_path(), suffix.as_str()),
+            None => (project_root, value),
+        };
+        let target = base.join(suffix);
+        let pattern = if target.is_file() {
+            glob::Pattern::escape(&crate::path_safety::tool_path_text(&target)?)
+        } else {
+            // Only legacy, unlabelled hook globs accept bracket classes on a missing path.
+            if active.is_some_and(|plan| reference.is_some() || plan.step_pipelines.is_some())
+                && include
+                && !suffix.contains(['*', '?'])
+            {
+                anyhow::ensure!(
+                    target.exists(),
+                    "Explicitly defined script or hook file '{value}' does not exist"
+                );
+            }
+            script_glob_pattern(base, suffix)?
+        };
+        // Read the directory-only ending from the original entry, before label expansion.
+        let mut normalized: camino::Utf8PathBuf =
+            camino::Utf8Path::new(&pattern).components().collect();
+        if matches!(
+            value
+                .rsplit(|c| std::path::is_separator(c) || (reference.is_some() && c == '\\'))
+                .next(),
+            Some("" | ".")
+        ) {
+            normalized.push("");
+        }
+        Ok(normalized.into_string())
+    };
     // Validate every exclusion before enumeration, including exclusion-only lists.
     let excludes = excludes
         .iter()
         .map(|exclude| {
-            let pattern = script_glob_pattern(project_root, exclude)?;
+            let pattern = glob_pattern(exclude, false)?;
             glob::Pattern::new(&pattern)
                 .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))
         })
@@ -2607,7 +2716,7 @@ fn resolve_hook_patterns(
     // Convert patterns to absolute globbing targets
     let mut matched_files = Vec::new();
     for pattern in &includes {
-        let target_pattern = script_glob_pattern(project_root, pattern)?;
+        let target_pattern = glob_pattern(pattern, true)?;
 
         // TODO: migrate to camino
         let paths = glob::glob(&target_pattern)
@@ -2632,11 +2741,16 @@ fn resolve_hook_patterns(
     }
 
     // Preserve first-match order while excluding and deduplicating selected files.
+    // glob() always matches one component per star. Use the same rule for exclusions.
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
     let mut final_files = Vec::new();
     for file in matched_files {
         if !excludes
             .iter()
-            .any(|pattern| pattern.matches_path(file.as_std_path()))
+            .any(|pattern| pattern.matches_path_with(file.as_std_path(), options))
         {
             // Discovery needs the target identity even for inactive linked hooks.
             let file = camino::Utf8PathBuf::try_from(crate::path_safety::resolve_path(
@@ -2878,12 +2992,13 @@ fn rewrite_bookdown_yml(
 pub(crate) fn resolve_fallback_scripts(
     project_root: &camino::Utf8Path,
     hooks: &[Vec<String>],
+    config: &crate::yml::ValidatedConfig,
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let entries = fs::read_dir(project_root)
         .with_context(|| format!("Cannot enumerate fallback scripts at {project_root}"))?;
     let mut hook_files = std::collections::HashSet::new();
     for group in hooks {
-        for hook in resolve_hook_patterns(project_root, group, false)? {
+        for hook in resolve_hook_patterns(project_root, group, config, None)? {
             hook_files.insert(
                 fs::canonicalize(&hook)
                     .with_context(|| format!("Cannot identify hook file {hook}"))?,
@@ -3570,7 +3685,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) exit 0 ;;
+rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
 config)
  for key do :; done
  case "$key" in

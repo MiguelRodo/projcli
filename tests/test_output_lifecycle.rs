@@ -415,18 +415,20 @@ if sys.argv[1:2]==['render']:
 
 #[test]
 fn production_retry_promotes_only_the_current_attempt() {
-    for (cache, stage) in [
-        ("", ".projr/v1.2.4"),
+    for (cache, stage, selection) in [
+        ("", ".projr/v1.2.4", "scripts: [analysis.py]"),
+        ("", ".projr/v1.2.4", "steps: [analysis.py]"),
         (
             "  cache: {path: scratch, projr: true}\n",
             "scratch/projr/v1.2.4",
+            "scripts: [analysis.py]",
         ),
     ] {
         let project = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = project.path();
         fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
         fs::write(root.join("_projr.yml"), format!(
-            "directories:\n{cache}  output: {{path: released}}\nremotes:\n  local:\n    archive: {{path: remote, content: [output]}}\nbuild:\n  scripts: [analysis.py]\n  hooks: {{pre: [check.py]}}\n  git: false\n  clear-output: post\n  dest: [archive]\n"
+            "directories:\n{cache}  output: {{path: released}}\nremotes:\n  local:\n    archive: {{path: remote, content: [output]}}\nbuild:\n  {selection}\n  hooks: {{pre: [check.py]}}\n  git: false\n  clear-output: post\n  dest: [archive]\n"
         )).unwrap();
         let binary = serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap();
         let script = |name, exit| {
@@ -739,6 +741,11 @@ fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_befor
     }
     let config = root.join("_projr.yml");
     let yaml = "directories:\n  output: {path: released}\nbuild:\n  scripts: []\n  hooks: {pre: ['hook[12].py']}\n  git: false\n";
+    fs::write(&config, yaml.replace("scripts: []", "steps: []")).unwrap();
+    let ordered = invoke(&root, "build", None, None);
+    assert!(!ordered.status.success());
+    assert!(String::from_utf8_lossy(&ordered.stderr).contains("hook[12].py"));
+    assert!(!root.join("events").exists());
     fs::write(&config, yaml.replace("]}", "], post: [missing.py]}")).unwrap();
     let missing = invoke(&root, "build", None, None);
     assert!(!missing.status.success());

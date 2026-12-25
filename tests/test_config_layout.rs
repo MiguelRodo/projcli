@@ -18,7 +18,8 @@ fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
-        .env_remove("QUARTO_PROFILE");
+        .env_remove("QUARTO_PROFILE")
+        .env_remove("TEST_NAMED_ENGINE");
     if let Some(profile) = projr_profile {
         command.env("PROJR_PROFILE", profile);
     }
@@ -95,8 +96,38 @@ fn profile_key_follows_projr_precedence() {
 }
 
 #[test]
-fn profile_key_is_validated_and_forbidden_in_named_profiles() {
+fn named_profiles_can_only_set_quarto_in_the_profile_key() {
     for (file, content, message) in [
+        (
+            "_projr-local.yml",
+            r#"profile: {always: ""}"#,
+            "profile.projr.always cannot contain empty strings",
+        ),
+        (
+            "_projr.yml",
+            r#"profile: {default: [fast, ""]}"#,
+            "profile.projr.default cannot contain empty strings",
+        ),
+        (
+            "_projr.yml",
+            "profile: {projr: fast, always: batch}",
+            "either directly or under profile.projr",
+        ),
+        (
+            "_projr.yml",
+            "profile: {projr: {other: fast}}",
+            "Unknown profile.projr key",
+        ),
+        (
+            "_projr.yml",
+            "profile: {always: [false]}",
+            "profile.projr.always must be a string",
+        ),
+        (
+            "_projr.yml",
+            "profile: {projr: {default: 1}}",
+            "profile.projr.default must be a string",
+        ),
         (
             "_projr.yml",
             "profile:\n  renv: x\n",
@@ -120,12 +151,32 @@ fn profile_key_is_validated_and_forbidden_in_named_profiles() {
         (
             "_projr-named.yml",
             "profile: other\n",
-            "The profile key is read only from the default and local files, not from _projr-named.yml.",
+            "Only the default and local files can select projr profiles. Use profile.quarto in _projr-named.yml.",
         ),
         (
             ".projr/config/named.yml",
             "profile: other\n",
-            "not from named.yml.",
+            "Use profile.quarto in named.yml.",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {projr: other, quarto: print}",
+            "Only the default and local",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {always: other}",
+            "Only the default and local",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {renv: test}",
+            "profile.renv is not supported",
+        ),
+        (
+            "_projr-named.yml",
+            "profile: {quarto: [1]}",
+            "profile.quarto must be a string",
         ),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -149,16 +200,189 @@ fn profile_key_is_validated_and_forbidden_in_named_profiles() {
 }
 
 #[test]
-fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
-    let script = "import json, os\nfrom pathlib import Path\ncontext = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())\nPath('quarto.json').write_text(json.dumps(context['quarto_profiles']))\n";
-    for (environment, expected) in [(None, "[\"print\", \"web\"]"), (Some("native"), "[]")] {
+fn named_quarto_settings_choose_environment_and_frozen_context_in_layer_order() {
+    for (selection, local, expected, marker) in [
+        (None, None, "draft,display", "draft"),
+        (Some("site,analysis"), None, "print", "print"),
+        (Some("default"), None, "shared", "shared"),
+        (None, Some("machine"), "machine", "machine"),
+        (None, Some("[]"), "", "analysis"),
+        (None, Some("null"), "draft,display", "draft"),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         put(
             root,
             "_projr.yml",
-            "profile:\n  quarto: [print, web]\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
+            "profile: {projr: {default: [analysis, site], always: common}, quarto: base}\nbuild: {git: false, scripts: [record.py]}\n",
         );
+        put(
+            root,
+            "_projr-analysis.yml",
+            "profile: {quarto: [draft, display]}\n",
+        );
+        put(root, ".projr/config/site.yml", "profile: {quarto: print}\n");
+        put(
+            root,
+            ".projr/config/common.yml",
+            "profile: {quarto: shared}\n",
+        );
+        if let Some(local) = local {
+            put(
+                root,
+                "_projr-local.yml",
+                &format!("profile: {{quarto: {local}}}\n"),
+            );
+        }
+        for name in [
+            "analysis", "draft", "display", "print", "shared", "machine", "base",
+        ] {
+            put(
+                root,
+                &format!("_environment-{name}"),
+                &format!("TEST_NAMED_ENGINE={name}\n"),
+            );
+        }
+        put(
+            root,
+            "record.py",
+            r#"import os,json
+from pathlib import Path
+ctx = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8'))
+assert 'QUARTO_PROFILE' not in os.environ
+Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TEST_NAMED_ENGINE'])
+"#,
+        );
+        let output = proj(root, &["build-dev"], selection);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("seen")).unwrap(),
+            format!("{expected}/{marker}")
+        );
+    }
+}
+
+#[test]
+fn empty_quarto_file_assignment_leaves_an_unset_override_absent() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: named\nbuild: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "_projr-named.yml", "profile: {quarto: draft}\n");
+    put(
+        root,
+        "_environment-draft",
+        "QUARTO_PROFILE=\nTEST_NAMED_ENGINE=draft\n",
+    );
+    put(
+        root,
+        "record.py",
+        r#"import json, os
+from pathlib import Path
+context = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())
+Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
+    os.getenv('QUARTO_PROFILE', '-'), os.environ['TEST_NAMED_ENGINE']]))
+"#,
+    );
+    let output = proj(root, &["build-dev"], None);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("seen")).unwrap(),
+        "draft/-/draft"
+    );
+}
+
+#[test]
+fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
+    let script = r#"import json, os
+from pathlib import Path
+context = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())
+Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
+    os.getenv('QUARTO_PROFILE', '-'), os.environ['TEST_QUARTO_MARKER']]))
+"#;
+    // Configured names, inherited override, file defining publication, context/variable/marker.
+    for (yaml, inherited, file, expected) in [
+        ("[print, web]", None, None, "print,web/-/print"),
+        ("[print, web]", Some("native"), None, "/native/native"),
+        ("draft", Some(""), None, "draft//draft"),
+        ("draft", Some(" "), None, "/ /named"),
+        (
+            "draft",
+            None,
+            Some("_environment.local"),
+            "/publication/publication",
+        ),
+        (
+            "draft",
+            Some(""),
+            Some("_environment.local"),
+            "/publication/publication",
+        ),
+        ("draft", Some(" "), Some("_environment.local"), "/ /named"),
+        ("draft", None, Some("_environment"), "/publication/draft"),
+        (
+            "draft",
+            Some(""),
+            Some("_environment"),
+            "/publication/draft",
+        ),
+        ("local", None, None, "local/-/local"),
+        ("local", Some("local"), None, "/local/local"),
+        (
+            "draft",
+            Some("default"),
+            Some("_environment.local"),
+            "/default/default",
+        ),
+        (
+            "draft",
+            Some("required, local"),
+            None,
+            "/required, local/local",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(
+            root,
+            "_projr.yml",
+            "profile: named\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
+        );
+        put(
+            root,
+            "_projr-named.yml",
+            &format!("profile: {{quarto: {yaml}}}\n"),
+        );
+        if let Some(file) = file {
+            put(root, file, "QUARTO_PROFILE=publication\n");
+        }
+        for name in [
+            "print",
+            "native",
+            "named",
+            "draft",
+            "publication",
+            "local",
+            "default",
+            "required",
+        ] {
+            put(
+                root,
+                &format!("_environment-{name}"),
+                &format!("TEST_QUARTO_MARKER={name}\n"),
+            );
+        }
         put(root, "record.py", script);
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
         command
@@ -169,8 +393,9 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
             .env_remove(proj::PROJECT_ROOT_ENV)
             .env_remove(proj::RUN_CONTEXT_ENV)
             .env_remove("PROJR_PROFILE")
+            .env_remove("TEST_QUARTO_MARKER")
             .env_remove("QUARTO_PROFILE");
-        if let Some(value) = environment {
+        if let Some(value) = inherited {
             command.env("QUARTO_PROFILE", value);
         }
         let output = command.output().unwrap();
@@ -179,10 +404,7 @@ fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(
-            fs::read_to_string(root.join("quarto.json")).unwrap(),
-            expected
-        );
+        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), expected);
     }
 }
 
@@ -515,4 +737,144 @@ fn general_init_writes_the_starter_once_and_never_overwrites_a_base() {
         fs::read_to_string(root.join(".projr/config/default.yml")).unwrap(),
         base
     );
+}
+
+#[test]
+fn always_profiles_follow_the_selection_and_local_fields_override_independently() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {projr: {default: fast, always: [remote, shared]}}\nbuild: {scripts: [base.R]}\n",
+    );
+    for name in ["fast", "remote", "shared", "batch"] {
+        put(
+            root,
+            &format!(".projr/config/{name}.yml"),
+            &format!("build: {{scripts: [{name}.R]}}\n"),
+        );
+    }
+    for (local, env, expected) in [
+        ("{}", None, "fast"),
+        ("{}", Some(""), "fast"),
+        ("{}", Some(" "), "remote"),
+        ("{}", Some("default"), "remote"),
+        ("{}", Some("shared,batch"), "shared"),
+        ("{default: []}", None, "remote"),
+        ("{default: batch}", None, "batch"),
+        ("{always: []}", None, "fast"),
+        ("{always: []}", Some("default"), "base"),
+        ("{always: batch, default: null}", None, "fast"),
+        ("{always: batch}", Some("default"), "batch"),
+        ("{projr: []}", None, "remote"),
+        ("{projr: {default: []}}", None, "remote"),
+        ("{projr: {always: []}}", Some("default"), "base"),
+    ] {
+        put(root, "_projr-local.yml", &format!("profile: {local}\n"));
+        assert_eq!(
+            selected(root, &["--check"], env),
+            serde_json::json!([format!("{expected}.R")]),
+            "{local} {env:?}"
+        );
+    }
+    put(root, "_projr-local.yml", "profile: batch\n");
+    put(
+        root,
+        ".projr/config/remote.yml",
+        "profile: {always: remote}\n",
+    );
+    assert!(!proj(root, &["yml", "get"], None).status.success());
+}
+
+#[test]
+fn build_and_child_queries_keep_the_ordered_selection_after_a_config_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {default: fast, always: [remote, shared]}\ndirectories: {cache: {path: cache}}\nbuild: {git: false, scripts: [record.py]}\n",
+    );
+    put(root, "_projr-remote.yml", "parameters: {seen: remote}\n");
+    put(root, "_projr-late.yml", "parameters: {late: true}\n");
+    put(
+        root,
+        "record.py",
+        &format!(
+            r#"import json, os, subprocess
+from pathlib import Path
+assert os.environ['PROJR_PROFILE'] == 'shared,batch,remote'
+Path('_projr.yml').write_text('profile: {{always: late}}\n')
+for args in [[], ['--profile', 'default']]:
+    config = json.loads(subprocess.check_output([{}, 'yml', 'get', *args]))
+    assert config['parameters'] == {{'seen': 'remote'}}, config
+"#,
+            serde_json::to_string(env!("CARGO_BIN_EXE_proj")).unwrap()
+        ),
+    );
+    let output = proj(
+        root,
+        &["build-dev", "--profile", "shared,batch"],
+        Some("other"),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn required_is_a_yaml_profile_but_never_an_environment_overlay() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr.yml",
+        "profile: {always: required}\nbuild: {git: false, scripts: [wrong.py]}\n",
+    );
+    put(
+        root,
+        "_projr-required.yml",
+        "build: {scripts: [check.py]}\n",
+    );
+    put(
+        root,
+        "_environment-required",
+        "PROJCLI_UNEXPECTED_LAYER=yes\n",
+    );
+    put(
+        root,
+        "check.py",
+        "import os\nassert 'PROJCLI_UNEXPECTED_LAYER' not in os.environ\n",
+    );
+    let output = proj(root, &["build-dev"], None);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn empty_profile_argument_stops_both_build_modes_before_analysis() {
+    for mode in ["build-dev", "build"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(
+            root,
+            "_projr.yml",
+            "profile: {default: fast, always: shared}\nbuild: {git: false, scripts: [record.py]}\n",
+        );
+        put(root, "record.py", "open('ran', 'w').close()\n");
+        let output = proj(root, &[mode, "--profile", ""], None);
+        assert!(!root.join("ran").exists(), "{mode}");
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("profile must not be empty"),
+            "{mode}: {error}"
+        );
+    }
 }
