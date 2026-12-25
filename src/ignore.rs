@@ -33,6 +33,7 @@ impl Default for IgnoreType {
 ///
 /// # Errors
 ///
+/// Rejects generated rules containing CR, LF or NUL before updating either file.
 /// Returns an error if an ignore file cannot be created, written to, or if
 /// the target physical directory doesn't have required permission layers.
 ///
@@ -317,17 +318,29 @@ pub(crate) fn update_ignores_for_generated(
             }
         }
     }
-    let gitignore_path = project_root.join(".gitignore");
-    update_ignore_file(&gitignore_path, git_dirs, git_ignores, GIT_STARTER)?;
-
+    let mut targets = vec![(
+        project_root.join(".gitignore"),
+        git_dirs,
+        git_ignores,
+        GIT_STARTER,
+    )];
     let rbuildignore_path = project_root.join(".Rbuildignore");
     if project_root.join("DESCRIPTION").exists() || rbuildignore_path.exists() {
-        update_ignore_file(
-            &rbuildignore_path,
+        targets.push((
+            rbuildignore_path,
             rbuild_dirs,
             rbuild_ignores,
             RBUILD_STARTER,
-        )?;
+        ));
+    }
+    // Validate both sets before changing either file.
+    for (_, directories, others, _) in &targets {
+        for rule in directories.iter().chain(others) {
+            validate_rule(rule)?;
+        }
+    }
+    for (path, directories, others, starter) in targets {
+        update_ignore_file(&path, directories, others, starter)?;
     }
 
     Ok(())
@@ -404,7 +417,7 @@ fn is_end_marker(line: &str) -> bool {
 /// Locates the single managed block, rejecting repeated, unpaired or reversed
 /// markers instead of guessing.
 fn managed_block(
-    lines: &[String],
+    lines: &[&str],
     path: &camino::Utf8Path,
 ) -> anyhow::Result<Option<(usize, usize)>> {
     let find = |matches: fn(&str) -> bool| -> Vec<usize> {
@@ -436,40 +449,134 @@ fn update_ignore_file(
         rules.sort();
         rules.dedup();
     }
+    directories.push(String::new());
+    directories.extend(others);
+    sync_ignore_block(path, starter, Some(&directories))
+}
+
+fn validate_rule(rule: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !rule.contains(['\r', '\n', '\0']),
+        "Ignore rule contains a line break or NUL byte: {rule:?}"
+    );
+    Ok(())
+}
+
+/// Logical lines without the byte-order mark, with original byte offsets for refresh.
+struct IgnoreLines<'a> {
+    text: &'a str,
+    lines: Vec<&'a str>,
+    offsets: Vec<usize>,
+    ending: &'a str,
+}
+
+fn ignore_lines<'a>(path: &camino::Utf8Path, original: &'a str) -> anyhow::Result<IgnoreLines<'a>> {
+    anyhow::ensure!(!original.contains('\0'), "NUL byte in ignore file {path}");
+    let text = original.strip_prefix('\u{feff}').unwrap_or(original);
+    let mut offsets = Vec::new();
+    let mut lines = Vec::new();
+    let mut rest = text;
+    let mut ending = "\n";
+    while !rest.is_empty() {
+        offsets.push(original.len() - rest.len());
+        let Some(i) = rest.find(['\r', '\n']) else {
+            lines.push(rest);
+            break;
+        };
+        lines.push(&rest[..i]);
+        let newline = &rest[i..];
+        let width = if newline.starts_with("\r\n") { 2 } else { 1 };
+        let delimiter = &newline[..width];
+        anyhow::ensure!(
+            delimiter != "\r" || path.file_name() != Some(".gitignore"),
+            "Bare CR in {path}. Git requires LF or CRLF line endings. Convert the file and retry."
+        );
+        if lines.len() == 1 {
+            ending = delimiter;
+        }
+        rest = &newline[width..];
+    }
+
+    Ok(IgnoreLines {
+        text,
+        lines,
+        offsets,
+        ending,
+    })
+}
+
+/// With no rules, only seed a missing block. Keep offsets into the original
+/// text so unchanged lines, including the two markers, retain their endings.
+fn sync_ignore_block(
+    path: &camino::Utf8Path,
+    starter: &[&str],
+    rules: Option<&[String]>,
+) -> anyhow::Result<()> {
     let existing = if path.exists() {
         Some(crate::fs_utils::read_managed_text(path)?)
     } else {
         None
     };
-    let lines: Vec<String> = existing
-        .as_deref()
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let content = directories.into_iter().chain([String::new()]).chain(others);
-    let new_lines: Vec<String> = match managed_block(&lines, path)? {
-        Some((start, end)) => lines[..=start]
-            .iter()
-            .cloned()
-            .chain(content)
-            .chain(lines[end..].iter().cloned())
-            .collect(),
-        None => starter
-            .iter()
-            .filter(|rule| !lines.iter().any(|line| line.as_str() == **rule))
-            .map(|rule| rule.to_string())
-            .chain([START_MARKER.to_owned()])
-            .chain(content)
-            .chain([END_MARKER.to_owned()])
-            .chain(lines.iter().cloned())
-            .collect(),
-    };
-    let final_content = new_lines.join("\n") + "\n";
-    match existing {
-        Some(existing) if existing == final_content => Ok(()),
-        Some(_) => crate::fs_utils::replace_managed_file(path, final_content),
-        None => crate::fs_utils::write_managed_file(path, final_content),
+    let original = existing.as_deref().unwrap_or_default();
+    let IgnoreLines {
+        text,
+        lines,
+        offsets,
+        ending,
+    } = ignore_lines(path, original)?;
+    let mut updated = String::new();
+    match managed_block(&lines, path)? {
+        Some((start, end)) => {
+            let Some(mut rules) = rules else {
+                return Ok(());
+            };
+            let (mut first, mut last) = (start + 1, end);
+            while first < last && rules.first().is_some_and(|rule| rule == lines[first]) {
+                first += 1;
+                rules = &rules[1..];
+            }
+            while first < last && rules.last().is_some_and(|rule| rule == lines[last - 1]) {
+                last -= 1;
+                rules = &rules[..rules.len() - 1];
+            }
+            if first == last && rules.is_empty() {
+                return Ok(());
+            }
+            updated.push_str(&original[..offsets[first]]);
+            // A bare CR and a separate LF would merge into one line ending.
+            for rule in rules {
+                updated.push_str(rule);
+                if ending == "\n" && updated.ends_with('\r') {
+                    updated.push('\r');
+                }
+                updated.push_str(ending);
+            }
+            let tail = &original[offsets[last]..];
+            if updated.ends_with('\r') && tail.starts_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(tail);
+        }
+        None => {
+            updated.push_str(&original[..original.len() - text.len()]);
+            for rule in starter
+                .iter()
+                .copied()
+                .filter(|rule| !lines.contains(rule))
+                .chain([START_MARKER])
+                .chain(rules.unwrap_or_default().iter().map(String::as_str))
+                .chain([END_MARKER])
+            {
+                updated.push_str(rule);
+                updated.push_str(ending);
+            }
+            updated.push_str(text);
+        }
+    }
+    if existing.is_some() {
+        crate::fs_utils::replace_managed_file(path, updated)
+    } else {
+        crate::fs_utils::write_managed_file(path, updated)
     }
 }
 
@@ -516,32 +623,7 @@ pub(crate) fn seed_ignore_starter(project_root: &camino::Utf8Path) -> anyhow::Re
         targets.push((project_root.join(".Rbuildignore"), RBUILD_STARTER));
     }
     for (path, starter) in targets {
-        let existing = if path.exists() {
-            Some(crate::fs_utils::read_managed_text(&path)?)
-        } else {
-            None
-        };
-        let lines: Vec<String> = existing
-            .as_deref()
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        if managed_block(&lines, &path)?.is_some() {
-            continue;
-        }
-        let new_lines: Vec<String> = starter
-            .iter()
-            .filter(|rule| !lines.iter().any(|line| line.as_str() == **rule))
-            .map(|rule| rule.to_string())
-            .chain([START_MARKER.to_owned(), END_MARKER.to_owned()])
-            .chain(lines.iter().cloned())
-            .collect();
-        let content = new_lines.join("\n") + "\n";
-        match existing {
-            Some(_) => crate::fs_utils::replace_managed_file(&path, content)?,
-            None => crate::fs_utils::write_managed_file(&path, content)?,
-        }
+        sync_ignore_block(&path, starter, None)?;
     }
     Ok(())
 }
@@ -653,6 +735,34 @@ fn format_unignore_rbuildignore_path(path_str: &str, is_dir: bool) -> Vec<String
     }
 }
 
+fn manual_lines(path: &camino::Utf8Path) -> anyhow::Result<(bool, Vec<String>)> {
+    if !path.exists() {
+        return Ok((false, Vec::new()));
+    }
+    let original = crate::fs_utils::read_managed_text(path)?;
+    let parsed = ignore_lines(path, &original)?;
+    let has_bom = parsed.text.len() != original.len();
+    Ok((
+        has_bom,
+        parsed.lines.into_iter().map(str::to_owned).collect(),
+    ))
+}
+
+fn write_manual_lines(
+    path: &camino::Utf8Path,
+    has_bom: bool,
+    lines: &[String],
+) -> anyhow::Result<()> {
+    let mut content = lines.join("\n");
+    if has_bom {
+        content.insert(0, '\u{feff}');
+    }
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    crate::fs_utils::write_managed_file(path, content)
+}
+
 /// Appends entries to an ignore file outside the managed block.
 ///
 /// Modifies the ignore file by appending user-specified manual exclusions
@@ -662,14 +772,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
         return Ok(());
     }
 
-    let content_lines: Vec<String> = if path.exists() {
-        crate::fs_utils::read_managed_text(path)?
-            .lines()
-            .map(|s| s.to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let (has_bom, content_lines) = manual_lines(path)?;
 
     let start_idx = content_lines.iter().position(|line| is_start_marker(line));
 
@@ -723,13 +826,7 @@ fn append_manual_ignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow:
         return Ok(());
     }
 
-    let mut final_content = new_lines.join("\n");
-    if !final_content.ends_with('\n') {
-        final_content.push('\n');
-    }
-
-    crate::fs_utils::write_managed_file(path, final_content)?;
-    Ok(())
+    write_manual_lines(path, has_bom, &new_lines)
 }
 
 /// Appends manual `remove` entries below the managed block, creating it if absent.
@@ -738,14 +835,7 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
         return Ok(());
     }
 
-    let content_lines: Vec<String> = if path.exists() {
-        crate::fs_utils::read_managed_text(path)?
-            .lines()
-            .map(|s| s.to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let (has_bom, content_lines) = manual_lines(path)?;
 
     let mut new_lines = Vec::new();
     let end_idx = content_lines.iter().position(|line| is_end_marker(line));
@@ -809,13 +899,7 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
         return Ok(());
     }
 
-    let mut final_content = new_lines.join("\n");
-    if !final_content.ends_with('\n') {
-        final_content.push('\n');
-    }
-
-    crate::fs_utils::write_managed_file(path, final_content)?;
-    Ok(())
+    write_manual_lines(path, has_bom, &new_lines)
 }
 
 /// Adds raw paths to tracking ignores manually outside the managed block.
@@ -828,8 +912,8 @@ fn append_unignores(path: &camino::Utf8Path, ignores: &[String]) -> anyhow::Resu
 ///
 /// # Errors
 ///
-/// Returns an error if an I/O exception occurs while attempting to read or write
-/// to the configuration files.
+/// Rejects paths containing CR, LF or NUL before updating either file.
+/// Returns an error if an ignore file cannot be read or written.
 ///
 /// ```rust
 /// use std::fs;
@@ -857,6 +941,7 @@ pub fn add_manual_ignores(
     let mut rbuild_ignores = Vec::new();
 
     for path_str in paths {
+        validate_rule(path_str)?;
         let is_dir = is_directory(path_str, project_root);
 
         if ignore_type == IgnoreType::All || ignore_type == IgnoreType::Git {
@@ -901,6 +986,7 @@ pub fn add_manual_ignores(
 /// # Validation & Errors
 ///
 /// Leading `!` characters are stripped before formatting each pattern.
+/// Rejects paths containing CR, LF or NUL before updating either file.
 /// Returns an error if an ignore file cannot be read or written.
 ///
 /// ```rust
@@ -930,6 +1016,7 @@ pub fn remove_manual_ignores(
 
     let mut clean_paths = Vec::new();
     for p in paths {
+        validate_rule(p)?;
         let trimmed = p.trim();
         if !trimmed.is_empty() {
             clean_paths.push(trimmed.to_string());

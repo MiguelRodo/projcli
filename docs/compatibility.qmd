@@ -162,6 +162,51 @@ claim one.
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
+## Manual lines in automatic ignore updates (development source)
+
+- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
+  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
+  with their original endings and skips identical writes. Automatic updates in
+  projcli now follow this approach so a rule refresh preserves user edits.
+  Both reject files containing NUL bytes and
+  [line breaks in generated rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L179-L182).
+- **Different.** projcli still generates its own rules and requires UTF-8.
+  It refuses a bare CR anywhere in `.gitignore` because Git can read the
+  entire generated block as one comment. The pinned writer can reuse a
+  bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
+  Both still accept bare CR in `.Rbuildignore`.
+  This supersedes the earlier LF-only limitation for automatic updates.
+  Manual add and remove now share the logical line reader, keeping their
+  existing LF output on edits. Rejecting NUL, CR and LF in supplied manual
+  paths is a local safeguard. Manual command parity remains unverified.
+- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
+  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
+  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
+  Before the fix, CI reproduced altered manual bytes on refresh and starter
+  seeding and rejected a first marker after the byte-order mark. Tests also
+  check unchanged modification times for both files, matching rule endings
+  and refusal of NUL bytes. CI passed the other ten managed block cases
+  and reproduced silent success on a CR-only `.gitignore`. The next CI run
+  passed the bare CR refusal and retention checks but reproduced a generated
+  rule containing CR and a lost blank separator in `.Rbuildignore`.
+  The expanded Unix test checks both files stay unchanged for paths containing
+  CR or LF, including an R-only rule. The separator test checks exact bytes
+  across two refreshes for both joins and deletion. Verification of these
+  corrections and a paired native run remain pending.
+- **Ponytail review.** The preview starter had a second LF-only writer.
+  Both paths now use the same guarded update. Seeding still leaves an
+  existing managed block alone. Checking each delimiter during that shared
+  scan also catches a bare CR after the first line without another file read.
+  Review found that incoming rules could introduce new line breaks and
+  adjacent CR and LF endings could merge. Validate both sets of generated
+  rules before the first update and preserve two endings at each join.
+- **Round 2 review.** CI job `160017518904` on run `51761488832` reproduced
+  duplicate markers after manual removal from a CR-only R file and acceptance
+  of a NUL in a generated directory rule. Both manual commands now use the
+  refresh reader and all incoming rules reject NUL. Tests also cover manual
+  addition after a byte-order mark and unchanged files for invalid manual
+  paths. Verification of the fixes remains pending.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
