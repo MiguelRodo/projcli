@@ -481,13 +481,13 @@ fn production_git_commit_ignores_untracked_credential_files() {
 #[test]
 fn rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings() {
     for template in ["@version", "@uuid", "@branch", "[team]-@branching-@version"] {
-        assert_rotating_archive(template, None);
+        assert_rotating_archive(template, None, false);
     }
 }
 
 #[test]
 fn inherited_projr_version_rule_keeps_the_previous_archive_out_of_git() {
-    assert_rotating_archive("@version", Some("/store/v[0-9]*/**"));
+    assert_rotating_archive("@version", Some("/store/v[0-9]*/**"), false);
 }
 
 #[test]
@@ -501,10 +501,15 @@ fn inherited_projr_uuid_rule_keeps_the_previous_archive_out_of_git() {
         hex.repeat(3),
         hex.repeat(12)
     );
-    assert_rotating_archive("@uuid", Some(&rule));
+    assert_rotating_archive("@uuid", Some(&rule), false);
 }
 
-fn assert_rotating_archive(template: &str, inherited: Option<&str>) {
+#[test]
+fn rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block() {
+    assert_rotating_archive("@version", None, true);
+}
+
+fn assert_rotating_archive(template: &str, inherited: Option<&str>, bom: bool) {
     let f = Fixture::new(false);
     let store = f.root.join("store");
     fs::create_dir(&store).unwrap();
@@ -513,7 +518,11 @@ fn assert_rotating_archive(template: &str, inherited: Option<&str>) {
     fs::write(f.root.join("input/prior.csv"), "prior release").unwrap();
     fs::write(
         f.root.join(".gitignore"),
-        "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n",
+        if bom {
+            "\u{feff}# Start of projr section\nother/v1.2.3/**\n# End of projr section\ninput/\nmanual/\n"
+        } else {
+            "input/\n# Start of projr section\nother/v1.2.3/**\n# End of projr section\nmanual/\n"
+        },
     )
     .unwrap();
     fs::write(f.root.join(".Rbuildignore"), "").unwrap();
@@ -585,6 +594,10 @@ remotes:
             "{template}"
         );
         let git = fs::read_to_string(f.root.join(".gitignore")).unwrap();
+        if bom {
+            assert!(git.starts_with("\u{feff}# Start of projr section\n"));
+            assert!(git.ends_with("# End of projr section\ninput/\nmanual/\n"));
+        }
         assert!(git.lines().any(|line| line == "manual/"));
         assert!(!git.contains("other/v1.2.3/**"));
         assert!(!git.contains("/store/nomatch*/**"));
