@@ -127,6 +127,9 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
+            "RENV_PROFILE",
+            "RENV_PATHS_RENV",
+            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -2382,6 +2385,117 @@ print('analysis replay witness')
     assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn push_first_latest_rejects_renv_overlap_before_claiming_the_profile() {
+    let f = Fixture::new(true);
+    let config = f.root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap().replace(
+        "  scripts:",
+        "  renv: false\n  dest: [delivery]\n  scripts:",
+    );
+    fs::write(
+        config,
+        yaml + "profile: {renv: paper}\nremotes:\n  local:\n    delivery: {path: renv/profiles/paper, structure: latest, content: [output]}\n",
+    ).unwrap();
+    let profile = f.root.join("renv/profiles/paper");
+    fs::create_dir_all(profile.join(".projr")).unwrap();
+    fs::write(profile.join("renv.lock"), "{}").unwrap();
+    // A foreign claim exposes even a transient lock attempt during history capture.
+    let claim = profile.join(".projr/build.lock");
+    fs::write(
+        f.root.join(".gitignore"),
+        "cache/\nrenv/profiles/paper/.projr/build.lock\n",
+    )
+    .unwrap();
+    fs::write(&claim, "other writer").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "select latest inside the renv profile"]);
+    f.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    assert_eq!(f.text(&["status", "--porcelain"]), "");
+
+    let result = f.build(false);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(fs::read(&claim).unwrap(), b"other writer");
+    assert!(
+        !result.status.success() && error.contains("overlaps selected renv state"),
+        "{error}"
+    );
+}
+
+#[test]
+fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base).unwrap().replace(
+            "  scripts:",
+            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("hook.py"),
+        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "use a local renv selection"]);
+    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
+    let error = String::from_utf8_lossy(&replay.stderr);
+    assert!(
+        !replay.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
+}
+
+#[test]
+fn replay_refuses_the_renv_profile_in_a_projr_markdown_entry_before_hooks() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories: {output: {path: released}}\nbuild: {renv: false, hooks: {pre: [early.py]}, scripts: []}\n",
+    ).unwrap();
+    fs::write(f.root.join("early.py"), "raise RuntimeError('hook ran')\n").unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        "#### v2.0.1: Completed\n\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {renv: paper}\nbuild: {renv: false}\n```\n",
+    ).unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+    fs::write(
+        f.root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,,v2.0.1,\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "Record a profile supplied by a local override",
+    ]);
+    let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
 }
 
 #[test]
@@ -4969,6 +5083,21 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
             !reject,
             "{configured} {recorded}: {output:?}"
         );
+    }
+}
+
+#[test]
+fn replay_refuses_a_renv_profile_hidden_by_an_unfinished_description_fence() {
+    for (closing, expected) in [("~~~\n", "selected renv profile"), ("", "unfinished fence")] {
+        let body = format!(
+            "**Description**\n\n~~~text\nexample\n{closing}\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {{renv: paper}}\nbuild: {{renv: false}}\n```\n"
+        );
+        let f = replay_hook_fixture("renv: false, scripts: [], ", &body);
+        let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert!(!error.contains("reached early hook"), "{error}");
+        assert!(error.contains(expected), "{error}");
     }
 }
 

@@ -121,14 +121,14 @@ impl RunEnvironment {
                 }
                 let key = normalize_key(OsStr::new(&key));
                 // projr ignores empty assignments but can fill an empty override (R/env.R:155,197).
-                let quarto = key == "QUARTO_PROFILE";
-                if quarto && value.is_empty() {
+                let tool_profile = key == "QUARTO_PROFILE" || key == "RENV_PROFILE";
+                if tool_profile && value.is_empty() {
                     continue;
                 }
                 if self
                     .values
                     .get(&key)
-                    .is_none_or(|current| quarto && current.is_empty())
+                    .is_none_or(|current| tool_profile && current.is_empty())
                 {
                     self.values.insert(key, value.into());
                 }
