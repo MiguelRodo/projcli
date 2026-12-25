@@ -1947,16 +1947,11 @@ pub fn build_project_with_policies(
             // projcli manifests, write project references during their send, so
             // builds with them keep sending before the commit.
             let output_run = config.output_run.unwrap_or(true);
-            let plan: Vec<(&str, usize)> = [
-                (
-                    "ordinary_local",
-                    if output_run { ordinary.len() } else { 0 },
-                ),
-                ("github_release", if output_run { github.len() } else { 0 }),
-            ]
-            .into_iter()
-            .filter(|(_, targets)| *targets > 0)
-            .collect();
+            let plan: Vec<_> = if output_run {
+                crate::pending_publication::groups(ordinary.len(), github.len()).collect()
+            } else {
+                Vec::new()
+            };
             let commit_first = config.git.commit && !plan.is_empty() && commit_before_send;
             // Shared by the publication history and a pending receipt.
             let finished_at = chrono::Utc::now().to_rfc3339();

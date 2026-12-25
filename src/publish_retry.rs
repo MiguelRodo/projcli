@@ -624,6 +624,26 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     );
     let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
     anyhow::ensure!(
+        receipt
+            .destinations
+            .iter()
+            .map(|group| (group.provider.as_str(), group.targets))
+            .eq(pending_publication::groups(
+                targets.ordinary.len(),
+                targets.github.len()
+            )),
+        "Pending publication groups differ from the configured destinations"
+    );
+    let local_pending = receipt.destinations.iter().any(|destination| {
+        destination.provider == "ordinary_local" && destination.state != State::Done
+    });
+    if local_pending {
+        anyhow::ensure!(
+            saved.local_history.len() == targets.ordinary.len(),
+            "Missing or unexpected original local publication history"
+        );
+    }
+    anyhow::ensure!(
         targets.plan(&receipt.version, &saved.local_history)? == saved.plan
             && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
             && !targets.github.iter().any(|t| t.writes_project_metadata()),
@@ -669,13 +689,7 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         source_upstream: String::new(),
         source_git_remotes: "{}".into(),
     };
-    if receipt.destinations.iter().any(|destination| {
-        destination.provider == "ordinary_local" && destination.state != State::Done
-    }) {
-        anyhow::ensure!(
-            saved.local_history.len() == targets.ordinary.len(),
-            "Missing or unexpected original local publication history"
-        );
+    if local_pending {
         for (mut target, token) in std::mem::take(&mut targets.ordinary)
             .into_iter()
             .zip(&saved.local_history)

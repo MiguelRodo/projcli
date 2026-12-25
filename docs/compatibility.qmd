@@ -408,8 +408,19 @@ claim one.
   and restore the original mode after the build. The Git conversion fixture
   likewise takes its competing claim during analysis. Archive validation
   remains unchanged.
-- **Unverified.** The revised permission fixtures, comparative R execution and GitHub retry
-  remain separate. Completed sends rely on metadata, without rehashing data.
+- **Ponytail review, #340 round 1.** Like projr's
+  [destination key check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L675-L684),
+  retry verifies the destinations before sending. The plan digest alone
+  missed a dropped group and allowed cleanup without sending. Build and
+  retry now share the ordered provider counts. Reading an empty list fails
+  so the next build cannot mistake it for completed work. An unfinished
+  local group requires one original history per target before digest comparison.
+  Linux CI run 1095 on `c4a5ab68` reproduced both failures in
+  `retry_archive_refuses_a_missing_or_inconsistent_destination_group` and
+  `retry_archive_requires_original_history_even_if_the_tables_are_absent`.
+  The former also checks duplicate groups in the correction.
+- **Unverified.** The correction awaits CI. Comparative R execution and GitHub
+  retry remain separate. Completed sends rely on metadata, without rehashing data.
 
 ## Local latest publication retry (projr 0.27.0)
 

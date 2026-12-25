@@ -39,6 +39,13 @@ pub(crate) enum State {
     Done,
 }
 
+/// Nonempty provider groups in the order used to record and retry sends.
+pub(crate) fn groups(local: usize, github: usize) -> impl Iterator<Item = (&'static str, usize)> {
+    [("ordinary_local", local), ("github_release", github)]
+        .into_iter()
+        .filter(|(_, targets)| *targets > 0)
+}
+
 /// One provider operation of the build's publication plan.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -353,7 +360,9 @@ fn read(path: &Utf8Path) -> Result<Receipt> {
     let receipt: Receipt = serde_json::from_slice(&bytes)
         .with_context(|| format!("Invalid pending receipt {file}"))?;
     anyhow::ensure!(
-        receipt.format == 1 && path.file_name() == Some(receipt.id.as_str()),
+        receipt.format == 1
+            && path.file_name() == Some(receipt.id.as_str())
+            && !receipt.destinations.is_empty(),
         "Invalid pending receipt {file}"
     );
     Ok(receipt)

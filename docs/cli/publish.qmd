@@ -44,7 +44,8 @@ it:
 4. rebuilds the ordinary local and GitHub destinations from the current
    configuration, with the build's profile, one-off archive request and
    `@version`, `@branch` and `@uuid` values, and requires the same send
-   settings;
+   settings, provider order and number of targets per provider, including
+   completed groups;
 5. compares the manifests and changelog with the build commit and checks
    that the commit's subject names the build version;
 6. checks that the current branch has the build's upstream and remote, then
@@ -68,8 +69,9 @@ missing from the working tree, restore it before retrying. CSV files always
 require exact bytes. The comparison skips
 `.projr/manifests/.versions.lock` only when absent from the build commit.
 
-A failed retry preflight sends nothing. A later failure can leave earlier
-sends complete. A retry runs no scripts or hooks, never pushes and leaves
+An empty destination list makes the receipt invalid and blocks both retry
+and the next production build. A failed retry preflight sends nothing.
+A later failure can leave earlier sends complete. A retry runs no scripts or hooks, never pushes and leaves
 the checkout's version and tracked files unchanged (a local
 destination inside the project is Git-ignored). The settings compared include
 each GitHub destination's API origin and Release branch, and a destination

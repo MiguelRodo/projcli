@@ -3509,12 +3509,26 @@ fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
     assert_eq!(group["targets"], 1);
     let mut wrong_count = group.clone();
     wrong_count["targets"] = 2.into();
-    let mut wrong_provider = group;
+    let mut wrong_provider = group.clone();
     wrong_provider["provider"] = "github_release".into();
-    for groups in [vec![], vec![wrong_count], vec![wrong_provider]] {
+    for groups in [
+        vec![],
+        vec![wrong_count],
+        vec![wrong_provider],
+        vec![group.clone(), group],
+    ] {
         receipt["destinations"] = groups.into();
         let bytes = serde_json::to_vec(&receipt).unwrap();
         fs::write(&file, &bytes).unwrap();
+        if receipt["destinations"].as_array().unwrap().is_empty() {
+            let next = fixture.build(false);
+            let diagnostic = String::from_utf8_lossy(&next.stderr);
+            assert!(!next.status.success());
+            assert!(
+                diagnostic.contains("Invalid pending receipt"),
+                "{diagnostic}"
+            );
+        }
         let refused = fixture.retry();
         assert!(
             !refused.status.success(),
