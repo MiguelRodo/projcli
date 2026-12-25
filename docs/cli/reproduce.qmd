@@ -186,8 +186,11 @@ analysis may be the same checkout when its declarations still match the release.
 The command reads local files without executing scripts, installing dependencies
 or fetching missing snapshots.
 
-The baseline's recorded projr BUILDLOG configuration supplies its directory
-labels when available. Otherwise the command combines the baseline checkout's
+Replay and comparison read output labels from the requested version in
+`.projr/BUILDLOG.md`. They use the root `BUILDLOG.md` only when the first
+file is absent. A migrated copy in `.projr/legacy` cannot override the
+checkout’s output declarations. If the selected log lacks a directory
+declaration for that version, the command combines the baseline checkout's
 declared labels with the labels recorded for that version. This fallback matters
 for labels with hashing disabled, which may be absent from the manifest.
 `--profile` selects the current checkout configuration and any baseline
