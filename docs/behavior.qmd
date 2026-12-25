@@ -344,14 +344,32 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named layers can set only `quarto` under `profile`. They cannot select
-projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+Named layers can set `quarto` and `renv` under `profile`. They cannot select
+projr profiles. In development source, builds resolve each tool independently.
+A nonempty `RENV_PROFILE` after environment loading overrides the first
+non-null `profile.renv` in local, active and base order. Without a YAML
+selection or project markers, skip inherited name validation. Validate both
+the selected lockfile and activation script when present before writing
+starter files. Resolve inherited directories against the starter and pass
+the selected name to children. Preview recovery must keep every local CAS
+store it captures separate from selected renv state. Production checks
+selected local CAS stores even with `output_run: false`. Both modes reject
+overlapping standalone document targets, asset directories and notebook
+intermediates before renderer probes. Named production
+snapshots outside the root lockfile and replay of a selected renv profile
+are unsupported and fail before hooks. Replay also refuses a non-null
+`profile.renv` in the selected projr BUILDLOG configuration even if the
+local override is absent from the checkout. Replay refuses an unfinished
+example that hides the Pipeline or projr configuration YAML. With a selected
+renv profile, check ordinary local destinations for overlap before acquiring
+any destination lock for history capture. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
 environment files once. Inherited values take priority, except that a file
-can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
-variable unchanged, including when it is absent. A nonempty comma-separated
+can fill an empty `QUARTO_PROFILE` or `RENV_PROFILE`. An empty file
+assignment leaves either variable unchanged, including when it is absent.
+A nonempty comma-separated
 `QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
 overrides YAML and reaches Quarto unchanged
 but selects no Quarto environment files.
