@@ -242,8 +242,17 @@ renderer output manifest. Unsupported layout rejection does not assert renderer 
 `all`, `git`, `rbuild` (case-insensitive) or a list of these names, including
 `[]`. In development source, scalar `true` and `ignore` mean `all`. Scalar
 `false`, `no-ignore` and `manual` mean `[]`. These aliases apply to active
-declarations and leave omitted defaults unchanged. Invalid values fail
+declarations. Active `ignore-git` and `ignore-rbuild` each accept the five
+boolean or word forms. Each must agree with any general setting for its target,
+including legacy lists. An omitted target with no general setting retains its
+directory default, including generated Git rules for scripts. Checked queries
+preserve the authored values. Conflicts and invalid values fail
 before analysis, ignore synchronization or cleanup, including direct cleanup APIs.
+
+Automatic directory rules use project-relative names after resolving parent
+components. Paths that resolve outside the project get no directory rule.
+A carriage return, newline or NUL in any generated rule for an active ignore
+file stops synchronization before either file is updated.
 
 
 ## Bounded CAS integrity
