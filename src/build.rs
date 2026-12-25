@@ -1371,6 +1371,7 @@ pub fn build_project_with_policies(
                 &mut github,
                 &initial_version.to_string(true),
                 &mut created_releases,
+                commit_before_send && config.git.commit && push_target.is_some(),
             )
         };
         if r_actions.post_only() {
@@ -2059,6 +2060,11 @@ pub fn build_project_with_policies(
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
                                     latest,
+                                    github_latest: targets
+                                        .github
+                                        .iter()
+                                        .filter_map(|target| target.generation())
+                                        .collect(),
                                     expected_latest: Default::default(),
                                     files: String::new(),
                                 }),
