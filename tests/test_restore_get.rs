@@ -1193,9 +1193,8 @@ fn native_record_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
     (temp, root)
 }
 
-#[test]
-fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() {
-    let (_temp, root) = native_record_checkout();
+fn migrated_empty_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temp, root) = native_record_checkout();
     fs::write(root.join("VERSION"), "v1.2.4-1\n").unwrap();
     fs::create_dir(root.join(".projr/legacy")).unwrap();
     fs::write(
@@ -1215,6 +1214,36 @@ fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() 
         false,
     )
     .unwrap();
+    (temp, root)
+}
+
+#[test]
+fn local_get_never_overwrites_from_an_older_markdown_release() {
+    let (temp, root) = migrated_empty_checkout();
+    let consumer = temp.path().join("consumer");
+    fs::create_dir_all(consumer.join("raw-data")).unwrap();
+    let edit = consumer.join("raw-data/local.csv");
+    fs::write(&edit, "edited").unwrap();
+    let result = command(&consumer)
+        .arg("--project")
+        .arg(&consumer)
+        .args(["get", "local", "--path"])
+        .arg(&root)
+        .args(["--label", "raw-data", "--overwrite", "--out"])
+        .arg(&consumer)
+        .output()
+        .unwrap();
+    assert_eq!(fs::read(edit).unwrap(), b"edited");
+    let error = failure(result);
+    assert!(
+        error.contains("--version") || error.contains("v1.2.4.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() {
+    let (_temp, root) = migrated_empty_checkout();
     fs::create_dir(root.join("input")).unwrap();
     fs::write(root.join("input/local.csv"), "edited").unwrap();
     let server = Server::start(study_release());
@@ -1226,6 +1255,59 @@ fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() 
         error.contains("--version") || error.contains("v1.2.4.json"),
         "{error}"
     );
+}
+
+#[test]
+fn github_bundle_versioned_tag_override_keeps_the_recorded_repository() {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap();
+    fs::write(log, history.replace("repo: owner/repo, tag:", "tag:")).unwrap();
+    fixture_git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://127.0.0.1/owner/fork.git",
+        ],
+    );
+    for (out, tag) in [
+        ("default", &[][..]),
+        ("override", &["--tag", "archive"][..]),
+    ] {
+        let mut routes = study_release();
+        routes.extend(
+            study_release()
+                .into_iter()
+                .map(|(path, route)| (path.replace("owner/repo", "owner/fork"), route)),
+        );
+        let server = Server::start(routes);
+        let mut args = vec![
+            "get",
+            "github",
+            "--remote",
+            "reports",
+            "--version",
+            "1.2.4",
+            "--out",
+            out,
+        ];
+        args.extend_from_slice(tag);
+        let result = github(&server, root.as_std_path(), &args);
+        let requests = server.finish();
+        success(result);
+        assert!(
+            requests
+                .iter()
+                .all(|path| path.starts_with("/repos/owner/repo/")),
+            "{requests:?}"
+        );
+        assert_eq!(
+            fs::read(root.join(out).join("raw-data/data.csv")).unwrap(),
+            b"study"
+        );
+    }
 }
 
 #[test]
