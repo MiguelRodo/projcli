@@ -39,6 +39,20 @@ can read a linked VERSION if it resolves to a regular file and the link
 path and target stay clear of the selected directories. A dangling link
 stops implicit restoration. Use `--version` to choose a known build explicitly.
 
+To recover both inputs and results from a local archive, use a fresh clone
+for each release. Check out its build commit with the tracked manifests and
+`VERSION`. The clone must be able to reach the same archive. For example,
+if the registered local archive `delivery` contains both labels, run this
+command inside each clone.
+
+```bash
+proj --non-interactive restore --destination local:delivery --label raw-data,output
+```
+
+Omitting `--version` selects that checkout's release even after a newer
+build publishes to the same archive. Restore reads the saved results
+without rerunning the analysis steps.
+
 Restore holds the project's build claim (`.projr/build.lock`) while it runs, so it
 cannot run during a build, from a build script, or alongside another restore. If
 a crash left a claim behind, remove it only after confirming no writer is active.

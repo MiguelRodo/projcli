@@ -43,14 +43,15 @@ fn order(root: &Path) -> Vec<String> {
         .collect()
 }
 
-const PIPELINES: &str = "directories:\n  output: {path: released}\npipelines:\n  p:\n    steps: [own.py]\n    hooks: {pre: [p-hook.py]}\n  q:\n    steps: [other.py]\n    hooks: {post: [q-hook.py]}\n";
+const PIPELINES: &str = "directories:\n  output: {path: released}\npipelines:\n  p:\n    scripts: [own.py]\n    hooks: {pre: [p-hook.py]}\n  q:\n    scripts: [other.py]\n    hooks: {post: [q-hook.py]}\n";
 
 #[test]
 fn development_builds_inherit_pipeline_scripts_but_only_explicit_selection_runs_its_hooks() {
     let config = format!(
-        "{PIPELINES}build:\n  git: false\n  steps: [{{pipeline: p}}, inline.py]\n  hooks: {{pre: [b-hook.py]}}\ndev:\n  hooks: {{pre: [d-hook.py]}}\n"
+        "{PIPELINES}build:\n  git: false\n  pipeline: p\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py]}}\ndev:\n  hooks: {{pre: [d-hook.py]}}\n"
     );
 
+    // build.scripts follows pipeline, so the pipeline's scripts run first.
     let (_temporary, root) = project(&config);
     let output = build(&root, &["build-dev"]);
     assert!(output.status.success(), "{output:?}");
@@ -59,14 +60,14 @@ fn development_builds_inherit_pipeline_scripts_but_only_explicit_selection_runs_
     let (_temporary, root) = project(&config);
     let output = build(&root, &["build-dev", "--pipeline", "p,q"]);
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(order(&root), ["d-hook", "p-hook", "own", "other", "q-hook"]);
-}
+    // dev sets no pipeline, so placement comes from the build block, where hooks
+    // follow pipeline: pipeline hooks run before dev.hooks (projr).
+    assert_eq!(
+        order(&root),
+        ["p-hook", "d-hook", "own", "other", "inline", "q-hook"]
+    );
 
-#[test]
-fn legacy_cli_selection_still_accepts_false_and_inline_script_overrides() {
-    let config = "build: {scripts: [inline.py]}\ndev: {scripts: [own.py], hooks: {pre: d-hook.py}}\npipelines: {p: {hooks: {pre: p-hook.py}}}";
-
-    let (_temporary, root) = project(config);
+    let (_temporary, root) = project(&config);
     let output = build(
         &root,
         &["build-dev", "--pipeline", "false", "--scripts", "arg.py"],
@@ -74,20 +75,17 @@ fn legacy_cli_selection_still_accepts_false_and_inline_script_overrides() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(order(&root), ["d-hook", "arg"]);
 
-    // A hook-only pipeline can still accompany an inline script override.
-    let (_temporary, root) = project(config);
-    let output = build(
-        &root,
-        &["build-dev", "--pipeline", "p", "--scripts", "arg.py"],
-    );
+    // --scripts takes the place of the inline scripts and keeps their position.
+    let (_temporary, root) = project(&config);
+    let output = build(&root, &["build-dev", "--scripts", "arg.py"]);
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(order(&root), ["d-hook", "p-hook", "arg"]);
+    assert_eq!(order(&root), ["d-hook", "own", "arg"]);
 }
 
 #[test]
-fn production_builds_record_inline_and_pipeline_entries_in_step_order() {
+fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
     let config = format!(
-        "{PIPELINES}build:\n  git: false\n  steps: [inline.py, {{pipeline: [q, p]}}]\n  hooks: {{pre: [b-hook.py, p-hook.py]}}\n"
+        "{PIPELINES}build:\n  git: false\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py, p-hook.py]}}\n  pipeline: [q, p]\n"
     );
     let (_temporary, root) = project(&config);
     let output = build(&root, &["build", "--patch"]);
@@ -113,7 +111,7 @@ fn production_builds_record_inline_and_pipeline_entries_in_step_order() {
             serde_json::json!({
                 "names": ["q", "p"],
                 "omitted_names": 0,
-                "scripts_placement": "steps",
+                "scripts_placement": "inline_first",
                 "hooks_placement": "inline_first"
             })
         );
@@ -124,7 +122,7 @@ fn production_builds_record_inline_and_pipeline_entries_in_step_order() {
 fn unmatched_pipeline_selection_fails_before_any_hook_or_script() {
     for (config, args) in [
         (
-            format!("{PIPELINES}build:\n  git: false\n  steps: [{{pipeline: missing*}}]\n"),
+            format!("{PIPELINES}build:\n  git: false\n  pipeline: missing*\n"),
             vec!["build-dev"],
         ),
         (
@@ -147,89 +145,6 @@ fn unmatched_pipeline_selection_fails_before_any_hook_or_script() {
 }
 
 #[test]
-fn obsolete_yaml_pipeline_keys_fail_before_hooks() {
-    // Keep steps absent so the mixed-syntax check cannot mask an accepted legacy key.
-    for (production, preview, body) in [
-        ("pipeline: p", "", ""),
-        ("", "pipeline: p", ""),
-        ("pipeline: false", "", ""),
-        ("", "pipeline: false", ""),
-        ("", "", "scripts: [own.py]"),
-        ("pipeline: null", "", ""),
-        ("", "", "scripts: null"),
-    ] {
-        let config = format!(
-            "pipelines: {{p: {{{body}}}}}
-build:
-  git: false
-  hooks: {{pre: b-hook.py}}
-  {production}
-dev:
-  hooks: {{pre: d-hook.py}}
-  {preview}
-"
-        );
-        assert_rejected_before_hooks(&config);
-    }
-}
-
-#[test]
-fn a_retired_profile_selector_is_inspectable_but_a_cli_override_cannot_bypass_it() {
-    let (_temp, root) = project("build: {git: false, hooks: {pre: b-hook.py}}");
-    fs::write(root.join("_projr-old.yml"), "dev: {pipeline: false}").unwrap();
-    assert!(
-        build(&root, &["yml", "get", "--profile", "old"])
-            .status
-            .success()
-    );
-    assert!(build(&root, &["yml", "get", "--check"]).status.success());
-    let output = build(&root, &["build", "--profile", "old", "--steps", "[]"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("dev.pipeline is obsolete"));
-    assert!(order(&root).is_empty());
-}
-
-#[test]
-fn checked_steps_allow_pipeline_references_and_cli_selection() {
-    let (_temp, root) = project(STEPS);
-    for args in [
-        ["yml", "get", "--check"],
-        ["build-dev", "--pipeline", "model-b"],
-    ] {
-        let output = build(&root, &args);
-        assert!(output.status.success(), "{output:?}");
-    }
-    assert_eq!(
-        order(&root),
-        ["d-hook", "p-hook", "q-hook", "own", "d-hook"]
-    );
-}
-
-#[test]
-fn titled_hooks_fail_before_the_first_hook() {
-    for config in [
-        "build: {git: false, hooks: {pre: b-hook.py, notify: {path: own.py}}}",
-        "dev: {hooks: {pre: d-hook.py, post: [{title: notify, path: own.py}]}}",
-        "build: {git: false, hooks: {pre: b-hook.py}}\npipelines: {p: {hooks: {post: {notify: own.py}}}}",
-    ] {
-        assert_rejected_before_hooks(config);
-    }
-}
-
-fn assert_rejected_before_hooks(config: &str) {
-    let (_temp, root) = project(config);
-    for args in [&["build"][..], &["build-dev"], &["yml", "get", "--check"]] {
-        let output = build(&root, args);
-        assert!(
-            !root.join("order.txt").exists(),
-            "{config} {args:?} ran {:?}",
-            order(&root)
-        );
-        assert!(!output.status.success(), "{config} {args:?} {output:?}");
-    }
-}
-
-#[test]
 fn invalid_pipeline_definitions_are_rejected() {
     for (pipelines, message) in [
         ("pipelines:\n  'a,b': {}\n", "cannot contain ':' or ','"),
@@ -237,7 +152,7 @@ fn invalid_pipeline_definitions_are_rejected() {
         ("pipelines: [a]\n", "pipelines must be a YAML mapping"),
         (
             "pipelines: {}\nbuild:\n  pipeline: true\n",
-            "build.pipeline is obsolete",
+            "or false for none",
         ),
     ] {
         let (_temporary, root) = project(pipelines);
@@ -340,7 +255,7 @@ fn invalid_steps_fail_before_hooks() {
 fn steps_reject_legacy_overrides_and_preserve_profile_empty_lists() {
     let (_temp, root) = project(STEPS);
     for args in [
-        ["build", "--pipeline", "false"],
+        ["build", "--pipeline", "model-a"],
         ["build-dev", "--scripts", "arg.py"],
     ] {
         let output = build(&root, &args);
@@ -388,70 +303,6 @@ fn empty_hook_exclusion_fails_before_the_first_hook() {
             "{result:?}"
         );
         assert!(order(&root).is_empty());
-    }
-}
-
-#[test]
-fn one_off_steps_replace_the_sequence_and_select_only_their_hooks() {
-    for (args, expected) in [
-        (vec!["build", "--steps", "[]"], vec!["b-hook", "b-hook"]),
-        (
-            vec!["build-dev", "--pipeline", "model-*,model-b"],
-            vec![
-                "d-hook", "p-hook", "q-hook", "own", "other", "inline", "d-hook", "p-hook",
-            ],
-        ),
-        (
-            vec![
-                "build",
-                "--steps",
-                r#"["arg.py", "other.py", {"pipeline": "model-b"}, "arg.py", {"pipeline": "model-b"}, "inline.py", "!other.py", {"exclude":"inline.py"}]"#,
-            ],
-            vec!["b-hook", "p-hook", "q-hook", "arg", "own", "arg", "b-hook"],
-        ),
-    ] {
-        let (_temp, root) = project(&format!("{STEPS}  steps: [arg.py]\n"));
-        let output = build(&root, &args);
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(order(&root), expected);
-    }
-    let (_temp, root) = project(&format!(
-        "{PIPELINES}build: {{git: false, steps: [inline.py, {{pipeline: q}}]}}\n"
-    ));
-    let output = build(&root, &["build-dev", "--steps", r#"[{"pipeline":"p"}]"#]);
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(order(&root), ["p-hook", "own"]);
-}
-
-#[test]
-fn invalid_one_off_steps_never_start_hooks() {
-    let (_temp, root) = project(STEPS);
-    for args in [
-        vec!["build", "--steps=[]", "--pipeline=model-a"],
-        vec!["build-dev", "--scripts", "--steps=[]"],
-        vec!["build", "--steps", r#""inline.py""#],
-        vec!["build", "--steps", "[null]"],
-        vec![
-            "build",
-            "--steps",
-            r#"[{"pipeline":"absent","pipeline":"model-b"}]"#,
-        ],
-        vec!["build", "--steps", r#"[{"pipeline":"absent"}]"#],
-        vec![
-            "build",
-            "--steps",
-            r#"[{"pipeline":"model-a","exclude":"inline.py"}]"#,
-        ],
-        vec!["build-dev", "--steps", r#"["!bad["]"#],
-        vec![
-            "build-dev",
-            "--steps",
-            r#"["own.py",{"exclude":"@scripts-missing/own.py"}]"#,
-        ],
-    ] {
-        let output = build(&root, &args);
-        assert!(!output.status.success(), "{args:?}");
-        assert!(order(&root).is_empty(), "{args:?}");
     }
 }
 

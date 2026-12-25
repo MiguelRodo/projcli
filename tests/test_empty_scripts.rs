@@ -263,7 +263,7 @@ fn empty_analysis_keeps_final_and_staged_files_separate_during_upload() {
 }
 
 #[test]
-fn a_pipeline_alone_runs_its_steps_unless_overridden_by_empty_steps() {
+fn an_empty_inline_list_still_runs_selected_pipeline_scripts_unless_disabled() {
     for (selection, disabled) in [
         ("analysis.py", false),
         ("analysis.py", true),
@@ -281,10 +281,11 @@ fn a_pipeline_alone_runs_its_steps_unless_overridden_by_empty_steps() {
                 r#"directories:
   output: {{path: results}}
 pipelines:
-  analyze: {{steps: [{selection}], hooks: {{pre: [prepare.py]}}}}
+  analyze: {{scripts: [{selection}], hooks: {{pre: [prepare.py]}}}}
 build:
   git: false
-  steps: [{{pipeline: analyze}}]
+  scripts: []
+  pipeline: analyze
   clear-output: pre
 "#
             ),
@@ -300,7 +301,7 @@ build:
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
         command.args(["build", "--non-interactive"]);
         if disabled {
-            command.args(["--steps", "[]"]);
+            command.args(["--pipeline", "false"]);
         }
         let result = command
             .current_dir(root)

@@ -1,22 +1,22 @@
 //! Sequential YAML steps (projr 0.27, R/pipeline.R) expand each named pipeline
 //! at its first reference. The legacy scripts/pipeline form retains its original
-//! placement rules for replay of recorded builds.
+//! placement rules for existing configurations and recorded builds.
 use crate::yml::{HooksConfig, ProjConfig};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-/// One named pipeline with script steps and hooks.
+/// One named pipeline: its scripts (entries as in `build.scripts`) and hooks.
 ///
 /// ```rust
 /// use proj::pipeline::PipelineConfig;
 /// let pipeline: PipelineConfig =
-///     serde_json::from_value(serde_json::json!({"steps": ["a.R", {"exclude": "b.R"}]})).unwrap();
-/// assert_eq!(pipeline.steps, Some(vec!["a.R".to_string(), "!b.R".to_string()]));
+///     serde_json::from_value(serde_json::json!({"scripts": ["a.R", {"exclude": "b.R"}]})).unwrap();
+/// assert_eq!(pipeline.scripts, Some(vec!["a.R".to_string(), "!b.R".to_string()]));
 /// ```
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PipelineConfig {
-    /// Legacy pipeline body retained for historical builds.
+    /// Script paths, globs and exclusions; omitted adds none.
     #[serde(default, deserialize_with = "crate::yml::script_list")]
     pub scripts: Option<Vec<String>>,
     /// Pipeline-local script selectors. Nested pipeline references are invalid.
@@ -84,7 +84,7 @@ impl<'de> Deserialize<'de> for Steps {
 /// ```rust
 /// use proj::pipeline::Pipelines;
 /// let pipelines: Pipelines =
-///     serde_json::from_value(serde_json::json!({"b": {"steps": "b.R"}, "a": null})).unwrap();
+///     serde_json::from_value(serde_json::json!({"b": {"scripts": "b.R"}, "a": null})).unwrap();
 /// assert_eq!(pipelines.names().collect::<Vec<_>>(), ["b", "a"]);
 /// assert!(serde_json::from_value::<Pipelines>(serde_json::json!({"a,b": {}})).is_err());
 /// ```
@@ -263,26 +263,6 @@ pub(crate) fn uses_steps(config: &ProjConfig) -> bool {
             .any(|(_, pipeline)| pipeline.steps.is_some())
 }
 
-/// Reject retired keys before decoding turns explicit nulls into omitted fields.
-/// Historical replay and retry still decode the original configuration.
-pub(crate) fn validate_active(config: &Value) -> anyhow::Result<()> {
-    for mode in ["build", "dev"] {
-        anyhow::ensure!(
-            config[mode].get("pipeline").is_none(),
-            "{mode}.pipeline is obsolete. Select pipelines inside {mode}.steps instead"
-        );
-    }
-    if let Some(pipelines) = config["pipelines"].as_object() {
-        for (name, body) in pipelines {
-            anyhow::ensure!(
-                body.get("scripts").is_none(),
-                "pipelines.{name}.scripts is obsolete. Use pipelines.{name}.steps instead"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Checks that the selected syntax is consistent and references defined pipelines.
 ///
 /// # Errors
@@ -384,8 +364,6 @@ fn inline_first(key: &str, dev: bool, layers: &[Value]) -> bool {
 /// Placement of inline entries relative to the pipelines' entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
-    /// One-off steps replace the entire configured sequence.
-    StepsOverride,
     /// Pipeline positions are in the ordered YAML steps.
     Steps,
     /// Inline entries run first.
@@ -406,7 +384,6 @@ impl Placement {
     /// Stable record spelling.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::StepsOverride => "steps_override",
             Self::Steps => "steps",
             Self::InlineFirst => "inline_first",
             Self::PipelineFirst => "pipeline_first",
@@ -425,7 +402,7 @@ pub struct Plan {
     /// Hooks to run. With pipeline hooks, `pre`/`post` hold the combined entries
     /// (each once) and `both` is empty.
     pub hooks: HooksConfig,
-    /// Script placement for a selected pipeline or a one-off sequence.
+    /// Script placement, when a pipeline is selected.
     pub scripts_placement: Option<Placement>,
     /// For steps, insert each selected pipeline after this many outer includes.
     pub step_pipelines: Option<Vec<(usize, PipelineConfig)>>,
@@ -471,8 +448,8 @@ fn combined_hooks(
 ///
 /// # Errors
 ///
-/// Returns an error for unmatched selectors, or for `--scripts` or
-/// `--pipeline false` supplied alongside YAML steps.
+/// Returns an error for unmatched pipeline selectors or when legacy flags
+/// are supplied alongside YAML steps.
 pub fn plan(
     config: &ProjConfig,
     layers: &[Value],
@@ -480,28 +457,6 @@ pub fn plan(
     argument: Option<&Selection>,
     scripts: Option<Vec<String>>,
 ) -> anyhow::Result<Plan> {
-    plan_with_steps(config, layers, dev, argument, scripts, None)
-}
-
-impl Steps {
-    pub(crate) fn pipelines(names: Vec<String>) -> Self {
-        Self(vec![Step::Pipelines(names)])
-    }
-}
-
-/// Resolve one-off steps before consulting either mode's configured selectors.
-pub(crate) fn plan_with_steps(
-    config: &ProjConfig,
-    layers: &[Value],
-    dev: bool,
-    argument: Option<&Selection>,
-    scripts: Option<Vec<String>>,
-    override_steps: Option<&Steps>,
-) -> anyhow::Result<Plan> {
-    anyhow::ensure!(
-        override_steps.is_none() || (argument.is_none() && scripts.is_none()),
-        "Cannot combine --steps with --pipeline or --scripts"
-    );
     let (inline_scripts, inline_hooks) = if dev {
         (
             config.dev.scripts.clone().or(config.build.scripts.clone()),
@@ -510,27 +465,15 @@ pub(crate) fn plan_with_steps(
     } else {
         (config.build.scripts.clone(), config.build.hooks.clone())
     };
-    let shorthand = if uses_steps(config) {
+    if uses_steps(config) {
         anyhow::ensure!(
-            scripts.is_none(),
-            "Cannot combine YAML steps with --scripts"
+            argument.is_none() && scripts.is_none(),
+            "Cannot combine YAML steps with --pipeline or --scripts"
         );
-        match argument {
-            Some(Selection::None) => anyhow::bail!(
-                "Cannot combine YAML steps with --pipeline false. Use --steps '[]' instead"
-            ),
-            Some(Selection::Entries(names)) => Some(Steps::pipelines(names.clone())),
-            None => None,
-        }
-    } else {
-        None
-    };
-    let one_off = override_steps.or(shorthand.as_ref());
-    let explicit = one_off.is_some() || !dev || config.dev.steps.is_some();
-    let steps = one_off
-        .or(if dev { config.dev.steps.as_ref() } else { None })
-        .or(config.build.steps.as_ref());
+    }
+    let steps = if dev { config.dev.steps.as_ref() } else { None }.or(config.build.steps.as_ref());
     if let Some(Steps(entries)) = steps {
+        let explicit = !dev || config.dev.steps.is_some();
         let mut names = Vec::new();
         let mut selected = Vec::new();
         let mut pipelines = Vec::new();
@@ -551,21 +494,14 @@ pub(crate) fn plan_with_steps(
                         if explicit {
                             selected.push(pipeline);
                         }
-                        // A one-off sequence can select a legacy pipeline body.
-                        let mut pipeline = pipeline.clone();
-                        pipeline.steps = pipeline.steps.or(pipeline.scripts.take());
-                        pipelines.push((includes, pipeline));
+                        pipelines.push((includes, pipeline.clone()));
                         names.push(name);
                     }
                 }
             }
         }
         return Ok(Plan {
-            scripts_placement: if one_off.is_some() {
-                Some(Placement::StepsOverride)
-            } else {
-                (!names.is_empty()).then_some(Placement::Steps)
-            },
+            scripts_placement: (!names.is_empty()).then_some(Placement::Steps),
             hooks_placement: (explicit && !names.is_empty()).then_some(Placement::InlineFirst),
             names,
             scripts: Some(inline),
