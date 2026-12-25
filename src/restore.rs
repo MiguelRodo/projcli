@@ -419,6 +419,9 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .destination
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
+    if needs_payload && !local {
+        crate::get::reject_local_json_record(root, &version)?;
+    }
     if needs_payload || (local && todo.contains(&true)) {
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
@@ -681,26 +684,24 @@ pub(crate) fn archive_source(
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let active = registered("github", title);
+    let active = crate::get::remote_view(raw, "github", title);
     let recorded = record
         .yml
         .as_ref()
-        .and_then(|yml| yml["remotes"]["github"].get(title));
-    for value in [recorded, active.as_ref()].into_iter().flatten() {
+        .and_then(|yml| crate::get::remote_view(yml, "github", title));
+    for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
         anyhow::ensure!(
-            !matches!(
-                value.get("structure").and_then(Value::as_str),
-                Some("cas" | "xet")
-            ),
+            view.ordinary,
             "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
         );
     }
-    let project_prefix = crate::get::github_prefix(
-        recorded
-            .or(active.as_ref())
-            .and_then(|value| value.get("prefix")),
-    )?;
-    let target = match active {
+    let view = recorded.or(active).unwrap_or(crate::get::RemoteView {
+        append: true,
+        archive: true,
+        ..Default::default()
+    });
+    let project_prefix = crate::get::github_prefix(view.project_prefix.as_ref())?;
+    let target = match registered("github", title) {
         None if record.github.contains_key(title) => {
             let (repository, tag) = record.github[title].clone();
             crate::get::GithubTarget {
@@ -711,9 +712,9 @@ pub(crate) fn archive_source(
                 tag,
                 token: None,
                 project_prefix,
-                prefix: None,
-                append: true,
-                archive: true,
+                prefix: view.path,
+                append: view.append,
+                archive: view.archive,
                 direct_tag: false,
             }
         }
@@ -741,9 +742,9 @@ pub(crate) fn archive_source(
                     crate::get::ReadCredentials::Default(_) => None,
                 },
                 project_prefix,
-                prefix: definition.path.clone(),
-                append: definition.path_append_label.unwrap_or(true),
-                archive: !matches!(definition.structure, Some(Layout::Latest)),
+                prefix: view.path,
+                append: view.append,
+                archive: view.archive,
                 direct_tag: false,
             }
         }

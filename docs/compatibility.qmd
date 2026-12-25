@@ -76,6 +76,27 @@ claim one.
   The corrected source awaits CI. No live GitHub or native R comparison
   was run for these corrections.
 
+### Historical GitHub reads after round two (development source)
+
+- **Same intent, static comparison.** Follow [projr 0.27.0 versioned get](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L486-L493)
+  for payload names. Restore uses the recorded project prefix, layout, path
+  and append flag together. Only the active registration can name a credential.
+- **Different.** projr [writes JSON build records](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L43-L99).
+  Until this reader supports them, an exact JSON record stops historical
+  GitHub lookup before the active registration can select another project.
+  The loopback bundles use bare MD5. Tagged rows, including
+  [the default BLAKE3](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L127-L145)
+  [hash format](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/hash.R#L145-L170),
+  remain a separate change (#320).
+- **Ponytail review (full).** Restore used archive defaults for a removed
+  latest registration. Reuse the get reader’s remote view, preserving both
+  CAS/Xet checks. Check for JSON at the producer’s pinned commit or in the
+  checkout only for the selected version. Offline matches skip remote lookup.
+- **Unverified corrections.** Combined CI at `67d2800` reproduced all three
+  `github_bundle_json_record_blocks_*` failures and the recorded latest
+  payload failure in `tests/test_restore_get.rs`. The other 45 tests passed.
+  Corrected code awaits CI. Tagged bundle integration remains unverified.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

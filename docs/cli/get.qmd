@@ -159,7 +159,11 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
 ### GitHub projects on a shared Release
 
 In development source, `get github` and ordinary `restore` can read projr
-0.27's `projr.zip`. The bundle supplies `manifest.zip` and, when needed,
+0.27's `projr.zip` layout. **File rows must use bare MD5 hashes**
+(32 hexadecimal characters). This revision rejects tagged hashes, including
+projr 0.27's default `blake3:` rows and tagged `md5:` rows.
+
+The bundle supplies `manifest.zip` and, when needed,
 `VERSION.zip`. A damaged or incomplete bundle cannot borrow missing metadata
 from separate assets. The reader rejects duplicate member names in the
 bundle and the metadata ZIPs it opens. If the Release lists
@@ -186,10 +190,18 @@ The study's archived raw data might be `study-raw-data-v1.2.4.zip`.
 This prefix applies to the whole project. A named GitHub get without
 `--version` uses the active registration. With `--version`, get uses the
 selected build’s recorded definition when available. Restore also uses
-that definition’s project prefix, even when the recorded destination
-has since been removed from the configuration. Without a recorded
-definition, the active registration supplies the prefix. Only the caller’s
-active configuration can select a named credential.
+that definition’s project prefix, structure, path and `path-append-label`,
+even if the registration has since been removed. For example, a recorded
+`structure: latest` uses `study-raw-data.zip` even if the active registration
+now uses `archive`. Without a recorded definition, the active registration
+supplies these settings. Only the caller’s active configuration can select
+a named credential.
+
+This revision reads historical definitions from Markdown BUILDLOG entries.
+If the selected version has a projr JSON build record such as
+`.projr/builds/v1.2.4.json`, a versioned registered get, producer branch
+lookup or restore needing GitHub data stops before reading the Release.
+This prevents a changed registration from selecting another project.
 
 Branch discovery skips CAS and Xet registrations. Selecting one explicitly
 for an ordinary read fails. If a configured project already uses the

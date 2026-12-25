@@ -1463,14 +1463,14 @@ pub(crate) fn install_with_finish(
 #[derive(Default)]
 pub(crate) struct RemoteView {
     pub(crate) path: Option<String>,
-    project_prefix: Option<Value>,
+    pub(crate) project_prefix: Option<Value>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) repo: Option<String>,
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
-    ordinary: bool,
+    pub(crate) ordinary: bool,
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
@@ -1823,6 +1823,21 @@ struct Producer {
 
 pub(crate) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 
+// shortcut: refuse the selected JSON until its recorded configuration can be read.
+fn reject_json_record(version: &str, exists: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    let path = format!(".projr/builds/{}.json", check_version(version)?);
+    anyhow::ensure!(
+        !exists(&path)?,
+        "The projr build record {path} is unsupported for GitHub reads"
+    );
+    Ok(())
+}
+
+/// Prevent historical GitHub reads from silently using another project's registration.
+pub(crate) fn reject_local_json_record(root: &Utf8Path, version: &str) -> Result<()> {
+    reject_json_record(version, |path| Ok(!missing(&root.join(path))?))
+}
+
 /// Reads a producer's metadata from one commit of a GitHub repository: its
 /// configuration, BUILDLOG and the manifest indexes and snapshots for the build
 /// (SATVILab/projr@5f915ef `R/get-project.R:99-230`).
@@ -1869,11 +1884,6 @@ fn github_producer(
             break;
         }
     }
-    let yml = config.or_else(|| record.yml.clone()).with_context(|| {
-        format!(
-            "No projr configuration in {repository} on {branch}. Supply --tag to read a release directly."
-        )
-    })?;
     let mut version = version.map(str::to_owned).or(record.version.clone());
     if version.is_none()
         && let Some(bytes) = read("VERSION")?
@@ -1888,6 +1898,14 @@ fn github_producer(
             version = Some(v_add(bare));
         }
     }
+    if let Some(version) = &version {
+        reject_json_record(version, |path| Ok(read(path)?.is_some()))?;
+    }
+    let yml = config.or_else(|| record.yml.clone()).with_context(|| {
+        format!(
+            "No projr configuration in {repository} on {branch}. Supply --tag to read a release directly."
+        )
+    })?;
     let mut metadata = None;
     if let Some(version) = &version {
         let base = workspace.join("producer");
@@ -2340,6 +2358,12 @@ pub(crate) fn resolve(
     check_labels(&request.labels)?;
     let version = request.version.as_deref().map(check_version).transpose()?;
     let workspace = transfer.workspace;
+    if provider == Provider::Github
+        && request.remote.is_some()
+        && let Some(version) = &version
+    {
+        reject_local_json_record(root, version)?;
+    }
     let mut producer = if request.remote.is_some() {
         let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
         local_producer(root, Some(&profiles.join(",")), version.as_deref())?
