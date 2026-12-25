@@ -1409,11 +1409,32 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 `R/restore-build.R`, `R/get.R`, `R/get-install.R`, `R/get-project.R`):
 
 - `proj restore` restores the checkout's exact build version: the completed
-  `VERSION`, else the newest completed production attempt in `.projr/attempts`
-  (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
+  `VERSION`, else the newest completed production attempt in `.projr/attempts`,
+  then local projr history.
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
   installation. `--version` selects another build. Labels default to every declared raw label.
+- In development source, `restore` and `get local` prefer completed attempt
+  destinations. Otherwise they read the exact local projr 0.27 record in
+  `.projr/builds/v<version>.json`, or the numerically newest JSON when history
+  selects the version. Only absence permits searching for a matching entry in
+  `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
+  An unreadable or malformed selected record stops the operation.
+- In development source, an unversioned `get local --remote` uses the active
+  definition. An exact named read and `restore --destination local:<title>`
+  prefer the selected build's local definition, including layout and label
+  placement. A recorded concrete destination takes priority over templates.
+  A named local restore can use a recorded definition removed from the current
+  configuration. Unknown titles still fail when a source must be resolved.
+- For `get local --path`, recorded directory paths override current paths
+  by label. Lookup and overlap protection expand both sets of paths with
+  the selected version and the producer's checkout branch. Invalid recorded
+  path or layout fields stop the read before replacement.
+- Restore uses the recorded GitHub layout even after registration changes or
+  removal. Only an active registration can name a credential. Restore refuses
+  unsupported JSON archive transports and explicit `zenodo:<title>` archive
+  requests before contacting GitHub. Publication fields on a recorded Zenodo
+  raw source do not affect which inputs restore fetches.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.
@@ -1458,6 +1479,31 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
+- In development source, ordinary GitHub reads pin metadata and label downloads
+  to IDs from one Release listing per source. Within the selected project,
+  `projr.zip` takes precedence over separate metadata. It must contain
+  `manifest.zip` and must supply `VERSION.zip` when the Release determines the
+  build version. Without a bundle, separate metadata remains readable.
+  A Release-wide `projr-manifest.lock` blocks ordinary reads before asset
+  download. Metadata ZIPs must have unique member names. The reader reserves
+  `projr.zip` for metadata, including on legacy latest Releases.
+  A named GitHub get without a version uses the active repository and
+  project prefix, retaining a recorded Release tag when present.
+  Historical get and restore prefer the selected build’s recorded definition
+  for the project prefix and payload layout. They look up each title in the
+  recorded `remotes.github`, then the recorded `build.github`, then the
+  active registry. Live inline archive declarations remain unsupported.
+  Restore can read the local JSON record. Versioned registered GitHub get
+  and producer branch lookup stop before Release lookup when the selected
+  version has a `.projr/builds/v<version>.json` record. Without an explicit version,
+  branch lookup checks the pinned commit for JSON history and refuses a
+  potentially truncated listing. Markdown lookup checks the migrated log in
+  `.projr/legacy`, then `.projr`, then the project root for the requested entry.
+  A concrete recorded destination takes precedence over the recorded remote
+  definition’s repository and tag template. File rows require bare MD5.
+  Named credentials always come from the caller.
+  The [get and restore guide](cli/get.qmd) describes project prefix selection.
+  Publication, archive preflight checks and split payloads remain separate.
 
 In development source, `--destination local:<title>` protects the resolved
 local archive against every selected restore directory before making changes.
@@ -1634,7 +1680,9 @@ the start hooks. The caller's source tree and publication destinations remain se
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
 profiles. When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
-Replay captures the output baseline before running hooks. A matching local or
+Replay captures the output baseline before running hooks. Replay and comparison
+use the checkout’s preferred log for output labels (`.projr/BUILDLOG.md`, else
+`BUILDLOG.md`). Migrated logs remain available for archive history lookup. A matching local or
 GitHub archive manifest can provide an output file list whose snapshot identity
 is recorded in Git. Labels with no recoverable list compare as unrecorded.
 Missing raw files may come from verified local or GitHub archives. Git must
