@@ -1351,13 +1351,8 @@ rules also include projr's project-state rules (`/.projr/manifests/.versions.loc
 file (for example `_projr-local.yml` or `.projr/config/local.yml`), `.quarto/**` and
 `index_files/**` when those folders exist, and, for packages, projr's R-build rules
 for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`,
-`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`).
-Automatic refresh and starter seeding preserve the UTF-8 byte-order mark,
-manual lines and existing delimiters byte for byte, including mixed line endings
-and a missing final newline. New lines use the first line ending in the file,
-defaulting to LF. An unchanged block needs no write. A NUL byte stops the
-update of that file. Manual add and remove commands retain their existing
-formatting behavior.
+`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`). Line endings and a byte-order mark are not
+preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
 Production builds and directory initialization refresh the managed Git ignore
@@ -1445,6 +1440,23 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
+- In development source, ordinary GitHub reads pin metadata and label downloads
+  to IDs from one Release listing per source. Within the selected project,
+  `projr.zip` takes precedence over separate metadata. It must contain
+  `manifest.zip` and must supply `VERSION.zip` when the Release determines the
+  build version. Without a bundle, separate metadata remains readable.
+  A Release-wide `projr-manifest.lock` blocks ordinary reads before asset
+  download. Metadata ZIPs must have unique member names. The reader reserves
+  `projr.zip` for metadata, including on legacy latest Releases.
+  A named GitHub get without a version uses the active project prefix.
+  Historical get and restore prefer the selected build’s recorded definition
+  for the project prefix and payload layout. When a selected version has a
+  `.projr/builds/v<version>.json` record, versioned registered GitHub get,
+  producer branch lookup and restore needing GitHub data stop before Release
+  lookup until the reader supports that format. File rows require bare MD5.
+  Named credentials always come from the caller.
+  The [get and restore guide](cli/get.qmd) describes project prefix selection.
+  Publication, archive preflight checks and split payloads remain separate.
 
 In development source, `--destination local:<title>` protects the resolved
 local archive against every selected restore directory before making changes.

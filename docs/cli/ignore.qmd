@@ -69,14 +69,9 @@ recognised and kept as written; a comment such as `# Start of projr section
 example` is an ordinary rule. Repeated, unpaired or reversed markers fail without
 rewriting the file.
 
-Automatic updates keep your lines and the marker comments byte for byte,
-including mixed line endings, a leading UTF-8 byte-order mark and a missing
-final newline. New lines use the first line ending found, or LF in a new file.
-If the rules already match, projcli leaves the file untouched. A NUL byte
-stops the update so you can check the file encoding.
-
-These formatting guarantees apply to automatic updates. Manual add entries go
-before the block and manual remove entries go after it.
+projcli replaces only the content inside the block. Existing rules outside it
+are preserved. Manual add entries go before the block; manual remove entries go
+after it.
 
 ### Starter defaults
 
