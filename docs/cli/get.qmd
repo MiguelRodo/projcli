@@ -94,6 +94,10 @@ otherwise); a Release without a manifest relies on the checkout's snapshot alone
 Snapshot identifiers and file rows are validated before installation. A valid
 snapshot checksum still requires a safe relative filename on every file row.
 A snapshot found only at the remote is added to the checkout's manifest store.
+In development source, restore preserves the original indexed CSV bytes and
+ID, including line endings, so the same archive can supply lost files again.
+For a legacy `manifest.csv`, restore can use another version's files when
+its canonical list has the checkout's snapshot ID.
 If the checkout has the ID but lacks the file list, restore can recover the
 exact CSV from another archive version with that ID. The checkout keeps its
 existing version history. A repeat restore can verify the files offline.
@@ -150,7 +154,9 @@ Without `--label`, the labels recorded for the build are copied. Without
 
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
-  recorded destinations.
+  recorded destinations. If the producer retains its snapshot ID but lacks
+  the list, a matching archive list can verify files in the producer's own
+  directory. This does not change the producer.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.

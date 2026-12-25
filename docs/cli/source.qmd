@@ -206,6 +206,8 @@ build:
 
 Set exactly one of `record` (a pinned published version), `concept` (follows
 the latest version) or `draft` (an unpublished deposition, which needs a token).
+List each filename only once in `files`. In development source, a duplicate
+fails before lookup even if the previous download is pinned.
 proj reads the record's metadata, downloads each selected file and checks it
 against Zenodo's published MD5 checksum; a file without a checksum warns. The
 recorded version is the record ID (for a concept, the latest record's ID), or

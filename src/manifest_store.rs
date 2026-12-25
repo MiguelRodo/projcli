@@ -555,24 +555,43 @@ pub fn write_project(root: &Utf8Path, rows: &[ManifestRow]) -> anyhow::Result<()
     )
 }
 
-/// Capture only files that recovered rows or missing list repairs can change under the project claim.
+/// A verified archive list and any missing versions to record under its original ID.
+/// An empty version list repairs a missing CSV without rewriting its index.
+pub(crate) struct RecoveredList<'a> {
+    pub(crate) archive: &'a Utf8Path,
+    pub(crate) label: &'a str,
+    pub(crate) id: String,
+    pub(crate) files: Vec<(String, String)>,
+    pub(crate) versions: Vec<String>,
+}
+
+/// Capture only files that recovered lists or legacy import can change under the project claim.
 /// BuildState expands missing targets to their first absent parent.
-pub(crate) fn capture_project_write<'a>(
+pub(crate) fn capture_project_write(
     root: &Utf8Path,
-    rows: &[ManifestRow],
-    repairs: impl Iterator<Item = (&'a str, &'a str)>,
+    lists: &[RecoveredList<'_>],
 ) -> anyhow::Result<crate::build_state::BuildState> {
     let store = project_store(root);
-    let mut paths: Vec<_> = repairs
-        .map(|(label, id)| store.join(snapshot_path_for(label, id)).into_std_path_buf())
-        .collect();
-    if rows.is_empty() {
+    let mut paths = Vec::new();
+    for list in lists {
+        let path = store.join(snapshot_path_for(list.label, &list.id));
+        if !crate::path_safety::resolve_path(path.as_std_path(), true)?.try_exists()? {
+            paths.push(path.into_std_path_buf());
+        }
+        if !list.versions.is_empty() {
+            paths.push(
+                store
+                    .join(encode_component(list.label))
+                    .join(INDEX)
+                    .into_std_path_buf(),
+            );
+        }
+    }
+    if lists.iter().all(|list| list.versions.is_empty()) {
         return crate::build_state::BuildState::capture(&[], &paths);
     }
     paths.push(store.join(".gitattributes").into_std_path_buf());
-    let legacy = if ready(&store)? {
-        Vec::new()
-    } else {
+    if !ready(&store)? {
         let marker = store.join("FORMAT");
         if regular_bytes(&marker)?.is_some() {
             // Retrying an import discards every provisional index.
@@ -581,10 +600,8 @@ pub(crate) fn capture_project_write<'a>(
             }
         }
         paths.push(marker.into_std_path_buf());
-        crate::manifest::read(&root.join("manifest.csv"))?
-    };
-    for batch in [legacy.as_slice(), rows] {
-        for (label, rows) in by_label(batch)? {
+        let legacy = crate::manifest::read(&root.join("manifest.csv"))?;
+        for (label, rows) in by_label(&legacy)? {
             let directory = store.join(encode_component(label));
             paths.push(directory.join(INDEX).into_std_path_buf());
             if crate::path_safety::resolve_path(directory.as_std_path(), true)?.try_exists()? {
@@ -681,7 +698,7 @@ pub fn write(
         for (label, rows) in by_label(&batch)? {
             let directory = store.join(encode_component(label));
             real_directory(&directory)?;
-            write_label(&directory, label, &rows)?;
+            write_label(&directory, label, snapshots(&rows))?;
         }
     }
     // Keep generated CSV bytes stable across checkouts with different Git EOL settings.
@@ -720,34 +737,47 @@ pub(crate) fn encode_list(files: &[(String, String)]) -> Vec<u8> {
     encode_files(&pairs)
 }
 
-/// Repair an indexed but missing project list without changing version history.
-/// Preserve the original CSV spelling. Only legacy rows lack a snapshot file.
-pub(crate) fn repair_snapshot(
-    store: &Utf8Path,
-    archive: &Utf8Path,
-    label: &str,
-    id: &str,
-    files: &[(String, String)],
-) -> anyhow::Result<()> {
-    // As in write_project, the caller owns the project's build claim.
-    let directory = encode_component(label);
-    anyhow::ensure!(
-        read_index(store, Some(label))?
-            .iter()
-            .any(|entry| entry.snapshot == id),
-        "Missing project snapshot identity for {label}"
-    );
-    let bytes = if ready(archive)? {
-        let path = archive.join(snapshot_path_for(label, id));
-        regular_bytes(&path)?.with_context(|| format!("Missing manifest snapshot {path}"))?
-    } else {
-        encode_list(files)
-    };
-    anyhow::ensure!(
-        sha256_hex(&bytes) == id,
-        "Manifest snapshot checksum mismatch for {label}"
-    );
-    save_snapshot(&store.join(directory), id, &bytes)
+/// Install verified archive lists under the project claim. Preserve exact CSV
+/// bytes for indexed archives and encode only legacy lists. Existing versions
+/// need only their missing file, so their index stays untouched.
+pub(crate) fn write_recovered(root: &Utf8Path, lists: &[RecoveredList<'_>]) -> anyhow::Result<()> {
+    let store = project_store(root);
+    if lists.iter().any(|list| !list.versions.is_empty()) {
+        // Initialize the store and import any legacy project history first.
+        write_project(root, &[])?;
+    }
+    for list in lists {
+        let label = list.label;
+        let id = &list.id;
+        let directory = store.join(encode_component(label));
+        let bytes = if ready(list.archive)? {
+            let path = list.archive.join(snapshot_path_for(label, id));
+            regular_bytes(&path)?.with_context(|| format!("Missing manifest snapshot {path}"))?
+        } else {
+            encode_list(&list.files)
+        };
+        anyhow::ensure!(
+            sha256_hex(&bytes) == *id,
+            "Manifest snapshot checksum mismatch for {label}"
+        );
+        if list.versions.is_empty() {
+            anyhow::ensure!(
+                read_index(&store, Some(label))?
+                    .iter()
+                    .any(|entry| entry.snapshot == *id),
+                "Missing project snapshot identity for {label}"
+            );
+            save_snapshot(&directory, id, &bytes)?;
+        } else {
+            real_directory(&directory)?;
+            let incoming = list
+                .versions
+                .iter()
+                .map(|version| (version.as_str(), id.clone(), bytes.as_slice()));
+            write_label(&directory, label, incoming)?;
+        }
+    }
+    Ok(())
 }
 
 fn save_snapshot(directory: &Utf8Path, snapshot: &str, bytes: &[u8]) -> anyhow::Result<()> {
@@ -809,7 +839,11 @@ fn snapshots<'a>(rows: &[&'a ManifestRow]) -> impl Iterator<Item = (&'a str, Str
     })
 }
 
-fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyhow::Result<()> {
+fn write_label<'a, B: AsRef<[u8]>>(
+    directory: &Utf8Path,
+    label: &str,
+    lists: impl Iterator<Item = (&'a str, String, B)>,
+) -> anyhow::Result<()> {
     let name = directory
         .file_name()
         .context("Manifest directory has no name")?;
@@ -820,8 +854,8 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
         None => Vec::new(),
     };
     let mut incoming = Vec::new();
-    for (version, snapshot, bytes) in snapshots(rows) {
-        save_snapshot(directory, &snapshot, &bytes)?;
+    for (version, snapshot, bytes) in lists {
+        save_snapshot(directory, &snapshot, bytes.as_ref())?;
         incoming.push(IndexEntry {
             label: label.to_owned(),
             version: version.to_owned(),

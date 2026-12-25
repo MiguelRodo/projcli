@@ -447,7 +447,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     }
     // Collect snapshots recovered from the remote in the checkout's manifest store.
     let mut recovered = Vec::new();
-    let mut repairs = Vec::new();
     if let Some(at) = archive {
         let remote = &sources[at];
         let project = &sources[0];
@@ -458,29 +457,40 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             if !release[index] || known {
                 continue;
             }
-            if let Some(id) = snapshots[index].as_ref().and_then(|s| s.id.as_deref()) {
-                let label = &labels[index];
+            let label = &labels[index];
+            if let Some(id) = snapshots[index].as_ref().and_then(|s| s.id.as_ref()) {
                 if let Some(files) = crate::get::matching_files(remote, label, id)? {
-                    repairs.push((&remote.store, label, id, files));
+                    recovered.push(crate::manifest_store::RecoveredList {
+                        archive: &remote.store,
+                        label,
+                        id: id.clone(),
+                        files,
+                        versions: Vec::new(),
+                    });
                 }
                 continue;
             }
-            let Some(snapshot) =
-                crate::get::snapshot(&remote.store, &remote.csv, &labels[index], &version)?
+            let Some(snapshot) = crate::get::snapshot(&remote.store, &remote.csv, label, &version)?
             else {
                 continue;
             };
+            let (Some(id), Some(files)) = (snapshot.id, snapshot.files) else {
+                continue;
+            };
+            let mut versions = vec![version.clone()];
             if let Some(first) = snapshot.versions.first()
                 && *first != version
-                && crate::get::snapshot(&project.store, &project.csv, &labels[index], first)?
-                    .is_none()
+                && crate::get::snapshot(&project.store, &project.csv, label, first)?.is_none()
             {
-                recovered.extend(snapshot.rows.iter().cloned().map(|mut row| {
-                    row.version = first.clone();
-                    row
-                }));
+                versions.push(first.clone());
             }
-            recovered.extend(snapshot.rows);
+            recovered.push(crate::manifest_store::RecoveredList {
+                archive: &remote.store,
+                label,
+                id,
+                files,
+                versions,
+            });
         }
     }
     let selected: Vec<usize> = (0..labels.len()).filter(|i| todo[*i]).collect();
@@ -506,24 +516,12 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 }
                 Ok(())
             };
-            if recovered.is_empty() && repairs.is_empty() {
+            if recovered.is_empty() {
                 return write_version();
             }
-            let store = &sources[0].store;
-            let backup = crate::manifest_store::capture_project_write(
-                root,
-                &recovered,
-                repairs
-                    .iter()
-                    .map(|(_, label, id, _)| (label.as_str(), *id)),
-            )?;
+            let backup = crate::manifest_store::capture_project_write(root, &recovered)?;
             let finish = || {
-                for (archive, label, id, files) in repairs {
-                    crate::manifest_store::repair_snapshot(store, archive, label, id, &files)?;
-                }
-                if !recovered.is_empty() {
-                    crate::manifest_store::write_project(root, &recovered)?;
-                }
+                crate::manifest_store::write_recovered(root, &recovered)?;
                 write_version()
             };
             finish().map_err(|error| backup.restore_changed(error, &[]))

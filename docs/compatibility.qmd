@@ -1059,6 +1059,19 @@ causes and data-preservation checks over cosmetic rewriting.
   tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
   eight local restore checks. Equivalent native failure handling remains
   unverified. Process interruption is outside the rollback guarantee.
+- **Round 4 review, new safeguards.** Ubuntu run `159943402784` on
+  combined `80feb2e` reproduced all four cases from `fe746e4`.
+  In `test_source_zenodo`, a repeated filename hid a removed selection.
+  The parser now rejects repeats before lookup. In `test_restore_get`,
+  a first restore re-encoded a CRLF list and the second restore rejected
+  its new ID. The writer now preserves indexed bytes and rollback tracks
+  the exact list path. A producer with only the ID can use an agreed
+  exact archive list to verify its own files. A legacy archive can supply
+  an earlier payload matching the canonical ID. Both cases previously
+  failed with no matching files. The exact-version disagreement check
+  still precedes fallback. The tests also cover offline repeats and
+  a denied VERSION write. Post-fix verification and equivalent native
+  behavior on these edge cases remain pending against the 0.27.0 pin above.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

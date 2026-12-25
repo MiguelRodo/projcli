@@ -2393,6 +2393,35 @@ fn first_restore_preserves_exact_archive_list_for_a_second_restore() {
 }
 
 #[test]
+fn first_restore_adds_the_earliest_matching_version_only_if_absent() {
+    for keep_earlier in [false, true] {
+        let (_temp, root) = project("store");
+        let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");
+        let archive = Utf8Path::from_path(&root).unwrap().join("store");
+        let older = archive.join("raw-data/v1.2.2");
+        fs::create_dir_all(&older).unwrap();
+        fs::write(older.join("data.csv"), b"restored").unwrap();
+        let rows = [tagged_row("v1.2.2"), tagged_row("v1.2.3")];
+        proj::manifest_store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+        if keep_earlier {
+            let mut previous = tagged_row("v1.2.2");
+            previous.hash = format!("md5:{:x}", md5::compute("other"));
+            proj::manifest_store::write(&store, &[previous], None, false).unwrap();
+        }
+        success(proj(
+            &root,
+            &["restore", "--destination", "local:arch", "--clear"],
+        ));
+        let index = proj::manifest_store::read_index(&store, Some("raw-data")).unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(index[0].version, "v1.2.2");
+        assert_eq!(index[1].version, "v1.2.3");
+        assert_eq!(index[0].snapshot != index[1].snapshot, keep_earlier);
+        assert_eq!(files(&root.join("input")), files(older.as_std_path()));
+    }
+}
+
+#[test]
 fn earlier_legacy_archive_supplies_tagged_list_and_payload() {
     let (_temp, root) = project("store");
     let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");

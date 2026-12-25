@@ -1387,6 +1387,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   missing. A remote whose own manifest records a different snapshot fails
   ("Sources disagree"). When the checkout retains only the snapshot ID,
   restore saves the matching list under that ID for offline verification.
+  In development source, a first restore also preserves the indexed
+  archive's exact CSV bytes and ID. A legacy archive can supply the files
+  at another version whose canonical list matches the checkout's ID.
+  For `get local --path`, a matching archive list can verify the producer's
+  own files when the producer has only the ID.
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
 - Every label is downloaded in full, staged beside its destination and verified
@@ -1515,6 +1520,8 @@ base comes only from the process environment. `proj restore` without
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
 
+In development source, repeated names in a Zenodo `files` selection fail
+before metadata lookup, even with a saved pin.
 For pinned URL and published Zenodo downloads, a selection without ZIP
 extraction must match the saved filenames exactly. Direct downloads must
 also match the URL pin or published Zenodo checksum. A tagged record without

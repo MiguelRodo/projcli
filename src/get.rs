@@ -40,9 +40,7 @@ pub(crate) struct Snapshot {
     pub(crate) files: Option<Files>,
     /// Versions with this file list up to and including the requested one.
     pub(crate) versions: Vec<String>,
-    /// The four-column rows, as recorded.
-    pub(crate) rows: Vec<ManifestRow>,
-    /// SHA-256 of the canonical file list.
+    /// SHA-256 of the exact indexed CSV or the canonical legacy list.
     pub(crate) id: Option<String>,
 }
 
@@ -216,7 +214,6 @@ pub(crate) fn snapshot(
     Ok(Some(Snapshot {
         files: Some(files_of(&rows)?),
         versions,
-        rows,
         id: Some(id),
     }))
 }
@@ -256,19 +253,25 @@ pub(crate) fn matching_archive_files(
         .transpose()
 }
 
-/// Versions in a store's index sharing `id`; a later upload can repair an archive.
-fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
+/// Versions in this archive with the same indexed or legacy file list.
+fn matching_versions(source: &Source, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
         return Ok(Vec::new());
     };
-    if !manifest_store::ready(store)? {
-        return Ok(Vec::new());
+    if manifest_store::ready(&source.store)? {
+        return Ok(manifest_store::read_index(&source.store, Some(label))?
+            .into_iter()
+            .filter(|entry| entry.snapshot == id)
+            .map(|entry| entry.version)
+            .collect());
     }
-    Ok(manifest_store::read_index(store, Some(label))?
-        .into_iter()
-        .filter(|entry| entry.snapshot == id)
-        .map(|entry| entry.version)
-        .collect())
+    let mut versions = Vec::new();
+    for (version, rows) in legacy_groups(&source.csv, label)? {
+        if snapshot_id(&files_of(&rows)?) == id {
+            versions.push(version);
+        }
+    }
+    Ok(versions)
 }
 
 /// MD5 of every regular file below `path`; links and special files are errors.
@@ -1214,13 +1217,17 @@ pub(crate) fn install_with_finish(
                 request.version
             );
         }
-        // Only an ID recorded by the project can fill a missing exact-version list.
-        if snapshots.iter().flatten().all(|snap| snap.files.is_none())
-            && request.sources.first().is_some_and(Source::metadata_like)
-            && let Some(Some(project)) = snapshots.first_mut()
+        // The producer may have the payload but only an ID for its list.
+        // Prefer an agreed exact-version list before searching other versions.
+        if request.sources.first().is_some_and(Source::metadata_like)
+            && let Some((Some(project), others)) = snapshots.split_first_mut()
+            && project.files.is_none()
             && let Some(id) = &project.id
         {
-            project.files = matching_archive_files(request.sources, label, id)?;
+            project.files = match others.iter().flatten().find_map(|snap| snap.files.as_ref()) {
+                Some(files) => Some(files.clone()),
+                None => matching_archive_files(request.sources, label, id)?,
+            };
         }
         let formats = snapshots
             .iter()
@@ -1276,7 +1283,7 @@ pub(crate) fn install_with_finish(
             }
             if !source.metadata_like() {
                 snap.versions
-                    .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
+                    .extend(matching_versions(source, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
             }
             if !request.overwrite
@@ -2468,8 +2475,7 @@ pub(crate) fn resolve(
                 };
                 let mut present = false;
                 for source in &sources[1..] {
-                    present |=
-                        !matching_versions(&source.store, &label, snap.id.as_deref())?.is_empty();
+                    present |= !matching_versions(source, &label, snap.id.as_deref())?.is_empty();
                 }
                 if !present {
                     for source in &sources[1..] {
