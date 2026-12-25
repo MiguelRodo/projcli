@@ -954,12 +954,16 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
     };
     // Keep parents needed by incoming files, even when deletion of the
     // last old file temporarily leaves a private directory empty.
-    let parents: HashSet<_> = stage
-        .write
-        .iter()
-        .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
-        .collect();
-    if !stage.delete.is_empty() && !parents.is_empty() {
+    let parents: HashSet<_> = if stage.delete.is_empty() {
+        HashSet::new()
+    } else {
+        stage
+            .write
+            .iter()
+            .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
+            .collect()
+    };
+    if !parents.is_empty() {
         // The rechecked inventory already supplies exact native spellings.
         let known: HashSet<_> = stage
             .existing

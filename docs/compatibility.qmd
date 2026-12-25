@@ -6185,6 +6185,12 @@ main on 28 November, checked with the commits API), static source:
   absent from the file inventory in one pass per containing directory.
   `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
   The revised scan counts await CI verification.
+- **Ponytail review, round 3.** Fresh downloads and source staging can
+  install files without deleting any. The shared installer now skips
+  collecting parents in that case. A path-count model for 32 writes to
+  `sample-N/data` found 33 distinct parents including the relative root.
+  The revised rule collects zero without deletions and the same 33 with
+  one obsolete file. This model measures no runtime performance.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
