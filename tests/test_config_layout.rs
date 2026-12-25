@@ -275,6 +275,24 @@ Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TES
 }
 
 #[test]
+fn targeted_ignore_conflict_stops_first_preview_before_starter_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "_projr-local.yml",
+        "directories: {output: {path: results, ignore: false, ignore-git: true}}\n",
+    );
+    let result = proj(root, &["build-dev"], None);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{stderr}");
+    assert!(stderr.contains("ignore-git conflicts with ignore"), "{stderr}");
+    for name in ["_projr.yml", ".gitignore"] {
+        assert!(!root.join(name).exists(), "created {name}");
+    }
+}
+
+#[test]
 fn starter_supplies_output_when_the_local_directory_is_null() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
