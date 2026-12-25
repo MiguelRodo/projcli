@@ -282,6 +282,68 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
 }
 
 #[test]
+fn pinned_source_rechecks_selected_zip_even_when_member_names_match() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let mut files = Vec::new();
+    for name in ["one.zip", "two.zip"] {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("data.csv", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        files.push(serde_json::json!({
+            "key": name, "checksum": format!("md5:{}", md5(&bytes)),
+            "links": {"self": format!("{}/{name}", api.base)}
+        }));
+        routes
+            .lock()
+            .unwrap()
+            .insert(format!("/{name}"), (200, bytes));
+    }
+    let metadata = serde_json::json!({"id": 11, "files": files});
+    routes.lock().unwrap().insert(
+        "/api/records/11".into(),
+        (200, metadata.to_string().into_bytes()),
+    );
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let base = format!("{}/api", api.base);
+    let env = [
+        ("PROJR_ZENODO_API", base.as_str()),
+        ("ZENODO_TOKEN", "zen-secret"),
+    ];
+    let select = |name: &str, extract: bool| {
+        consumer(
+            &root,
+            &format!("{{record: 11, files: [{name}], extract: {extract}}}"),
+            "{study: {cue: if-change}}",
+        );
+    };
+    select("one.zip", true);
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"one.zip");
+    select("two.zip", true);
+    success(proj(&root, &["source", "--cue", "if-change"], &env));
+    let changed = fs::read(root.join("input/data.csv")).unwrap();
+    assert_eq!(changed, b"two.zip");
+    assert_eq!(api.requests().last().unwrap().0, "/two.zip");
+    let saved = record(&root).to_string();
+    assert!(!saved.contains("zen-secret") && !saved.contains(&api.base));
+    let before = api.requests().len();
+    success(proj(&root, &["source", "--cue", "always"], &env));
+    assert_eq!(api.requests().len(), before + 2, "metadata and ZIP");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), changed);
+    let before = api.requests().len();
+    success(proj(&root, &["source"], &env));
+    assert_eq!(api.requests().len(), before + 1, "metadata only");
+    select("two.zip", false);
+    success(proj(&root, &["source"], &env));
+    assert!(root.join("input/two.zip").is_file());
+    assert!(!root.join("input/data.csv").exists());
+}
+
+#[test]
 fn drafts_need_a_token_and_api_hosted_files() {
     let routes = Arc::new(Mutex::new(Routes::new()));
     let api = Server::start(routes.clone());
