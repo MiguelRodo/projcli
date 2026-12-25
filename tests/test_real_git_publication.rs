@@ -2647,6 +2647,45 @@ print('replay start hook')
 }
 
 #[test]
+fn replay_uses_the_selected_buildlog_for_output_labels() {
+    let f = Fixture::new(false);
+    fs::create_dir_all(f.root.join(".projr/legacy")).unwrap();
+    let log = "#### v1.2.4: 2026-12-01\n\n**`projr` config**\n\n```yaml\ndirectories:\n  output: {path: released}\n";
+    fs::write(
+        f.root.join(".projr/legacy/BUILDLOG.md"),
+        format!("{log}```\n"),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("{log}  output-extra: {{path: extra, hash: false}}\n```\n"),
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v1.2.4\n").unwrap();
+    let hash = md5::compute(b"result\n84\n");
+    fs::write(
+        f.root.join("manifest.csv"),
+        format!("label,fn,version,hash\noutput,results.csv,v1.2.4,{hash:x}\n"),
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "Record conflicting release declarations"]);
+
+    let out = f.replay("mixed-history", &["--version", "1.2.4"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let comparison = &report["result"]["replay"]["comparison"];
+    assert_eq!(comparison["directories"][0]["identical"], 1);
+    assert_eq!(comparison["directories"][1]["label"], "output-extra");
+    assert_eq!(comparison["directories"][1]["status"], "unrecorded");
+    assert_eq!(comparison["exact"], false);
+}
+
+#[test]
 fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
     let f = Fixture::new(false);
     use proj::manifest_store as store;
