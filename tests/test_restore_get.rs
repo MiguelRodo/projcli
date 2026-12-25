@@ -1301,6 +1301,55 @@ fn github_bundle_branch_development_version_checks_json_history() {
     assert_branch_history_refused(Some("v1.2.4-1\n"));
 }
 
+#[test]
+fn github_bundle_branch_uses_active_project_only_after_complete_history_lookup() {
+    for (version, count) in [(None, 0), (Some("v1.2.4-1"), 999), (None, 1000)] {
+        let (_temp, root) = changed_registration();
+        let mut routes = study_branch(&root);
+        if let Some(version) = version {
+            routes.insert(
+                format!("/repos/owner/repo/contents/VERSION?ref={STUDY_COMMIT}"),
+                (200, version.as_bytes().to_vec()),
+            );
+        }
+        let listing = format!("/repos/owner/repo/contents/.projr/builds?ref={STUDY_COMMIT}");
+        if count > 0 {
+            let entries: Vec<_> = (0..count)
+                .map(|i| serde_json::json!({"type":"file", "name":format!("note-{i}")}))
+                .collect();
+            routes.insert(
+                listing.clone(),
+                (200, serde_json::to_vec(&entries).unwrap()),
+            );
+        }
+        let server = Server::start(routes);
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &[
+                "get",
+                "github",
+                "--repo",
+                "owner/repo@main",
+                "--out",
+                "copy",
+            ],
+        );
+        let requests = server.finish();
+        assert_eq!(requests.iter().filter(|path| *path == &listing).count(), 1);
+        if count == 1000 {
+            assert!(failure(result).contains("--version"));
+            assert!(!requests.iter().any(|path| path.contains("/releases/")));
+        } else {
+            success(result);
+            assert_eq!(
+                fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+                b"pilot"
+            );
+        }
+    }
+}
+
 fn assert_migrated_get(branch: bool) {
     let (_temp, root) = changed_registration();
     let mut routes = if branch {

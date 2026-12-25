@@ -125,6 +125,28 @@ claim one.
   payload failure in `tests/test_restore_get.rs`. The other 45 tests passed.
   Corrected code awaits CI. Tagged bundle integration remains unverified.
 
+### Historical GitHub reads after round three (development source)
+
+- **Same intent, static comparison.** Follow projr 0.27.0’s
+  [Markdown search order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L89-L95)
+  and [recorded destination precedence](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L68-L109).
+  Restore keeps the logged repository and tag template with the project
+  prefix when a concrete destination is missing. Credentials stay local.
+- **Different.** [projr branch discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L211-L260)
+  can read JSON and fall back to a tree listing. Without an explicit version,
+  this reader stops on a versioned JSON file or a listing of 1,000 entries.
+  An explicit version needs only the exact record check.
+- **Ponytail review (full).** A missing or development VERSION let the active
+  project’s Release choose the build. Check history first at the pinned commit,
+  reusing the bounded Contents reader. Both Markdown readers now continue
+  past logs lacking the requested entry. Restore resolves one target from the
+  best available history, including removed registrations.
+- **Unverified corrections.** Combined CI at `351d640` reproduced seven
+  failures in `tests/test_restore_get.rs` at `8ebc3e5` covering branch JSON
+  discovery, migrated logs and changed or removed registrations. The other
+  49 tests passed. Corrections and the added missing, 999 and 1,000 entry
+  listing controls await CI. All fixtures use loopback HTTP.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

@@ -695,72 +695,54 @@ pub(crate) fn archive_source(
             "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
         );
     }
+    let resolved = record.github.get(title);
+    let direct_tag = resolved.is_none() && recorded.is_none() && active.is_none();
+    anyhow::ensure!(!direct_tag || !explicit, "Unknown github remote: {title}");
     let view = recorded.or(active).unwrap_or(crate::get::RemoteView {
         append: true,
         archive: true,
         ..Default::default()
     });
-    let project_prefix = crate::get::github_prefix(view.project_prefix.as_ref())?;
-    let target = match registered("github", title) {
-        None if record.github.contains_key(title) => {
-            let (repository, tag) = record.github[title].clone();
-            crate::get::GithubTarget {
-                repository: match repository {
-                    Some(repository) => repository,
-                    None => origin()?,
-                },
-                tag,
-                token: None,
-                project_prefix,
-                prefix: view.path,
-                append: view.append,
-                archive: view.archive,
-                direct_tag: false,
-            }
+    let token = if let Some(mut value) = registered("github", title) {
+        // Validate only the active registration against the local publication schema.
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("prefix");
         }
-        Some(mut value) => {
-            // Keep credentials local. The publication schema has no project prefix.
-            if let Some(fields) = value.as_object_mut() {
-                fields.remove("prefix");
-            }
-            let definition = definition(&value)?;
-            let (repository, tag) = match record.github.get(title) {
-                Some((repository, tag)) => (repository.clone(), tag.clone()),
-                None => (
-                    None,
-                    crate::github_publication::release_tag(title, &definition, templates)?,
-                ),
-            };
-            crate::get::GithubTarget {
-                repository: match repository.or(definition.repo.clone()) {
-                    Some(repository) => repository,
-                    None => origin()?,
-                },
-                tag,
-                token: match credentials {
-                    crate::get::ReadCredentials::Registered(_) => definition.token,
-                    crate::get::ReadCredentials::Default(_) => None,
-                },
-                project_prefix,
-                prefix: view.path,
-                append: view.append,
-                archive: view.archive,
-                direct_tag: false,
-            }
+        let definition = definition(&value)?;
+        match credentials {
+            crate::get::ReadCredentials::Registered(_) => definition.token,
+            crate::get::ReadCredentials::Default(_) => None,
         }
+    } else {
+        None
+    };
+    let (repository, tag) = match resolved {
+        Some((repository, tag)) => (repository.clone(), tag.clone()),
+        None if direct_tag => (None, title.to_owned()),
         None => {
-            anyhow::ensure!(!explicit, "Unknown github remote: {title}");
-            crate::get::GithubTarget {
-                repository: origin()?,
-                tag: title.to_owned(),
-                token: None,
-                project_prefix: None,
-                prefix: None,
-                append: true,
-                archive: true,
-                direct_tag: true,
-            }
+            let template = view
+                .tag
+                .as_deref()
+                .or(view.title.as_deref())
+                .unwrap_or(title);
+            (
+                None,
+                crate::github_publication::tag_format(&templates.expand(template)?),
+            )
         }
+    };
+    let target = crate::get::GithubTarget {
+        repository: match repository.or(view.repo) {
+            Some(repository) => repository,
+            None => origin()?,
+        },
+        tag,
+        token,
+        project_prefix: crate::get::github_prefix(view.project_prefix.as_ref())?,
+        prefix: view.path,
+        append: view.append,
+        archive: view.archive,
+        direct_tag,
     };
     crate::get::github_source(target, transfer, environment)
 }

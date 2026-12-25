@@ -1688,16 +1688,37 @@ fn local_buildlog_path(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
     Ok(None)
 }
 
-/// Read the selected projr build log entry. The legacy root file applies only
-/// when the project has no `.projr/BUILDLOG.md`.
+// projr 0.27 searches the migrated log first, then both original locations.
+fn markdown_record(
+    version: Option<&str>,
+    read: impl Fn(&str) -> Result<Option<String>>,
+) -> Result<Option<Record>> {
+    for path in [
+        ".projr/legacy/BUILDLOG.md",
+        ".projr/BUILDLOG.md",
+        "BUILDLOG.md",
+    ] {
+        if let Some(text) = read(path)?
+            && let Some(record) = buildlog_record(&text, version)?
+        {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
+/// Read the selected projr build log entry, including logs moved during migration.
 pub(crate) fn local_buildlog_record(
     root: &Utf8Path,
     version: Option<&str>,
 ) -> Result<Option<Record>> {
-    let Some(path) = local_buildlog_path(root)? else {
-        return Ok(None);
-    };
-    buildlog_record(&crate::fs_utils::read_managed_text(&path)?, version)
+    markdown_record(version, |name| {
+        let path = root.join(name);
+        if missing(&path)? {
+            return Ok(None);
+        }
+        crate::fs_utils::read_managed_text(path).map(Some)
+    })
 }
 
 /// Read the first completed release header without parsing the logged configuration.
@@ -1859,12 +1880,34 @@ fn github_producer(
     };
     let commit = client.branch_commit(&branch)?;
     let read = |path: &str| client.file_at(path, &commit, METADATA_LIMIT);
-    let log = match read(".projr/BUILDLOG.md")? {
-        Some(bytes) => Some(bytes),
-        None => read("BUILDLOG.md")?,
-    };
-    let log = String::from_utf8(log.unwrap_or_default()).context("BUILDLOG is not UTF-8")?;
-    let record = buildlog_record(&log, version)?.unwrap_or(Record {
+    if let Some(version) = version {
+        reject_json_record(version, |path| Ok(read(path)?.is_some()))?;
+    } else {
+        let entries = client.entries_at(".projr/builds", &commit)?;
+        anyhow::ensure!(
+            entries.len() < 1000,
+            "Cannot guarantee a complete GitHub build listing. Supply --version."
+        );
+        for entry in entries {
+            if entry.kind == "file"
+                && let Some(version) = entry.name.strip_suffix(".json")
+                && version.starts_with('v')
+                && check_version(version).is_ok()
+            {
+                anyhow::bail!(
+                    "The projr build record .projr/builds/{} is unsupported for GitHub reads",
+                    entry.name
+                );
+            }
+        }
+    }
+    let record = markdown_record(version, |path| {
+        read(path)?
+            .map(String::from_utf8)
+            .transpose()
+            .context("BUILDLOG is not UTF-8")
+    })?
+    .unwrap_or(Record {
         version: version.map(str::to_owned),
         ..Default::default()
     });
@@ -1898,9 +1941,6 @@ fn github_producer(
             version = Some(v_add(bare));
         }
     }
-    if let Some(version) = &version {
-        reject_json_record(version, |path| Ok(read(path)?.is_some()))?;
-    }
     let yml = config.or_else(|| record.yml.clone()).with_context(|| {
         format!(
             "No projr configuration in {repository} on {branch}. Supply --tag to read a release directly."
@@ -1921,8 +1961,10 @@ fn github_producer(
             fs::write(store.join("FORMAT"), marker)?;
             let directories: Vec<String> = if labels.is_empty() {
                 client
-                    .directories_at(prefix, &commit)?
+                    .entries_at(prefix, &commit)?
                     .into_iter()
+                    .filter(|entry| entry.kind == "dir")
+                    .map(|entry| entry.name)
                     .filter(|name| {
                         !name.is_empty()
                             && name.bytes().all(|b| {
@@ -2530,10 +2572,8 @@ pub(crate) fn resolve(
                 }
             }
             Provider::Github => {
-                let repository = match view
-                    .repo
-                    .clone()
-                    .or(recorded_repository)
+                let repository = match recorded_repository
+                    .or(view.repo.clone())
                     .or(producer.repository.clone())
                 {
                     Some(repository) => repository,

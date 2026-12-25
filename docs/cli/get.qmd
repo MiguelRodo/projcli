@@ -197,11 +197,20 @@ now uses `archive`. Without a recorded definition, the active registration
 supplies these settings. Only the caller’s active configuration can select
 a named credential.
 
-This revision reads historical definitions from Markdown BUILDLOG entries.
+For historical definitions, get and restore search for the requested entry in
+`.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md` and `BUILDLOG.md`, in that
+order. The recorded destination takes precedence. If the log records only
+the remote definition, restore uses its repository and expands its tag
+template even if the registration has since changed or disappeared.
+
 If the selected version has a projr JSON build record such as
 `.projr/builds/v1.2.4.json`, a versioned registered get, producer branch
 lookup or restore needing GitHub data stops before reading the Release.
 This prevents a changed registration from selecting another project.
+Without `--version`, branch discovery first checks `.projr/builds` at the
+selected commit. A versioned JSON record stops discovery even when VERSION
+is missing or under development. If the listing reaches GitHub’s 1,000-entry
+limit, supply `--version` to check only the requested record.
 
 Branch discovery skips CAS and Xet registrations. Selecting one explicitly
 for an ordinary read fails. If a configured project already uses the

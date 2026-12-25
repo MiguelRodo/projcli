@@ -30,6 +30,14 @@ struct Release {
     body: Option<String>,
 }
 
+/// A named file or directory in a pinned GitHub Contents listing.
+#[derive(Deserialize)]
+pub(crate) struct ContentEntry {
+    pub(crate) name: String,
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+}
+
 /// GitHub REST client with streaming file bodies and no automatic redirects.
 /// Tokens are private, omitted from this client's errors, and never sent on a download
 /// redirect. HTTPS is required except for literal loopback fixture endpoints.
@@ -383,14 +391,8 @@ impl GithubReleaseClient {
         );
         Ok(Some(bytes))
     }
-    /// Read-only: names of the subdirectories of one directory at a commit.
-    pub(crate) fn directories_at(&self, path: &str, commit: &str) -> anyhow::Result<Vec<String>> {
-        #[derive(Deserialize)]
-        struct Entry {
-            name: String,
-            #[serde(rename = "type")]
-            kind: String,
-        }
+    /// Read one bounded Contents listing at a commit. An absent directory is empty.
+    pub(crate) fn entries_at(&self, path: &str, commit: &str) -> anyhow::Result<Vec<ContentEntry>> {
         anyhow::ensure!(
             matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid GitHub commit"
@@ -411,11 +413,7 @@ impl GithubReleaseClient {
             status == 200,
             "GitHub directory lookup failed (HTTP {status})"
         );
-        Ok(json::<Vec<Entry>>(response)?
-            .into_iter()
-            .filter(|entry| entry.kind == "dir")
-            .map(|entry| entry.name)
-            .collect())
+        json(response)
     }
     /// Whether a token is available for writes.
     pub(crate) fn has_token(&self) -> bool {
