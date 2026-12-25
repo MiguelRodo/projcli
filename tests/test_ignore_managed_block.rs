@@ -176,6 +176,53 @@ fn targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild() 
     }
 }
 
+#[test]
+fn targeted_ignore_resolves_parent_components_for_git_and_rbuild() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::create_dir(root.join("work")).unwrap();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  raw-data: {path: work/../inputs, ignore-git: true, ignore-rbuild: true}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    assert_git_ignores(root, &["inputs/sample.csv"]);
+    assert!(git.lines().any(|line| line == "inputs/**"), "{git}");
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    for rule in ["^inputs$", "^inputs/$"] {
+        assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn targeted_ignore_rejects_trailing_line_breaks_before_either_write() {
+    for (path, git, rbuild) in [(r"inputs\n", true, false), (r"inputs\r", false, true)] {
+        let temp = project(Some("scratch/\n"));
+        let root = temp.path();
+        fs::write(root.join(".Rbuildignore"), "^scratch$\r\n").unwrap();
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                "directories:\n  raw-data: {{path: \"{path}\", ignore-git: {git}, ignore-rbuild: {rbuild}}}\n"
+            ),
+        )
+        .unwrap();
+        let output = init(root);
+        assert!(!output.status.success(), "{path}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("line break"));
+        assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\n");
+        assert_eq!(
+            fs::read(root.join(".Rbuildignore")).unwrap(),
+            b"^scratch$\r\n"
+        );
+    }
+}
+
 fn assert_git_ignores(root: &Path, paths: &[&str]) {
     let empty = root.join("empty-git-config");
     fs::write(&empty, "").unwrap();
