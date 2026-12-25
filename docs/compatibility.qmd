@@ -9,6 +9,25 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Private child context during Git publication (development source)
+
+- **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
+  provides the staging comparison. The temporary JSON file carrying absolute
+  paths and profiles to child processes is specific to projcli.
+- **Ponytail review (full).** The context must survive the commit for end hooks.
+  Exclude its exact repository-relative path literally. Ignoring the temporary
+  directory or matching by filename alone would miss ordinary changes.
+- **Tests.** `tests/test_real_git_publication.rs` checks a temporary directory
+  inside the project and a sibling of a nested project, adjacent changes, a
+  same-named file elsewhere, end-hook access, context cleanup and refusal
+  to commit a context already staged by analysis. On Linux the real Git,
+  run-context and run-environment suites passed 76 tests with three ignored.
+  All three separate temporary-directory probes passed, including the
+  outside-repository control. Rustdoc passed 48 examples with four ignored
+  and generated API documentation with warnings denied.
+- **Unverified.** Other Git writers, copies made by scripts and historical
+  commits are outside this guard. Cross-platform CI remains pending.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

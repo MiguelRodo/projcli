@@ -148,6 +148,32 @@ impl SystemGit {
                 );
             }
         }
+        // End hooks still need the private file after the commit. TMPDIR can
+        // be anywhere in the worktree, including beside a nested project.
+        if let Some(context) = &self.environment.build_context {
+            let prefix = self.run_cmd(&["rev-parse", "--show-prefix"])?;
+            let project = self.repo_path.canonicalize()?;
+            let root = project
+                .ancestors()
+                .nth(prefix.matches('/').count())
+                .context("Cannot identify the Git worktree root")?;
+            if let Ok(relative) = context.strip_prefix(root) {
+                let path = relative.to_str().context("Non-UTF-8 Git context path")?;
+                #[cfg(windows)]
+                let path = path.replace('\\', "/");
+                anyhow::ensure!(
+                    self.run_cmd(&[
+                        "ls-files",
+                        "--cached",
+                        "--",
+                        &format!(":(top,literal){path}")
+                    ])?
+                    .is_empty(),
+                    "The private build context must not be staged by Git"
+                );
+                exclusions.insert(format!(":(top,exclude,literal){path}"));
+            }
+        }
         Ok(exclusions.into_iter().collect())
     }
 

@@ -369,7 +369,11 @@ ID and is removed on normal completion. A crashed process may leave a stale clai
 confirm the project has no active build before removing that single file.
 Do not delete a claim merely because another build is taking longer than expected.
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
-by the build's optional Git integration. Development-source publication attempt logs are described below.
+by the build's optional Git integration. If your temporary directory is in the
+repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
+staging changes. Other files beside it follow the usual Git rules. A script
+that stages this private file itself blocks the build commit. Review the
+index before committing manually after such a failure.
 
 
 ## Exact development-version recovery
