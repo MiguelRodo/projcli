@@ -748,6 +748,64 @@ fn build_protects_the_pinned_archive_from_output_clearing_and_promotion() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn skipped_source_protects_directories_traversed_by_the_archive_symlink() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("alias"),
+        "  source: arch\n  clear-output: pre\n",
+    );
+    fs::create_dir_all(root.join("results/required")).unwrap();
+    copy(&store, &root.join("store"));
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink("results/required/../../store", &alias).unwrap();
+    assert_eq!(files(&alias), files(&store));
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), "local").unwrap();
+    fs::write(root.join("analysis.py"), "pass\n").unwrap();
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(
+        yaml,
+        config.replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+
+    let result = proj(&root, &["build"]);
+    assert_eq!(files(&alias), files(&store));
+    let error = failure(result);
+    assert!(error.contains("overlap local archives"), "{error}");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"local");
+}
+
+#[test]
+fn unrelated_build_uuid_keeps_a_source_only_archive_home_relative() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, _) = producer(&base, &["original"]);
+    let root = consumer(
+        &base,
+        Path::new("~/store"),
+        "  source: {arch: {cue: if-change}}\n",
+    );
+    for _ in 0..2 {
+        success(
+            command(&root)
+                .env("HOME", &base)
+                .args(["--non-interactive", "build"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(files(&root.join("input")), files(&producer.join("input")));
+        assert_eq!(record(&root)["version"], "v1.2.4");
+    }
+}
+
 #[test]
 fn build_protects_a_literal_tilde_archive_when_populated_input_skips_fetch() {
     let temporary = tempfile::tempdir().unwrap();
