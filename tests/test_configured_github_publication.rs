@@ -2035,9 +2035,10 @@ fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
         members(&newer["output.zip"].1)["result.csv"],
         b"newer bytes\n"
     );
+    // The failed first upload left no output asset, so v1.2.5 is a fresh upload.
     assert_eq!(
         members(&newer["VERSION.zip"].1)["VERSION"],
-        b"Project: v1.2.5\noutput: v1.2.5*\n"
+        b"Project: v1.2.5\noutput: v1.2.5\n"
     );
     assert_manifest_zip(&newer["manifest.zip"].1, &second);
     assert!(newer.contains_key("CHANGELOG.zip"));
