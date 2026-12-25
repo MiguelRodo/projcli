@@ -7530,6 +7530,69 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   projects and local Git. Project ordering used simulated renderers. No
   release, installed CLI update or live provider verification follows.
 
+## Sequential development steps in projr 0.27.0 {#native-steps-comparison}
+
+The [native development selection rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L280-L290)
+let a preview inherit a production sequence. For example, put the following
+in `_projr.yml` alongside the five named R files.
+
+```yaml
+directories: {output: {path: _output}, cache: {path: cache}}
+pipelines:
+  analysis: {steps: [fit.R], hooks: {pre: [pre.R], post: [post.R]}}
+build:
+  git: false
+  steps: [before.R, {pipeline: analysis}, after.R]
+```
+
+From the example root, run `projr::projr_build_dev(project = getwd())`.
+The explicit root authorizes the build in a fresh Rscript session. Expect
+`before.R → fit.R → after.R`. Add
+`dev: {steps: [{pipeline: analysis}]}` to run `pre.R → fit.R → post.R`
+instead. The [pipeline selection code](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179)
+adds pipeline hooks only on explicit selection. Use `dev: {steps: []}` to
+skip analysis. Separate development hooks still run.
+
+**New acceptance check.** Use Python 3.8+ and put `Rscript` on PATH.
+The fixture uses a fresh home and drops inherited `R_LIBS*` settings.
+Ensure `Rscript --vanilla` can load the pinned projr package with its
+`RemoteSha` and dependencies from a site or system library. Run the
+following from the repository root and choose a new evidence file.
+
+```bash
+python3 tests/acceptance/native_steps.py /path/to/proj --evidence steps.json
+```
+
+The driver copies each disposable project before either tool runs. It compares
+the native plan and both actual traces, including development hooks. It checks
+alphabetical discovery, exclusions, two calls to a repeated script and one
+call to a repeated pipeline. A script that would fail guards against accidental
+discovery outside the automatic case. Each tool reuses its own project and
+cache for the second run. A failed pre-hook must stop before analysis and a
+retry must complete in that same project.
+
+- **Different at baseline.** In a local, offline Linux container, pinned
+  projr matched all 16 expected outcomes. CLI source `b913a3f` lacked
+  `steps` support and exited with code 1 before any marker in all 16 runs.
+  Even the discovery fixture defines an unselected pipeline with `steps`.
+- **Ponytail review.** A nonzero exit alone would count a configuration
+  rejection as the injected failure. Require the deliberate error and exactly
+  the first hook marker. Check fixed expected orders alongside the native plan
+  so a missing selection cannot pass through agreement on empty traces.
+- **Same in the integrated preview.** With CLI source `0d27b43` in the
+  offline Linux container, all 16 comparisons passed. Both tools exited
+  with status 1 after only `devpre` on the deliberate failure. Both retries
+  ran `devpre → pre → fit → devpost → post` and exited successfully.
+- **Fixture review.** Pre-creating an empty trace let preview recovery
+  restore its empty contents after each run. The driver now removes the
+  previous trace before invoking either tool. A missing trace counts as
+  zero markers, which fails every expected sequence in this check.
+- **Repeated on 25 December.** All 16 comparisons passed on `9fd43aa8`.
+  A fresh Rscript control stopped for missing approval when the project
+  argument was omitted. Providing the root ran the selected scripts.
+- **Unverified here.** Production builds, two-way archive retrieval, parallel
+  groups and adapters are outside this development check.
+
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
