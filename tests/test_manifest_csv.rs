@@ -866,3 +866,108 @@ fn plain_record_install_failure_removes_only_its_new_csv_and_restores_exact_vers
     );
     assert!(!root.join(".projr/build.lock").exists());
 }
+
+fn script_archive(root: &Path, content: &str) {
+    fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/a.csv"), b"abc").unwrap();
+    fs::create_dir(root.join("analysis")).unwrap();
+    fs::create_dir(root.join("helpers")).unwrap();
+    fs::write(root.join("helpers/private.txt"), "source asset").unwrap();
+    fs::write(
+        root.join("analysis/run.py"),
+        "from pathlib import Path\nPath('ran').touch()\nout = Path('cache/projr/v1.2.4/output/result.csv')\nout.parent.mkdir(parents=True, exist_ok=True)\nout.write_bytes(b'result')\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:
+  scripts: {{path: analysis}}
+  scripts-extra: {{path: helpers}}
+  raw: {{path: input}}
+  output: {{path: released}}
+  cache: {{path: cache, projr: true}}
+build:
+  git: false
+  scripts: [scripts]
+  dest: [arch]
+remotes:
+  local:
+    arch:
+      path: store
+      send: {{inspect: file}}
+      {content}
+"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn script_groups_run_without_entering_build_inventory_or_archive() {
+    for content in ["", "content: true"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        script_archive(&root, content);
+        success(invoke(&root, "build"));
+        assert!(root.join("ran").exists());
+        assert_eq!(
+            fs::read(root.join("store/raw/v1.2.4/a.csv")).unwrap(),
+            b"abc"
+        );
+        assert_eq!(
+            fs::read(root.join("store/output/v1.2.4/result.csv")).unwrap(),
+            b"result"
+        );
+        let rows = proj::manifest_store::read_project(path(&root)).unwrap();
+        for label in ["scripts", "scripts-extra"] {
+            assert!(
+                !root.join("store").join(label).exists(),
+                "published {label} with {content:?}"
+            );
+            assert!(
+                !rows.iter().any(|row| row.label == label),
+                "inventoried {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn script_groups_in_explicit_archive_content_fail_before_execution() {
+    for label in ["scripts", "scripts-extra"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        script_archive(root, &format!("content: [raw, {label}]"));
+        let output = invoke(root, "build");
+        assert!(
+            !root.join("ran").exists(),
+            "analysis ran with {label} selected"
+        );
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(label));
+        assert!(!root.join("store").exists());
+    }
+}
+
+#[test]
+fn script_groups_cannot_set_hash_even_when_false() {
+    for label in ["scripts", "scripts-extra"] {
+        for hash in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            fs::write(
+                temp.path().join("_projr.yml"),
+                format!("directories:\n  {label}: {{path: analysis, hash: {hash}}}\n"),
+            )
+            .unwrap();
+            let output = command(temp.path(), "yml")
+                .args(["get", "--check"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "accepted {label}.hash = {hash}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(label) && error.contains("hash"), "{error}");
+        }
+    }
+}
