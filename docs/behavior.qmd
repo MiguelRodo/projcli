@@ -1496,13 +1496,20 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   first, then in the recorded `build` section. A registered `null` uses defaults
   and takes precedence over an older inline definition. Native R JSON also
   accepts `[]` for an empty registration. Markdown YAML requires a mapping or null.
-  Live configuration still requires the registry.
+  A malformed provider map stops lookup before falling back to another
+  definition. Live configuration still requires the registry.
+- Named local get and local restore protect active archive paths and the
+  selected record's concrete destinations. When replacement is allowed,
+  they also protect the latest completed build's concrete destinations and
+  resolvable active archive paths for that build. This check supplies no files.
 - For `get local --path`, recorded directory paths override current paths
   by label. Lookup and overlap protection expand both sets of paths with
   the selected version and the producer's checkout branch. Protection also
   covers literal active paths because builds inventory them. Without a recorded
   override they can supply manifest-verified files, including a literal
-  `@branch` folder outside Git. Resolvable active local archives remain
+  `@branch` folder outside Git or `@uuid` without an attempt. Exact reads also
+  protect active input paths expanded for the latest completed build.
+  Resolvable active local archives remain
   protected even when an older build used another location. Exact reads also
   protect the concrete local destinations of the completed build that an
   unversioned get would select. They do not use that build as a fallback
@@ -1518,7 +1525,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   `zenodo:<title>` archive requests also fail before contacting GitHub or
   installing an empty snapshot. Before changing an input, restore checks
   the selected recorded transport and Release selectors offline, even for an
-  empty snapshot. A selected CAS or Xet layout requires explicit snapshot
+  empty snapshot. An explicit `github:<title>` requires a registration or
+  concrete recorded destination. An unresolved `@git-tag` in a Release
+  template stops lookup. A selected CAS or Xet layout requires explicit snapshot
   restore and cannot fall back to a Zenodo raw source.
   Publication fields on a recorded Zenodo
   raw source do not affect which inputs restore fetches.

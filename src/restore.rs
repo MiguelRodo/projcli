@@ -404,7 +404,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         // even when there is no payload or Zenodo could supply every label.
         let destination = request.destination.as_deref().unwrap_or("archive");
         let title = destination.strip_prefix("github:").unwrap_or(destination);
-        let github = selected_github(&raw, &record, title)?;
+        let github = selected_github(&raw, &record, destination)?;
         // Preserve the snapshot guard when only a local default was registered.
         if request.destination.is_none() && github.is_none() && !record.github.contains_key(title) {
             let local_default = crate::get::recorded_view(&record, "local", title)?
@@ -438,10 +438,50 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
-        match remote_source(root, &raw, &record, request, &transfer) {
+        let head = crate::template::Templates::checkout(root);
+        let mut protected = Vec::new();
+        let templates = if local {
+            if request.clear && selected.is_some() {
+                let latest = crate::get::download_record(root, None)?;
+                crate::get::protect_local_archives(
+                    &mut protected,
+                    root,
+                    &raw,
+                    &latest,
+                    head.as_deref(),
+                    None,
+                )?;
+            }
+            crate::get::protect_local_archives(
+                &mut protected,
+                root,
+                &raw,
+                &record,
+                head.as_deref(),
+                None,
+            )?
+        } else {
+            crate::template::Templates::for_record(
+                record.version.clone(),
+                head,
+                record.uuid.clone(),
+            )
+        };
+        match archive_source(
+            root,
+            &raw,
+            &record,
+            &templates,
+            request.destination.as_deref().unwrap_or("archive"),
+            crate::get::ReadCredentials::Registered(
+                &crate::run_environment::RunEnvironment::inherited(),
+            ),
+            &transfer,
+        ) {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
-                    crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
+                    protected.push(base.clone());
+                    crate::get::check_destinations(Some(root), &paths, &protected)?;
                 }
                 if needs_payload {
                     consulted = Some(source.name.clone());
@@ -612,47 +652,31 @@ fn zenodo_origins(
     origins
 }
 
-/// The remote `restore --destination` names. A registered GitHub title uses the
-/// destination its build recorded; an unregistered name is a concrete tag in the
-/// checkout's repository; `local:<title>` reads a registered local remote.
-fn remote_source(
-    root: &Utf8Path,
-    raw: &Value,
-    record: &crate::get::Record,
-    request: &RestoreRequest,
-    transfer: &crate::get::Transfer<'_>,
-) -> anyhow::Result<Option<crate::get::Source>> {
-    let head = crate::template::Templates::checkout(root);
-    let templates =
-        crate::template::Templates::for_record(record.version.clone(), head, record.uuid.clone());
-    archive_source(
-        root,
-        raw,
-        record,
-        &templates,
-        request.destination.as_deref().unwrap_or("archive"),
-        crate::get::ReadCredentials::Registered(
-            &crate::run_environment::RunEnvironment::inherited(),
-        ),
-        transfer,
-    )
-}
-
 /// Select the build's Release layout without contacting a provider. The
 /// current registration supplies the layout only when history omits it.
 fn selected_github(
     raw: &Value,
     record: &crate::get::Record,
-    title: &str,
+    destination: &str,
 ) -> anyhow::Result<Option<crate::get::RemoteView>> {
+    let title = destination.strip_prefix("github:").unwrap_or(destination);
     let recorded = crate::get::recorded_view(record, "github", title)?;
     let historical = recorded.is_some();
     let selected = recorded.or_else(|| crate::get::remote_view(raw, "github", title));
+    anyhow::ensure!(
+        !destination.starts_with("github:")
+            || selected.is_some()
+            || record.github.contains_key(title),
+        "Unknown github remote: {title}"
+    );
     if let Some(view) = &selected {
         anyhow::ensure!(
             view.ordinary,
             "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
         );
+        if !record.github.contains_key(title) {
+            view.release_template(title)?;
+        }
         if !historical {
             definition(&raw["remotes"]["github"][title])?;
         }
@@ -704,18 +728,14 @@ pub(crate) fn archive_source(
             selected.append,
         )));
     }
-    let (title, explicit) = match destination.strip_prefix("github:") {
-        Some(title) => (title, true),
-        None => (destination, false),
-    };
+    let title = destination.strip_prefix("github:").unwrap_or(destination);
     let environment = credentials.environment();
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let selected = selected_github(raw, record, title)?;
+    let selected = selected_github(raw, record, destination)?;
     let resolved = record.github.get(title);
     let direct_tag = resolved.is_none() && selected.is_none();
-    anyhow::ensure!(!direct_tag || !explicit, "Unknown github remote: {title}");
     let view = selected.unwrap_or(crate::get::RemoteView {
         append: true,
         archive: true,
@@ -737,11 +757,7 @@ pub(crate) fn archive_source(
         Some((repository, tag)) => (repository.clone(), tag.clone()),
         None if direct_tag => (None, title.to_owned()),
         None => {
-            let template = view
-                .tag
-                .as_deref()
-                .or(view.title.as_deref())
-                .unwrap_or(title);
+            let template = view.release_template(title)?;
             let tag = crate::github_publication::tag_format(&templates.expand(template)?);
             anyhow::ensure!(
                 !tag.is_empty() && !tag.chars().any(char::is_control),

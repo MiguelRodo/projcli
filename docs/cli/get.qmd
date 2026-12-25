@@ -15,7 +15,7 @@ build's manifest (MD5 per file) before any destination changes.
 attempt first. Otherwise they look for the selected version in projr 0.27's
 `.projr/builds/v<version>.json`. When history selects the build, the highest
 numeric JSON version wins, so v1.10.0 comes after v1.9.0. An exact selection
-skips unrelated records. Only a missing record permits looking for a matching
+uses that version for payload selection. Only a missing record permits looking for a matching
 entry in `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
 These history files must be regular files without symbolic links, at most
 16 MiB each. A damaged selected record stops the download before replacement.
@@ -26,7 +26,14 @@ For each local or GitHub title, the reader checks the build's recorded
 `build.local` or `build.github` definitions in the same record. A registered
 `null` selects the defaults, including archive layout. Native R JSON also
 accepts `[]` for an empty registration. A Markdown log's YAML needs a mapping
-or null. Keep current definitions under `remotes`.
+or null. A malformed provider map stops the read before it can select the
+current archive. Keep current definitions under `remotes`.
+
+Keep the output of a named local get or local restore separate from the
+active and selected archive locations. With `--overwrite` or `--clear`, an
+older read also checks the latest completed record for concrete destinations
+and expands active archive paths for that build. If that record is damaged,
+replacement stops. These extra checks never select a different payload.
 
 ## proj restore
 
@@ -72,7 +79,11 @@ Other labels come from the destination:
   the tag template is expanded with the build version and the checkout's branch;
   `@uuid` then fails. In development source, restore also reads the build's
   recorded GitHub layout if you changed or removed the registration. Only a
-  current registration can name a credential.
+  current registration can name a credential. An explicit `github:<title>`
+  must have a registration or a concrete recorded destination even when
+  clearing an empty snapshot. A Release template containing `@git-tag`
+  requires a concrete destination because the reader cannot reconstruct
+  a custom Git tag.
 - A bare name without a current or recorded registration or destination is
   a Release tag in the checkout's repository (its Git `origin`). Both its
   archive asset (`<label>-v<version>.zip`) and its latest asset (`<label>.zip`)
@@ -185,7 +196,9 @@ Without `--label`, the labels recorded for the build are copied. Without
   outside the producer's root and even to empty snapshots. Without a recorded
   path for a label, the literal active path is also a fallback if its files
   match the selected manifest. This includes a literal `@branch` directory
-  outside Git. Keep the output separate from the producer's current local
+  outside Git and a literal `@uuid` directory without an attempt. Exact reads
+  also protect active input paths expanded with the latest completed build's
+  version and available UUID. Keep the output separate from the producer's current local
   archives as well as its recorded locations, even after a move.
   For example, downloading an empty `1.10.0` snapshot with `--overwrite`
   cannot clear the `1.11.0` archive recorded by the latest completed build,

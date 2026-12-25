@@ -2419,7 +2419,11 @@ fn restore_does_not_substitute_bare_release_assets_for_a_recorded_project() {
 
 #[test]
 fn restore_accepts_default_github_registrations_in_json_history() {
-    for definition in [serde_json::Value::Null, serde_json::json!([])] {
+    for definition in [
+        serde_json::Value::Null,
+        serde_json::json!([]),
+        serde_json::json!({"tag":"team-@git-tag"}),
+    ] {
         let wanted = [("file.txt", "abc")];
         let (_temp, root) = github_project(&wanted);
         fs::create_dir_all(root.join(".projr/builds")).unwrap();
