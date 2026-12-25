@@ -1897,4 +1897,15 @@ fn unchanged_source_bytes_keep_their_origin_when_version_remote_or_identity_chan
     fs::write(path, serde_json::to_vec(&unchanged).unwrap()).unwrap();
     success(proj(&root, &args));
     assert_eq!(record(&root)["history"], serde_json::json!({}));
+
+    // A repeat of the same request must still preserve the baseline for a kept edit.
+    fs::write(root.join("input/data.csv"), "edit").unwrap();
+    success(proj(
+        &root,
+        &["source", "--version", "1.2.5", "--conflict", "local"],
+    ));
+    assert_eq!(
+        record(&root)["history"]["data.csv"]["hash"],
+        unchanged["files"]["data.csv"]
+    );
 }

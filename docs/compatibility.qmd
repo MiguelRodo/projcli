@@ -1345,6 +1345,17 @@ causes and data-preservation checks over cosmetic rewriting.
   per label, without projr's versioned record lookup. **Unverified:** post-fix
   CI, native R location digests and non-ASCII or external path spellings.
   A location mismatch discards the baseline.
+- **Ponytail review, round 10.** Remote run 1050 on `00b05873` reproduced a
+  conflict after undoing an edit and lost version attribution for unchanged
+  bytes. Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source-reuse.R#L44-L89),
+  keep prior file origins across changes of remote, version or producer
+  identity. Existing history, including unknown origins, takes precedence.
+  **Different:** projcli preserves a prior projr identity digest in history
+  without generating its own. It also keeps the baseline for a local edit
+  on a repeat request because a kept file without history reads as unknown.
+  The two `test_source` regressions exercise real version changes, equal and
+  changed requested hashes, synthetic remote and identity changes, and a
+  repeat request. Post-fix CI and native R interoperability remain unverified.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

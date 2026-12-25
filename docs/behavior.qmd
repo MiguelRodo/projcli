@@ -1555,7 +1555,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   fetch is a conflict. In development source, a recorded location must match
   the resolved consumer directory for pins and conflict checks. Legacy records
   without locations still apply by label. Retained files use the previous
-  fetch hash or count as untracked when their origin is unknown.
+  fetch hash or count as untracked when their origin is unknown. Matching
+  hashes across releases do not transfer ownership to a newer release.
+  Undoing a kept edit to the last fetched bytes permits a later update.
   `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or

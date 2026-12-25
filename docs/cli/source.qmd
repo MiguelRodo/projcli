@@ -87,7 +87,10 @@ In development source, the record identifies the resolved local directory.
 Changing a profile to use another directory prevents reuse of the old record,
 even if the files match. Legacy records without a location still apply by label.
 For files left in place, a known earlier fetch hash takes precedence over the
-requested inventory. A file of unknown origin remains protected even if it
+requested inventory. If you keep a local edit with `--conflict local`, then
+restore the last fetched bytes, a later sync can update the file without a
+conflict. This holds even when two consecutive releases list the same hash.
+A file of unknown origin remains protected even if it
 matched the source on a previous sync.
 
 On a terminal, `proj source` lists local changes and asks whether to keep or replace

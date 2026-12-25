@@ -343,6 +343,7 @@ struct Record {
     selection_changed: bool,
     remote: Option<String>,
     version: Option<String>,
+    identity: Option<String>,
     files: Option<Files>,
     history: Map<String, Value>,
 }
@@ -436,6 +437,11 @@ fn read_record(context: &Planning<'_>, label: &str, producer: &str) -> Result<Re
         None | Some(Value::Null) => label,
         Some(_) => anyhow::bail!(invalid()),
     };
+    let optional_string = |field: &str| match &value[field] {
+        Value::String(text) => Ok(Some(text.clone())),
+        Value::Null => Ok(None),
+        _ => anyhow::bail!(invalid()),
+    };
     Ok(Record {
         selection_changed: from != producer
             || !value["selection"].is_null()
@@ -444,11 +450,8 @@ fn read_record(context: &Planning<'_>, label: &str, producer: &str) -> Result<Re
             .get("remote")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        version: match value.get("version") {
-            Some(Value::String(version)) => Some(version.clone()),
-            None | Some(Value::Null) => None,
-            Some(_) => anyhow::bail!(invalid()),
-        },
+        version: optional_string("version")?,
+        identity: optional_string("identity")?,
         files,
         history,
     })
@@ -1129,17 +1132,25 @@ fn plan_label(
         plan.staging = Some(staging);
     }
     let replaced: std::collections::BTreeSet<_> = write.iter().chain(&delete).collect();
-    for (name, _) in local {
+    // projcli has no producer identity digest of its own to match a projr digest.
+    let same_origin = !record.selection_changed
+        && record.remote.as_ref() == Some(&plan.remote)
+        && record.version == plan.version
+        && record.identity.is_none();
+    for (name, local_hash) in local {
         if replaced.contains(name) {
             continue;
         }
         let origin = if let Some(origin) = record.history.get(name) {
             origin.clone()
         } else if let Some(hash) = requested.get(name.as_str()) {
-            if remote_map.get(name.as_str()) == Some(hash) {
+            if same_origin && local_hash == *hash && remote_map.get(name.as_str()) == Some(hash) {
                 continue;
             }
-            serde_json::json!({"hash": hash, "remote": record.remote, "version": record.version})
+            serde_json::json!({
+                "hash": hash, "remote": record.remote, "version": record.version,
+                "identity": record.identity
+            })
         } else if remote_map.contains_key(name.as_str()) {
             serde_json::json!({"unknown": true})
         } else {
