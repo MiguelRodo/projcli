@@ -83,9 +83,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-0f07db5bbee8910adf6cf48152f5dad3.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-f142bf6ffc49b1deb2efd4c3c69e8014.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="../site_libs/bootstrap/bootstrap-0f07db5bbee8910adf6cf48152f5dad3.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-92e031d6e55d440f060916029f01fb6f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -685,7 +685,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="explicit-empty-script-lists" class="level2">
 <h2 class="anchored" data-anchor-id="explicit-empty-script-lists">Explicit empty script lists</h2>
-<p>In development source, <code>build.steps: []</code> skips the entire analysis and all pipeline hooks. This allows upload of existing results. <code>dev.steps: []</code> selects only the outer development hooks. The following combination rules apply to the legacy syntax.</p>
+<p>In development source, <code>build.steps: []</code> skips the entire analysis and all pipeline hooks. This allows upload of existing results. <code>dev.steps: []</code> selects only the outer development hooks. The <a href="../compatibility.html#native-steps-comparison">shared development example</a> shows which scripts run for an inherited pipeline, an explicit selection and an empty sequence in both projr and proj.</p>
+<p>The following combination rules apply to the legacy syntax.</p>
 <p><code>build.scripts: []</code> supplies no inline entries. Production builds can still version and export existing files. Hooks and configured directory includes can still run.</p>
 <p><strong>In development source</strong>, the CLI combines inline and selected pipeline entries before deciding what to run. An empty combined list disables discovery. In plain and Quarto projects an exclusion-only list filters discovery, even if its only entry comes from a pipeline. In Quarto this filters both native project inputs and top-level scripts. A pipeline with <code>scripts: ['!*.qmd']</code> can still run a root <code>analysis.py</code> and trigger clearing. Bookdown rejects an exclusion-only list before clearing. Omitting the script list with no pipeline selected instead schedules the entire book, even without top-level scripts. That render counts as analysis and can trigger clearing.</p>
 <p>For an upload-only build in development source, set <code>build.scripts: []</code> and run <code>proj build --pipeline false</code>. This disables pipeline scripts and pipeline hooks. Hooks defined directly in <code>build.hooks</code> still run.</p>

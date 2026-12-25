@@ -26,6 +26,41 @@ ul.task-list li input[type="checkbox"] {
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
 }
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
 </style>
 
 
@@ -48,9 +83,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-0f07db5bbee8910adf6cf48152f5dad3.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-f142bf6ffc49b1deb2efd4c3c69e8014.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-0f07db5bbee8910adf6cf48152f5dad3.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-92e031d6e55d440f060916029f01fb6f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-68c03ee0ea52006d1d174dbb0d80ade0.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -770,6 +805,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#rust-dependency-cleanup" id="toc-rust-dependency-cleanup" class="nav-link" data-scroll-target="#rust-dependency-cleanup">Rust dependency cleanup</a></li>
   <li><a href="#ponytail-v5.4.0-companion-skills" id="toc-ponytail-v5.4.0-companion-skills" class="nav-link" data-scroll-target="#ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</a></li>
   <li><a href="#sequential-yaml-steps-in-development-source-25-december-2026" id="toc-sequential-yaml-steps-in-development-source-25-december-2026" class="nav-link" data-scroll-target="#sequential-yaml-steps-in-development-source-25-december-2026">Sequential YAML steps in development source (25 December 2026)</a></li>
+  <li><a href="#native-steps-comparison" id="toc-native-steps-comparison" class="nav-link" data-scroll-target="#native-steps-comparison">Sequential development steps in projr 0.27.0</a></li>
   <li><a href="#active-version-in-build-scripts-and-hooks-projr-0.27.0" id="toc-active-version-in-build-scripts-and-hooks-projr-0.27.0" class="nav-link" data-scroll-target="#active-version-in-build-scripts-and-hooks-projr-0.27.0">Active version in build scripts and hooks (projr 0.27.0)</a></li>
   <li><a href="#nested-project-discovery-with-broken-configuration-paths" id="toc-nested-project-discovery-with-broken-configuration-paths" class="nav-link" data-scroll-target="#nested-project-discovery-with-broken-configuration-paths">Nested project discovery with broken configuration paths</a></li>
   <li><a href="#sequential-yaml-review-round-1-25-december-2026" id="toc-sequential-yaml-review-round-1-25-december-2026" class="nav-link" data-scroll-target="#sequential-yaml-review-round-1-25-december-2026">Sequential YAML review, round 1 (25 December 2026)</a></li>
@@ -2829,6 +2865,28 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <li><strong>Replay review.</strong> In disposable Git projects, a post hook could read tracked output after an empty build but replay removed it first. The regression in <code>test_real_git_publication</code> covers empty <code>steps</code>, empty <code>scripts</code> and discovery with no analysis. Replay now checks the engine plan before both clearing managed outputs and copying staged results.</li>
 <li><strong>Local checks before the replay correction.</strong> The library and 20 focused suites passed 309 tests with three ignored. Rustdoc passed 48 examples with four ignored. All 16 paired native preview runs matched the pinned plans and expected traces, including the deliberate failure and retry.</li>
 <li><strong>Remaining scope.</strong> One-off steps, adapters, parallel groups, stages, post-output hooks and projr ordered history are separate. Native R checks here exercised previews. Production and replay used Python in disposable projects and local Git. Project ordering used simulated renderers. No release, installed CLI update or live provider verification follows.</li>
+</ul>
+</section>
+<section id="native-steps-comparison" class="level2">
+<h2 class="anchored" data-anchor-id="native-steps-comparison">Sequential development steps in projr 0.27.0</h2>
+<p>The <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L280-L290">native development selection rules</a> let a preview inherit a production sequence. For example, put the following in <code>_projr.yml</code> alongside the five named R files.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">directories</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">output</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">path</span><span class="kw">:</span><span class="at"> _output</span><span class="kw">},</span><span class="at"> </span><span class="fu">cache</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">path</span><span class="kw">:</span><span class="at"> cache</span><span class="kw">}}</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="fu">pipelines</span><span class="kw">:</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">analysis</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">steps</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">fit.R</span><span class="kw">],</span><span class="at"> </span><span class="fu">hooks</span><span class="kw">:</span><span class="at"> </span><span class="kw">{</span><span class="fu">pre</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">pre.R</span><span class="kw">],</span><span class="at"> </span><span class="fu">post</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">post.R</span><span class="kw">]}}</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="fu">build</span><span class="kw">:</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">git</span><span class="kw">:</span><span class="at"> </span><span class="ch">false</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">steps</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="at">before.R</span><span class="kw">,</span><span class="at"> </span><span class="kw">{</span><span class="fu">pipeline</span><span class="kw">:</span><span class="at"> analysis</span><span class="kw">},</span><span class="at"> after.R</span><span class="kw">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>From the example root, run <code>projr::projr_build_dev(project = getwd())</code>. The explicit root authorizes the build in a fresh Rscript session. Expect <code>before.R → fit.R → after.R</code>. Add <code>dev: {steps: [{pipeline: analysis}]}</code> to run <code>pre.R → fit.R → post.R</code> instead. The <a href="https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179">pipeline selection code</a> adds pipeline hooks only on explicit selection. Use <code>dev: {steps: []}</code> to skip analysis. Separate development hooks still run.</p>
+<p><strong>New acceptance check.</strong> Use Python 3.8+ and put <code>Rscript</code> on PATH. The fixture uses a fresh home and drops inherited <code>R_LIBS*</code> settings. Ensure <code>Rscript --vanilla</code> can load the pinned projr package with its <code>RemoteSha</code> and dependencies from a site or system library. Run the following from the repository root and choose a new evidence file.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> tests/acceptance/native_steps.py /path/to/proj <span class="at">--evidence</span> steps.json</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The driver copies each disposable project before either tool runs. It compares the native plan and both actual traces, including development hooks. It checks alphabetical discovery, exclusions, two calls to a repeated script and one call to a repeated pipeline. A script that would fail guards against accidental discovery outside the automatic case. Each tool reuses its own project and cache for the second run. A failed pre-hook must stop before analysis and a retry must complete in that same project.</p>
+<ul>
+<li><strong>Different at baseline.</strong> In a local, offline Linux container, pinned projr matched all 16 expected outcomes. CLI source <code>b913a3f</code> lacked <code>steps</code> support and exited with code 1 before any marker in all 16 runs. Even the discovery fixture defines an unselected pipeline with <code>steps</code>.</li>
+<li><strong>Ponytail review.</strong> A nonzero exit alone would count a configuration rejection as the injected failure. Require the deliberate error and exactly the first hook marker. Check fixed expected orders alongside the native plan so a missing selection cannot pass through agreement on empty traces.</li>
+<li><strong>Same in the integrated preview.</strong> With CLI source <code>0d27b43</code> in the offline Linux container, all 16 comparisons passed. Both tools exited with status 1 after only <code>devpre</code> on the deliberate failure. Both retries ran <code>devpre → pre → fit → devpost → post</code> and exited successfully.</li>
+<li><strong>Fixture review.</strong> Pre-creating an empty trace let preview recovery restore its empty contents after each run. The driver now removes the previous trace before invoking either tool. A missing trace counts as zero markers, which fails every expected sequence in this check.</li>
+<li><strong>Repeated on 25 December.</strong> All 16 comparisons passed on <code>9fd43aa8</code>. A fresh Rscript control stopped for missing approval when the project argument was omitted. Providing the root ran the selected scripts.</li>
+<li><strong>Unverified here.</strong> Production builds, two-way archive retrieval, parallel groups and adapters are outside this development check.</li>
 </ul>
 </section>
 <section id="active-version-in-build-scripts-and-hooks-projr-0.27.0" class="level2">
