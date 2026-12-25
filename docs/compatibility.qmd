@@ -615,6 +615,198 @@ claim one.
 - **Ponytail (full).** One shared predicate is used by both environment-file
   readers; no new configuration.
 
+## Reuse of pinned raw inputs (projr 0.27.0)
+
+- **Same in source.** A pin needs the resolved archive, producer label,
+  version and local hashes to match. Older records still identify local
+  edits and need one successful verification before offline reuse. Zenodo
+  reuse depends on the selected names before extraction and the extraction
+  setting. Two ZIPs can supply different bytes under identical member names.
+  See the pinned [archive check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L629-L702),
+  [address resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source-select.R#L260-L355)
+  and [download selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1549-L1614).
+- **Different in development source.** Projcli adds one SHA-256 `source_id`
+  to the Git-ignored fetch record. It hashes the resolved local path or GitHub
+  API, repository, tag and prefix with the layout settings. For Zenodo it
+  hashes the API, selected names and `extract`. For a URL it hashes the
+  address excluding query and fragment, the saved path and ZIP extraction
+  choice. Tokens and download links stay out of the record. Versions and
+  local file MD5s retain their own fields. Projr's
+  [record keys](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L2091-L2125)
+  use another encoding. No cross-client digest reuse is assumed.
+- **Local evidence.** `test_source` switches two real archives at v1.2.4 for
+  a manual fetch and an automatic build with a pre-hook byte check. It covers
+  a changed `@version` expansion, one-time legacy refresh, offline reuse,
+  local edits and mock GitHub API and tag changes. `test_source_zenodo`
+  switches ZIPs on loopback record 11,
+  checks the result against `always`, and tests metadata-only reuse and
+  disabling extraction. `test_source_url` renews a signed query offline.
+  These suites and `test_restore_get` passed 54 tests on Linux.
+- **Ponytail review (full).** Tracing historical lookups showed that a saved
+  destination could mask a new registration or a changed Git origin. Source
+  discovery and fetch now use the active address through the same archive
+  resolver. Regression fixtures cover both cases and retain historical
+  `get` behavior. The shared pin check also removes the old inference from
+  extracted names and a second inventory of matching files.
+- **New safeguard after review.** A pin switched to an archive inside the raw
+  directory let a sync delete the archive it had just read. The source planner
+  now checks every raw destination against every resolved local archive using
+  the existing `get` path guard. This includes recorded paths and a second
+  label whose own fetch would skip a populated folder. The initial failing
+  `test_source` fixture lost all 11 files in its nested archive. The regression
+  tests also cover equal paths, a destination inside the archive and explicit
+  overwrite from both the CLI and a build. A separate disposable archive
+  lost all 14 files before the fix. Both commands now stop with all 14 intact.
+  Offline reuse still passed after path, checkout and profile changes and
+  after switching to an archive with matching bytes.
+- **New safeguard from Ponytail review.** Checking the base alone missed a
+  symbolic link from `store/raw-data` into the consumer's input. In a Linux
+  fixture the version directory looked ordinary and sync deleted the payload.
+  Source planning checks the producer label before pin reuse, including a
+  mapped label skipped during another fetch. Get and restore use the same
+  check before installation. The Unix regression in `test_source` exercises
+  all four commands and checks input and fetch record bytes. A completely
+  skipped `if-empty` selection still needs no address. Linux passed 50 tests
+  across `test_source`, `test_restore_get` and `test_configured_restore`. A
+  separate switched-pin probe confirmed that source, build and restore all
+  refused the link and preserved the payload and fetch record.
+- **New safeguard from Ponytail review, round 4.** After a pin switch,
+  matching files can leave only deletions. The first Unix regression run
+  incorrectly succeeded with `raw-data/v1.2.4` linked into the input.
+  Source now checks links among the selected producer’s immediate version
+  entries against all destinations, even for skipped labels. This shallow
+  check covers earlier snapshots without scanning their payloads. An
+  unresolved version link fails closed. A link to a separate older version
+  outside the input still permits sync. Get and restore check the requested
+  full and empty roots directly. The extended `test_source` fixture checks
+  all four commands, mapped skips, latest and archive empty variants,
+  omitted label directories, and unchanged archive, input and record bytes.
+  Linux passed 50 tests across `test_source`, `test_restore_get` and
+  `test_configured_restore`, plus 48 doctests (four ignored) and strict
+  rustdoc. The separate label-link probe still preserved bytes and records.
+- **New safeguard from Ponytail review, round 5.** On `50f199e`, getting
+  or restoring v1.2.5 overwrote v1.2.4 when the older version linked to the
+  destination. Both commands now pass every destination to the source
+  planner’s shallow link check after checking the requested full and empty
+  paths. The Unix regression in `test_restore_get` builds both versions and
+  checks the complete archive after each refusal. Separate probes retained
+  both versions and the fetch record. Linux passed 64 tests across
+  `test_restore_get`, `test_configured_restore`, `test_source`, `test_source_url`
+  and `test_source_zenodo`, plus 48 doctests (four ignored) and strict rustdoc.
+- **Same cue decisions after Ponytail review, round 6.** On `0dc88a4`,
+  `--cue never` still attempted discovery and `--version current` could
+  clear edits under both `never` and `if-empty`. An explicit
+  [never skips both paths](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L172-L181).
+  Projcli retains configuration validation and the project claim.
+  [Current with if-empty](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L303-L310)
+  [skips populated directories individually](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L228-L270).
+  Only `if-change` reuses a pin. In `test_source_url`, the loopback ZIP
+  containing only an empty folder now gets a second request for `if-empty`.
+  `test_source` covers a broken discovery listing, a busy claim and a
+  mixed restore that keeps edits and fills the missing label. A separate
+  offline probe confirmed that an empty archive pin requires a source
+  under `if-empty`. Linux passed 66 tests across the five suites above
+  and 48 doctests (four ignored). Strict rustdoc passed.
+- **Same as projr after Ponytail review, round 7.** Restoring `current`
+  [rejects explicit download strategies](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L270-L280).
+  On `d198e85`, `download-missing` with `--conflict remote` replaced an edit
+  and deleted an extra file. Both download strategies now leave all input
+  bytes intact. The planner [records the selected build](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L832-L871)
+  and uses the label's snapshot version only to read and verify its payload.
+  `test_source` selects v1.2.5 with v1.2.4 inputs, repeats offline, checks
+  BUILDLOG and refuses to reuse edited files.
+- **Projcli machine result.** A mixed `current` restore now reports null for
+  the version of a skipped label and v1.2.4 for the restored label in the
+  regression fixture. With all labels skipped, an absent VERSION and malformed
+  DESCRIPTION leave the checkout unchanged. Linux passed 68 tests across the
+  five suites above and 48 doctests (four ignored). Strict rustdoc and CLI
+  help passed. A separate six-case cue probe confirmed the null version and
+  preserved edits under `if-empty` and `never`.
+- **Ponytail integration review (full).** With the writer changes from
+  [main](https://github.com/MiguelRodo/projcli/commit/b913a3f99d7bf9cb673d32e18194d45ab183dc41),
+  validating DESCRIPTION before checking the cue broke the all-populated
+  case in `current_cues_protect_populated_labels_even_with_remote_conflict`.
+  Restore now checks the VERSION path for dangling links before destination
+  checks. It prepares a missing VERSION under the held claim only when a label
+  participates, before staging or installation.
+  Linux passed 85 tests across the five suites above and `test_description_sync`,
+  plus 48 doctests (four ignored) and strict rustdoc. The six cue cases
+  passed again. Source, build and restore each refused a linked archive label
+  while preserving the payload and fetch record in a separate probe.
+- **Same as projr after Ponytail review, round 8.** [Publisher discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L391-L435)
+  uses [manifest rows through the selected version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L636-L679).
+  On `08bc2bd` an output-only release hid a second raw publisher, an offline
+  repeat lost the sole publisher and an exact pin required the latest VERSION.
+  Discovery now uses the CLI pin or registered default. A sole publisher
+  identified by all requested records still goes through ordinary planning.
+  Exact fetches check build history. Latest still requires the advertised version.
+  Listing failures propagate. Get and replay retain exact-row selection.
+- **New safeguard.** The Unix `test_restore_get` regression on `08bc2bd`
+  allowed a clear that removed a directory needed to traverse an older
+  archive link before `..`. Source, get and restore now reuse the metadata
+  link traversal check. The test verifies the old payload and the edit survive.
+- **Round 8 verification.** Linux passed 82 tests across `test_restore_get`,
+  `test_source`, `test_source_url`, `test_source_zenodo` and
+  `test_description_sync`, plus 48 doctests (four ignored) and strict rustdoc.
+  Discovery fixtures check the earlier publisher, exclude a later mapping,
+  refuse stale addresses, mappings and edits offline, and distinguish an
+  exact pin from latest when VERSION is missing.
+- **New safeguards after Ponytail review, round 9.** The [projr 0.27.0
+  source planner](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R)
+  remains the reference for fetch selection. Both new `test_source` fixtures
+  unexpectedly succeeded on `2cf88f7`. A build could clear its archive under
+  `results` and a fetch could create a directory at the archive's missing
+  VERSION path. Builds now check the same managed outputs used for recovery
+  and the active stage against resolved local archives before installation
+  or hooks. The shared destination check includes missing parents before
+  `..` even without a project root. Local review reproduced the reverse case
+  too. Clearing `results` could remove a directory on the way to an archive
+  outside it. The check now protects those intermediate paths.
+- **Round 9 verification.** Linux passed 106 tests in the five round 8 suites
+  plus `test_path_safety` and `test_output_lifecycle`. The new cases verify
+  archive bytes under pre, post and disabled clearing, absence of a new
+  VERSION directory, unchanged inputs and no hook or fetch record. Rustdoc
+  passed 48 examples with four ignored and generated docs with warnings denied.
+- **Ponytail review, round 10.** Both extended `test_source` regressions
+  unexpectedly succeeded on `de27e86`. With every input already present, a
+  separate build probe lost all 14 archive files during pre-clear. The new
+  safeguard checks resolvable local archives and paths needed to reach them
+  against managed outputs and staging even if every fetch skips. A skipped
+  fetch can still lack an expansion for `@uuid`. Following the [pinned
+  publisher selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L391-L435),
+  discovery checks for a publisher again when the archive identity or producer
+  label changes. The sole publisher shortcut now uses the same identity check
+  as pin reuse, including when the user omits `--label`.
+- **Round 10 verification.** Linux passed 111 tests across the round 9 suites
+  and `test_project_context`, 48 doctests (four ignored) and strict rustdoc.
+  The standalone probe preserved all 14 files under both `if-empty` and
+  `always`. The implicit-label regression rejected an unpublished mapping
+  with the archive online and preserved both local data and the fetch record.
+- **Integration review with main `34443137`.** A populated input skips the
+  fetch but recovery can still replace a managed output. The archive guard
+  reuses recovery's output paths and includes the active stage. The temporary
+  directory checks still run before staging. The restore writer claim covers
+  per-label skips and rollback. A fully skipped `current` fetch leaves missing
+  VERSION and invalid DESCRIPTION alone. Static review retained
+  `build_protects_the_pinned_archive_from_output_clearing_and_promotion` and
+  `current_cues_protect_populated_labels_even_with_remote_conflict`.
+  Formatting and whitespace checks passed. Runtime verification of the
+  merged tree is pending. The producer check for pin reuse does not govern
+  deletion of destination-only files after a producer mapping change.
+- **Ponytail review, round 11.** On `52e0557f` the new
+  `build_protects_a_literal_tilde_archive_when_populated_input_skips_fetch`
+  test found an empty archive after the second build. Pre-clear removed the
+  producer's literal `~/saved/@uuid` while the guard checked under `HOME`.
+  Source, get and replay now share the path rule from #336 at `5c7be3c8`.
+  A projcli attempt UUID selects literal paths. Without it the reader follows
+  [projr home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  and requires an absolute `HOME` for home-relative paths. Post-fix runtime
+  verification is pending.
+- **Unverified.** No comparative R run or live provider requests. This check
+  cannot detect a remote rewriting the same pin at the same address while
+  offline. Record-write rollback and provenance for deliberately skipped
+  inputs remain separate work.
+
 ## Zenodo raw-input sources (projr 0.15.0/0.16.0)
 
 - **Same.** `remotes.zenodo.<title>` takes exactly one of `record`, `concept`
@@ -636,10 +828,9 @@ claim one.
   in-memory metadata response is bounded at 16 MiB. Tokens are never forwarded
   to a redirect. A fresh-clone fetch (`restore-repo`) ignores `token` names and
   uses only `ZENODO_TOKEN`. Duplicate file names in the metadata are rejected.
-  Metadata redirects must stay on the API origin (at most five). Reuse also
-  requires the recorded files to match the current `files`/`extract`
-  selection, so a changed selection is downloaded. projr reuses the earlier
-  files instead.
+  Metadata redirects must stay on the API origin (at most five). The original
+  reuse check inferred the selection from installed files and could miss a
+  switch between extracted ZIPs. The 0.27.0 comparison above covers the fix.
   Errors name `zenodo:<title>`, not URLs. `PROJR_ZENODO_API` is read from the
   process environment, and project `_environment` files cannot set it (see
   the protected environment keys entry).
@@ -7302,6 +7493,17 @@ transport; the CLI validates values and owns the workflow.
   The shared resolver remains the only place that selects a clearing stage.
   Old dev-folder cleanup is a separate setting.
 
+
+## Skipped local fetches (projr 0.27.0)
+
+- **Same intent.** The [upstream if-empty policy](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L38-L44)
+  preserves populated directories. Review found that resolving every local
+  address first required an unavailable build UUID even on a complete skip.
+  Check presence before requiring any address. If one label can fetch, keep
+  protecting every selected archive against every destination.
+- **Evidence.** `tests/test_source.rs` uses a fresh checkout, existing input
+  and an unresolved `@uuid` for both source and build. The cross-label case
+  keeps protecting a skipped label's archive. Native R execution is unverified.
 
 ## Local producer dev sources (projr 0.15.0)
 

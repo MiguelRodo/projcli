@@ -1937,6 +1937,79 @@ fn replay_recovers_only_git_identified_output_file_lists_before_analysis() {
 
 #[cfg(unix)]
 #[test]
+fn get_and_restore_preserve_older_versions_linked_to_the_destination() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    fs::remove_dir_all(root.join("input/sub")).unwrap();
+    fs::write(root.join("input/data.csv"), "newer").unwrap();
+    build(&root);
+
+    let older = root.join("store/raw-data/v1.2.4");
+    let destination = root.join("downloads/raw-data");
+    fs::create_dir(root.join("downloads")).unwrap();
+    fs::rename(&older, &destination).unwrap();
+    std::os::unix::fs::symlink(&destination, &older).unwrap();
+    let config = root.join("_projr.yml");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace("path: input", "path: downloads/raw-data");
+    fs::write(config, settings).unwrap();
+
+    let before = files(&root.join("store"));
+    assert_eq!(before["raw-data/v1.2.4/data.csv"], b"abc");
+    assert_eq!(before["raw-data/v1.2.5/data.csv"], b"newer");
+    for args in [
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--out",
+            "downloads",
+            "--version",
+            "1.2.5",
+            "--label",
+            "raw-data",
+            "--overwrite",
+        ][..],
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--clear",
+            "--version",
+            "1.2.5",
+        ],
+    ] {
+        let message = failure(proj(&root, args));
+        assert!(message.contains("symbolic links"), "{message}");
+        assert_eq!(files(&root.join("store")), before);
+    }
+
+    fs::remove_file(&older).unwrap();
+    fs::rename(&destination, root.join("old")).unwrap();
+    fs::create_dir_all(destination.join("sub")).unwrap();
+    fs::write(destination.join("sub/extra"), "edit").unwrap();
+    std::os::unix::fs::symlink("../../downloads/raw-data/sub/../../../old", &older).unwrap();
+    assert_eq!(files(&root.join("store")), before);
+    let message = failure(proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--clear",
+            "--version",
+            "1.2.5",
+        ],
+    ));
+    assert!(message.contains("symbolic links"), "{message}");
+    assert_eq!(files(&root.join("store")), before);
+    assert_eq!(fs::read(destination.join("sub/extra")).unwrap(), b"edit");
+}
+
+#[cfg(unix)]
+#[test]
 fn downloaded_zip_extraction_root_is_private() {
     use std::os::unix::fs::PermissionsExt;
     let (_temporary, root) = project("store");
