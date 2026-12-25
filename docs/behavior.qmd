@@ -1500,6 +1500,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
+  The archive may be absent. Restore rejects symbolic links along the local
+  archive base path before checking labels, including for recorded paths.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
   Release its build recorded (so `@version`, `@uuid` and `@branch` resolve); an
   unregistered name is a concrete tag in the checkout's repository. An archive of
@@ -1575,26 +1577,40 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   a source's `content` may map local raw labels to published producer labels.
   Ordinarily configured local and GitHub sources use the producer label for
   manifest and payload reads and the local label for installation and conflicts.
-  Discovery honors registered fetch mappings. The recorded producer label
-  (or identity for older records) participates in exact-version offline checks.
+  Discovery honors registered fetch mappings and counts earlier publications
+  through an exact requested build or the advertised latest build. When all
+  requested labels match the sole remote, resolved archive identity, producer
+  mapping and exact pin, discovery delegates to the ordinary planner without
+  listing that archive. Records without a producer label use the local label.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
   private staging, verified against the remote's snapshot. Under `cue:
-  if-empty`, folders with files are left alone without network access; a pinned
-  exact version already in place (per the fetch record) needs none either. The
-  development CLI excludes records with a non-null projr `selection` or
-  `receiver` from whole-label pin reuse and skips sync deletions when
-  expanding such a fetch. Changing the recorded producer label has the
-  same effect. With no prior record, ordinary sync deletion rules apply.
-  The fetched inputs are installed just before
-  start hooks and are not rolled back if the build later fails (projr).
-  They are the build's recorded inputs.
+  if-empty`, folders with files are left alone without network access. Empty
+  folders still need a fetch even after an empty extraction. Only under
+  `if-change` can an exact archive pin work offline when the saved remote,
+  producer label, resolved archive, version and local file hashes all match.
+  An older record without `source_id` still protects local edits and needs one
+  successful check against the source before it can support offline reuse.
+  A non-null projr `selection` or `receiver` or a changed producer label
+  prevents whole-label pin reuse and sync deletions for that fetch. With no
+  prior record, ordinary sync deletion rules apply.
+  When any input needs a fetch, projcli checks every selected local archive
+  against all raw destinations. Even when all inputs are populated, the build
+  checks resolvable archives against managed outputs and the active staging
+  directory. This includes directories staging would create before `..`.
+  An overlap stops the operation before installing inputs or running hooks.
+  Exact pins are checked against manifest history without requiring the
+  archive's latest VERSION. The archive pin and BUILDLOG identify the selected build even when a
+  label's most recent snapshot came from an earlier build. The fetched inputs
+  are installed just before start hooks and are not rolled back
+  if the build later fails (projr). They are the build's recorded inputs.
   After installation, projcli removes the fetch plan's private downloads.
   Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
-  digests). A file the fetch would overwrite or delete that differs from the last
+  digests, plus projcli's `source_id` for archives and downloads). A file
+  the fetch would overwrite or delete that differs from the last
   fetch is a conflict. In development source, a recorded location must match
   the resolved consumer directory for pins and conflict checks. Legacy records
   without locations still apply by label. Retained files use the previous
@@ -1606,7 +1622,15 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
   `<type>:<title>`), `--version` (also `current`, which restores this checkout's
   recorded inputs through `proj restore`), `--cue` (default `if-change`),
-  `--strategy`, `--inspect`, `--conflict`. Without `build.source` or `--remote`,
+  `--strategy`, `--inspect`, `--conflict`. An explicit `--cue never` skips
+  discovery and restoration after validation and the project claim check.
+  With `--version current --cue if-empty`, only empty or missing labels are
+  eligible for restore, even under `--conflict remote`. A populated label
+  reports `present` with a null version. When all labels are populated,
+  source skips both missing VERSION creation and DESCRIPTION synchronization.
+  Restoring `current` rejects explicit
+  `download-all` and `download-missing` strategies before making changes.
+  Without `build.source` or `--remote`,
   each label comes from the one registered remote that has published it. On a
   terminal, a conflict asks whether to keep or replace the files; otherwise
   `--conflict` or the configured policy decides, and noninteractive calls never
@@ -1638,6 +1662,37 @@ consumer conflict handling and staged installation. A development directory
 has no completion manifest. Release-stage producers and automatic post-clone
 reads from local producers are outside this slice.
 
+In development source, `proj source` and builds resolve the active archive
+registration before checking a pin. A recorded destination can supply a past
+template expansion when its recorded address settings still match. An omitted
+GitHub repository follows the current origin. Historical `get` and `restore`
+lookups retain their own rules.
+For local archive targets, source, get and replay treat a leading `~/` as
+literal under the producer root only when the selected projcli attempt
+records that local title and expanded path. Otherwise, including projr
+BUILDLOG history, `~` and `~/` require an absolute `HOME`. The same location
+governs reads and overlap checks. Before managed writes, source preflight
+rejects symlinks along the archive base even when fetching skips every label.
+
+Before reusing pins or staging source files, the planner checks every selected
+raw destination against every selected local archive. Equal paths and nesting
+in either direction fail, including when another label would write over an
+archive whose own fetch would skip a populated directory.
+Even if every directory is populated, builds check resolvable local archives
+and paths needed to reach them against managed outputs and staging. A skipped
+fetch may leave a template unresolved when a placeholder value is unavailable.
+For versioned local archives with appended labels, source, get and restore
+reject symbolic links at the intermediate producer label directory. Get and
+restore also check both the full and empty paths for the requested version.
+Source, get and restore check version links immediately under each selected
+producer label against every destination before installation, including
+deletion alone. A destination cannot contain a directory needed to traverse
+a version link before a later `..`. This protects older versions that could supply unchanged
+snapshots and labels skipped while another fetch runs. With no appended label
+the commands check the version entries directly under the archive base. In a latest
+layout with appended labels, both the label and its empty variant must be
+free of symbolic links. An absent directory still permits offline pin reuse.
+
 Read-only `remotes.url` registrations (projr 0.15/0.16) download one HTTPS
 file, verify an optional SHA-256 pin, optionally extract a ZIP with the shared
 guarded extractor, and supply every selected raw label through the same MD5
@@ -1647,8 +1702,11 @@ limit (decision of 28 November). Read-only `remotes.zenodo` registrations
 (projr 0.15/0.16) resolve a record, a concept's latest record or a draft
 deposition through the Zenodo API, then download the selected files through
 the same path, verifying each against its published MD5 checksum (a file
-without one is used with a warning). A token goes only to the API's own origin; the API
-base comes only from the process environment. `proj restore` without
+without one is used with a warning). A published record's metadata is still
+read under `if-change`. Reuse requires the same API, record, selected file
+names **before** extraction, extraction setting and installed bytes. Drafts
+always need a download under this cue. A token goes only to the API's own
+origin. The API base comes only from the process environment. `proj restore` without
 `--destination` falls back from the archive to each raw label's recorded
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
