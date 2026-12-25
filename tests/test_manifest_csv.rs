@@ -405,8 +405,9 @@ fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
             "from pathlib import Path\nPath('ran').touch()\n",
         )
         .unwrap();
+        fs::write(root.join("start.py"), "open('started', 'w').close()").unwrap();
         let mut config = String::from(
-            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n",
+            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n  hooks: {pre: [start.py]}\n",
         );
         if let Some(content) = content {
             config.push_str(&format!("  dest: {{snapshots: {{}}}}\nremotes:\n  local:\n    snapshots: {{path: ../store, structure: cas, manifest: remote, content: {content}}}\n"));
@@ -422,12 +423,16 @@ fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(!output.status.success());
             assert!(error.contains("temporary directory overlaps"), "{error}");
+            assert!(!root.join("started").exists());
             assert!(!root.join("ran").exists());
+            assert!(!root.join(".projr/manifests").exists());
+            assert!(scratch.is_dir());
             assert!(!root.join("results").exists());
             assert!(!root.join("../store").exists());
             assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
         } else {
             success(output);
+            assert!(root.join("started").exists());
             assert!(root.join("ran").exists());
         }
     }

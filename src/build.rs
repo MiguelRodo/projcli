@@ -873,7 +873,9 @@ pub fn build_project_with_policies(
         if !moving.is_empty() {
             let check = |path: &Path| crate::path_safety::resolve_avoiding(path, false, &moving);
             check(&caller_directory)?;
-            check(&std::env::temp_dir())?;
+            check(&std::env::temp_dir()).context(
+                "System temporary directory overlaps a staged output or its path is inaccessible",
+            )?;
             if let Some(path) = &rscript {
                 check(path)?;
             }

@@ -1495,6 +1495,14 @@ Amended exact-head CI and independent re-review remain required.
   explicit empty lists and empty discovery. Formatting and diff checks
   passed locally. Runtime checks and independent review of this merge
   remain pending. Earlier results above apply to their original sources.
+- **Integration follow-up.** In Actions job `160039808861`, the earlier
+  staging move check rejected a temporary directory inside the prior output
+  before the inventory check ran. Its message omitted the temporary directory
+  diagnostic. The error now identifies temporary storage and keeps the
+  original staging path and cause. The preflight order is unchanged.
+  `private_storage_cannot_enter_promoted_staging_or_selected_cas_sources`
+  also checks that no start hook ran, no inventory appeared and the scratch
+  directory survived. Remote verification of the correction is pending.
 - **Unverified.** This comparison uses upstream source. It does not establish
   parity for preview cleanup, shared external caches or crash recovery.
 
