@@ -299,6 +299,16 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
     assert!(!root.join("input/other.csv").exists());
 
+    // projr treats an empty list as all files, even after a one-file selection.
+    let mut saved = record(&root);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    consumer(&root, "{record: 11, files: []}", "study");
+    success(proj(&root, &["source", "--remote", "zenodo:study"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+    assert_eq!(record(&root)["files"].as_object().unwrap().len(), 2);
+
     // A concept follows the latest version; a file on another host gets no token.
     fs::remove_dir_all(root.join("input")).unwrap();
     consumer(&root, "{concept: 40}", "study");
