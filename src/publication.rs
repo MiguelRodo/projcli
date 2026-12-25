@@ -229,6 +229,59 @@ pub(crate) fn local_base(
     })?;
     Ok((path, base))
 }
+
+/// Resolve every selected local title, including one-offs, before content filtering
+/// can drop an empty send. Snapshot paths are literal. Reject a project-wide ignore.
+pub(crate) fn ignore_paths(
+    root: &Utf8Path,
+    selected: &crate::remote_registry::Selected,
+    config: &crate::yml::ValidatedConfig,
+    templates: &crate::template::Templates,
+) -> anyhow::Result<Vec<Utf8PathBuf>> {
+    let mut paths = Vec::new();
+    let mut patterns = Vec::new();
+    for (_, definition) in selected.local.iter().flatten() {
+        let path = definition.get("path").and_then(Value::as_str);
+        let (expanded, base) = local_base(root, path, templates)?;
+        if let Some(path) = path
+            && expanded != path
+            && base.starts_with(root)
+            && let Ok(relative) = identity(&root.join(path))?.strip_prefix(root)
+        {
+            let template = relative.iter().collect::<Vec<_>>().join("/");
+            patterns.extend(crate::template::archive_pattern(&template));
+        }
+        paths.push(base);
+    }
+    if !patterns.is_empty() {
+        paths.extend(crate::ignore::prior_archives(
+            root,
+            &regex::RegexSet::new(patterns)?,
+        )?);
+    }
+    let legacy = config
+        .remotes
+        .local
+        .iter()
+        .flatten()
+        .filter(|(name, _)| selected.legacy_content.contains_key(*name))
+        .map(|(_, remote)| &remote.path);
+    for path in selected
+        .cas
+        .iter()
+        .map(|s| &s.definition.path)
+        .chain(selected.xet.iter().map(|s| &s.definition.path))
+        .chain(legacy)
+    {
+        paths.push(identity(&root.join(path))?);
+    }
+    anyhow::ensure!(
+        !paths.iter().any(|path| path == root),
+        "Cannot ignore the project root as a local destination"
+    );
+    Ok(paths)
+}
+
 /// Parse selected build.local definitions and preflight every selected namespace.
 /// Archive (default) and latest execute. Null/false content
 /// selects nothing; true uses declared non-cache labels. No directories are made.
