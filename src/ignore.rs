@@ -404,7 +404,7 @@ fn is_end_marker(line: &str) -> bool {
 /// Locates the single managed block, rejecting repeated, unpaired or reversed
 /// markers instead of guessing.
 fn managed_block(
-    lines: &[String],
+    lines: &[&str],
     path: &camino::Utf8Path,
 ) -> anyhow::Result<Option<(usize, usize)>> {
     let find = |matches: fn(&str) -> bool| -> Vec<usize> {
@@ -436,40 +436,90 @@ fn update_ignore_file(
         rules.sort();
         rules.dedup();
     }
+    directories.push(String::new());
+    directories.extend(others);
+    sync_ignore_block(path, starter, Some(&directories))
+}
+
+/// With no rules, only seed a missing block. Keep offsets into the original
+/// text so unchanged lines, including the two markers, retain their endings.
+fn sync_ignore_block(
+    path: &camino::Utf8Path,
+    starter: &[&str],
+    rules: Option<&[String]>,
+) -> anyhow::Result<()> {
     let existing = if path.exists() {
         Some(crate::fs_utils::read_managed_text(path)?)
     } else {
         None
     };
-    let lines: Vec<String> = existing
-        .as_deref()
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let content = directories.into_iter().chain([String::new()]).chain(others);
-    let new_lines: Vec<String> = match managed_block(&lines, path)? {
-        Some((start, end)) => lines[..=start]
-            .iter()
-            .cloned()
-            .chain(content)
-            .chain(lines[end..].iter().cloned())
-            .collect(),
-        None => starter
-            .iter()
-            .filter(|rule| !lines.iter().any(|line| line.as_str() == **rule))
-            .map(|rule| rule.to_string())
-            .chain([START_MARKER.to_owned()])
-            .chain(content)
-            .chain([END_MARKER.to_owned()])
-            .chain(lines.iter().cloned())
-            .collect(),
-    };
-    let final_content = new_lines.join("\n") + "\n";
-    match existing {
-        Some(existing) if existing == final_content => Ok(()),
-        Some(_) => crate::fs_utils::replace_managed_file(path, final_content),
-        None => crate::fs_utils::write_managed_file(path, final_content),
+    let original = existing.as_deref().unwrap_or_default();
+    anyhow::ensure!(!original.contains('\0'), "NUL byte in ignore file {path}");
+    let text = original.strip_prefix('\u{feff}').unwrap_or(original);
+    let mut offsets = Vec::new();
+    let mut lines = Vec::new();
+    let mut rest = text;
+    let mut ending = "\n";
+    while !rest.is_empty() {
+        offsets.push(original.len() - rest.len());
+        let Some(i) = rest.find(['\r', '\n']) else {
+            lines.push(rest);
+            break;
+        };
+        lines.push(&rest[..i]);
+        let newline = &rest[i..];
+        let width = if newline.starts_with("\r\n") { 2 } else { 1 };
+        if lines.len() == 1 {
+            ending = &newline[..width];
+        }
+        rest = &newline[width..];
+    }
+
+    let mut updated = String::new();
+    match managed_block(&lines, path)? {
+        Some((start, end)) => {
+            let Some(mut rules) = rules else {
+                return Ok(());
+            };
+            let (mut first, mut last) = (start + 1, end);
+            while first < last && rules.first().is_some_and(|rule| rule == lines[first]) {
+                first += 1;
+                rules = &rules[1..];
+            }
+            while first < last && rules.last().is_some_and(|rule| rule == lines[last - 1]) {
+                last -= 1;
+                rules = &rules[..rules.len() - 1];
+            }
+            if first == last && rules.is_empty() {
+                return Ok(());
+            }
+            updated.push_str(&original[..offsets[first]]);
+            for rule in rules {
+                updated.push_str(rule);
+                updated.push_str(ending);
+            }
+            updated.push_str(&original[offsets[last]..]);
+        }
+        None => {
+            updated.push_str(&original[..original.len() - text.len()]);
+            for rule in starter
+                .iter()
+                .copied()
+                .filter(|rule| !lines.contains(rule))
+                .chain([START_MARKER])
+                .chain(rules.unwrap_or_default().iter().map(String::as_str))
+                .chain([END_MARKER])
+            {
+                updated.push_str(rule);
+                updated.push_str(ending);
+            }
+            updated.push_str(text);
+        }
+    }
+    if existing.is_some() {
+        crate::fs_utils::replace_managed_file(path, updated)
+    } else {
+        crate::fs_utils::write_managed_file(path, updated)
     }
 }
 
@@ -516,32 +566,7 @@ pub(crate) fn seed_ignore_starter(project_root: &camino::Utf8Path) -> anyhow::Re
         targets.push((project_root.join(".Rbuildignore"), RBUILD_STARTER));
     }
     for (path, starter) in targets {
-        let existing = if path.exists() {
-            Some(crate::fs_utils::read_managed_text(&path)?)
-        } else {
-            None
-        };
-        let lines: Vec<String> = existing
-            .as_deref()
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        if managed_block(&lines, &path)?.is_some() {
-            continue;
-        }
-        let new_lines: Vec<String> = starter
-            .iter()
-            .filter(|rule| !lines.iter().any(|line| line.as_str() == **rule))
-            .map(|rule| rule.to_string())
-            .chain([START_MARKER.to_owned(), END_MARKER.to_owned()])
-            .chain(lines.iter().cloned())
-            .collect();
-        let content = new_lines.join("\n") + "\n";
-        match existing {
-            Some(_) => crate::fs_utils::replace_managed_file(&path, content)?,
-            None => crate::fs_utils::write_managed_file(&path, content)?,
-        }
+        sync_ignore_block(&path, starter, None)?;
     }
     Ok(())
 }
