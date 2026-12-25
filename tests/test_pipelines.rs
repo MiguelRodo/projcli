@@ -3,7 +3,12 @@
 use std::{fs, path::Path, process::Command};
 
 fn build(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_proj"))
+    build_command(root, args).output().unwrap()
+}
+
+fn build_command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    command
         .args(["--non-interactive", "--project"])
         .arg(root)
         .args(args)
@@ -12,9 +17,8 @@ fn build(root: &Path, args: &[&str]) -> std::process::Output {
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
         .env_remove("QUARTO_PROFILE")
-        .env_remove("PROJR_CLEAR_OUTPUT")
-        .output()
-        .unwrap()
+        .env_remove("PROJR_CLEAR_OUTPUT");
+    command
 }
 
 /// A project whose scripts and hooks each append their name to `order.txt`.
@@ -85,9 +89,10 @@ fn development_builds_inherit_pipeline_scripts_but_only_explicit_selection_runs_
 #[test]
 fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
     let config = format!(
-        "{PIPELINES}build:\n  git: false\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py, p-hook.py]}}\n  pipeline: [q, p]\n"
+        "{PIPELINES}build:\n  git: false\n  scripts: [inline.py]\n  hooks: {{pre: [b-hook.py, p-hook.py, hooks/../p-hook.py]}}\n  pipeline: [q, p]\n"
     );
     let (_temporary, root) = project(&config);
+    fs::create_dir(root.join("hooks")).unwrap();
     let output = build(&root, &["build", "--patch"]);
     assert!(output.status.success(), "{output:?}");
     // Inline entries precede pipeline; a repeated hook runs once, first.
@@ -106,6 +111,10 @@ fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
         .collect();
     assert!(!records.is_empty());
     for record in records {
+        let selected = record["startup_provenance"]["selected_sources"]
+            .as_array()
+            .unwrap();
+        assert_eq!(selected.len(), 6); // Three scripts and three distinct hooks.
         assert_eq!(
             record["pipelines"],
             serde_json::json!({
@@ -115,6 +124,337 @@ fn production_builds_combine_inline_and_pipeline_entries_in_key_order() {
                 "hooks_placement": "inline_first"
             })
         );
+    }
+}
+
+#[test]
+fn hook_groups_exclude_locally_and_run_each_path_once_per_phase() {
+    for pipeline in ["", "  pipeline: [p, q]\n"] {
+        let config = format!(
+            "pipelines:
+  p:
+    scripts: [own.py]
+    hooks: {{pre: [p-hook.py], both: [q-hook.py]}}
+  q:
+    scripts: [other.py]
+    hooks: {{pre: ['!p-hook.py'], post: ['!q-hook.py']}}
+build:
+  git: false
+{pipeline}  scripts: [inline.py]
+  hooks: {{pre: [b-hook.py, d-hook.py], post: [b-hook.py], both: [hooks/../b-hook.py, '[bd]-hook.py']}}
+"
+        );
+        let (_temporary, root) = project(&config);
+        fs::create_dir(root.join("hooks")).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        if pipeline.is_empty() {
+            assert_eq!(
+                order(&root),
+                ["b-hook", "d-hook", "inline", "b-hook", "d-hook"]
+            );
+        } else {
+            assert_eq!(
+                order(&root),
+                [
+                    "p-hook", "q-hook", "b-hook", "d-hook", "own", "other", "inline", "q-hook",
+                    "b-hook", "d-hook"
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn canonical_hook_paths_keep_the_project_root_literal() {
+    for name in ["plain", "project [1]"] {
+        let (_temporary, original) = project("");
+        let root = original.with_file_name(name);
+        fs::rename(original, &root).unwrap();
+        let hook = root.join("own.py").canonicalize().unwrap();
+        let glob = hook.with_file_name("o?n.py");
+        let invalid = hook.with_file_name("[[");
+        let parent = root.parent().unwrap().display();
+        let sep = std::path::MAIN_SEPARATOR;
+        let dotted = format!("{parent}{sep}.{sep}{name}{sep}own.py");
+        let repeated = format!("{parent}{sep}{sep}{name}{sep}o?n.py");
+        #[cfg(windows)]
+        let slashes = hook
+            .to_str()
+            .unwrap()
+            .replace(r"\\?\UNC\", r"\\")
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/");
+        for (include, exclude, valid) in [
+            (Path::new("own.py"), hook.as_path(), true),
+            (Path::new("own.py"), glob.as_path(), true),
+            (Path::new("own.py"), Path::new(&dotted), true),
+            (Path::new("own.py"), Path::new(&repeated), true),
+            (Path::new(&dotted), Path::new("own.py"), true),
+            (Path::new(&repeated), Path::new("own.py"), true),
+            (&hook, Path::new("own.py"), true),
+            (&glob, Path::new("o?n.py"), true),
+            #[cfg(windows)]
+            (Path::new("own.py"), Path::new(&slashes), true),
+            (Path::new("own.py"), &invalid, false),
+        ] {
+            let pre = format!("'{}', '!{}'", include.display(), exclude.display());
+            fs::write(
+                root.join("_projr.yml"),
+                format!("build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"),
+            )
+            .unwrap();
+            let output = build(&root, &["build", "--patch"]);
+            assert_eq!(output.status.success(), valid, "{pre}: {output:?}");
+            if !valid {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("Invalid script/hook exclusion")
+                );
+            }
+            assert!(!root.join("order.txt").exists(), "{pre}");
+        }
+        let pre = format!("own.py, '!{dotted}{sep}.', '!{repeated}{sep}'");
+        fs::write(
+            root.join("_projr.yml"),
+            format!("build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"),
+        )
+        .unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), ["own"], "{pre}");
+    }
+}
+
+#[test]
+fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
+    for (pre, expected) in [
+        (
+            "'[bd]-hook.py', hooks/../b-hook.py, '!b-hook.py'",
+            &["d-hook"][..],
+        ),
+        ("'[bd]-hook.py', '!hooks/../b-hook.py'", &["d-hook"]),
+        ("'[bd]-hook.py', '!hooks/../[b]-hook.py'", &["d-hook"]),
+        ("'[bd]-hook.py', '!./b-hook.py'", &["d-hook"]),
+        (
+            "'[bd]-hook.py', '!missing/../[b]-hook.py', '!hooks/../[d]-hook.py/'",
+            &["b-hook", "d-hook"],
+        ),
+        (
+            "'[bd]-hook.py', hooks/../b-hook.py, '!hooks/*'",
+            &["b-hook", "d-hook"],
+        ),
+        (
+            "'[bd]-hook.py', hooks/../b-hook.py, '!hooks/**/*'",
+            &["d-hook"],
+        ),
+        ("'hooks/../[bd]-hook.py', '![b]-hook.py'", &["d-hook"]),
+        (
+            "'[bd]-hook.py', '!missing/../b-hook.py', '!d-hook.py/'",
+            &["b-hook", "d-hook"],
+        ),
+    ] {
+        let (_temporary, root) = project(&format!(
+            "build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"
+        ));
+        fs::create_dir(root.join("hooks")).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), expected, "{pre}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_exclusions_remove_links_without_hiding_their_targets() {
+    for (pre, allowed) in [
+        ("'hooks/*.py', '!hooks/old.py', '!hooks/outside.py'", true),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/../hooks/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/../hooks/run.py, '!hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/second/../hooks/[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/alias/run.py, '!hooks/alias/../hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/alias/run.py, '!hooks/alias/../hooks/[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/../missing/[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/nested/../[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/second/nested/../[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/alias/run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/nested/../run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../second/nested/../run.py, '!hooks/alias/second/run.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/second/run.py, '!hooks/second/alias/run.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/nested/../run.py, '!hooks/second/run.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/missing/../run.py', '!hooks/alias/run.py/'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/../hooks/run.py, '!hooks/[r]un.py'",
+            false,
+        ),
+        ("hooks/run.py, hooks/alias/run.py, '!hooks/a*py'", false),
+        ("hooks/run.py, hooks/alias/run.py, '!hooks/a*/run.py'", true),
+        ("hooks/run.py, hooks/alias/run.py", false),
+        ("hooks/run.py, hooks/old.py", false),
+        ("hooks/run.py, hooks/old.py, '!hooks/run.py'", false),
+    ] {
+        let (temporary, root) = project(&format!(
+            "build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"
+        ));
+        let hooks = root.join("hooks");
+        fs::create_dir(&hooks).unwrap();
+        fs::copy(root.join("own.py"), hooks.join("run.py")).unwrap();
+        let outside = temporary.path().join("outside.py");
+        fs::copy(root.join("other.py"), &outside).unwrap();
+        std::os::unix::fs::symlink(outside, hooks.join("outside.py")).unwrap();
+        std::os::unix::fs::symlink("run.py", hooks.join("old.py")).unwrap();
+        fs::create_dir(hooks.join("nested")).unwrap();
+        std::os::unix::fs::symlink(".", hooks.join("alias")).unwrap();
+        std::os::unix::fs::symlink(".", hooks.join("second")).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert_eq!(output.status.success(), allowed, "{pre}: {output:?}");
+        if allowed {
+            assert_eq!(order(&root), ["own"]);
+        } else {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
+            assert!(order(&root).is_empty());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn recursive_hook_exclusions_do_not_follow_directory_cycles() {
+    use std::time::{Duration, Instant};
+
+    let (_temporary, root) = project(
+        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, hooks/skip.py, hooks/alias/run.py, '!hooks/alias/../hooks/**/run.py', '!hooks/nested/../**/skip.py']}\n",
+    );
+    let hooks = root.join("hooks");
+    fs::create_dir_all(hooks.join("nested")).unwrap();
+    fs::copy(root.join("own.py"), hooks.join("run.py")).unwrap();
+    fs::copy(root.join("other.py"), hooks.join("skip.py")).unwrap();
+    for link in ["alias", "second"] {
+        std::os::unix::fs::symlink(".", hooks.join(link)).unwrap();
+    }
+    let mut child = build_command(&root, &["build", "--patch"]).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("hook exclusion stalled on linked directories");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(order(&root), ["own"]);
+}
+
+#[test]
+fn hook_exclusions_reject_parent_steps_after_wildcards_before_execution() {
+    let (_temporary, root) =
+        project("build:\n  git: false\n  scripts: []\n  hooks: {pre: [own.py, '!*/../own.py']}\n");
+    let output = build(&root, &["build", "--patch"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("after a wildcard"));
+    assert!(order(&root).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn inactive_hook_link_target_stays_out_of_automatic_analysis() {
+    let (_temporary, root) =
+        project("build:\n  git: false\ndev:\n  hooks: {pre: [hooks/link.py]}\n");
+    fs::create_dir(root.join("hooks")).unwrap();
+    std::os::unix::fs::symlink("../own.py", root.join("hooks/link.py")).unwrap();
+    let output = build(&root, &["build", "--patch"]);
+    assert!(output.status.success(), "{output:?}");
+    let ran = order(&root);
+    assert!(ran.iter().any(|name| name == "inline"));
+    assert!(!ran.iter().any(|name| name == "own"));
+}
+
+#[test]
+fn hook_literal_exclusions_follow_native_case_resolution() {
+    let (_temporary, root) = project(
+        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, '!hooks/RUN.py']}\n",
+    );
+    let hooks = root.join("hooks");
+    fs::create_dir(&hooks).unwrap();
+    let lower = hooks.join("run.py");
+    let upper = hooks.join("RUN.py");
+    fs::copy(root.join("own.py"), &lower).unwrap();
+    if !upper.exists() {
+        fs::copy(root.join("other.py"), &upper).unwrap();
+    }
+    let same = lower.canonicalize().unwrap() == upper.canonicalize().unwrap();
+    let output = build(&root, &["build", "--patch"]);
+    assert!(output.status.success(), "{output:?}");
+    if same {
+        assert!(order(&root).is_empty());
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file("run.py", hooks.join("old.py")) {
+            if error.raw_os_error() == Some(1314) {
+                return; // Creating symbolic links requires a privilege on some Windows hosts.
+            }
+            panic!("{error}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("run.py", hooks.join("old.py")).unwrap();
+        fs::write(root.join("_projr.yml"),
+            "build:\n  git: false\n  scripts: []\n  hooks: {pre: ['hooks/*.py', '!hooks/OLD.py']}\n",
+        ).unwrap();
+        let output = build(&root, &["build", "--patch"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), ["own"]);
+    } else {
+        assert_eq!(order(&root), ["own"]);
     }
 }
 
@@ -291,6 +631,35 @@ fn ordered_hook_exclusions_cannot_hide_an_active_hook_from_startup() {
 }
 
 #[test]
+fn ordered_hooks_share_label_and_literal_identity_across_pipeline_blocks() {
+    for (extra, allowed) in [
+        ("both: 'hooks [1]/run.py'", true),
+        ("post: '!@scripts/*.py'", false),
+    ] {
+        let (_temp, root) = project(&format!(
+            "directories: {{scripts: {{path: 'hooks [1]'}}, output: {{path: released}}}}
+pipelines:
+  model: {{steps: [own.py], hooks: {{{extra}}}}}
+build:
+  git: false
+  steps: [{{pipeline: model}}]
+  hooks: {{pre: '@scripts/*.py'}}
+"
+        ));
+        fs::create_dir(root.join("hooks [1]")).unwrap();
+        fs::rename(root.join("p-hook.py"), root.join("hooks [1]/run.py")).unwrap();
+        let result = build(&root, &["build"]);
+        assert_eq!(result.status.success(), allowed, "{extra}: {result:?}");
+        if allowed {
+            assert_eq!(order(&root), ["p-hook", "own", "p-hook"]);
+        } else {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("hides an active hook"));
+            assert!(order(&root).is_empty());
+        }
+    }
+}
+
+#[test]
 fn empty_hook_exclusion_fails_before_the_first_hook() {
     for post in ["'!'", "['!']"] {
         let (_temp, root) = project(&format!(
@@ -351,7 +720,7 @@ fn ordered_production_rechecks_each_hook_before_launch() {
 }
 
 #[test]
-fn legacy_production_still_resolves_post_hooks_after_analysis() {
+fn legacy_production_keeps_the_startup_post_hook_selection() {
     let (_temp, root) = project(
         "directories: {output: {path: released}}\nbuild: {git: false, scripts: [own.py], hooks: {post: ['p-*.py']}}\n",
     );
@@ -362,5 +731,6 @@ fn legacy_production_still_resolves_post_hooks_after_analysis() {
     .unwrap();
     let result = build(&root, &["build"]);
     assert!(result.status.success(), "{result:?}");
-    assert_eq!(order(&root), ["p-hook", "q-hook"]);
+    assert!(root.join("p-late.py").is_file());
+    assert_eq!(order(&root), ["p-hook"]);
 }
