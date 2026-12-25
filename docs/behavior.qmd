@@ -1186,8 +1186,9 @@ and unrelated machine replies remain secret-free validation/query responses. Err
 never echo configuration/selector values. Reuse core per-layer aliases, merging,
 runtime validation and literal selectors; no R eval(parse) or separate YAML engine.
 In development source, a whole-parameter query returns JSON `null` when
-all selected layers omit parameters. Explicit empty mappings and sequences
-retain their types. Build defaults and fingerprints stay unchanged.
+all selected layers omit parameters. Empty mappings and sequences retain
+their types after merging. An empty mapping in a higher-priority layer
+preserves inherited mapping keys. Build defaults and fingerprints stay unchanged.
 Default query profiles preserve managed context, while configuration contents remain
 current observations. R configuration helpers support merged active views; legacy
 isolated-layer semantics require explicit existing-function callbacks. Callback
@@ -1299,8 +1300,11 @@ the resolved order. Existing explicit empty selection remains empty.
 In development source, scripts, steps and hooks resolve `@scripts/` and
 `@scripts-<name>/` against declared source groups before matching includes
 or exclusions. Unknown script labels fail preflight even in exclusion-only
-lists. Directory roots stay literal and inside the project. Existing
-discovery and per-list ordering rules apply.
+lists. Directory roots stay literal and inside the project. Excluding an
+existing analysis directory removes every descendant, including hidden
+files. Each analysis include sorts matches by the UTF-8 bytes of the full
+relative path with `/` separators. Existing hook files match literally.
+A single `*` in a hook exclusion stays within a directory, as in an include.
 
 Independent documents below scripts-l1 go to the one docs destination's l1
 subfolder, retaining nested paths and renderer sidecars. Bare scripts retains

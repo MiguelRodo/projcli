@@ -4459,7 +4459,9 @@ captured-version/restoration checks remain intact; production guards are unchang
   before returning. Build defaults and fingerprints are unchanged.
 - **Evidence and limits.** `test_yml_queries` checks omission, explicit
   `{}`, aliased `[]`, `false`, missing selectors and invalid configurations.
-  `test_config_aliases` checks the existing alias rules. Differences in short
+  `test_strict_build_config` checks all four parameter aliases across layers
+  and rejects conflicting spellings in one file. A CLI probe confirmed that
+  an empty local mapping preserves a base `seed` of 42. Differences in short
   aliases, profile selection and YAML scalar interpretation remain separate.
   This change does not verify other platforms or frontend integrations.
 
@@ -6300,6 +6302,13 @@ main on 28 November, checked with the commits API), static source:
   preserve the damaged evidence, verify reuse of a valid list and deny
   VERSION creation after a successful DESCRIPTION update. A second injected
   failure checks the retained backup mode and original CRLF bytes on Linux.
+- **Ponytail review, round 2.** With one obsolete input and 32 sample
+  directories, the original Linux fixture counted three input directory
+  scans when the samples contained files and 35 when they were empty.
+  The installer now checks exact native spellings of existing parents
+  absent from the file inventory in one pass per containing directory.
+  `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
+  The revised scan counts await CI verification.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
@@ -7363,3 +7372,26 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   `nested/b` then `a` with CRLF. Its assertion expected LF. The test now
   compares the ordered lines, as the adjacent group fixture does.
   The Windows rerun is pending. This change affects only test evidence.
+
+## Sequential YAML review, round 2 (25 December 2026)
+
+- **Same.** [projr 0.27.0 sorts each script include by path bytes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L194-L227).
+  The shared resolver compares complete UTF-8 paths with `/` separators.
+  The common directory prefix leaves the relative order unchanged.
+  This puts `model-prep/run.py` before `model/run.py`. Explicit include
+  order and pipeline declaration order stay intact.
+- **CLI decisions.** Directory exclusions remove every descendant by path
+  prefix. Actual script globs retain the leading-dot rule. Hook globs
+  remain a CLI extension. Includes, exclusions and discovery escape
+  existing literal hook paths. A single star in a hook exclusion stays
+  within one directory, as it does for includes.
+- **Ponytail review.** Disposable plain-path fixtures on `bd73891` ran
+  hidden scratch code, selected `check1.py` for `check[1].py`, skipped
+  the nested hook and ran the model before preparation. The saved
+  label-aware ordering prototype reproduced the first three failures
+  with mapped paths. Its six paired native ordering traces matched.
+  Only the focused sort from `fce3968` carries over from that prototype.
+- **Pending.** The new `test_script_groups` cases exercise directory
+  exclusion, the two bracketed hook selections, discovery, shallow
+  exclusion and nested ordering. Formatting and diff checks are local.
+  This revision awaits integrated CI. No new native or release claim.

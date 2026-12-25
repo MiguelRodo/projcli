@@ -2009,27 +2009,38 @@ fn known_parents_do_not_each_rescan_all_siblings() {
         fs::write(folder.join("new/data"), "wanted").unwrap();
     }
     build(&root);
-    for i in 0..32 {
-        let folder = input.join(format!("sample-{i}"));
-        fs::rename(folder.join("new"), folder.join("old")).unwrap();
+    let shim = rename_fault::rename_fault(temporary.path());
+    for empty in [false, true] {
+        for i in 0..32 {
+            let folder = input.join(format!("sample-{i}"));
+            if empty {
+                fs::remove_dir_all(folder.join("new")).unwrap();
+                assert!(fs::read_dir(&folder).unwrap().next().is_none());
+            } else {
+                fs::rename(folder.join("new"), folder.join("old")).unwrap();
+            }
+        }
+        fs::write(input.join("obsolete"), "remove").unwrap();
+        let result = command(&root)
+            .args(["restore", "--destination", "local:arch", "--clear"])
+            .env("LD_PRELOAD", &shim)
+            .env("PROJ_TEST_COUNT_DIR", &input)
+            .output()
+            .unwrap();
+        let scans = String::from_utf8_lossy(&result.stderr)
+            .matches("opened watched directory")
+            .count();
+        success(result);
+        assert!(
+            (1..32).contains(&scans),
+            "{scans} root scans, empty={empty}"
+        );
+        assert!(!input.join("obsolete").exists());
+        assert_eq!(
+            fs::read(input.join("sample-31/new/data")).unwrap(),
+            b"wanted"
+        );
     }
-    fs::write(input.join("obsolete"), "remove").unwrap();
-    let result = command(&root)
-        .args(["restore", "--destination", "local:arch", "--clear"])
-        .env("LD_PRELOAD", rename_fault::rename_fault(temporary.path()))
-        .env("PROJ_TEST_COUNT_DIR", &input)
-        .output()
-        .unwrap();
-    let scans = String::from_utf8_lossy(&result.stderr)
-        .matches("opened watched directory")
-        .count();
-    success(result);
-    assert!((1..32).contains(&scans), "{scans} root scans");
-    assert!(!input.join("obsolete").exists());
-    assert_eq!(
-        fs::read(input.join("sample-31/new/data")).unwrap(),
-        b"wanted"
-    );
 }
 
 #[test]

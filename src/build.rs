@@ -2584,10 +2584,16 @@ fn resolve_hook_patterns(
             Some((directory, suffix)) => (directory.as_path(), suffix.as_str()),
             None => (project_root, value),
         };
+        let target = base.join(suffix);
+        if target.is_file() {
+            return Ok(glob::Pattern::escape(&crate::path_safety::tool_path_text(
+                &target,
+            )?));
+        }
         // A bracket match alone cannot stand in for a missing literal hook.
         if require_matches && include && !suffix.contains(['*', '?']) {
             anyhow::ensure!(
-                base.join(suffix).exists(),
+                target.exists(),
                 "Explicitly defined script or hook file '{value}' does not exist"
             );
         }
@@ -2628,11 +2634,16 @@ fn resolve_hook_patterns(
     }
 
     // Preserve first-match order while excluding and deduplicating selected files.
+    // glob() always matches one component per star. Use the same rule for exclusions.
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
     let mut final_files = Vec::new();
     for file in matched_files {
         if !excludes
             .iter()
-            .any(|pattern| pattern.matches_path(file.as_std_path()))
+            .any(|pattern| pattern.matches_path_with(file.as_std_path(), options))
             && !final_files.contains(&file)
         {
             final_files.push(file);

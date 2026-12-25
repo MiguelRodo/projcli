@@ -248,8 +248,9 @@ The `_projr.yml` file supports a top-level `parameters` block for arbitrary nest
 The configuration engine also supports several aliases for this block: `parameter`, `params`, and `param`. However, **multiple alias conflicts within the same configuration file are structurally rejected during validation** to prevent mapping confusion.
 
 In development source, [`proj yml parameter`](cli/yml.qmd) returns JSON
-`null` when no selected layer defines the block. An explicit empty mapping
-or sequence remains `{}` or `[]`, respectively.
+`null` when no selected layer defines the block. If the merged value is an empty
+mapping or sequence, the query returns `{}` or `[]`, respectively.
+Setting `parameters: {}` in a local override preserves inherited mapping keys.
 
 ## Remotes Configuration
 
@@ -523,6 +524,11 @@ build:
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
   a reference inside another pipeline fails before hooks.
+- Script entries keep their listed order. Within each script glob or directory,
+  development source sorts the full relative paths by UTF-8 bytes, using
+  `/` between folders. For example, `analysis/*/run.R` selects
+  `analysis/model-prep/run.R` before `analysis/model/run.R` because
+  `-` sorts before `/`. This also applies to `scripts` lists.
 - Repeat a literal path to run that script again. Overlapping globs share
   matches across the outer list, even across pipeline references.
   For example, `['a*.R', a.R, a.R]` runs `a.R` twice. Each pipeline
@@ -1534,6 +1540,13 @@ including `'!@scripts-l1/**/draft-*'`. Use `@scripts` for the unsuffixed
 group. A referenced script label must be declared even in an exclusion.
 Keep the group inside the project and use relative paths without `..`.
 Declaring a group alone leaves automatic discovery unchanged.
+
+Excluding an existing directory such as `'!@scripts-l1/draft'` removes
+all scripts below it, including hidden files. For actual script globs,
+a wildcard skips a leading dot. Hook lists treat an existing filename
+such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
+To keep only nested Python hooks, use
+`pre: ['@scripts-l1/**/*.py', '!@scripts-l1/*.py']`.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.
 Patterns are project-relative, independent of the caller's working directory.
