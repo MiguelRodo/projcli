@@ -1463,8 +1463,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   private staging, verified against the remote's snapshot. Under `cue:
   if-empty`, folders with files are left alone without network access; a pinned
   exact version already in place (per the fetch record) needs none either. The
-  fetched inputs are installed just before start hooks and are not rolled back
-  if the build later fails (projr). They are the build's recorded inputs.
+  development CLI excludes records with a non-null projr `selection` or
+  `receiver` from whole-label pin reuse and skips sync deletions when
+  expanding such a fetch. The fetched inputs are installed just before
+  start hooks and are not rolled back if the build later fails (projr).
+  They are the build's recorded inputs.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   digests). A file the fetch would overwrite or delete that differs from the last

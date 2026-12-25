@@ -1082,6 +1082,19 @@ causes and data-preservation checks over cosmetic rewriting.
   recovery. The fixture checks restored data, unchanged manifest bytes and
   an offline repeat. Post-fix tests and native parity for this split with
   projr 0.27.0 at the pin above remain unverified.
+- **Ponytail review, round 7.** In CI run `159987528677`, both partial archive
+  records in `test_source` incorrectly returned `pinned` without fetching
+  `sub/notes.txt`. CI run `159994109388` reproduced both failures and
+  confirmed that `sync-diff` with `--conflict remote` deleted `local.csv`
+  while expanding a restricted receiver. The full tagged record worked
+  offline in both runs. Review found that both pin checks and the sync
+  deletion plan need the same restriction, so the reader records it once.
+  Following the projr 0.27.0 pin above (`R/source-select.R:204–211` and
+  `R/source.R:629–640,1241–1250,1564–1577`), a non-null `selection` or
+  `receiver` rules out whole-label pin reuse and sync deletions for this
+  fetch. Keep per-file evidence for conflict checks. The `if-empty` cue
+  still checks local presence. This change adds no selection syntax or
+  producer identity checks. Post-fix verification awaits CI.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

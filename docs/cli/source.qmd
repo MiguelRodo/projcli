@@ -64,6 +64,13 @@ With `content: {raw-survey: output}`, `--label raw-survey` fetches the producerâ
 An exact-version pin can run offline when the record also matches the producer
 label and local bytes. Older records without `from` refer to the local label.
 
+In development source, a projr fetch record with a non-null `selection` or
+`receiver` describes a restricted fetch. When fetching the whole label, the
+CLI checks the source even if every recorded file matches. For that fetch,
+`sync-diff` and `sync-purge` keep local files absent from the source.
+Recorded digests still identify edits. The `if-empty` cue still leaves
+nonempty folders alone.
+
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
 differs from the record, or that the record does not list, is a local change.

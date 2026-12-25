@@ -339,6 +339,8 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 /// projr's fetch record, `.projr/source/<label>.json` (Git-ignored).
 #[derive(Default)]
 struct Record {
+    /// A restricted projr fetch can identify edits but cannot establish whole-label coverage.
+    partial: bool,
     from: Option<String>,
     remote: Option<String>,
     version: Option<String>,
@@ -377,6 +379,7 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(_) => anyhow::bail!(invalid()),
     };
     Ok(Record {
+        partial: !value["selection"].is_null() || !value["receiver"].is_null(),
         from: match value.get("from") {
             Some(Value::String(from)) => Some(from.clone()),
             None | Some(Value::Null) => None,
@@ -683,7 +686,8 @@ fn plan_remote(
                     current = false;
                     continue;
                 };
-                current &= record.from.is_none()
+                current &= !record.partial
+                    && record.from.is_none()
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
                     && same_selection(
@@ -730,7 +734,8 @@ fn plan_remote(
                 current = false;
                 break;
             };
-            current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
+            current &= !record.partial
+                && record.from.as_deref().unwrap_or(label) == target.producer_label(label)
                 && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
                 && local_files(context, label, files)? == *files;
@@ -988,7 +993,7 @@ fn plan_label(
         changed
     };
     // sync-purge behaves as sync-diff: the resulting files are the same (projr).
-    let mut delete: Vec<String> = if settings.strategy.starts_with("sync-") {
+    let mut delete: Vec<String> = if !record.partial && settings.strategy.starts_with("sync-") {
         local
             .iter()
             .filter(|(name, _)| !remote_map.contains_key(name.as_str()))
