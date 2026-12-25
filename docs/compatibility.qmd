@@ -63,6 +63,17 @@ claim one.
   resolved directory before that skip and shares Git escaping. Lifecycle
   timing is unchanged. Post-fix CI and native comparison remain unverified.
 
+- **Review round 4, new Unix regression.** In remote run 1072 at `78e681ea`,
+  `targeted_ignore_resolves_checkout_alias_but_skips_external_directories`
+  failed because Git did not ignore `real/inputs/sample.csv` when the raw
+  directory was configured as `linked/inputs`. This extends the pinned
+  checkout alias case above. **Ponytail review (static)** traced the omission to skipping
+  resolution for paths spelled inside the checkout. Both writers now resolve
+  every directory before checking the project boundary. The shared resolver
+  also removes `.`, so the separate filter was redundant. The test checks
+  Git matching, R patterns and external directory omission. Post-fix execution
+  and direct projr comparison for this case remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)

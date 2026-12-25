@@ -111,16 +111,9 @@ pub(crate) fn update_ignores_for_generated(
         let scripts = crate::script_selection::is_scripts(label);
         let should_git = git.unwrap_or(!data && !scripts);
         let anchored = project_root.join(&path);
-        let directory = if !anchored.starts_with(project_root)
-            || path
-                .components()
-                .any(|part| part == camino::Utf8Component::ParentDir)
-        {
-            let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
-            camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?
-        } else {
-            anchored
-        };
+        let resolved = crate::path_safety::resolve_path(anchored.as_std_path(), false)?;
+        let directory =
+            camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?;
         let Ok(relative) = directory.strip_prefix(project_root) else {
             continue;
         };
@@ -149,11 +142,7 @@ pub(crate) fn update_ignores_for_generated(
         if !should_git && !should_rbuild {
             continue;
         }
-        let path_str = relative
-            .iter()
-            .filter(|part| *part != ".")
-            .collect::<Vec<_>>()
-            .join("/");
+        let path_str = relative.iter().collect::<Vec<_>>().join("/");
         // A root-only mapping must never produce a catch-all Git rule.
         if path_str.is_empty() {
             continue;
