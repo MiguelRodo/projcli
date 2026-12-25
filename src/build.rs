@@ -2567,7 +2567,7 @@ fn resolve_hook_patterns(
         }
     }
 
-    let glob_pattern = |value: &str, include: bool| {
+    let glob_pattern = |value: &str, include: bool| -> anyhow::Result<String> {
         let reference =
             crate::script_selection::directory_reference(project_root, config, value, false)?;
         let (base, suffix) = match &reference {
@@ -2575,19 +2575,28 @@ fn resolve_hook_patterns(
             None => (project_root, value),
         };
         let target = base.join(suffix);
-        if target.is_file() {
-            return Ok(glob::Pattern::escape(&crate::path_safety::tool_path_text(
-                &target,
-            )?));
+        let pattern = if target.is_file() {
+            glob::Pattern::escape(&crate::path_safety::tool_path_text(&target)?)
+        } else {
+            // A bracket match alone cannot stand in for a missing literal hook.
+            if require_matches && include && !suffix.contains(['*', '?']) {
+                anyhow::ensure!(
+                    target.exists(),
+                    "Explicitly defined script or hook file '{value}' does not exist"
+                );
+            }
+            script_glob_pattern(base, suffix)?
+        };
+        // Compare the same path spelling as glob(), retaining directory-only patterns.
+        let mut normalized: camino::Utf8PathBuf =
+            camino::Utf8Path::new(&pattern).components().collect();
+        if matches!(
+            pattern.rsplit(std::path::is_separator).next(),
+            Some("" | ".")
+        ) {
+            normalized.push("");
         }
-        // A bracket match alone cannot stand in for a missing literal hook.
-        if require_matches && include && !suffix.contains(['*', '?']) {
-            anyhow::ensure!(
-                target.exists(),
-                "Explicitly defined script or hook file '{value}' does not exist"
-            );
-        }
-        script_glob_pattern(base, suffix)
+        Ok(normalized.into_string())
     };
     // Validate every exclusion before enumeration, including exclusion-only lists.
     let excludes = excludes

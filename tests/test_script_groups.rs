@@ -471,6 +471,13 @@ fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
         ("['@scripts/check[1].py']", "a"),
         ("['@scripts/check*.py', '!@scripts/check[1].py']", "skip"),
         ("['@scripts/**/*.py', '!@scripts/*.py']", "nested/b"),
+        ("['@scripts/*.py', '!./source with spaces/check1.py']", "a"),
+        ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
+        ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
+        (
+            "['@scripts/check1.py', '!./source with spaces/check1.py/']",
+            "skip",
+        ),
     ] {
         let temp = fixture("[]");
         let root = temp.path();
