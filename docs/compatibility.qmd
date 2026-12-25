@@ -400,11 +400,15 @@ claim one.
   `retry_archive_` failures in `tests/test_real_git_publication.rs` with a
   local bare upstream. The cases cover a completed archive followed by a
   locked latest destination, a newer publication from another checkout and
-  missing original evidence. Review found that two permission tests and the
-  Git conversion fixture blocked the new preflight claim. They now allow
-  preflight and still block installation. The missing-evidence case also
-  checks a new empty variant before retrying the unchanged destination.
-- **Unverified.** Post-fix CI, comparative R execution and GitHub retry
+  missing original evidence. CI run 1067 on `85ece078` passed all three,
+  including refusal of a new empty variant before a successful retry.
+  Two Unix permission tests failed before the push. Their pre-created
+  `.projr` made an unversioned destination nonempty. The fixtures now
+  leave it empty for preflight, remove write permission during analysis
+  and restore the original mode after the build. The Git conversion fixture
+  likewise takes its competing claim during analysis. Archive validation
+  remains unchanged.
+- **Unverified.** The revised permission fixtures, comparative R execution and GitHub retry
   remain separate. Completed sends rely on metadata, without rehashing data.
 
 ## Local latest publication retry (projr 0.27.0)

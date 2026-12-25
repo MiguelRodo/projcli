@@ -367,6 +367,23 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         delivery
     }
 
+    /// Leave an empty archive writable for preflight, then deny the post-push send.
+    #[cfg(unix)]
+    fn build_with_read_only_delivery(&self, content: &str) -> (PathBuf, Output) {
+        let script = self.root.join("analysis.py");
+        let analysis = fs::read_to_string(&script).unwrap();
+        fs::write(
+            &script,
+            analysis + "\n(Path(__file__).resolve().parents[1] / 'delivery').chmod(0o555)\n",
+        )
+        .unwrap();
+        let delivery = self.with_local_content(content);
+        let permissions = fs::metadata(&delivery).unwrap().permissions();
+        let result = self.build(false);
+        fs::set_permissions(&delivery, permissions).unwrap();
+        (delivery, result)
+    }
+
     /// Runs `proj publish retry`.
     fn retry(&self) -> Output {
         self.command(env!("CARGO_BIN_EXE_proj"))
@@ -3781,14 +3798,8 @@ fn retry_latest_requires_original_history_even_if_the_tables_are_absent() {
 #[cfg(unix)]
 #[test]
 fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
-    let delivery = fixture.with_local_destination();
-    // Permit the preflight writer claim but block installation after the push.
-    fs::create_dir(delivery.join(".projr")).unwrap();
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
-    let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    let (delivery, result) = fixture.build_with_read_only_delivery("[output]");
     assert!(!result.status.success());
     let diagnostic = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -4105,14 +4116,8 @@ fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_proj
 #[cfg(unix)]
 #[test]
 fn a_retry_resends_the_frozen_code_archive() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
-    let delivery = fixture.with_local_content("[output, code]");
-    // Permit the preflight writer claim but block installation after the push.
-    fs::create_dir(delivery.join(".projr")).unwrap();
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
-    let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    let (delivery, result) = fixture.build_with_read_only_delivery("[output, code]");
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
     let expected = code_archive(&fixture, &build);
