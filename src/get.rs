@@ -1324,19 +1324,33 @@ pub(crate) struct BuildlogEntry<'a> {
 
 /// Track Markdown fences without discarding the body of a YAML block.
 fn outside_fences() -> impl FnMut(&str) -> bool {
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<(char, usize, usize)> = None;
     move |line| {
-        let text = line.trim_start_matches(' ');
-        if line.len() - text.len() <= 3
+        let mut text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        let mut max_indent = fence.map_or(3, |(_, _, limit)| limit);
+        if fence.is_none()
+            && indent <= 3
+            && let Some((bullet, rest)) = text.split_once([' ', '\t'])
+            && (matches!(bullet, "-" | "*" | "+")
+                || bullet.strip_suffix(['.', ')']).is_some_and(|n| {
+                    (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                }))
+        {
+            // Closing fences can be indented relative to the list item's content.
+            text = rest.trim_start_matches([' ', '\t']);
+            max_indent += line.len() - text.len();
+        }
+        if indent <= max_indent
             && let Some(marker @ ('`' | '~')) = text.chars().next()
         {
             let length = text.chars().take_while(|c| *c == marker).count();
             if length >= 3 {
                 match fence {
                     None if marker != '`' || !text[length..].contains('`') => {
-                        fence = Some((marker, length))
+                        fence = Some((marker, length, max_indent))
                     }
-                    Some((open, n))
+                    Some((open, n, _))
                         if open == marker && length >= n && text[length..].trim().is_empty() =>
                     {
                         fence = None

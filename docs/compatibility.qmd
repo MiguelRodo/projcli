@@ -7292,6 +7292,29 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   The test now covers a native Windows separator and reports the selection
   and CLI output if the marker is missing. Windows confirmation is pending.
 
+## Sequential YAML review, round 5 (25 December 2026)
+
+- **Same selection intent.** [projr 0.27.0 records the step list](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  A fenced example opened by a bullet or numbered list item must leave
+  the following Pipeline section visible, including an empty selection.
+- **New in projcli.** Startup and replay resolve the same active hook
+  lists. Even when only the preview uses steps, an exclusion cannot hide
+  an active hook from startup protection. Ordered builds bind pre and post
+  hook sequences separately from analysis. Replay checks these when recorded.
+  This compares startup selections. Production still resolves hooks at
+  their execution points.
+- **Ponytail review.** Test commit `73dc33a` on combined source `37f094e`
+  reproduced all three failures in Actions job `159949588387`. A successful
+  build deleted the start hook. Losing a local literal exclusion in a clone
+  let replay run analysis without its pre hook. A list example hid recorded
+  empty steps and allowed an early hook. The same Windows file may have
+  an ordinary drive path from globbing and a verbatim project root. The
+  digest now accepts both root spellings to keep hook names checkout-relative.
+- **Pending.** The regressions in `test_pipelines` and
+  `test_real_git_publication` also cover separate `both` and `post` hooks and
+  a numbered list. Only formatting and diff checks ran locally. Runtime
+  confirmation of the corrections remains pending.
+
 ## One-off sequential CLI steps in development source (25 December 2026)
 
 - **Same as projr 0.27.0.** A one-off sequence takes precedence over the
@@ -7330,6 +7353,14 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   with exit code 2. The one-off selection tests and paired native comparisons
   need rerunning on this branch. Frontend adapters, live providers and
   installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
 
 ## Offline build selection in development source (25 December 2026)
 
@@ -7346,9 +7377,11 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   keep their positions.
 - **Ponytail review.** Full configuration preflight can inspect a configured
   R executable and read publication stores. The selection query stops short
-  of those checks. Combined startup hooks also lose phase counts, so the
-  query shares replay's phase matcher and retains the build's separate
-  startup validation.
+  of those checks. The merged startup resolver now returns both the
+  protected inventory and each phase's selections. Inspection uses these
+  directly, removing a duplicate matcher. The new
+  `build_plan_rejects_a_legacy_exclusion_that_hides_an_active_hook` case
+  checks the same cross-phase rejection as production before execution.
 - **Unverified.** The baseline CLI rejected all four configured and starter
   queries across both modes. New cases in `test_readonly_queries` compare
   file snapshots, test selection, overrides and redaction, and compare a

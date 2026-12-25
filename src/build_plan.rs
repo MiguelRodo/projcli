@@ -47,10 +47,9 @@ pub fn inspect(
         quarto,
         bookdown,
     )?;
-    let hooks = build::startup_hooks(root, &plan, &config)?;
+    let hooks = build::startup_hooks(root, &plan.hooks, &config)?;
     documents(quarto, bookdown, plan.scripts.is_none(), &files, None)?;
-    validate_files(&files, &hooks)?;
-    let (pre, post) = phase_hooks(root, &plan, &config)?;
+    validate_files(&files, &hooks.protected)?;
     let names = |paths: &[Utf8PathBuf]| {
         paths
             .iter()
@@ -63,7 +62,7 @@ pub fn inspect(
         "mode": if dev { "dev" } else { "build" },
         "profiles": profiles,
         "steps": names(&files),
-        "hooks": { "pre": names(&pre), "post": names(&post) },
+        "hooks": { "pre": names(&hooks.pre), "post": names(&hooks.post) },
         "deferred": ["native_projects", "paths", "versions", "clearing", "tools",
             "inputs", "git", "recovery", "publication"]
     }))
@@ -205,23 +204,4 @@ pub(crate) fn validate_files(files: &[Utf8PathBuf], resolved_hooks: &[Utf8PathBu
     }
 
     Ok(())
-}
-
-/// Match each phase separately. Legacy both hooks run after the phase's own list.
-pub(crate) fn phase_hooks(
-    root: &Utf8Path,
-    plan: &Plan,
-    cfg: &ValidatedConfig,
-) -> Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
-    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
-        let mut files = Vec::new();
-        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
-            files.extend(build::resolve_explicit_scripts(root, stage, cfg)?);
-        }
-        Ok(files)
-    };
-    Ok((
-        stage_hooks(&plan.hooks.pre)?,
-        stage_hooks(&plan.hooks.post)?,
-    ))
 }

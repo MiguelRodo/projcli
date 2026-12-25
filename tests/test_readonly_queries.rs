@@ -325,6 +325,19 @@ dev: {hooks: {pre: preview.py}}
 }
 
 #[test]
+fn build_plan_rejects_a_legacy_exclusion_that_hides_an_active_hook() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("start.py"), "pass\n").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "build: {scripts: [], hooks: {pre: start.py, post: '!start.py'}}\n",
+    )
+    .unwrap();
+    inspect_build(root, &[], false);
+}
+
+#[test]
 fn build_plan_matches_an_executed_preview() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();

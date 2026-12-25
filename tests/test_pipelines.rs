@@ -369,3 +369,28 @@ fn invalid_one_off_steps_never_start_hooks() {
         assert!(order(&root).is_empty(), "{args:?}");
     }
 }
+
+#[test]
+fn preview_only_steps_cannot_hide_a_production_hook_from_output_protection() {
+    for phase in ["pre", "both"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories: {{output: {{path: released}}}}\ndev: {{steps: []}}\nbuild: {{git: false, clear-output: pre, hooks: {{{phase}: released/start.py, post: '!released/start.py'}}}}\n"
+        )).unwrap();
+        fs::write(root.join("analysis.py"), "pass\n").unwrap();
+        fs::create_dir(root.join("released")).unwrap();
+        let hook = root.join("released/start.py");
+        let original = "with open('order.txt', 'a') as f: f.write('start')\n";
+        fs::write(&hook, original).unwrap();
+        let result = build(root, &["build"]);
+        assert!(
+            !result.status.success()
+                && order(root).is_empty()
+                && fs::read_to_string(&hook).as_deref().ok() == Some(original),
+            "{phase}: {result:?}, calls {:?}, hook exists {}",
+            order(root),
+            hook.exists()
+        );
+    }
+}

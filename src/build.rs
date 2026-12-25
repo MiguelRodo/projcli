@@ -474,7 +474,7 @@ pub fn build_project_with_policies(
         }
 
         // Upfront check for hooks
-        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &config)?;
+        let resolved_hooks = startup_hooks(project_root, &hooks_config, &config)?;
 
         let crate::build_plan::Documents {
             project_engine,
@@ -517,9 +517,9 @@ pub fn build_project_with_policies(
                 .get_path(project_root, "docs")
                 .context("Document rendering requires a declared docs directory")?;
         }
-        crate::build_plan::validate_files(&resolved_files, &resolved_hooks)?;
+        crate::build_plan::validate_files(&resolved_files, &resolved_hooks.protected)?;
         let mut validation_files = resolved_files.clone();
-        validation_files.extend(resolved_hooks.clone());
+        validation_files.extend(resolved_hooks.protected.iter().cloned());
         for file in &validation_files {
             if file.extension() == Some("qmd") {
                 validate_quarto_input(project_root, file)?;
@@ -966,7 +966,7 @@ pub fn build_project_with_policies(
                     pipeline_plan
                         .step_pipelines
                         .as_ref()
-                        .map(|_| (project_root, resolved_files.as_slice())),
+                        .map(|_| (project_root, resolved_files.as_slice(), &resolved_hooks)),
                     analysis_configuration,
                 ),
             );
@@ -2419,31 +2419,48 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
 }
 
-/// Keep the existing startup inventory order. For steps, reject a cross-phase
-/// exclusion that would hide an executable hook from managed path protection.
+/// The historical combined source inventory and each phase's active hooks.
+pub(crate) struct StartupHooks {
+    pub(crate) protected: Vec<camino::Utf8PathBuf>,
+    pub(crate) pre: Vec<camino::Utf8PathBuf>,
+    pub(crate) post: Vec<camino::Utf8PathBuf>,
+}
+
+/// Keep the original startup inventory order and reject exclusions that hide
+/// an executable hook from managed path protection.
 pub(crate) fn startup_hooks(
     root: &camino::Utf8Path,
-    plan: &crate::pipeline::Plan,
+    hooks: &crate::yml::HooksConfig,
     config: &crate::yml::ValidatedConfig,
-) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
-    let entries = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
+) -> anyhow::Result<StartupHooks> {
+    let entries = [&hooks.pre, &hooks.post, &hooks.both]
         .into_iter()
         .flatten()
         .flatten()
         .cloned()
         .collect::<Vec<_>>();
     let protected = resolve_explicit_scripts(root, &entries, config)?;
-    if plan.step_pipelines.is_some() && entries.iter().any(|entry| entry.starts_with('!')) {
-        for phase in [&plan.hooks.pre, &plan.hooks.post].into_iter().flatten() {
-            for path in resolve_explicit_scripts(root, phase, config)? {
-                anyhow::ensure!(
-                    protected.contains(&path),
-                    "Hook exclusion hides an active hook from startup checks: {path}"
-                );
-            }
+    let resolve = |entries: &Option<Vec<String>>| {
+        resolve_explicit_scripts(root, entries.as_deref().unwrap_or_default(), config)
+    };
+    let mut pre = resolve(&hooks.pre)?;
+    let mut post = resolve(&hooks.post)?;
+    let both = resolve(&hooks.both)?;
+    if entries.iter().any(|entry| entry.starts_with('!')) {
+        for path in pre.iter().chain(&post).chain(&both) {
+            anyhow::ensure!(
+                protected.contains(path),
+                "Hook exclusion hides an active hook from startup checks: {path}"
+            );
         }
     }
-    Ok(protected)
+    pre.extend_from_slice(&both);
+    post.extend(both);
+    Ok(StartupHooks {
+        protected,
+        pre,
+        post,
+    })
 }
 
 /// Resolve hook files with the active configuration and require a match for each include.
