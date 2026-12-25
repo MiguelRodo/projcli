@@ -104,6 +104,8 @@ pub(crate) struct ConfigurationEvidence {
     policy: serde_json::Value,
     policy_blake3: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ordered_scripts_blake3: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     effective: Option<crate::config_evidence::Fingerprint>,
 }
 
@@ -114,8 +116,20 @@ impl ConfigurationEvidence {
         execution: crate::build::ExecutionDirectory,
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
+        ordered_scripts: Option<(&Utf8Path, &[Utf8PathBuf])>,
         analysis: Option<crate::config_evidence::Fingerprint>,
     ) -> Self {
+        // The source inventory observes each file once. Bind every occurrence
+        // separately, without storing paths or growing the record with repeats.
+        let ordered_scripts_blake3 = ordered_scripts.map(|(root, scripts)| {
+            let mut digest = blake3::Hasher::new();
+            for script in scripts {
+                let name = script.strip_prefix(root).unwrap_or(script).as_str();
+                digest.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
+                digest.update(&[0]);
+            }
+            digest.finalize().to_hex().to_string()
+        });
         let policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
@@ -136,6 +150,7 @@ impl ConfigurationEvidence {
             effective: analysis.map(|value| value.bind_policy(&policy_blake3)),
             policy,
             policy_blake3,
+            ordered_scripts_blake3,
         }
     }
 }
@@ -224,23 +239,6 @@ fn observe(
     evidence
 }
 
-/// Return the project-relative source name when safe to report, and whether it is external.
-pub(crate) fn source_name(root: &Utf8Path, path: &Utf8Path) -> (Option<String>, bool) {
-    let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
-    let relative = identity
-        .as_ref()
-        .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
-        .and_then(|path| path.to_str())
-        .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
-    let outside = relative.is_none();
-    (relative.filter(|name| reportable_name(name)), outside)
-}
-
-/// Apply the same redaction to directory labels and project-relative paths.
-pub(crate) fn reportable_name(name: &str) -> bool {
-    name.len() <= 256 && !name.contains([':', '@', '?', '#']) && !name.chars().any(char::is_control)
-}
-
 fn observe_sources(
     root: &Utf8Path,
     sources: &[Utf8PathBuf],
@@ -257,7 +255,18 @@ fn observe_sources(
             omitted += 1;
             continue;
         }
-        let (safe_name, outside) = source_name(root, path);
+        let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
+        let relative = identity
+            .as_ref()
+            .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
+            .and_then(|path| path.to_str())
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+        let outside = relative.is_none();
+        let safe_name = relative.filter(|name| {
+            name.len() <= 256
+                && !name.contains([':', '@', '?', '#'])
+                && !name.chars().any(char::is_control)
+        });
         let name_redacted = safe_name.is_none();
         let name = safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
         selected_sources.push(observe(path, name, outside, name_redacted, budget));
@@ -369,6 +378,8 @@ impl Snapshot {
         anyhow::ensure!(
             self.selected_sources == selected
                 && self.selected_sources_omitted == omitted
+                && (self.configuration.ordered_scripts_blake3.is_none()
+                    || self.configuration.ordered_scripts_blake3 == policy.ordered_scripts_blake3)
                 && !self.implicit_renderer_project,
             "Selected scripts or hooks differ from the recorded startup evidence"
         );

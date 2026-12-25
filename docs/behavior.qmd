@@ -62,7 +62,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   add their hooks after outer hooks, once per identical entry per phase. Each pipeline
   expands once in place. Each list retains repeated literal scripts, shares
   glob matches across references and applies its own exclusions. Production
-  startup evidence binds `build.steps` when present. Only steps active in
+  startup evidence binds `build.steps` and the resolved script order, including
+  repeats. Same-commit replay checks that order before hooks when the record
+  includes it. Only steps active in
   the selected mode trigger this hook merge. Keep legacy and ordered
   YAML selectors separate. A one-off `--steps` JSON array replaces the whole
   selection in either mode. In ordered projects `--pipeline` is shorthand for
@@ -311,20 +313,6 @@ See [machine interface](machine.qmd) for supported shapes and limits. This is a
 transport boundary over existing anyhow errors, not a second domain-error overhaul.
 
 
-## Offline build selection (development source)
-
-[`proj build-plan`](cli/build.qmd#offline-build-plan) reports production
-selection by default and preview selection with `--dev`. It uses the build
-profile and layer precedence, an in-memory starter when necessary, and
-the same pipeline, script and hook matchers. The list is a snapshot of
-local files before native project inspection. The query shares the build's
-version seed and bump, cache selection, output mappings and clearing policy.
-Invalid version metadata blocks the proposal while keeping selected files
-visible. Native inspection, write checks, version changes and distribution
-remain deferred. Inspection
-takes no claim, grants no approval, writes nothing and starts no external
-tools or user code. The query does not change the build lifecycle.
-
 ## Captured run inputs (first path-contract slice)
 
 Current source selects projr profiles before loading named layers or environment
@@ -344,26 +332,15 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named layers can set only `quarto` under `profile`. They cannot select
-projr profiles. `profile.renv` remains unsupported. Quarto selection takes
-the first non-null field in local, active profiles (including always layers)
-and base order. An empty list clears it. Replay uses the recorded active
-order for the checkout. Projcli reads `_environment.local` before selecting
-environment files once. Inherited values take priority, except that a file
-can fill an empty `QUARTO_PROFILE`. The
-comma-separated `QUARTO_PROFILE` takes precedence over `profile.quarto`
-when nonempty. Whitespace alone overrides YAML and reaches Quarto unchanged
-but selects no Quarto environment files.
-Quarto names (including `local` and `default`) select `_environment-<profile>`
-files before the projr names and never select projr layers. A profile file
-or the final `_environment` may fill an unset or empty `QUARTO_PROFILE` for
-rendering without reselecting files. When projcli loads `_environment`,
+Named profile files cannot set `profile`. QUARTO_PROFILE no longer selects
+projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
+files before the projr profiles, as in projr. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API
 destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,
 `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
 `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION`, `PROJR_BUILD_*`), as in projr
 0.16.0; Quarto's own loading of these files for the code it renders is unchanged. The key's `quarto` entry is frozen into the run context when
-QUARTO_PROFILE is unset or empty and passed to every Quarto command (not to scripts or hooks),
+QUARTO_PROFILE is unset and passed to every Quarto command (not to scripts or hooks),
 with `--output-dir` for project renders whenever a Quarto profile applies.
 The private per-run PROJ_RUN_CONTEXT snapshot carries only root, effective profiles,
 validated final directory mappings, active version and mode. Child path/version
@@ -597,7 +574,19 @@ The production inventory uses projr 0.6+'s directory manifest store
 the earlier projcli root manifest.csv; a projr-written root manifest.csv is
 imported once and left unchanged. It is independent of CAS. Preserve the
 four-column row semantics (label, fn, version, MD5 hash) and production
-pre/post/history semantics. This does not decide attempt identity, sealing, retention,
+pre/post/history semantics. Before staging source downloads or creating the
+private run context or recovery backup, every build checks its include sources
+and reserved destinations. The system temporary directory cannot be at or
+below any of these paths. The shared source planner also checks every selected
+fetch destination before creating its download workspace, even for unhashed
+inputs. This keeps private downloads out of local file checks such as `if-empty`.
+Previews and builds with output disabled use staged managed outputs and docs
+and configured raw inputs. Production also checks sources selected for
+inventory, staged output promotion or CAS/Xet publication. Output-enabled
+production builds check active ordinary local destination roots too, since a
+catalogue can record existing files even when no payload changes. Include and publication sources can participate even
+when hashing is disabled. Temporary files from
+other sources still count as ordinary data. This does not decide attempt identity, sealing, retention,
 remote-only discovery or Git policy. The local candidate and bounded deviations
 are in [storage design](storage-design.qmd#compatible-csv-inventory).
 CAS is an additional remote structure alongside latest and ordinary archive,
@@ -717,7 +706,10 @@ manifest rows go only to that copy and the destination, never to the project's
 selected remotes that declare none. Only ordinary local destinations accept
 these items so far; GitHub, CAS, Xet and `manifest`-field destinations refuse
 them before hooks, as do committing builds that send before their commit and
-builds without the commit `code` needs. A retry checks the
+builds without the commit `code` needs. When commits are disabled, generated
+`package` uses the live project as its source. Before hooks, projcli rejects a
+system temporary directory at or under that root to keep recovery files out
+of the package source. A retry checks the
 frozen artifacts against the copied manifest rows instead of the commit.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
@@ -1448,6 +1440,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   be moved back is kept and its path reported. A destination that changes during
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
+- In development source, restore retains displaced files until it records
+  recovered snapshots and finishes any required VERSION and DESCRIPTION
+  writes. A metadata error triggers rollback of the metadata and all changed
+  labels. Manifest rollback targets the affected indexes, newly created
+  file lists and any changes to FORMAT or .gitattributes. Existing directories
+  and unrelated files stay in place, including during legacy import.
+  Index inspection errors stop import. The writer reuses an existing
+  immutable list only when its bytes match the encoded snapshot.
+  Recovery folders request mode 0700 on Unix.
+  Cleanup runs separately after installation. A cleanup failure leaves
+  the completed install in place and warns about the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.

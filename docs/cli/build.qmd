@@ -24,67 +24,6 @@ scratch script. An excluded directory also skips its hidden files.
 Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
 Unknown script labels stop the build before hooks.
 
-## Offline build plan
-
-In development source, run `proj build-plan` to see which files a production
-build selects. Add `--dev` for the selection used by `proj build-dev`.
-Only the build commands run the files.
-
-```bash
-proj build-plan
-proj build-plan --minor
-proj build-plan --dev --profile fast
-proj build-plan --steps '[]'
-proj build-plan --pipeline 'model-*'
-```
-
-The last example requires a matching pipeline. `--profile`, `--steps` and
-`--pipeline` follow the build rules below. Choose at most one of `--steps`
-and `--pipeline`. An empty array keeps the outer hooks. An invalid selector
-or an unmatched include fails the query.
-
-The JSON object gives the resolved `root`, `mode` (`build` or `dev`), active
-projr `profiles`, ordered `steps`, and `hooks.pre` and `hooks.post`. Paths
-are project-relative with slash separators. Each repeated run has its own
-entry. External paths and names withheld by the startup evidence rules
-appear as `null`. If `starter` is true, the query used starter directories
-in memory without writing configuration or ignore files.
-
-`current` comes from VERSION, falling back to DESCRIPTION when VERSION is
-absent. `proposed` is the version scripts would see. Production accepts one
-of `--major`, `--minor` and `--patch` (default). None combines with `--dev`.
-When neither file supplies a version, `current` is null. The CLI seeds
-`v0.0.1`, so a patch build proposes `v0.0.2` and a preview proposes
-`v0.0.1.1` with unversioned staging under `.projr/dev`.
-
-`staging` gives the run directory. A selected cache (`projr: true`) moves
-the base from `.projr` to `<cache>/projr`. A preview at `v1.2.3.4` uses
-the directory name `v1.2.3-4`. Each entry in `directories` gives the
-declared output or docs `label`, its `staging` and `final` mappings and
-its `clear_output` decision. Mappings remain visible even when nothing
-will be copied. External, parent-traversing and redacted paths appear as null.
-
-`clear_output` reports ordinary final output clearing (`pre`, `post` or
-`none`) using settings, the resolved build environment and build configuration.
-Previews, disabled outputs and empty analysis skip it. Curated package data
-is preserved. Fresh document replacement is separate. If only native Quarto
-inspection can establish whether any work survives exclusions, a pending
-clear decision appears as null.
-
-Check `blocked` even if the query succeeds. `version_metadata` means the
-version source could not be read or parsed. `version_overflow` means the
-bump cannot be represented. Both leave the proposed version and all staging
-paths null. `environment` and `clear_policy` leave the clearing decision
-unresolved. An empty list gives no guarantee that preflight will pass.
-
-Read `deferred` before interpreting an empty list. A Quarto or Bookdown
-project can render even when no top-level scripts appear. Explicit chapters
-appear in selection order and may render together. Native project inspection,
-path checks for writes, version changes, actual clearing, tools, inputs, Git, recovery
-and publication wait for a build. The query runs no startup code or
-external commands, contacts no services, installs nothing and takes no build
-lock. It grants no approval. A later build reads the project again.
-
 ## One-off steps
 
 In development source, `proj build` and `proj build-dev` accept `--steps`
@@ -212,12 +151,7 @@ and `--scripts` forms require a project without YAML steps.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
-- **Quarto profiles.** A named file such as `_projr-report.yml` may set
-  `profile: {quarto: [print]}`. When `QUARTO_PROFILE` is unset, local settings
-  win, then active profiles in priority order, then the base. The build uses
-  these names for environment file selection and passes the captured setting
-  to Quarto commands. Scripts and hooks inherit the selected environment
-  values without a new `QUARTO_PROFILE` variable. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
+- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation
@@ -453,6 +387,28 @@ version, first version with the same files, snapshot) and immutable
 whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
+
+Choose a system temporary directory **outside the Git worktree and all
+input, staging and publication trees**. For example, use a private temporary
+directory under your home folder if it lies outside those trees.
+
+On the development branch, builds and previews stop before hooks if the
+temporary directory equals or lies inside an output include source, a reserved
+include destination or a selected `build.source` fetch destination. This includes
+destinations retained from an earlier preview and inputs with `hash: false`.
+When generating `package` without a Git commit, keep temporary storage outside
+the entire project. R reads the live project while recovery copies still exist.
+Previews and builds with `output_run: false` copy raw inputs from their
+configured paths and managed outputs and docs from the selected version’s
+staging tree. Production builds also check sources selected for inventory,
+promotion or CAS/Xet publication. Keep temporary files outside active local
+latest and archive stores too. Even `upload-missing` with no new files can
+record a catalogue of the existing destination. The check applies to the
+whole selected local store during an output-enabled production build. An included or published source can be
+copied even with `hash: false`. Keep other mounts of
+the same temporary directory outside those trees too. This check leaves
+Git staging rules unchanged. Existing cache and output safeguards still apply.
+
 See [configuration](../configuration.qmd#production-file-inventory)
 and [limits](../storage-design.qmd#compatible-csv-inventory).
 This is included in preview.3; verification evidence is recorded in the compatibility log and PR175.

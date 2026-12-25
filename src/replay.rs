@@ -374,7 +374,22 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let (pre, post) = crate::build_plan::phase_hooks(root, &plan, &cfg)?;
+    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
+        let mut files = Vec::new();
+        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
+            files.extend(build::resolve_explicit_scripts(root, stage, &cfg)?);
+        }
+        Ok(files)
+    };
+    let pre = stage_hooks(&plan.hooks.pre)?;
+    let post = stage_hooks(&plan.hooks.post)?;
+    // Build startup evidence resolves the combined hook list in pre/post/both order.
+    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
     ensure!(
         pre.iter()
             .chain(&post)
@@ -382,7 +397,7 @@ fn analysis(
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::startup_hooks(root, &plan, &cfg)?);
+    sources.extend(build::startup_hooks(root, &plan, &validation_hooks, &cfg)?);
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
@@ -397,6 +412,8 @@ fn analysis(
     env.set_rscript(project.config.r.executable(root)?);
     let version =
         crate::ProjVersion::parse(&checkout.version).context("Invalid recorded build version")?;
+    let quarto = crate::run_context::select_quarto_profiles(env.text("QUARTO_PROFILE"), root)?;
+    env.set_quarto_profiles(&quarto);
     let staged = checked_path(
         root,
         &crate::paths::version_stage(&cfg.build_root(root)?, Some(&version)),
@@ -410,7 +427,7 @@ fn analysis(
         root,
         &cfg,
         &checkout.profiles,
-        env.quarto_profiles.clone(),
+        quarto,
         Some(version.clone()),
         version.clone(),
         false,
@@ -433,6 +450,9 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
+            plan.step_pipelines
+                .as_ref()
+                .map(|_| (root.as_path(), scripts.as_slice())),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;

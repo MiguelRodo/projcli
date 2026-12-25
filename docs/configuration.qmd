@@ -78,27 +78,9 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-A named file can set `profile: {quarto: [print, web]}`. Only the base and
-local files can select projr profiles. Projcli still rejects `profile.renv`.
-
-When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
-The search order is local, selected profiles in the order listed, remaining
-always profiles, then base. An empty list clears lower settings. For example,
-if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
-selects `draft` instead of `print` when `fast` is first and local has no
-override.
-
-Projcli reads `_environment.local` first. It keeps inherited values but
-allows the file to fill an empty `QUARTO_PROFILE`. It then
-uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
-`_environment-<profile>` files, followed by projr profiles and finally
-`_environment`. Quarto names can include `local` and `default` and never
-select projr layers. A whitespace-only value overrides the YAML choice
-but selects no Quarto environment files. Each profile file loads once,
-skipping `required`.
-A later assignment of `QUARTO_PROFILE` can fill an unset or empty value for
-rendering without changing which files load.
-
+Projcli still rejects `profile.renv` and a `profile` key in a named profile
+file. `QUARTO_PROFILE` does not select projr profiles.
+It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,
 `_environment-<profile>` and `_environment.local`. Builds set
@@ -106,7 +88,7 @@ Projcli ignores API destinations such as `GITHUB_API_URL`,
 different value. Quarto's own loading of these files for rendered code is
 unchanged.
 
-Quarto reads `QUARTO_PROFILE` itself. When it is unset or empty, a build records the configured Quarto
+Quarto reads `QUARTO_PROFILE` itself. When it is unset, a build records the configured Quarto
 profiles in its frozen run context before hooks and passes them to every Quarto
 command it runs (render and inspection), as projr passes them to
 `quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given
@@ -305,7 +287,9 @@ commit and before sending:
   requires `build.git.commit`.
 - `package` is the `R CMD build --no-build-vignettes --no-manual
   --no-resave-data` source tarball of the build commit, or of the project
-  directory when `build.git.commit` is off. It requires a root `DESCRIPTION`
+  directory when `build.git.commit` is off. In the latter case, the development
+  branch checks before hooks that the system temporary directory is outside
+  the project. Package generation requires a root `DESCRIPTION`
   and R; `R` is the executable beside the configured `Rscript`. With
   `settings.sync-description-version` (the default) the tarball carries the
   build version.
@@ -526,6 +510,9 @@ build:
   Hook selectors share exclusions within each combined phase. If an exclusion
   in one phase hides an active hook in the other from startup checks, the
   build stops before hooks. Use literal paths for predictable selection.
+  A bare `!` is invalid as a hook exclusion, even in a list. A trailing
+  slash matches directories only. For example, `!@scripts/check.py/`
+  cannot exclude a regular file named `check.py`.
 - If only `dev.steps` is set, production keeps the usual hook lists.
   For example, a file listed in both `pre` and `both` runs twice before
   analysis and once afterwards. Replay keeps the same counts even if a
