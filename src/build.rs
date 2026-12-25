@@ -503,6 +503,12 @@ pub fn build_project_with_policies(
 
         // Upfront check for hooks
         let resolved_hooks = startup_hooks(project_root, &hooks_config, &config)?;
+        let ordered_production = !is_dev && pipeline_plan.step_pipelines.is_some();
+        if ordered_production {
+            for hook in &resolved_hooks.protected {
+                check_captured_hook(project_root, hook)?;
+            }
+        }
 
         if quarto_exists
             && bookdown_exists
@@ -1362,6 +1368,33 @@ pub fn build_project_with_policies(
         let mut attempt_inventory = None;
         let mut document_stage = None;
         let mut project_embedding = None;
+        let run_hooks =
+            |phase: &Option<Vec<String>>, selected: &[camino::Utf8PathBuf]| -> anyhow::Result<()> {
+                let run = |hook: &camino::Utf8Path| {
+                    execute_script(
+                        project_root,
+                        hook,
+                        profile.as_deref(),
+                        resolved_python_cmd.as_deref(),
+                        &environment,
+                        execution,
+                        None,
+                    )
+                };
+                if ordered_production {
+                    for hook in selected {
+                        check_captured_hook(project_root, hook)?;
+                        run(hook)?;
+                    }
+                } else {
+                    for entries in [phase, &hooks_config.both].into_iter().flatten() {
+                        for hook in resolve_explicit_scripts(project_root, entries, &config)? {
+                            run(&hook)?;
+                        }
+                    }
+                }
+                Ok(())
+            };
         let local_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
                 // After every read-only check, Release preparation and the recovery
@@ -1376,22 +1409,7 @@ pub fn build_project_with_policies(
                 // `R/build.R:597`); raw directories are not managed build state.
                 let sources = crate::source::install(project_root, &source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
-                for hooks in [&hooks_config.pre, &hooks_config.both]
-                    .into_iter()
-                    .flatten()
-                {
-                    for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
-                        execute_script(
-                            project_root,
-                            &hook,
-                            profile.as_deref(),
-                            resolved_python_cmd.as_deref(),
-                            &environment,
-                            execution,
-                            None,
-                        )?;
-                    }
-                }
+                run_hooks(&hooks_config.pre, &resolved_hooks.pre)?;
                 for (file, expected_target, expected_assets, expected_intermediate) in
                     &native_layouts
                 {
@@ -1780,25 +1798,7 @@ pub fn build_project_with_policies(
             return Err(backup.restore(error));
         }
         diagnostic_stage = "finalization";
-        let run_end_hooks = || -> anyhow::Result<()> {
-            for hooks in [&hooks_config.post, &hooks_config.both]
-                .into_iter()
-                .flatten()
-            {
-                for hook in resolve_explicit_scripts(project_root, hooks, &config)? {
-                    execute_script(
-                        project_root,
-                        &hook,
-                        profile.as_deref(),
-                        resolved_python_cmd.as_deref(),
-                        &environment,
-                        execution,
-                        None,
-                    )?;
-                }
-            }
-            Ok(())
-        };
+        let run_end_hooks = || run_hooks(&hooks_config.post, &resolved_hooks.post);
         let end_hooks = |transition: Option<&crate::git::DevTransition>| {
             let finish = || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_end_hooks))
@@ -2491,6 +2491,19 @@ fn script_glob_pattern(root: &camino::Utf8Path, pattern: &str) -> anyhow::Result
         glob::Pattern::escape(&root[prefix_len..])
     );
     Ok(camino::Utf8Path::new(&escaped).join(pattern).into_string())
+}
+
+/// Recheck a selected hook at launch without discovering new glob matches.
+pub(crate) fn check_captured_hook(
+    root: &camino::Utf8Path,
+    hook: &camino::Utf8Path,
+) -> anyhow::Result<()> {
+    let path = crate::path_safety::resolve_path(hook.as_std_path(), true)?;
+    anyhow::ensure!(
+        path.starts_with(root.as_std_path()) && path.is_file(),
+        "Selected hook must be a regular file inside the project: {hook}"
+    );
+    Ok(())
 }
 
 /// The historical combined source inventory and each phase's active hooks.

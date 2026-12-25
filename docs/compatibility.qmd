@@ -7259,7 +7259,7 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   an active hook from startup protection. Ordered builds bind pre and post
   hook sequences separately from analysis. Replay checks these when recorded.
   This compares startup selections. Production still resolves hooks at
-  their execution points.
+  their execution points in this revision. Round 6 updates ordered production.
 - **Ponytail review.** Test commit `73dc33a` on combined source `37f094e`
   reproduced all three failures in Actions job `159949588387`. A successful
   build deleted the start hook. Losing a local literal exclusion in a clone
@@ -7271,3 +7271,24 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   `test_real_git_publication` also cover separate `both` and `post` hooks and
   a numbered list. Only formatting and diff checks ran locally. Runtime
   confirmation of the corrections remains pending.
+
+## Sequential YAML review, round 6 (25 December 2026)
+
+- **Same intent.** [projr 0.27.0 identifies the scripts prefix](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L105-L107)
+  and [requires a declared label](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L169-L185).
+  The CLI rejects unsupported explicit spellings such as `@scripts_l1`
+  before treating an exclusion as a path. Existing label rules still apply.
+- **CLI decisions.** Production with `build.steps` now runs the same startup
+  hook lists it records and replay verifies. It checks each path again at
+  launch without adding new matches. This does not freeze file contents.
+  Legacy production and previews retain phase-time matching. The shared
+  BUILDLOG scanner retains list indentation across blank lines so a fence
+  on a continuation line can close before the generated Pipeline section.
+- **Ponytail review.** Tests from `8ed2f3a` failed on combined `6a8ca81`
+  in Actions job `159962875419`. The list example allowed an early hook,
+  the mistyped exclusion ran both Python files and production ran hooks
+  1 and 2 while replay ran only 1. Hook 2 was created during analysis.
+- **Pending.** The correction also tests a removed start hook and a legacy
+  post hook added during analysis in `test_pipelines`. Formatting and diff
+  checks ran locally. Runtime verification remains pending. The scanner
+  handles the tested Markdown forms without claiming full Markdown support.

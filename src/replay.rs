@@ -430,7 +430,7 @@ fn analysis(
         crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
     let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
         for path in list {
-            checked_path(root, path)?;
+            build::check_captured_hook(root, path)?;
             build::execute_script(
                 root,
                 path,
