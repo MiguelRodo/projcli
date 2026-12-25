@@ -2221,6 +2221,28 @@ fn matching_and_recorded_empty_inputs_need_no_local_archive_payload() {
         assert!(files(&root.join("input")).is_empty());
         assert!(!root.join("store").exists());
     }
+
+    #[cfg(unix)]
+    {
+        let store = root.join("store");
+        let edit = root.join("input/sub/edit");
+        fs::create_dir(root.join("input/sub")).unwrap();
+        fs::write(&edit, "edited").unwrap();
+        // Clearing the last file in sub would break traversal to the archive.
+        let target = Path::new("input/sub/../../offline");
+        std::os::unix::fs::symlink(target, &store).unwrap();
+        assert_eq!(store.canonicalize().unwrap(), root.join("offline"));
+
+        let result = proj(
+            &root,
+            &["restore", "--destination", "local:arch", "--clear"],
+        );
+        assert_eq!(fs::read(&edit).unwrap(), b"edited");
+        assert_eq!(fs::read_link(&store).unwrap(), target);
+        assert_eq!(store.canonicalize().unwrap(), root.join("offline"));
+        let message = failure(result);
+        assert!(message.contains("symlink"), "{message}");
+    }
 }
 
 #[test]
