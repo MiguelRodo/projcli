@@ -185,13 +185,16 @@ pub(crate) fn clear_post_checked(
 
     if clear_output == Some("post") {
         for label in config.directories.keys() {
-            if crate::paths::is_generated_output(label) {
-                clear_final_output(project_root, config, label)?;
-            }
+            clear_final_output(project_root, config, label)?;
         }
     }
 
     Ok(())
+}
+
+/// Only ordinary generated output participates in pre/post clearing.
+pub(crate) fn clearable(label: &str) -> bool {
+    crate::paths::is_generated_output(label) && !label.eq_ignore_ascii_case("output-r-data")
 }
 
 /// Remove ordinary final output contents and retain curated package datasets.
@@ -200,7 +203,7 @@ fn clear_final_output(
     config: &ValidatedConfig,
     label: &str,
 ) -> anyhow::Result<()> {
-    if label.eq_ignore_ascii_case("output-r-data") {
+    if !clearable(label) {
         return Ok(());
     }
     let path = config.get_path(project_root, label)?;

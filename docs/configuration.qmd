@@ -78,9 +78,53 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-Projcli still rejects `profile.renv` and a `profile` key in a named profile
-file. `QUARTO_PROFILE` does not select projr profiles.
-It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
+A named file can set either or both tool profiles, for example
+`profile: {quarto: [print, web], renv: paper}`. Only the base and
+local files can select projr profiles.
+
+Builds set `RENV_PROFILE` for child processes. A nonempty value in the
+run environment wins. Otherwise, the first non-null `profile.renv` wins
+in local, active (including always), then base order. Use a single name
+starting with an ASCII letter or digit. Subsequent characters can also
+include dots, underscores and hyphens. Use a portable directory name
+without a trailing dot or reserved device name.
+
+List `RENV_PROFILE` in `_environment.required` only if you expect the
+shell or an environment file to provide it. The CLI checks required keys
+before applying `profile.renv` to the child processes. A YAML profile
+alone cannot satisfy that check.
+
+For `paper`, provide `renv/profiles/paper/renv.lock` or the profile
+directory and `renv/activate.R`. For `default`, provide `renv.lock` or
+`renv/activate.R`. An inherited name by itself leaves a project without
+renv markers or YAML selection alone. Selected profiles require project-local
+state without `RENV_PATHS_RENV` or `RENV_PATHS_LOCKFILE` overrides.
+Keep managed destinations separate from `renv/` and `renv.lock`.
+
+For a non-default profile use `build-dev` or disable production snapshots
+with `build: {renv: false}`. The CLI passes the selection to child processes.
+It does not set R library paths or restore dependencies.
+
+When `QUARTO_PROFILE` is unset or empty, the first non-null `profile.quarto` wins.
+The search order is local, selected profiles in the order listed, remaining
+always profiles, then base. An empty list clears lower settings. For example,
+if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
+selects `draft` instead of `print` when `fast` is first and local has no
+override.
+
+Projcli reads `_environment.local` first. It keeps inherited values but
+allows the file to fill an empty `QUARTO_PROFILE`. Projcli ignores
+`QUARTO_PROFILE=` in any environment file, so an unset variable stays
+unset for scripts and hooks unless another file supplies a value. It then
+uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
+`_environment-<profile>` files, followed by projr profiles and finally
+`_environment`. Quarto names can include `local` and `default` and never
+select projr layers. A whitespace-only value overrides the YAML choice
+but selects no Quarto environment files. Each profile file loads once,
+skipping `required`.
+A later assignment of `QUARTO_PROFILE` can fill an unset or empty value for
+rendering without changing which files load.
+
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,
 `_environment-<profile>` and `_environment.local`. Builds set
@@ -88,7 +132,7 @@ Projcli ignores API destinations such as `GITHUB_API_URL`,
 different value. Quarto's own loading of these files for rendered code is
 unchanged.
 
-Quarto reads `QUARTO_PROFILE` itself. When it is unset, a build records the configured Quarto
+Quarto reads `QUARTO_PROFILE` itself. When it is unset or empty, a build records the configured Quarto
 profiles in its frozen run context before hooks and passes them to every Quarto
 command it runs (render and inspection), as projr passes them to
 `quarto::quarto_render()`. Scripts and hooks do not receive them. A Quarto `profile` given
@@ -544,9 +588,14 @@ build:
 
 Keep one selection syntax throughout the merged configuration. With `steps`,
 the CLI rejects legacy `scripts`, `build.pipeline`, `dev.pipeline`,
-`--pipeline` and `--scripts`. Parallel groups, stages and a one-off
-`--steps` override are outside this version. Published preview.6 uses the
-older syntax below.
+and `--scripts`. A [one-off CLI selection](cli/build.qmd#one-off-steps)
+takes precedence over the configured sequence. For the example above,
+`proj build-dev --pipeline analysis` runs only `prepare.R` and `fit.R`.
+Parallel groups and stages remain unsupported. Published preview.6 uses
+the older syntax below.
+
+See the [production archive comparison](compatibility.qmd#native-archive-steps)
+for a two-version check of ordered steps and local downloads in both tools.
 
 ### Legacy scripts and pipeline selection
 

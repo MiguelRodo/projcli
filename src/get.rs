@@ -2,7 +2,7 @@
 //!
 //! Follows SATVILab/projr@5f915ef `R/get.R`, `R/get-install.R`,
 //! `R/get-project.R` and `R/restore-build.R`. Every selected label's files are
-//! checked against a build's `.projr/manifests` snapshot (MD5 per file) before
+//! checked against a build's `.projr/manifests` snapshot (recorded file digest) before
 //! any destination changes. Each label is staged beside its destination and all
 //! labels are staged before the first changes. A changed destination is then
 //! updated file by file: only new or changed files move in and only files the
@@ -30,7 +30,7 @@ use std::{
     fs,
 };
 
-/// A snapshot's files: sorted `(path, md5)` pairs.
+/// A snapshot's files: sorted `(path, digest)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
 
 /// One label's recorded file list at one build version.
@@ -40,9 +40,7 @@ pub(crate) struct Snapshot {
     pub(crate) files: Option<Files>,
     /// Versions with this file list up to and including the requested one.
     pub(crate) versions: Vec<String>,
-    /// The four-column rows, as recorded.
-    pub(crate) rows: Vec<ManifestRow>,
-    /// SHA-256 of the canonical file list.
+    /// SHA-256 of the exact indexed CSV or the canonical legacy list.
     pub(crate) id: Option<String>,
 }
 
@@ -89,7 +87,7 @@ fn sort_versions(versions: &mut Vec<String>) {
 }
 
 /// projr's `.restore_build_files`: a lone blank row is an empty directory;
-/// otherwise paths must be unique, relative and normalized, hashes lowercase MD5.
+/// otherwise paths must be unique, relative and normalized, hashes valid.
 pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
     if rows.len() == 1 && rows[0].r#fn.is_empty() && rows[0].hash.is_empty() {
         return Ok(Vec::new());
@@ -105,11 +103,7 @@ pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
                 && !name.ends_with('/')
                 && name.as_bytes().get(1) != Some(&b':')
                 && name.split('/').all(|part| part != "." && part != "..")
-                && row.hash.len() == 32
-                && row
-                    .hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                && crate::manifest::digest_format(&row.hash).is_ok(),
             "Invalid file list in build snapshot."
         );
         files.push((name.clone(), row.hash.clone()));
@@ -220,7 +214,6 @@ pub(crate) fn snapshot(
     Ok(Some(Snapshot {
         files: Some(files_of(&rows)?),
         versions,
-        rows,
         id: Some(id),
     }))
 }
@@ -247,29 +240,57 @@ pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<O
     Ok(None)
 }
 
-/// Versions in a store's index sharing `id`; a later upload can repair an archive.
-fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
+/// Find the first archived list matching the project's snapshot identity.
+pub(crate) fn matching_archive_files(
+    sources: &[Source],
+    label: &str,
+    id: &str,
+) -> Result<Option<Files>> {
+    sources
+        .iter()
+        .filter(|source| matches!(source.kind, Kind::Local { .. } | Kind::Github { .. }))
+        .find_map(|source| matching_files(source, label, id).transpose())
+        .transpose()
+}
+
+/// Versions in this archive with the same indexed or legacy file list.
+fn matching_versions(source: &Source, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
         return Ok(Vec::new());
     };
-    if !manifest_store::ready(store)? {
-        return Ok(Vec::new());
+    if manifest_store::ready(&source.store)? {
+        return Ok(manifest_store::read_index(&source.store, Some(label))?
+            .into_iter()
+            .filter(|entry| entry.snapshot == id)
+            .map(|entry| entry.version)
+            .collect());
     }
-    Ok(manifest_store::read_index(store, Some(label))?
-        .into_iter()
-        .filter(|entry| entry.snapshot == id)
-        .map(|entry| entry.version)
-        .collect())
+    let mut versions = Vec::new();
+    for (version, rows) in legacy_groups(&source.csv, label)? {
+        if snapshot_id(&files_of(&rows)?) == id {
+            versions.push(version);
+        }
+    }
+    Ok(versions)
 }
 
 /// MD5 of every regular file below `path`; links and special files are errors.
 /// A cache label's framework-owned `projr/` subdirectory is excluded, as projr's
 /// `.build_label_get_dir_exc` does.
 pub(crate) fn hash_dir(path: &Utf8Path, label: &str) -> Result<Files> {
+    hash_dir_like(path, label, &[])
+}
+
+/// Recompute local digests with each file's recorded format in a sorted snapshot.
+pub(crate) fn hash_dir_like(
+    path: &Utf8Path,
+    label: &str,
+    expected: &[(String, String)],
+) -> Result<Files> {
     if missing(path)? {
         return Ok(Vec::new());
     }
-    crate::manifest::inventory_directory(path, is_cache(label))
+    crate::manifest::inventory(path, is_cache(label), true, expected)
 }
 
 /// projr's label class tests strip `-` and `_` and ignore case (`R/dir.R:162-165`).
@@ -326,8 +347,7 @@ pub(crate) enum Kind {
     /// A GitHub Release's flat ZIP assets.
     Github {
         client: Box<GithubReleaseClient>,
-        tag: String,
-        assets: Vec<ReleaseAsset>,
+        assets: BTreeMap<String, ReleaseAsset>,
         prefix: Option<String>,
         append: bool,
         archive: bool,
@@ -405,10 +425,113 @@ pub(crate) struct GithubTarget {
     pub(crate) token: Option<String>,
     pub(crate) repository: String,
     pub(crate) tag: String,
+    /// projr's project-wide prefix, independent of the payload path below.
+    pub(crate) project_prefix: Option<String>,
     pub(crate) prefix: Option<String>,
     pub(crate) append: bool,
     pub(crate) archive: bool,
     pub(crate) direct_tag: bool,
+}
+
+/// Validate an optional ordinary GitHub read prefix under projr 0.27 R/yml-check.R.
+pub(crate) fn github_prefix(configured: Option<&Value>) -> Result<Option<String>> {
+    if let Some(value) = configured.filter(|value| !value.is_null()) {
+        let prefix = value.as_str().context("GitHub prefix must be a string")?;
+        anyhow::ensure!(
+            prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && prefix
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
+            "Invalid GitHub project prefix"
+        );
+        Ok(Some(prefix.to_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Select one project's logical names while retaining the actual asset IDs.
+/// projr 0.27 R/get-github-release.R gives bare metadata precedence over inference.
+fn project_assets(
+    assets: Vec<ReleaseAsset>,
+    configured: Option<&str>,
+) -> Result<BTreeMap<String, ReleaseAsset>> {
+    let prefix = if configured.is_some() {
+        configured
+    } else if assets.iter().any(|asset| {
+        matches!(
+            asset.name.as_str(),
+            "projr.zip" | "manifest.zip" | "manifest.csv" | "VERSION.zip"
+        )
+    }) {
+        None
+    } else {
+        let mut candidates = assets.iter().filter_map(|asset| {
+            asset
+                .name
+                .strip_suffix("-projr.zip")
+                .or_else(|| asset.name.strip_suffix("-manifest.zip"))
+                .filter(|prefix| !prefix.is_empty())
+        });
+        let first = candidates.next();
+        anyhow::ensure!(
+            candidates.all(|prefix| Some(prefix) == first),
+            "GitHub Release holds several projects. Set the remote's prefix."
+        );
+        first
+    };
+    let start = prefix
+        .map(|prefix| format!("{prefix}-"))
+        .unwrap_or_default();
+    let mut selected = BTreeMap::new();
+    for asset in assets {
+        if let Some(name) = asset.name.strip_prefix(&start) {
+            anyhow::ensure!(
+                selected.insert(name.to_owned(), asset).is_none(),
+                "Ambiguous GitHub Release asset name"
+            );
+        }
+    }
+    Ok(selected)
+}
+
+/// Keep the two nested ZIPs used by ordinary reads together in the transfer workspace.
+fn unpack_metadata_bundle(metadata: &Utf8Path) -> Result<()> {
+    let archive = metadata.join("projr.zip");
+    // zip indexes by name, so check for duplicate central directory entries
+    // before extract_zip iterates the indexed members.
+    let mut bundle = zip::ZipArchive::new(fs::File::open(&archive)?)?;
+    anyhow::ensure!(bundle.len() <= 5, "Too many projr.zip members");
+    bundle.validate_header_consistency()?;
+    drop(bundle);
+    let extracted = crate::github_zip::extract_zip(&archive, MANIFEST_EXPANDED_LIMIT)?;
+    for entry in fs::read_dir(extracted.path())? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().context("Invalid projr.zip member name")?;
+        anyhow::ensure!(
+            entry.file_type()?.is_file(),
+            "Expected flat projr.zip members"
+        );
+        let limit = match name {
+            "manifest.zip" => MANIFEST_ZIP_LIMIT,
+            "VERSION.zip" => METADATA_LIMIT,
+            "CHANGELOG.zip" | "VERSION-history.csv" | "BUILD-history.csv" => continue,
+            _ => anyhow::bail!("Unknown projr.zip member"),
+        };
+        anyhow::ensure!(
+            entry.metadata()?.len() <= limit,
+            "Bundled metadata exceeds byte limit"
+        );
+        fs::copy(entry.path(), metadata.join(name))?;
+    }
+    extracted.close()?;
+    anyhow::ensure!(
+        metadata.join("manifest.zip").try_exists()?,
+        "Missing manifest.zip in projr.zip"
+    );
+    Ok(())
 }
 
 /// Lists a Release and downloads its manifest metadata into the workspace.
@@ -422,29 +545,38 @@ pub(crate) fn github_source(
     let Some(assets) = client.assets_if_exists(&target.tag)? else {
         return Ok(None);
     };
+    let assets = project_assets(assets, target.project_prefix.as_deref())?;
     let metadata = tempfile::Builder::new()
         .prefix("metadata-")
         .tempdir_in(transfer.workspace)?
         .keep();
     let metadata = Utf8PathBuf::try_from(metadata).context("Workspace path must be UTF-8")?;
-    let limit = MANIFEST_ZIP_LIMIT;
-    if assets.iter().any(|asset| asset.name == "manifest.zip") {
-        let zip = metadata.join("manifest.zip");
-        client.download_asset(transfer.workspace, &target.tag, "manifest.zip", &zip, limit)?;
+    let zip = metadata.join("manifest.zip");
+    if let Some(bundle) = assets.get("projr.zip") {
+        client.download_listed(
+            transfer.workspace,
+            bundle,
+            &metadata.join("projr.zip"),
+            MANIFEST_ZIP_LIMIT,
+        )?;
+        unpack_metadata_bundle(&metadata)?;
+    } else if let Some(asset) = assets.get("manifest.zip") {
+        client.download_listed(transfer.workspace, asset, &zip, MANIFEST_ZIP_LIMIT)?;
+    } else if let Some(asset) = assets.get("manifest.csv") {
+        client.download_listed(
+            transfer.workspace,
+            asset,
+            &metadata.join("manifest.csv"),
+            MANIFEST_ZIP_LIMIT,
+        )?;
+    }
+    if zip.try_exists()? {
         let extracted = crate::github_zip::extract_zip(&zip, MANIFEST_EXPANDED_LIMIT)?;
         let installed = Utf8Path::from_path(extracted.path())
             .context("Extraction path must be UTF-8")
             .and_then(|path| crate::github_zip::install_manifest_tree(path, &metadata));
         extracted.close()?;
         installed?;
-    } else if assets.iter().any(|asset| asset.name == "manifest.csv") {
-        client.download_asset(
-            transfer.workspace,
-            &target.tag,
-            "manifest.csv",
-            &metadata.join("manifest.csv"),
-            limit,
-        )?;
     }
     Ok(Some(Source {
         name: format!("github:{}@{}", target.repository, target.tag),
@@ -452,7 +584,6 @@ pub(crate) fn github_source(
         csv: metadata.join("manifest.csv"),
         kind: Kind::Github {
             client: Box::new(client),
-            tag: target.tag,
             assets,
             prefix: target.prefix,
             append: target.append,
@@ -486,7 +617,7 @@ pub(crate) fn metadata_source(root: &Utf8Path) -> Source {
     }
 }
 
-/// Copy a guarded directory and verify its staged MD5 inventory.
+/// Copy a guarded directory and verify its staged inventory.
 pub(crate) fn copy_verified(
     source: &Utf8Path,
     dest: &Utf8Path,
@@ -498,7 +629,7 @@ pub(crate) fn copy_verified(
     if is_cache(label) && fs::symlink_metadata(dest.join("projr")).is_ok() {
         fs::remove_dir_all(dest.join("projr"))?;
     }
-    if hash_dir(dest, label)? == *expected {
+    if hash_dir_like(dest, label, expected)? == *expected {
         return Ok(true);
     }
     for entry in fs::read_dir(dest)? {
@@ -514,11 +645,7 @@ pub(crate) fn copy_verified(
 
 /// SHA-256 of the canonical sorted file list, including an empty snapshot.
 pub(crate) fn snapshot_id(files: &Files) -> String {
-    let pairs = files
-        .iter()
-        .map(|(name, hash)| (name.as_str(), hash.as_str()))
-        .collect::<Vec<_>>();
-    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+    manifest_store::sha256_hex(&manifest_store::encode_list(files))
 }
 
 fn same_names(left: &Files, right: &Files) -> bool {
@@ -651,7 +778,6 @@ fn fetch(
         }
         Kind::Github {
             client,
-            tag,
             assets,
             prefix,
             append,
@@ -689,10 +815,7 @@ fn fetch(
                     false,
                 )?);
             }
-            let Some(name) = candidates
-                .into_iter()
-                .find(|name| assets.iter().any(|asset| &asset.name == name))
-            else {
+            let Some(asset) = candidates.iter().find_map(|name| assets.get(name)) else {
                 return Ok(false);
             };
             let download = tempfile::Builder::new()
@@ -701,7 +824,7 @@ fn fetch(
             let zip = Utf8Path::from_path(download.path())
                 .context("Workspace path must be UTF-8")?
                 .join("asset.zip");
-            client.download_asset(transfer.workspace, tag, &name, &zip, u64::MAX)?;
+            client.download_listed(transfer.workspace, asset, &zip, u64::MAX)?;
             let extracted = crate::github_zip::extract_zip(&zip, u64::MAX)?;
             let result = (|| {
                 let root = Utf8Path::from_path(extracted.path())
@@ -1064,7 +1187,7 @@ fn commit_with_finish(
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
-            hash_dir(path, &labels[stage.index])? == stage.existing,
+            hash_dir_like(path, &labels[stage.index], &stage.existing)? == stage.existing,
             "{path} changed while restoring; nothing was replaced"
         );
         // Deletions run first, so a write onto a directory is safe only when
@@ -1158,7 +1281,7 @@ impl std::fmt::Display for NoMatchingFiles {
 
 impl std::error::Error for NoMatchingFiles {}
 
-/// Stages every label beside its destination, verifying each file's MD5 against
+/// Stages every label beside its destination, verifying each file's digest against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
 /// Matching directories are left untouched. Without `overwrite`, local files that
@@ -1179,13 +1302,12 @@ pub(crate) fn install_with_finish(
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
         let path = &request.paths[index];
-        let existing = hash_dir(path, label)?;
         let present = !missing(path)?;
         let mut expected: Option<Files> = None;
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        let snapshots = request
+        let mut snapshots = request
             .sources
             .iter()
             .map(|source| snapshot(&source.store, &source.csv, label, request.version))
@@ -1201,6 +1323,24 @@ pub(crate) fn install_with_finish(
                 request.version
             );
         }
+        // The producer may have the payload but only an ID for its list.
+        // Prefer an agreed exact-version list before searching other versions.
+        if request.sources.first().is_some_and(Source::metadata_like)
+            && let Some((Some(project), others)) = snapshots.split_first_mut()
+            && project.files.is_none()
+            && let Some(id) = &project.id
+        {
+            project.files = match others.iter().flatten().find_map(|snap| snap.files.as_ref()) {
+                Some(files) => Some(files.clone()),
+                None => matching_archive_files(request.sources, label, id)?,
+            };
+        }
+        let formats = snapshots
+            .iter()
+            .flatten()
+            .find_map(|s| s.files.as_deref())
+            .unwrap_or_default();
+        let existing = hash_dir_like(path, label, formats)?;
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
             if let Kind::Zenodo { label: own, .. } = &source.kind
                 && own != label
@@ -1249,7 +1389,7 @@ pub(crate) fn install_with_finish(
             }
             if !source.metadata_like() {
                 snap.versions
-                    .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
+                    .extend(matching_versions(source, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
             }
             if !request.overwrite
@@ -1341,6 +1481,7 @@ pub(crate) fn install_with_finish(
 #[derive(Default)]
 pub(crate) struct RemoteView {
     pub(crate) path: Option<String>,
+    project_prefix: Option<Value>,
     pub(crate) tag: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) repo: Option<String>,
@@ -1356,6 +1497,7 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(RemoteView {
         path: text("path"),
+        project_prefix: value.get("prefix").cloned(),
         tag: text("tag"),
         title: text("title"),
         repo: text("repo"),
@@ -1917,22 +2059,17 @@ fn archive_version(text: &str) -> Option<String> {
 
 fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<String>> {
     match &source.kind {
-        Kind::Github {
-            client,
-            tag,
-            assets,
-            ..
-        } => {
-            if !assets.iter().any(|asset| asset.name == "VERSION.zip") {
+        Kind::Github { client, assets, .. } => {
+            let zip = source.csv.with_file_name("VERSION.zip");
+            if assets.contains_key("projr.zip") {
+                if !zip.try_exists()? {
+                    return Ok(None);
+                }
+            } else if let Some(asset) = assets.get("VERSION.zip") {
+                client.download_listed(transfer.workspace, asset, &zip, METADATA_LIMIT)?;
+            } else {
                 return Ok(None);
             }
-            let download = tempfile::Builder::new()
-                .prefix("version-")
-                .tempdir_in(transfer.workspace)?;
-            let zip = Utf8Path::from_path(download.path())
-                .context("Workspace path must be UTF-8")?
-                .join("VERSION.zip");
-            client.download_asset(transfer.workspace, tag, "VERSION.zip", &zip, METADATA_LIMIT)?;
             let extracted = crate::github_zip::extract_zip(&zip, METADATA_LIMIT)?;
             let path = Utf8Path::from_path(extracted.path())
                 .context("Extraction path must be UTF-8")?
@@ -2440,6 +2577,7 @@ pub(crate) fn resolve(
                         token,
                         repository,
                         tag: target,
+                        project_prefix: github_prefix(view.project_prefix.as_ref())?,
                         prefix: view.path.clone(),
                         append: view.append,
                         archive: view.archive,
@@ -2484,8 +2622,7 @@ pub(crate) fn resolve(
                 };
                 let mut present = false;
                 for source in &sources[1..] {
-                    present |=
-                        !matching_versions(&source.store, &label, snap.id.as_deref())?.is_empty();
+                    present |= !matching_versions(source, &label, snap.id.as_deref())?.is_empty();
                 }
                 if !present {
                     for source in &sources[1..] {
