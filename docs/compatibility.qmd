@@ -48,28 +48,6 @@ claim one.
   passed locally. The corrected response and R package contents remain
   unverified.
 
-## Local projr build records for restore and get (development source)
-
-- **Same, static comparison.** [projr 0.27.0 JSON writer and reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L46-L143),
-  [selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L211-L229)
-  and [legacy lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L69-L85)
-  supply exact or numerically latest JSON before searching each Markdown
-  location for a match. Restore reads recorded destinations and raw origins.
-- **Different.** Completed projcli attempts retain priority. Implicit restore
-  still checks VERSION first. Download history reads reject links, nonregular
-  files and records over 16 MiB. Named credentials come from active registration.
-- **Ponytail review (full).** The shared producer reader also serves replay
-  and source. Restricting the new lookup to restore and local get preserves
-  those callers and GitHub branch reads. Restore reuses the selected record
-  so an origin cannot silently come from a conflicting Markdown entry.
-- **Evidence.** Before the fix, four selection and
-  damage tests in `tests/test_local_build_history.rs` failed remotely and the
-  attempt control passed. Added oversized and linked record cases and a
-  loopback origin and credential case in `tests/test_source_zenodo.rs`.
-  The [Linux suite](https://github.com/MiguelRodo/projcli/actions/runs/51750014612)
-  passed all eight cases. A comparison with a native producer is pending.
-  No live service was used.
-
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
@@ -183,6 +161,51 @@ claim one.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
+
+## Script groups in inventory and publication (development source)
+
+- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
+  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
+  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
+  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
+  exclude these labels from publication. projcli keeps script selection and
+  startup source evidence separate from file inventory.
+- **New.** The exclusion extends to configured CAS and Xet sends. Existing
+  manifests and attempt records remain unchanged. Strict replay can refuse an
+  older development build whose policy counted script groups as hashed.
+- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
+  of scripts with omitted content, analysis execution with explicit script
+  content and acceptance of `hash: false`. The `script_groups_` cases in
+  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
+  raw and output bytes, startup evidence, one-off archives and store refusals.
+  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
+  stored snapshot. Combined CI at `db45875` passed the publication and
+  snapshot checks. The CLI rejected `hash: false` but the test expected
+  private details in its redacted error. It now checks the directory and
+  field through `merged_configuration_from` and verifies CLI redaction
+  separately. Combined CI at `30d0a9b` passed that corrected test.
+- **Ponytail review round 1.** Two additional regressions failed at `30d0a9b`.
+  The archive history listed both script labels, and checked configuration
+  accepted `scripts-extra` for local Xet. Following
+  [projr's eligible labels](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication.R#L570-L576),
+  local sends and retries now skip script labels when adding `not_published`
+  rows. Existing rows remain readable. Snapshot checks validate effective
+  content after applying the destination subset. The test covers local Xet
+  and GitHub CAS/Xet with a raw-only control. The configuration guide now
+  explains why files under a published raw directory still appear there.
+  **Unverified** pending the corrected regressions, paired R execution and
+  live provider testing.
+- **Ponytail review round 2.** Excluding scripts from inventory also removed
+  the temporary storage check that kept the private run context out of Git
+  in those directories. The real-Git regression from `c29e150` failed in
+  combined CI at `6f4ea79` because the build succeeded. Committing builds now
+  check all declared script directories separately before hooks. Self-review
+  confirmed that Git can still commit with output disabled, so this check
+  also runs in that case. Verification of the refusal, unchanged HEAD and
+  index, and successful sibling control is pending.
+- **Ponytail review (full).** A separate startup count used the old cache-only
+  exception. It now uses the inventory selector. Review also found separate
+  legacy CAS selection, which now checks the effective publication list.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

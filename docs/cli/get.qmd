@@ -9,18 +9,6 @@ SATVILab/projr@5f915ef `R/restore-build.R`, `R/get.R`, `R/get-install.R`,
 `R/get-project.R`) and share one download path. Every file is checked against the
 build's manifest (MD5 per file) before any destination changes.
 
-## Local build history in development source
-
-`proj restore` and `proj get local` use destinations from a completed projcli
-attempt first. Otherwise they look for the selected version in projr 0.27's
-`.projr/builds/v<version>.json`. When history selects the build, the highest
-numeric JSON version wins, so v1.10.0 comes after v1.9.0. An exact selection
-skips unrelated records. Only a missing record permits looking for a matching
-entry in `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
-These history files must be regular files without symbolic links, at most
-16 MiB each. A damaged selected record stops the download before replacement.
-These commands leave the build history unchanged.
-
 ## proj restore
 
 ```bash
@@ -43,7 +31,8 @@ proj restore --clear                       # replace local changes
 
 The version is the checkout's `VERSION` when it names a completed build. On a
 development version, it is the newest completed production build recorded in
-`.projr/attempts`, then local projr history. A missing VERSION permits the
+`.projr/attempts` (projr reads `.projr/BUILDLOG.md`; projcli also reads a projr
+BUILDLOG when no attempt record exists). A missing VERSION permits the
 same fallback. In development source, if VERSION exists but is unreadable
 or malformed, implicit restoration stops before changing inputs. Restore
 can read a linked VERSION if it resolves to a regular file and the link
@@ -77,7 +66,7 @@ Other labels come from the destination:
 
 Without `--destination`, a raw label whose build fetched it from a Zenodo
 record or draft (`build.source` with a `remotes.zenodo` remote, as named under
-`raw_sources` in JSON or **Raw-input sources** in Markdown) can also come from that exact
+**Raw-input sources** in `.projr/BUILDLOG.md`) can also come from that exact
 record, as in projr 0.16.0. The archive is tried first. If it cannot be read
 at all (for example, without a Git origin) and every label needing a download has a
 recorded Zenodo origin, restore continues without it. A recorded record ID
@@ -85,8 +74,8 @@ is fetched as that record, even when the remote now names a concept with a
 newer version; a recorded draft is used only while the remote still names
 the same draft, and needs `ZENODO_TOKEN` (or its named token). The
 remote's `files` and `extract` come from the build's logged configuration
-in JSON or Markdown, else from the current configuration (projcli logs no
-raw configuration). Only an active registration can select a named credential. The downloaded files must match the checkout's
+in a projr BUILDLOG, else from the current configuration (projcli logs no
+raw configuration). The downloaded files must match the checkout's
 manifest exactly ("Zenodo <id> files for <label> do not match the build
 manifest" otherwise), so a changed draft or selection stops the restore
 before anything is installed, even with `--clear`.

@@ -589,7 +589,10 @@ below any of these paths. The shared source planner also checks every selected
 fetch destination before creating its download workspace, even for unhashed
 inputs. This keeps private downloads out of local file checks such as `if-empty`.
 Previews and builds with output disabled use staged managed outputs and docs
-and configured raw inputs. Production also checks sources selected for
+and configured raw inputs. Committing builds check every declared script
+directory even when output is disabled. Git can stage the private run context
+from those directories although they have no inventory rows of their own.
+Production also checks sources selected for
 inventory, staged output promotion or CAS/Xet publication. Output-enabled
 production builds check active ordinary local destination roots too, since a
 catalogue can record existing files even when no payload changes. Include and publication sources can participate even
@@ -1307,7 +1310,12 @@ selected Rscript. Package installation is outside project rollback.
 ## Script source groups (candidate)
 
 A configured scripts or scripts-<name> resource is a source, never an output or
-cache. build.scripts may select its name, a project-relative directory, source
+cache. Development source excludes these labels from production inventory,
+automatic publication and new local `VERSION-history.csv` rows. Files nested
+inside a published raw directory still travel under the raw label. An explicit
+hash setting or a request to publish a script label fails before hooks.
+Selected source evidence remains separate.
+build.scripts may select its name, a project-relative directory, source
 files, or globs. Directories recurse; patterns expand lexically in include order,
 duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;
 **/*.R includes current and nested files. Data and assets are not executed.
@@ -1409,17 +1417,11 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 `R/restore-build.R`, `R/get.R`, `R/get-install.R`, `R/get-project.R`):
 
 - `proj restore` restores the checkout's exact build version: the completed
-  `VERSION`, else the newest completed production attempt in `.projr/attempts`,
-  then local projr history.
+  `VERSION`, else the newest completed production attempt in `.projr/attempts`
+  (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
   installation. `--version` selects another build. Labels default to every declared raw label.
-- In development source, `restore` and `get local` prefer completed attempt
-  destinations. Otherwise they read the exact local projr 0.27 record in
-  `.projr/builds/v<version>.json`, or the numerically newest JSON when history
-  selects the version. Only absence permits searching for a matching entry in
-  `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
-  An unreadable or malformed selected record stops the operation.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.
