@@ -585,6 +585,15 @@ fn source_current_uses_recorded_origins_only_when_every_label_has_one() {
 
 #[test]
 fn restore_uses_native_json_origin_with_only_the_active_named_credential() {
+    restore_native_origin(false);
+}
+
+#[test]
+fn restore_refuses_recorded_cas_before_zenodo_fallback() {
+    restore_native_origin(true);
+}
+
+fn restore_native_origin(recorded_cas: bool) {
     let routes = Arc::new(Mutex::new(Routes::new()));
     let api = Server::start(routes.clone());
     let data = b"recorded input".to_vec();
@@ -617,21 +626,34 @@ fn restore_uses_native_json_origin_with_only_the_active_named_credential() {
     )
     .unwrap();
     fs::create_dir_all(root.join(".projr/builds")).unwrap();
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "version":"v1.2.3", "destinations":[],
         "raw_sources":{"raw-data":{"remote":"zenodo:study","version":"11"}},
         "yml":{"remotes":{"zenodo":{"study":{"record":11,"files":"data.csv","token":"historic","prefix":"demo"}}}}
     });
+    if recorded_cas {
+        record["yml"]["remotes"]["github"] =
+            serde_json::json!({"archive":{"structure":"cas","manifest-style":"tree"}});
+    }
     fs::write(root.join(".projr/builds/v1.2.3.json"), record.to_string()).unwrap();
     let api_url = format!("{}/api", api.base);
-    success(proj(
-        &root,
-        &["restore"],
-        &[
-            ("PROJR_ZENODO_API", &api_url),
-            ("ZENODO_TOKEN_ACTIVE", "fixture-active"),
-        ],
-    ));
+    let env = [
+        ("PROJR_ZENODO_API", api_url.as_str()),
+        ("ZENODO_TOKEN_ACTIVE", "fixture-active"),
+        ("GITHUB_API_URL", api.base.as_str()),
+    ];
+    if recorded_cas {
+        fs::create_dir(root.join("input")).unwrap();
+        let file = root.join("input/data.csv");
+        fs::write(&file, "edited").unwrap();
+        let result = proj(&root, &["restore", "--clear"], &env);
+        assert_eq!(fs::read(file).unwrap(), b"edited");
+        assert!(api.requests().is_empty());
+        let error = failure(result);
+        assert!(error.contains("snapshot"), "{error}");
+        return;
+    }
+    success(proj(&root, &["restore"], &env));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
     assert_eq!(
         api.requests()[0],

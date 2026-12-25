@@ -721,15 +721,22 @@ fn ordinary_get_excludes_recorded_cas_and_xet_archives() {
 
 #[test]
 fn get_local_reads_manifest_verified_literal_producer_input() {
+    read_literal_input("@version");
+}
+
+#[test]
+fn get_local_reads_literal_branch_input_outside_git() {
+    read_literal_input("@branch");
+}
+
+fn read_literal_input(token: &str) {
     let producer = project();
     let root = producer.path();
     let consumer = tempfile::tempdir().unwrap();
-    fs::write(
-        root.join("_projr.yml"),
-        "directories:\n  raw-data: {path: '@version/raw-data'}\n",
-    )
-    .unwrap();
-    let literal = root.join("@version/raw-data");
+    let path = format!("{token}/raw-data");
+    let yml = json!({"directories":{"raw-data":{"path":path}}});
+    fs::write(root.join("_projr.yml"), yml.to_string()).unwrap();
+    let literal = root.join(path);
     fs::create_dir_all(&literal).unwrap();
     fs::write(literal.join("file.txt"), "v1.10.0").unwrap();
     let get = |out: &str| {
@@ -755,11 +762,61 @@ fn get_local_reads_manifest_verified_literal_producer_input() {
         "v1.10.0",
     );
 
-    // Even an identical expanded path from projr supersedes the literal fallback.
+    // An explicit recorded path disables the literal fallback even with the same spelling.
     fs::write(
         root.join(".projr/builds/v1.10.0.json"),
-        json!({"version":"v1.10.0","yml":{"directories":{"raw-data":{"path":"@version/raw-data"}}}}).to_string(),
-    ).unwrap();
+        json!({"version":"v1.10.0","yml":yml}).to_string(),
+    )
+    .unwrap();
     assert!(!get("recorded").status.success());
     assert!(!consumer.path().join("recorded/raw-data/file.txt").exists());
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_current_archive_after_move() {
+    let producer = project();
+    let root = producer.path();
+    let consumer = tempfile::tempdir().unwrap();
+    let base = consumer.path().canonicalize().unwrap();
+    let current = base.join("current");
+    let file = current.join("raw-data/v1.11.0/new.csv");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "new input").unwrap();
+    let history = format!(
+        "label,fn,version,hash\nraw-data,new.csv,v1.11.0,{:x}\n",
+        md5::compute("new input")
+    );
+    fs::write(current.join("manifest.csv"), &history).unwrap();
+    let yml = json!({"directories":{"raw-data":{"path":"input"}},"remotes":{"local":{"arch":{"path":current}}}});
+    fs::write(root.join("_projr.yml"), yml.to_string()).unwrap();
+    let empty = "label,fn,version,hash\nraw-data,,v1.10.0,\n";
+    fs::write(root.join("manifest.csv"), empty).unwrap();
+    fs::create_dir(root.join("old")).unwrap();
+    fs::write(root.join("old/manifest.csv"), empty).unwrap();
+    let build = json!({"version":"v1.10.0","yml":{"remotes":{"local":{"arch":{"path":"old"}}}}});
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    let result = run(
+        &base,
+        &[
+            "get",
+            "local",
+            "--path",
+            root.to_str().unwrap(),
+            "--version",
+            "1.10.0",
+            "--label",
+            "raw-data",
+            "--out",
+            current.to_str().unwrap(),
+            "--overwrite",
+        ],
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"new input");
+    assert_eq!(
+        fs::read_to_string(current.join("manifest.csv")).unwrap(),
+        history
+    );
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("overlaps the source"), "{error}");
 }

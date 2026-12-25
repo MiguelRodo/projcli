@@ -2313,8 +2313,22 @@ fn restore_refuses_recorded_zenodo_transport_without_contacting_github_or_blocki
 
 #[test]
 fn restore_uses_recorded_latest_github_layout_after_registration_removal() {
+    restore_recorded_latest("");
+}
+
+#[test]
+fn restore_uses_recorded_latest_github_layout_after_switch_to_cas() {
+    restore_recorded_latest(
+        "remotes:\n  github:\n    archive: {structure: cas, manifest-style: tree}\n",
+    );
+}
+
+fn restore_recorded_latest(registration: &str) {
     let wanted = [("file.txt", "abc")];
     let (_temp, root) = github_project(&wanted);
+    let config = root.join("_projr.yml");
+    let current = fs::read_to_string(&config).unwrap();
+    fs::write(config, current + registration).unwrap();
     fs::create_dir_all(root.join(".projr/builds")).unwrap();
     let build = serde_json::json!({
         "version":"v1.2.4",
@@ -2436,6 +2450,15 @@ fn restore_accepts_default_github_registrations_in_json_history() {
 
 #[test]
 fn empty_restore_refuses_explicit_zenodo_without_requests_or_clearing() {
+    refuse_empty_zenodo("zenodo:archive");
+}
+
+#[test]
+fn empty_restore_refuses_recorded_zenodo_without_requests_or_clearing() {
+    refuse_empty_zenodo("github:archive");
+}
+
+fn refuse_empty_zenodo(destination: &str) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::write(
@@ -2452,11 +2475,19 @@ fn empty_restore_refuses_explicit_zenodo_without_requests_or_clearing() {
     fs::create_dir(root.join("input")).unwrap();
     let file = root.join("input/local.csv");
     fs::write(&file, "edited").unwrap();
+    if destination == "github:archive" {
+        fs::create_dir_all(root.join(".projr/builds")).unwrap();
+        let build = serde_json::json!({
+            "version":"v1.2.4",
+            "destinations":{"github":{"archive":{"transport":"zenodo","destination":"draft-9"}}}
+        });
+        fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+    }
     let server = Server::start(BTreeMap::new());
     let result = github(
         &server,
         root,
-        &["restore", "--destination", "zenodo:archive", "--clear"],
+        &["restore", "--destination", destination, "--clear"],
     );
     assert!(server.finish().is_empty());
     assert_eq!(fs::read(file).unwrap(), b"edited");
@@ -2465,4 +2496,48 @@ fn empty_restore_refuses_explicit_zenodo_without_requests_or_clearing() {
         error.contains("zenodo") && error.contains("transport"),
         "{error}"
     );
+}
+
+#[test]
+fn restore_refuses_malformed_recorded_release_selectors_before_fallback() {
+    let (_temp, root) = github_project(&[("file.txt", "team")]);
+    fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
+    fs::create_dir_all(root.join(".projr/builds")).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    let file = root.join("input/file.txt");
+    fs::write(&file, "edited").unwrap();
+    let payload = tempfile::tempdir().unwrap();
+    fs::write(payload.path().join("file.txt"), "wrong").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("manifest.zip", manifest_zip(&[("file.txt", "wrong")])),
+            (
+                "raw-data-v1.2.4.zip",
+                zip_of(&payload.path().canonicalize().unwrap()),
+            ),
+        ],
+    ));
+    for definition in [
+        serde_json::json!({"repo":"owner/repo","tag":["team-a"]}),
+        serde_json::json!({"repo":"owner/repo","title":false}),
+        serde_json::json!({"repo":["owner/repo"]}),
+        serde_json::json!({"repo":"owner/repo","tag":" "}),
+        serde_json::json!({"repo":"owner/repo","title":"team\na"}),
+        serde_json::json!({"repo":"owner/repo/extra"}),
+    ] {
+        let build = serde_json::json!({
+            "version":"v1.2.4",
+            "yml":{"remotes":{"github":{"archive":definition}}},
+            "destinations":[]
+        });
+        fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+        let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
+        assert_eq!(fs::read(&file).unwrap(), b"edited", "{definition}");
+        assert!(!root.join(".projr/manifests").exists());
+        let error = failure(result);
+        assert!(error.to_lowercase().contains("recorded"), "{error}");
+    }
+    let requests = server.finish();
+    assert!(requests.is_empty(), "{requests:?}");
 }
