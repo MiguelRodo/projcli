@@ -1278,8 +1278,11 @@ the resolved order. Existing explicit empty selection remains empty.
 In development source, scripts, steps and hooks resolve `@scripts/` and
 `@scripts-<name>/` against declared source groups before matching includes
 or exclusions. Unknown script labels fail preflight even in exclusion-only
-lists. Directory roots stay literal and inside the project. Existing
-discovery and per-list ordering rules apply.
+lists. Directory roots stay literal and inside the project. Excluding an
+existing analysis directory removes every descendant, including hidden
+files. Each analysis include sorts matches by the UTF-8 bytes of the full
+relative path with `/` separators. Existing hook files match literally.
+A single `*` in a hook exclusion stays within a directory, as in an include.
 
 Independent documents below scripts-l1 go to the one docs destination's l1
 subfolder, retaining nested paths and renderer sidecars. Bare scripts retains
