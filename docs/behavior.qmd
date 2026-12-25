@@ -55,22 +55,19 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. An exclusion-only script list filters discovery in plain projects and filters the active profile’s native inputs and top-level scripts in Quarto projects. Bookdown rejects exclusion-only lists before clearing. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
+- Current source resolves `pre`, `post` and `both` hook patterns independently before fetching inputs. Each inline or pipeline list has its own exclusions. Excluding a hook removes every spelling of its resolved path in that list. Literal exclusions use native case resolution for files and links. Hook exclusion globs match selected paths without another tree walk. A parent step after a wildcard in a hook exclusion fails preflight. Excluding a symlink leaves its target eligible. Alternate paths through the same sequence of links match each other when they resolve to the same file. A glob can match the canonical path below its literal directory prefix when that prefix and the selected file traverse the same links in the same order, including repetitions. Paths through different links remain separate. Preflight rejects symlinks in every remaining path before deduplication. A selected hook runs once per phase at its first matching position, even if several lists or path spellings select it. The resolved native path identifies each hook. Build and replay use the same selection rules for startup evidence, path protection and execution. The selected names stay fixed even if earlier hooks create new matches. At dispatch, build and replay require each hook to remain a regular file and reject symlinks in its path. File contents can still change.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
 - Development source supports [sequential YAML steps](configuration.qmd#sequential-steps)
   from projr 0.27.0. A preview inherits `build.steps` without pipeline hooks
   unless `dev.steps` replaces the whole selection. Explicit pipeline references
-  add their hooks after outer hooks, once per identical entry per phase. Each pipeline
+  add their hooks after outer hooks, once per resolved path per phase. Each pipeline
   expands once in place. Each list retains repeated literal scripts, shares
   glob matches across references and applies its own exclusions. Production
   startup evidence binds `build.steps` and the resolved script order, including
   repeats, and both resolved hook sequences. Same-commit replay checks these
   sequences before hooks when the record includes them.
-  Ordered production builds and their replays use the startup hook paths,
-  including when the CLI supplies the sequence.
-  Each must still be a regular project file without symbolic links at launch.
-  New matches are ignored. File contents can still change. Legacy production
-  and previews continue resolving hook patterns at each phase.
-  Only steps active in the selected mode trigger this hook merge. Keep legacy and ordered
+  Ordered steps reject an exclusion that matches a hook still selected
+  in another list. Only steps active in the selected mode trigger this check. Keep legacy and ordered
   YAML selectors separate. A one-off `--steps` JSON array replaces the whole
   selection in either mode. In ordered projects `--pipeline` is shorthand for
   a list containing a single pipeline reference. Both count as explicit
@@ -822,6 +819,11 @@ preflight and before start hooks:
 - Selected script/hook file names, observed byte lengths and BLAKE3 fingerprints.
   Names are relative to the physical project root; external, overlong or URL-like names
   are replaced with opaque ordinal names and explicitly marked redacted.
+- Separate fingerprints of the resolved start hooks, analysis scripts and
+  end hooks for both legacy selections and ordered steps. Same-commit replay
+  compares each recorded sequence before execution. Older startup records
+  without hook fingerprints preserve separate calls from overlapping
+  `pre` or `post` and `both` lists for inline builds without steps or pipelines.
 - One-off sequences of up to 256 script occurrences add `step_order` indexes
   into that same list. A longer selection omits the entire index list.
 - A Git revision when Git integration is enabled, with a state saying that its
