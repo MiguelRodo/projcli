@@ -327,14 +327,15 @@ processes. Named production snapshots outside the root lockfile and replay
 of a selected renv profile are unsupported and fail before hooks. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
-order for the checkout. After reading `_environment.local` with inherited
-values taking priority, projcli selects environment files once. The
+order for the checkout. Projcli reads `_environment.local` before selecting
+environment files once. Inherited values take priority, except that a file
+can fill an empty `QUARTO_PROFILE`. The
 comma-separated `QUARTO_PROFILE` takes precedence over `profile.quarto`
 when nonempty. Whitespace alone overrides YAML and reaches Quarto unchanged
 but selects no Quarto environment files.
 Quarto names (including `local` and `default`) select `_environment-<profile>`
 files before the projr names and never select projr layers. A profile file
-or the final `_environment` may supply a missing `QUARTO_PROFILE` for
+or the final `_environment` may fill an unset or empty `QUARTO_PROFILE` for
 rendering without reselecting files. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API
 destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,

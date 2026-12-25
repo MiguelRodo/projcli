@@ -113,8 +113,15 @@ impl RunEnvironment {
     fn load_file(&mut self, file: &Utf8Path) -> anyhow::Result<()> {
         if crate::yml::configuration_entry_exists(file)? {
             for (key, value) in crate::env::read_environment_file(file)? {
-                if self.value(&key).is_none() && !user_only(&key) {
-                    self.set(&key, value);
+                if user_only(&key) {
+                    continue;
+                }
+                let key = normalize_key(OsStr::new(&key));
+                // projr treats an empty Quarto override as unspecified (R/env.R:197).
+                if self.values.get(&key).is_none_or(|current| {
+                    key == "QUARTO_PROFILE" && current.is_empty() && !value.is_empty()
+                }) {
+                    self.values.insert(key, value.into());
                 }
             }
         }

@@ -5618,7 +5618,13 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
   `test_config_layout` and the fake renderer in `test_engine_order`
   distinguish an empty value from a single space.
-- **Unverified after round 2.** `test_config_layout` covers priority, clearing,
+- **Ponytail review, round 3.** At `e8bf1c6`, one of eight disposable Python
+  builds chose draft because an inherited empty `QUARTO_PROFILE` blocked
+  `_environment.local`. Follow [projr's empty-value check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L197-L204)
+  for this key alone, after platform key normalization. Keep protected keys
+  excluded. Extend `test_config_layout` with local and late assignments and
+  a single-space override against a local assignment.
+- **Unverified after round 3.** `test_config_layout` covers priority, clearing,
   inherited overrides and invalid named selections. `test_real_git_publication`
   checks the same Quarto names during a build and Git replay. Post-change
   runtime and platform verification pending.
