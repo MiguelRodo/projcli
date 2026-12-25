@@ -615,7 +615,11 @@ fn starter_seeding_keeps_user_lines_and_existing_blocks() {
     // then the user's lines (so a later exception still wins).
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    put(root, ".gitignore", ".DS_Store\n!keep.txt\n");
+    put(
+        root,
+        ".gitignore",
+        "\u{feff}.DS_Store\r\n# note  \n!keep.txt",
+    );
     let output = first_preview(root);
     assert!(
         output.status.success(),
@@ -631,7 +635,8 @@ fn starter_seeding_keeps_user_lines_and_existing_blocks() {
         1
     );
     assert!(
-        gitignore.ends_with("# End of projr section\n.DS_Store\n!keep.txt\n"),
+        gitignore.starts_with("\u{feff}.vdoc.*\r\n")
+            && gitignore.ends_with("# End of projr section\r\n.DS_Store\r\n# note  \n!keep.txt"),
         "{gitignore}"
     );
     assert!(!root.join(".Rbuildignore").exists());
