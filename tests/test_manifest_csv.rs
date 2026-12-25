@@ -175,6 +175,9 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
     fs::write(root.join("_projr.yml"), config).unwrap();
     fs::create_dir_all(root.join("cache/projr/v0.1.0")).unwrap();
     fs::write(root.join("cache/projr/v0.1.0/private"), b"framework").unwrap();
+    let former = root.join("cache/old/projr/v1.2.3/.previous-attempt-0123456789abcdefghijklmn");
+    fs::create_dir_all(&former).unwrap();
+    fs::write(former.join("discarded"), b"private").unwrap();
     fs::write(root.join("cache/retained.csv"), b"abc").unwrap();
     success(invoke(root, "build"));
     let rows = proj::manifest_store::read_project(path(root)).unwrap();
@@ -402,8 +405,9 @@ fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
             "from pathlib import Path\nPath('ran').touch()\n",
         )
         .unwrap();
+        fs::write(root.join("start.py"), "open('started', 'w').close()").unwrap();
         let mut config = String::from(
-            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n",
+            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n  hooks: {pre: [start.py]}\n",
         );
         if let Some(content) = content {
             config.push_str(&format!("  dest: {{snapshots: {{}}}}\nremotes:\n  local:\n    snapshots: {{path: ../store, structure: cas, manifest: remote, content: {content}}}\n"));
@@ -419,12 +423,16 @@ fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(!output.status.success());
             assert!(error.contains("temporary directory overlaps"), "{error}");
+            assert!(!root.join("started").exists());
             assert!(!root.join("ran").exists());
+            assert!(!root.join(".projr/manifests").exists());
+            assert!(scratch.is_dir());
             assert!(!root.join("results").exists());
             assert!(!root.join("../store").exists());
             assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
         } else {
             success(output);
+            assert!(root.join("started").exists());
             assert!(root.join("ran").exists());
         }
     }
@@ -865,4 +873,34 @@ fn plain_record_install_failure_removes_only_its_new_csv_and_restores_exact_vers
         b"preserved"
     );
     assert!(!root.join(".projr/build.lock").exists());
+}
+
+#[test]
+fn retained_build_root_rejects_dotted_paths_without_changing_explicit_scans() {
+    for prefix in [
+        "old/projr/./v1.2.4",
+        "old/projr/other/../v1.2.4",
+        "old/projr/v1.2.4",
+    ] {
+        let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = tmp.path();
+        let relative = format!("{prefix}/.previous-attempt-0123456789abcdefghijklmn/output");
+        let raw = root.join("old/projr/v1.2.4/.previous-attempt-0123456789abcdefghijklmn/output");
+        fs::create_dir_all(&raw).unwrap();
+        fs::create_dir_all(root.join("old/projr/other")).unwrap();
+        fs::write(raw.join("failed.csv"), b"failed").unwrap();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories:\n  raw-data: {{path: {relative}}}\nbuild:\n  scripts: []\n  git: false\n  dest: [archive]\nremotes:\n  local:\n    archive: {{path: remote, content: [raw-data]}}\n")).unwrap();
+        let result = invoke(root, "build");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains("retained attempt"),
+            "{prefix}: {stderr}"
+        );
+        assert!(!root.join("remote/raw-data").exists());
+        assert!(!root.join(".projr/manifests/raw-data").exists());
+        assert_eq!(fs::read(raw.join("failed.csv")).unwrap(), b"failed");
+        let rows = manifest::capture_directory("raw-data", path(&raw), "v1.2.4", false).unwrap();
+        assert_eq!(rows[0].r#fn, "failed.csv");
+    }
 }

@@ -1,3 +1,4 @@
+use crate::path_safety::SnapshotScope;
 use anyhow::Context;
 use camino::Utf8Path;
 use std::fs;
@@ -9,7 +10,7 @@ use std::fs;
 /// aliases, are rejected. Copy/removal failures propagate; this is not atomic promotion.
 pub fn dir_move_exact(source: &Utf8Path, dest: &Utf8Path) -> anyhow::Result<()> {
     crate::path_safety::validate_directory_move(source, dest)?;
-    validate_copy_source_tree(source)?;
+    validate_copy_source_tree(source, SnapshotScope::Explicit)?;
 
     if dest.exists() {
         // Clear destination except protected files
@@ -53,7 +54,7 @@ pub fn dir_move_exact(source: &Utf8Path, dest: &Utf8Path) -> anyhow::Result<()> 
     }
 
     // Now copy everything from source to dest
-    copy_dir_contents(source, dest)?;
+    copy_dir_contents(source, dest, SnapshotScope::Explicit)?;
     fs::remove_dir_all(source.as_std_path()).context("Failed to remove source directory")?;
 
     Ok(())
@@ -62,12 +63,21 @@ pub fn dir_move_exact(source: &Utf8Path, dest: &Utf8Path) -> anyhow::Result<()> 
 /// Copies a directory tree, rejecting symlinked destination paths before file writes.
 /// Filesystem errors propagate; callers must provide transaction/rollback boundaries.
 pub fn copy_dir_recursive(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
-    crate::path_safety::validate_directory_move(src, dst)?;
-    validate_copy_source_tree(src)?;
-    copy_dir_contents(src, dst)
+    copy_dir_scoped(src, dst, SnapshotScope::Explicit)
 }
 
-fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
+/// Apply the same directory selection during validation and copying.
+pub(crate) fn copy_dir_scoped(
+    src: &Utf8Path,
+    dst: &Utf8Path,
+    scope: SnapshotScope,
+) -> anyhow::Result<()> {
+    crate::path_safety::validate_directory_move(src, dst)?;
+    validate_copy_source_tree(src, scope)?;
+    copy_dir_contents(src, dst, scope)
+}
+
+fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path, scope: SnapshotScope) -> anyhow::Result<()> {
     crate::path_safety::validate_directory_move(src, dst)?;
     if !dst.exists() {
         fs::create_dir_all(dst.as_std_path()).context("Failed to create destination directory")?;
@@ -86,7 +96,9 @@ fn copy_dir_contents(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
         let dest_path = dst.join(file_name);
 
         if ty.is_dir() {
-            copy_dir_contents(&entry_path_utf8, &dest_path)?;
+            if !scope.excludes(entry_path_utf8.as_std_path()) {
+                copy_dir_contents(&entry_path_utf8, &dest_path, scope)?;
+            }
         } else if ty.is_file() {
             crate::path_safety::resolve_path(entry_path_utf8.as_std_path(), true)?;
             crate::path_safety::resolve_path(dest_path.as_std_path(), true)?;
@@ -180,14 +192,16 @@ pub(crate) fn read_managed_text(path: impl AsRef<std::path::Path>) -> anyhow::Re
     fs::read_to_string(path).with_context(|| format!("Cannot read managed file {}", path.display()))
 }
 
-fn validate_copy_source_tree(source: &Utf8Path) -> anyhow::Result<()> {
+fn validate_copy_source_tree(source: &Utf8Path, scope: SnapshotScope) -> anyhow::Result<()> {
     crate::path_safety::resolve_path(source.as_std_path(), true)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let path = camino::Utf8PathBuf::try_from(entry.path())?;
         if kind.is_dir() {
-            validate_copy_source_tree(&path)?;
+            if !scope.excludes(path.as_std_path()) {
+                validate_copy_source_tree(&path, scope)?;
+            }
         } else if !kind.is_file() {
             anyhow::bail!("Promotion source must contain only real files/directories: {path}");
         }

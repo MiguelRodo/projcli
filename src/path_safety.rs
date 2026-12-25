@@ -6,6 +6,51 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// Recognize the generated staging layout even after the selected cache changes.
+pub(crate) fn retained_output(path: &std::path::Path) -> bool {
+    static RETAINED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::RegexBuilder::new(
+            r"(^|/)\.?projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
+        )
+        .case_insensitive(cfg!(windows))
+        .build()
+        .unwrap()
+    });
+    let path = path.to_string_lossy();
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    RETAINED.is_match(&path)
+}
+
+/// Configured build publication leaves retained attempts local. Explicit
+/// snapshots and verification must still cover the entire selected directory.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SnapshotScope {
+    Build,
+    Explicit,
+}
+
+impl SnapshotScope {
+    pub(crate) fn excludes(self, directory: &Path) -> bool {
+        self == Self::Build && retained_output(directory)
+    }
+}
+
+/// Resolve the original build source before its paths are rebased for publication.
+/// A missing prefix followed by `..` must not turn absence into a different source.
+pub(crate) fn build_source(path: &Utf8Path) -> anyhow::Result<camino::Utf8PathBuf> {
+    let physical = resolve_path(path.as_std_path(), true)?;
+    anyhow::ensure!(
+        !retained_output(&physical),
+        "Cannot publish a retained attempt: {path}"
+    );
+    if path.try_exists()? {
+        Ok(camino::Utf8PathBuf::try_from(physical)?)
+    } else {
+        Ok(path.to_owned())
+    }
+}
+
 /// Restrict access at creation, before downloaded bytes or originals enter the directory.
 pub(crate) fn private_directory(parent: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
@@ -64,6 +109,16 @@ pub(crate) fn temporary_directory_check() -> anyhow::Result<impl Fn(&Utf8Path) -
 /// Resolves existing prefixes, optionally rejecting symlinks, without creating paths.
 /// Missing suffixes are retained; filesystem errors other than absence propagate.
 pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result<PathBuf> {
+    resolve_avoiding(path, reject_symlinks, &[])
+}
+
+/// Check every traversed prefix, including those lost to `..` or a symlink.
+/// The excluded directories are canonical identities of planned staging moves.
+pub(crate) fn resolve_avoiding(
+    path: &Path,
+    reject_symlinks: bool,
+    moving: &[PathBuf],
+) -> anyhow::Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -111,9 +166,24 @@ pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result
                                 resolved.display()
                             );
                         }
-                        resolved = fs::canonicalize(&resolved).with_context(|| {
+                        let physical = fs::canonicalize(&resolved).with_context(|| {
                             format!("Cannot resolve path {}", resolved.display())
                         })?;
+                        // Canonicalization above also rejects link cycles. A chain
+                        // can pass through a moved directory and end outside it.
+                        if !moving.is_empty() && metadata.is_symlink() {
+                            let target = resolved.with_file_name(fs::read_link(&resolved)?);
+                            resolve_avoiding(&target, false, moving)?;
+                        }
+                        resolved = physical;
+                        if let Some(stage) = moving.iter().find(|stage| resolved.starts_with(stage))
+                        {
+                            anyhow::bail!(
+                                "Staged output {} is required to access {}",
+                                stage.display(),
+                                path.display()
+                            );
+                        }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {

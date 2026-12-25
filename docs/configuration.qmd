@@ -231,7 +231,10 @@ directories:
 ```
 
 Here `bundle/output-tables/raw/` receives the raw files, including hidden files
-and empty directories. A missing source yields an empty subdirectory. Rebuilding
+and empty directories. The build skips retained attempts in the source
+even when copying would change their path. Selecting a directory inside
+a retained attempt fails, including with `hash: false`. A missing source
+yields an empty subdirectory. Rebuilding
 replaces the entire included subdirectory while preserving unrelated output
 under the normal clear policy. Use `include: []` to disable inherited includes.
 
@@ -569,6 +572,12 @@ build:
   local preview override is absent from Git.
   Startup checks also cover these separate lists. An exclusion in one list
   cannot hide a hook that another list runs from output protection.
+  Both build modes and replay keep the hook paths selected at startup.
+  A file created during analysis cannot join a post hook glob.
+  Existing hook filenames with brackets match literally. With ordered steps
+  or an `@scripts` label, use `*` or `?` for wildcard selection. Only legacy
+  unlabelled hooks accept a pattern such as `hook[12].py` when there is no
+  literal file by that name.
 - A pipeline entry accepts a name, a glob or a list such as
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
