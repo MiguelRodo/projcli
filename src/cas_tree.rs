@@ -1,5 +1,6 @@
 //! Immutable v1 recursive CAS objects; no registry defaults or legacy migration.
 //! Raw file objects are shared with the existing CAS. Metadata roots may differ.
+use crate::path_safety::SnapshotScope;
 use crate::path_safety::{portable_path_key, portable_paths_overlap as overlaps};
 use crate::snapshot_format::{
     DirectoryTree, EntryKind, FileRecord, FlatDirectory, FlatSnapshot, MAX_METADATA_BYTES,
@@ -275,12 +276,23 @@ impl Expansion {
         Ok(())
     }
 }
-fn scan(directory: &Utf8Path, relative: &str, work: &mut Expansion) -> Result<Plan> {
+fn scan(
+    scope: SnapshotScope,
+    directory: &Utf8Path,
+    relative: &str,
+    work: &mut Expansion,
+) -> Result<Plan> {
     crate::path_safety::resolve_path(directory.as_std_path(), true)?;
     anyhow::ensure!(
         fs::symlink_metadata(directory)?.is_dir(),
         "CAS source directory changed type"
     );
+    if relative.is_empty() {
+        anyhow::ensure!(
+            !scope.excludes(directory.as_std_path()),
+            "Cannot publish a retained attempt"
+        );
+    }
     let mut entries = Vec::new();
     for item in fs::read_dir(directory).context("Cannot enumerate CAS source directory")? {
         let item = item.context("Cannot read CAS source entry")?;
@@ -299,7 +311,10 @@ fn scan(directory: &Utf8Path, relative: &str, work: &mut Expansion) -> Result<Pl
         let content = if kind.is_symlink() {
             anyhow::bail!("Linked CAS source entries are unsupported")
         } else if kind.is_dir() {
-            PlannedContent::Tree(scan(&path, &logical, work)?)
+            if scope.excludes(path.as_std_path()) {
+                continue;
+            }
+            PlannedContent::Tree(scan(scope, &path, &logical, work)?)
         } else if kind.is_file() {
             PlannedContent::File(path)
         } else {
@@ -407,11 +422,28 @@ pub fn ingest_flat_directory(
     source: &Utf8Path,
     label: &str,
 ) -> Result<FlatDirectory> {
+    ingest_flat(
+        SnapshotScope::Explicit,
+        project_root,
+        content,
+        source,
+        label,
+    )
+}
+
+/// Apply the snapshot selection before preparing the flat inventory or copying bytes.
+pub(crate) fn ingest_flat(
+    scope: SnapshotScope,
+    project_root: &Utf8Path,
+    content: &Utf8Path,
+    source: &Utf8Path,
+    label: &str,
+) -> Result<FlatDirectory> {
     let store = layout(content, content)?;
     writer_paths(project_root, &store)?;
     let source = source_path(project_root, &store, source)?;
     anyhow::ensure!(source.is_dir(), "CAS source must be an existing directory");
-    let plan = scan(&source, "", &mut Expansion::default())?;
+    let plan = scan(scope, &source, "", &mut Expansion::default())?;
     let mut shape_files = Vec::new();
     let mut shape_empty = Vec::new();
     store_flat_plan(None, &plan, "", &mut shape_files, &mut shape_empty)?;
@@ -448,12 +480,16 @@ pub(crate) fn observe_flat_directory(
 ) -> Result<FlatDirectory> {
     let store = layout(content, content)?;
     let source = source_path(project_root, &store, source)?;
-    observe_directory(&source, label)
+    observe_directory(SnapshotScope::Build, &source, label)
 }
 /// Observe ordinary payload bytes with the same bounded portable-name/type checks,
 /// without imposing a content-addressed store layout or writing file objects.
-pub(crate) fn observe_directory(source: &Utf8Path, label: &str) -> Result<FlatDirectory> {
-    let plan = scan(source, "", &mut Expansion::default())?;
+pub(crate) fn observe_directory(
+    scope: SnapshotScope,
+    source: &Utf8Path,
+    label: &str,
+) -> Result<FlatDirectory> {
+    let plan = scan(scope, source, "", &mut Expansion::default())?;
     let mut files = Vec::new();
     let mut empty = Vec::new();
     let mut dirs = HashSet::new();
@@ -519,11 +555,28 @@ pub fn ingest_directory(
     metadata: &Utf8Path,
     source: &Utf8Path,
 ) -> Result<String> {
+    ingest_tree(
+        SnapshotScope::Explicit,
+        project_root,
+        content,
+        metadata,
+        source,
+    )
+}
+
+/// Apply the same selection as tree preparation before storing files and trees.
+pub(crate) fn ingest_tree(
+    scope: SnapshotScope,
+    project_root: &Utf8Path,
+    content: &Utf8Path,
+    metadata: &Utf8Path,
+    source: &Utf8Path,
+) -> Result<String> {
     let store = layout(content, metadata)?;
     writer_paths(project_root, &store)?;
     let source = source_path(project_root, &store, source)?;
     anyhow::ensure!(source.is_dir(), "CAS source must be an existing directory");
-    let plan = scan(&source, "", &mut Expansion::default())?;
+    let plan = scan(scope, &source, "", &mut Expansion::default())?;
     tree_plan(Some(&store), &plan)
 }
 
@@ -536,7 +589,10 @@ pub(crate) fn observe_tree(
 ) -> Result<String> {
     let store = layout(content, metadata)?;
     let source = source_path(project_root, &store, source)?;
-    tree_plan(None, &scan(&source, "", &mut Expansion::default())?)
+    tree_plan(
+        None,
+        &scan(SnapshotScope::Build, &source, "", &mut Expansion::default())?,
+    )
 }
 
 #[derive(Default)]
@@ -1015,7 +1071,12 @@ fn observed(
     Ok(())
 }
 fn verify_materialised(stage: &Utf8Path, expected: &FlatDirectory, clear: bool) -> Result<()> {
-    let plan = scan(stage, "", &mut Expansion::default())?;
+    let plan = scan(
+        SnapshotScope::Explicit,
+        stage,
+        "",
+        &mut Expansion::default(),
+    )?;
     let mut files = Vec::new();
     let mut empty = Vec::new();
     let mut directories = HashSet::new();
@@ -1292,7 +1353,7 @@ pub(crate) fn validate_sources(
     for source in sources {
         let source = source_path(root, &store, source)?;
         anyhow::ensure!(source.is_dir(), "CAS source must be an existing directory");
-        scan(&source, "", &mut work)?;
+        scan(SnapshotScope::Build, &source, "", &mut work)?;
     }
     Ok(())
 }

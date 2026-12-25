@@ -1,4 +1,5 @@
 //! Read-only inspection of ordinary projr local remote versions; independent of CAS.
+use crate::path_safety::SnapshotScope;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -327,8 +328,20 @@ pub(crate) fn download_permissions(
     relative: &Utf8Path,
     permissions: &mut std::collections::BTreeMap<Utf8PathBuf, fs::Permissions>,
 ) -> anyhow::Result<()> {
+    collect_permissions(path, relative, permissions, SnapshotScope::Explicit)
+}
+
+fn collect_permissions(
+    path: &Utf8Path,
+    relative: &Utf8Path,
+    permissions: &mut std::collections::BTreeMap<Utf8PathBuf, fs::Permissions>,
+    scope: SnapshotScope,
+) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(path)
         .with_context(|| format!("Cannot capture download permissions at {path}"))?;
+    if metadata.is_dir() && scope.excludes(path.as_std_path()) {
+        return Ok(());
+    }
     anyhow::ensure!(
         metadata.is_dir() || metadata.is_file(),
         "Download permissions require a real file/directory: {path}"
@@ -337,10 +350,11 @@ pub(crate) fn download_permissions(
     if metadata.is_dir() {
         for entry in fs::read_dir(path)? {
             let path = Utf8PathBuf::try_from(entry?.path())?;
-            download_permissions(
+            collect_permissions(
                 &path,
                 &relative.join(path.file_name().context("Download entry has no filename")?),
                 permissions,
+                scope,
             )?;
         }
     }
@@ -460,6 +474,7 @@ pub(crate) fn install_directory_checked(
         source,
         destination,
         clear,
+        SnapshotScope::Explicit,
         || validate_download_destination(root, source, destination),
         verify,
     )
@@ -471,9 +486,17 @@ pub(crate) fn install_build_include(
     source: &Utf8Path,
     destination: &Utf8Path,
 ) -> anyhow::Result<()> {
+    let source = &crate::path_safety::build_source(source)?;
     let state = root.join(".projr");
     let Ok(relative) = destination.strip_prefix(&state) else {
-        return install_directory(root, source, destination, true);
+        return install_tree(
+            source,
+            destination,
+            true,
+            SnapshotScope::Build,
+            || validate_download_destination(root, source, destination),
+            |_| Ok(()),
+        );
     };
     let parts: Vec<_> = relative.iter().collect();
     anyhow::ensure!(
@@ -488,6 +511,7 @@ pub(crate) fn install_build_include(
         source,
         destination,
         true,
+        SnapshotScope::Build,
         || crate::path_safety::validate_directory_move(source, destination),
         |_| Ok(()),
     )
@@ -497,6 +521,7 @@ fn install_tree(
     source: &Utf8Path,
     destination: &Utf8Path,
     clear: bool,
+    scope: SnapshotScope,
     validate: impl Fn() -> anyhow::Result<()>,
     verify: impl FnOnce(&Utf8Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -517,7 +542,7 @@ fn install_tree(
     let preparation = (|| -> anyhow::Result<()> {
         fs::create_dir(&staged)?;
         let mut permissions = std::collections::BTreeMap::new();
-        download_permissions(source, Utf8Path::new(""), &mut permissions)?;
+        collect_permissions(source, Utf8Path::new(""), &mut permissions, scope)?;
         if had_destination {
             if clear {
                 permissions.insert(
@@ -527,10 +552,10 @@ fn install_tree(
             } else {
                 download_permissions(destination, Utf8Path::new(""), &mut permissions)?;
                 crate::fs_utils::copy_dir_recursive(destination, &staged)?;
+                prepare_download_overlay(source, &staged)?;
             }
         }
-        prepare_download_overlay(source, &staged)?;
-        crate::fs_utils::copy_dir_recursive(source, &staged)?;
+        crate::fs_utils::copy_dir_scoped(source, &staged, scope)?;
         // Children first: restrictive parent modes must not block metadata updates.
         let mut permissions: Vec<_> = permissions.into_iter().collect();
         permissions.sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
