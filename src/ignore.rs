@@ -105,13 +105,14 @@ pub(crate) fn update_ignores_for_generated(
         .map(|(label, dir)| (dir.path.clone(), dir.ignore.clone(), label.clone()));
     for (path, ignore, label) in directories.chain(destinations) {
         let label = &label;
-        let (git, rbuild) = ignore.targets()?;
-        let data = label.eq_ignore_ascii_case("output-r-data");
-        let scripts = crate::script_selection::is_scripts(label);
-        let should_git = git.unwrap_or(!data && !scripts);
-        let should_rbuild = match rbuild {
-            Some(value) => value,
-            None if !data => {
+        crate::yml::validate_ignore(&ignore)?;
+        // Collect ignores based on the ignore config
+        let (should_git, should_rbuild) = match &ignore {
+            IgnoreConfig::Unspecified if label.eq_ignore_ascii_case("output-r-data") => {
+                (false, false)
+            }
+            IgnoreConfig::Unspecified => {
+                let scripts = crate::script_selection::is_scripts(label);
                 let path = validated.get_path(project_root, label)?;
                 let package_source = path
                     .strip_prefix(project_root)
@@ -122,9 +123,21 @@ pub(crate) fn update_ignores_for_generated(
                             .iter()
                             .any(|name| part.as_str().eq_ignore_ascii_case(name))
                     });
-                !(scripts && package_source)
+                (!scripts, !(scripts && package_source))
             }
-            None => false,
+            IgnoreConfig::Single(s) => {
+                let s = s.to_lowercase();
+                (s == "all" || s == "git", s == "all" || s == "rbuild")
+            }
+            IgnoreConfig::Multiple(vec) => {
+                let lower_vec: Vec<String> = vec.iter().map(|s| s.to_lowercase()).collect();
+                (
+                    lower_vec.contains(&"all".to_string())
+                        || lower_vec.contains(&"git".to_string()),
+                    lower_vec.contains(&"all".to_string())
+                        || lower_vec.contains(&"rbuild".to_string()),
+                )
+            }
         };
 
         if should_git || should_rbuild {
@@ -265,8 +278,18 @@ pub(crate) fn update_ignores_for_generated(
         if !crate::script_selection::is_scripts(label) {
             continue;
         }
-        let (git, _) = directory.ignore.targets()?;
-        if git == Some(false) {
+        let auto_git = match &directory.ignore {
+            IgnoreConfig::Unspecified => true,
+            IgnoreConfig::Single(value) => ["all", "git"]
+                .iter()
+                .any(|allowed| value.eq_ignore_ascii_case(allowed)),
+            IgnoreConfig::Multiple(values) => values.iter().any(|value| {
+                ["all", "git"]
+                    .iter()
+                    .any(|allowed| value.eq_ignore_ascii_case(allowed))
+            }),
+        };
+        if !auto_git {
             continue;
         }
         let source = validated.get_path(project_root, label)?;
