@@ -201,3 +201,33 @@ fn whole_parameter_query_distinguishes_omission_from_empty_values() {
         );
     }
 }
+
+#[test]
+fn checked_query_preserves_active_profile_ignore_scalars() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  output: {path: results, ignore: git}\n",
+    )
+    .unwrap();
+    for value in [
+        json!(true),
+        json!(false),
+        json!("ignore"),
+        json!("no-ignore"),
+        json!("manual"),
+    ] {
+        fs::write(
+            root.join("_projr-team.yml"),
+            format!("directories:\n  output: {{ignore: {value}}}\n"),
+        )
+        .unwrap();
+        let response = query(root, &["yml", "get", "--profile", "team", "--check"], true);
+        assert_eq!(
+            response["result"]["configuration"]["directories"]["output"]["ignore"],
+            value
+        );
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
