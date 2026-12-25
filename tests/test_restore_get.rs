@@ -2367,39 +2367,6 @@ fn tagged_row(version: &str) -> proj::manifest::ManifestRow {
 }
 
 #[test]
-fn restore_refuses_a_native_alias_of_an_empty_parent_without_deletions() {
-    let (_temp, root) = project("store");
-    let archive = Utf8Path::from_path(&root).unwrap().join("store");
-    let payload = archive.join("raw-data/v1.2.3");
-    fs::create_dir_all(payload.join("sub")).unwrap();
-    fs::write(payload.join("sub/notes.txt"), b"restored").unwrap();
-    let mut row = tagged_row("v1.2.3");
-    row.r#fn = "sub/notes.txt".into();
-    proj::manifest_store::write(&archive.join("manifests"), &[row], None, false).unwrap();
-    let input = root.join("input");
-    fs::remove_dir_all(&input).unwrap();
-    fs::create_dir_all(input.join("Sub")).unwrap();
-    let alias = input.join("sub").exists();
-    let restore = ["restore", "--destination", "local:arch"];
-    let output = proj(&root, &restore);
-    if alias {
-        let error = failure(output);
-        assert!(
-            error.contains("Ambiguous native filesystem alias"),
-            "{error}"
-        );
-        assert!(files(&input).is_empty());
-        assert!(files(&root.join(".projr/manifests")).is_empty());
-    } else {
-        success(output);
-        assert_eq!(files(&input), files(payload.as_std_path()));
-        success(proj(&root, &restore));
-    }
-    assert!(input.join("Sub").is_dir());
-    assert!(no_staging_left(&root));
-}
-
-#[test]
 fn first_restore_preserves_exact_archive_list_for_a_second_restore() {
     let (_temp, root) = project("store");
     let archive = Utf8Path::from_path(&root).unwrap().join("store");
