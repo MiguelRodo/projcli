@@ -68,8 +68,11 @@ For example, `./inputs` and `work/../inputs` both produce rules for `inputs`.
 For both relative and absolute paths, projcli follows existing symlinks
 even when the input directory has yet to be created. If `linked` points to
 `real` in the checkout, both files use `real/inputs` for a raw directory
-configured as `linked/inputs`. Directories that resolve outside the project
-receive no rule.
+configured as `linked/inputs`. When R exclusions are enabled, `.Rbuildignore`
+also excludes `linked/inputs` because R can list the same files through the
+link. This additional rule uses the configured path only when it is inside
+the checkout and contains no `..` components. Directories that resolve outside
+the project receive no rule.
 
 For a script group at `work/../source/l1`, a planned native report under
 `source/l1/unit` gets a Git rule such as `/source/l1/unit/report.html`.

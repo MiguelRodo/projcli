@@ -152,9 +152,18 @@ pub(crate) fn update_ignores_for_generated(
             git_dirs.push(format!("{literal}/**"));
         }
         if should_rbuild {
-            let literal = regex::escape(&path_str);
-            rbuild_dirs.push(format!("^{literal}/$"));
-            rbuild_dirs.push(format!("^{literal}$"));
+            // R can list the same input through a directory link. Only add a
+            // configured spelling that can occur in a package file listing.
+            let alias = anchored
+                .strip_prefix(project_root)
+                .ok()
+                .filter(|&name| name != relative && !name.iter().any(|part| part == ".."))
+                .map(|name| name.iter().collect::<Vec<_>>().join("/"));
+            for name in std::iter::once(path_str).chain(alias) {
+                let literal = regex::escape(&name);
+                rbuild_dirs.push(format!("^{literal}/$"));
+                rbuild_dirs.push(format!("^{literal}$"));
+            }
         }
     }
 

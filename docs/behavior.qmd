@@ -251,6 +251,8 @@ before analysis, ignore synchronization or cleanup, including direct cleanup API
 
 Automatic directory rules use project-relative names after resolving parent
 components and existing symlinks in both relative and absolute paths.
+When R excludes a directory, its rules also cover the configured in-project
+name if it differs from the resolved name and contains no `..` components.
 Paths that resolve outside the project get no directory rule.
 Generated native output rules use the same script directory even if the
 group itself stays included.
