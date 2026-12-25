@@ -301,14 +301,22 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
     profiles.join(",")
 }
 
-fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
-    use crate::pipeline::Selection;
-    anyhow::ensure!(
-        !entry.has_unfinished_example_with("**Pipeline**"),
-        "An unfinished fence hides the Pipeline section in the build log for {}.",
+fn replay_yaml(
+    entry: &crate::get::BuildlogEntry<'_>,
+    heading: &str,
+) -> Result<Option<serde_json::Value>> {
+    ensure!(
+        !entry.has_unfinished_example_with(heading),
+        "An unfinished fence hides the {} section in the build log for {}.",
+        heading.trim_matches('*'),
         entry.version
     );
-    let Some(block) = entry.yaml_block("**Pipeline**")? else {
+    entry.yaml_block(heading)
+}
+
+fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
+    use crate::pipeline::Selection;
+    let Some(block) = replay_yaml(entry, "**Pipeline**")? else {
         return Ok(PipelineRecord::Projr(None));
     };
     let names = match block.get("name") {
@@ -531,13 +539,11 @@ pub fn checkout(
                     always: Vec::new(),
                 },
                 projr_pipeline(&entry)?,
-                entry
-                    .yaml_block("**`projr` config**")?
-                    .is_some_and(|config| {
-                        config
-                            .pointer("/profile/renv")
-                            .is_some_and(|v| !v.is_null())
-                    }),
+                replay_yaml(&entry, "**`projr` config**")?.is_some_and(|config| {
+                    config
+                        .pointer("/profile/renv")
+                        .is_some_and(|v| !v.is_null())
+                }),
                 None,
             )
         };

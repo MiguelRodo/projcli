@@ -5859,6 +5859,14 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   startup evidence when the field is present and non-null. Static review
   confirmed that absent and null selections leave checkout checks active.
   Post-fix CI is pending.
+- **Ponytail review, round 5.** Remote run 1051 at `033ad5c6` failed both
+  new `test_real_git_publication` cases. A foreign claim inside the selected
+  profile exposed an early lock attempt. Check all ordinary local bases
+  before history capture. An unfinished description example hid the recorded
+  configuration and replay reached the early hook. Apply the Pipeline fence
+  check to the configuration too, retaining a closed example as a control.
+  These are local safeguards for the same pinned profile selection above.
+  Static review traced both paths. Post-fix CI is pending.
 - **Evidence.** At `8837d30` a disposable Python preview rejected both valid
   and missing profiles during parsing. Added `test_config_layout` cases for
   selection, missing markers, activation, snapshot policy and output overlap.

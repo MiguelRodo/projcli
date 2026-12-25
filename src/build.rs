@@ -779,6 +779,10 @@ pub fn build_project_with_policies(
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         for target in &ordinary {
+            // History capture can claim a latest destination before the later collision checks.
+            if renv_profile.is_some() {
+                managed_destination(&target.base)?;
+            }
             let (_, base) =
                 crate::publication::local_base(project_root, Some(&target.path), &templates)?;
             if !archive_ignores.contains(&base) {

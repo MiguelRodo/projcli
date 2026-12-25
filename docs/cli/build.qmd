@@ -96,6 +96,8 @@ configurations. Combining either with YAML `steps` fails before hooks.
   For a profile other than `default`, set `build.renv: false` in production
   output builds. Keep local CAS stores and temporary document outputs
   separate from `renv/` and `renv.lock` even when output is disabled.
+  The build checks local publication destinations for profile overlap
+  before it tries to lock a latest destination to read its history.
   See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.

@@ -87,7 +87,9 @@ detected README and renv actions), a selected renv profile in the startup
 record or checkout, a non-null `profile.renv` in the selected projr BUILDLOG
 configuration, existing selected citation files, directory includes and
 dependency reconstruction for DESCRIPTION/renv.lock
-currently fail before any hook. This version uses available, unpinned local
+currently fail before any hook. Replay also stops if an unfinished Markdown
+example hides the Pipeline or projr configuration YAML in the selected entry.
+This version uses available, unpinned local
 libraries. Script output
 streams to stderr in human and machine modes.
 

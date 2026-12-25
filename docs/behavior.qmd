@@ -359,7 +359,10 @@ intermediates before renderer probes. Named production
 snapshots outside the root lockfile and replay of a selected renv profile
 are unsupported and fail before hooks. Replay also refuses a non-null
 `profile.renv` in the selected projr BUILDLOG configuration even if the
-local override is absent from the checkout. Quarto selection takes
+local override is absent from the checkout. Replay refuses an unfinished
+example that hides the Pipeline or projr configuration YAML. With a selected
+renv profile, check ordinary local destinations for overlap before acquiring
+any destination lock for history capture. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
