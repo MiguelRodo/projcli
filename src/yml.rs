@@ -320,6 +320,8 @@ pub struct BuildConfig {
     pub source: Option<Value>,
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     #[serde(default)]
     pub hooks: HooksConfig,
     /// projr `build.pipeline`: names or globs under `pipelines`, or `false`.
@@ -399,9 +401,25 @@ pub struct CiteFiles {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HooksConfig {
+    #[serde(default, deserialize_with = "hook_list")]
     pub pre: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub post: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "hook_list")]
     pub both: Option<Vec<String>>,
+}
+
+// Preserve literal hook paths in existing lists, including leading spaces.
+fn hook_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(Value::String(path)) => Ok(Some(vec![path])),
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 /// Production-build restrictions using projr's `build.restrictions` keys.
@@ -552,7 +570,7 @@ where
         .map(Some)
 }
 
-fn script_entry(entry: Value) -> Result<String, &'static str> {
+pub(crate) fn script_entry(entry: Value) -> Result<String, &'static str> {
     match entry {
         // projr trims entries (`.scripts_get_final`).
         Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
@@ -574,6 +592,8 @@ fn script_entry(entry: Value) -> Result<String, &'static str> {
 pub struct DevConfig {
     #[serde(default, deserialize_with = "script_list")]
     pub scripts: Option<Vec<String>>,
+    /// Ordered script selectors and pipeline references. An empty list disables discovery.
+    pub steps: Option<crate::pipeline::Steps>,
     pub hooks: Option<HooksConfig>,
     /// projr `dev.pipeline`; when omitted, development builds inherit
     /// `build.pipeline`'s scripts but not its hooks.
@@ -652,7 +672,7 @@ pub struct DirConfig {
         deserialize_with = "deserialize_explicit_bool"
     )]
     pub safe: Option<bool>,
-    /// Include this label in the projr-compatible inventory (off by default for cache, forbidden for script groups).
+    /// Include this label in the projr-compatible inventory (default: all except cache).
     #[serde(default, deserialize_with = "deserialize_explicit_bool")]
     pub hash: Option<bool>,
     #[serde(default = "default_ignore")]
@@ -674,26 +694,52 @@ fn deserialize_explicit_bool<'de, D: serde::Deserializer<'de>>(
 
 /// Defines auto-generated ignore rules applied to tracked directories.
 ///
-/// Can either be a single string rule or a list of multiple target platforms
-/// (e.g. `["git", "rbuild"]`).
-///
-/// # Errors
-///
-/// Standard fallback occurs dynamically if untagged keys don't match list or string.
+/// Scalar `true` and `ignore` select both targets. Scalar `false`, `no-ignore`
+/// and `manual` select neither. Lists contain only legacy target names, checked
+/// when the project configuration is validated.
 ///
 /// ```rust
 /// use proj::yml::IgnoreConfig;
-/// let config1 = IgnoreConfig::Single("all".to_string());
-/// let config2 = IgnoreConfig::Multiple(vec!["git".to_string(), "rbuild".to_string()]);
+/// assert_eq!(serde_json::from_str::<IgnoreConfig>("false").unwrap(),
+///            IgnoreConfig::Multiple(vec![]));
 /// ```
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
-#[serde(untagged)]
+#[serde(untagged, from = "IgnoreValue")]
 pub enum IgnoreConfig {
-    /// Omitted policy; ordinary resources ignore all, script sources use generated-only Git rules.
-    #[serde(skip_deserializing)]
+    /// Use the directory's default policy, including generated-only Git rules for scripts.
     Unspecified,
+    /// One legacy target name.
     Single(String),
+    /// Legacy target names, or an empty list to suppress automatic directory rules.
     Multiple(Vec<String>),
+}
+
+/// Accepted directory policy shapes before resolving scalar aliases.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IgnoreValue {
+    Flag(bool),
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<IgnoreValue> for IgnoreConfig {
+    fn from(value: IgnoreValue) -> Self {
+        let enabled = match value {
+            IgnoreValue::Flag(flag) => flag,
+            IgnoreValue::One(name) => match name.as_str() {
+                "ignore" => true,
+                "no-ignore" | "manual" => false,
+                _ => return Self::Single(name),
+            },
+            IgnoreValue::List(names) => return Self::Multiple(names),
+        };
+        if enabled {
+            Self::Single("all".into())
+        } else {
+            Self::Multiple(Vec::new())
+        }
+    }
 }
 
 pub(crate) fn validate_clear_output(value: Option<&str>) -> anyhow::Result<()> {
@@ -714,7 +760,9 @@ pub(crate) fn validate_ignore(value: &IgnoreConfig) -> anyhow::Result<()> {
             .iter()
             .any(|allowed| value.eq_ignore_ascii_case(allowed))
     }) {
-        anyhow::bail!("Directory ignore values must be all, git, or rbuild; use [] for no ignores");
+        anyhow::bail!(
+            "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
+        );
     }
     Ok(())
 }
@@ -781,7 +829,7 @@ pub struct ResolvedDir {
     pub path: Utf8PathBuf,
     /// Validated optional safe-cache selection marker.
     pub safe: Option<bool>,
-    /// Explicit inventory override; script groups are excluded and cache defaults to false.
+    /// Explicit inventory override; unspecified defaults to false for cache, true otherwise.
     pub hash: Option<bool>,
     pub ignore: IgnoreConfig,
 }
@@ -829,11 +877,6 @@ impl ProjConfig {
         for (label, config) in &self.directories {
             validate_ignore(&config.ignore)?;
             let lower_label = label.to_lowercase();
-
-            anyhow::ensure!(
-                config.hash.is_none() || !crate::script_selection::is_scripts(label),
-                "Script directory '{label}' cannot set hash"
-            );
 
             // Validate prefix rules
             if !lower_label.starts_with("cache")
@@ -1741,6 +1784,13 @@ build:
         ] {
             assert!(serde_yaml::from_str::<ProjConfig>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn scalar_and_list_hooks_preserve_literal_paths() {
+        let hooks: HooksConfig = serde_yaml::from_str("pre: ' a.py'\npost: [' a.py']").unwrap();
+        assert_eq!(hooks.pre, Some(vec![" a.py".to_string()]));
+        assert_eq!(hooks.post, hooks.pre);
     }
 
     #[test]

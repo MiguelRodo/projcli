@@ -305,10 +305,7 @@ impl History {
             }
         }
         for label in eligible {
-            if label != "project"
-                && !crate::script_selection::is_scripts(label)
-                && !records.iter().any(|row| &row.directory == label)
-            {
+            if label != "project" && !records.iter().any(|row| &row.directory == label) {
                 records.push(Directory {
                     build_version: build.build_version.clone(),
                     run_id: build.run_id.clone(),

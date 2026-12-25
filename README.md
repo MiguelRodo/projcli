@@ -26,6 +26,9 @@ A Python subprocess package is also available from source in this repository; se
 installed proj.
 See [what works](docs/features.qmd) for supported workflows and limits.
 
+Development source also supports [one-off step selection](docs/cli/build.qmd#one-off-steps)
+with `proj build-dev --steps '["fit.R"]'`. This flag is unavailable in preview.6.
+
 [Website](https://miguelrodo.github.io/projcli/) ·
 [What works](https://miguelrodo.github.io/projcli/features.html) ·
 [Build reference](docs/cli/build.qmd) ·
@@ -131,6 +134,7 @@ selects no analysis scripts.
 ## More detail
 
 - [Configuration](docs/configuration.qmd) and [command reference](docs/cli/build.qmd).
+- [Directory ignore settings (development source)](docs/configuration.qmd#directory-ignore).
 - [Behavior contract](docs/behavior.qmd): intended behavior and known gaps.
 - [Compatibility log](docs/compatibility.qmd): comparison with `projr`.
 
