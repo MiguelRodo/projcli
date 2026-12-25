@@ -25,19 +25,19 @@ pub(crate) struct Targets {
 }
 
 impl Targets {
-    /// BLAKE3 of the version, ordered send settings and original latest histories.
+    /// BLAKE3 of the version, ordered send settings and original local histories.
     pub(crate) fn plan(
         &self,
         version: &str,
-        latest: &[crate::publication_history::Token],
+        local_history: &[crate::publication_history::Token],
     ) -> Result<String> {
         let mut value = serde_json::json!({
             "version": version,
             "ordinary": self.ordinary.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
             "github": self.github.iter().map(|t| t.fingerprint()).collect::<Vec<_>>(),
         });
-        if !latest.is_empty() {
-            value["latest"] = serde_json::to_value(latest)?;
+        if !local_history.is_empty() {
+            value["latest"] = serde_json::to_value(local_history)?;
         }
         Ok(blake3::hash(&serde_json::to_vec(&value)?)
             .to_hex()
@@ -560,7 +560,7 @@ fn accepted(
 ///
 /// No (or more than one) matching receipt, a tracked or changed payload, a
 /// build commit the upstream branch does not contain, changed destination
-/// settings, missing or conflicting local latest history, or a failed send.
+/// settings, missing or conflicting local history, or a failed send.
 /// An unresolved publication keeps its receipt.
 ///
 /// ```no_run
@@ -624,7 +624,27 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
     );
     let (mut targets, eligible) = configured(root, &environment, &saved.archive, &templates)?;
     anyhow::ensure!(
-        targets.plan(&receipt.version, &saved.latest)? == saved.plan
+        receipt
+            .destinations
+            .iter()
+            .map(|group| (group.provider.as_str(), group.targets))
+            .eq(pending_publication::groups(
+                targets.ordinary.len(),
+                targets.github.len()
+            )),
+        "Pending publication groups differ from the configured destinations"
+    );
+    let local_pending = receipt.destinations.iter().any(|destination| {
+        destination.provider == "ordinary_local" && destination.state != State::Done
+    });
+    if local_pending {
+        anyhow::ensure!(
+            saved.local_history.len() == targets.ordinary.len(),
+            "Missing or unexpected original local publication history"
+        );
+    }
+    anyhow::ensure!(
+        targets.plan(&receipt.version, &saved.local_history)? == saved.plan
             && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
             && !targets.github.iter().any(|t| t.writes_project_metadata()),
         "Restore the original destination settings for this build before retrying publication"
@@ -669,19 +689,15 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
         source_upstream: String::new(),
         source_git_remotes: "{}".into(),
     };
-    if receipt.destinations.iter().any(|destination| {
-        destination.provider == "ordinary_local" && destination.state != State::Done
-    }) {
-        let mut latest = saved.latest.iter();
-        for mut target in std::mem::take(&mut targets.ordinary) {
-            if !target.retry_completed(&mut latest, &build, &saved)? {
+    if local_pending {
+        for (mut target, token) in std::mem::take(&mut targets.ordinary)
+            .into_iter()
+            .zip(&saved.local_history)
+        {
+            if !target.retry_completed(token, &build, &saved)? {
                 targets.ordinary.push(target);
             }
         }
-        anyhow::ensure!(
-            latest.len() == 0,
-            "Unexpected local latest publication history"
-        );
     }
     crate::github_publication::prepare_releases(
         &mut targets.github,

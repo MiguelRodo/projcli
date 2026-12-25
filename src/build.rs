@@ -866,10 +866,10 @@ pub fn build_project_with_policies(
             )?;
         }
         if publishing {
+            let push_version = (commit_before_send && config.git.commit && push_target.is_some())
+                .then(|| initial_version.to_string(true));
             for target in &mut ordinary {
-                target.capture_history(
-                    commit_before_send && config.git.commit && push_target.is_some(),
-                )?;
+                target.capture_history(push_version.as_deref())?;
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -2007,16 +2007,11 @@ pub fn build_project_with_policies(
             // projcli manifests, write project references during their send, so
             // builds with them keep sending before the commit.
             let output_run = config.output_run.unwrap_or(true);
-            let plan: Vec<(&str, usize)> = [
-                (
-                    "ordinary_local",
-                    if output_run { ordinary.len() } else { 0 },
-                ),
-                ("github_release", if output_run { github.len() } else { 0 }),
-            ]
-            .into_iter()
-            .filter(|(_, targets)| *targets > 0)
-            .collect();
+            let plan: Vec<_> = if output_run {
+                crate::pending_publication::groups(ordinary.len(), github.len()).collect()
+            } else {
+                Vec::new()
+            };
             let commit_first = config.git.commit && !plan.is_empty() && commit_before_send;
             // Shared by the publication history and a pending receipt.
             let finished_at = chrono::Utc::now().to_rfc3339();
@@ -2072,13 +2067,13 @@ pub fn build_project_with_policies(
                         ordinary: std::mem::take(&mut ordinary),
                         github: std::mem::take(&mut github),
                     };
-                    let latest = targets
+                    let local_history = targets
                         .ordinary
                         .iter()
-                        .filter_map(|target| target.latest_history())
+                        .map(|target| target.preflight_token())
                         .collect::<anyhow::Result<Vec<_>>>();
-                    let created = latest.and_then(|latest| {
-                        let plan_digest = targets.plan(&version, &latest)?;
+                    let created = local_history.and_then(|local_history| {
+                        let plan_digest = targets.plan(&version, &local_history)?;
                         crate::pending_publication::Pending::create(
                             project_root,
                             crate::pending_publication::Receipt {
@@ -2118,8 +2113,8 @@ pub fn build_project_with_policies(
                                     source_branch: source_branch.clone(),
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
-                                    latest,
-                                    expected_latest: Default::default(),
+                                    local_history,
+                                    expected_local_history: Default::default(),
                                     files: String::new(),
                                 }),
                             },
