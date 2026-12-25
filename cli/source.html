@@ -624,6 +624,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 
 <p><code>proj source</code> fetches raw inputs from the remotes that supply them, outside a build. <code>proj restore-repo</code> clones a GitHub repository and then fetches its raw inputs. Both follow projr 0.9 (<code>projr_source()</code>, <code>projr_restore_repo()</code>, SATVILab/projr@5f915ef <code>R/source.R</code>, <code>R/restore-repo.R</code>, with 6acb9b8’s <code>remote</code>). Production builds run the same fetch for <code>build.source</code> before their start hooks; see <a href="../configuration.html#raw-input-sources">Raw-input sources</a>.</p>
+<p>On the development branch, keep the system temporary directory outside each selected fetch destination. The source planner checks this before staging downloads, even with <code>hash: false</code>. Otherwise a private download could make an empty input look populated to <code>if-empty</code>. The check also applies to <code>build.source</code>. The separate <code>--version current</code> restore path is unchanged.</p>
 <section id="proj-source" class="level2">
 <h2 class="anchored" data-anchor-id="proj-source">proj source</h2>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">proj</span> source                                   <span class="co"># build.source, or each label's publisher</span></span>
