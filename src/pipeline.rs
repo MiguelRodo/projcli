@@ -364,6 +364,8 @@ fn inline_first(key: &str, dev: bool, layers: &[Value]) -> bool {
 /// Placement of inline entries relative to the pipelines' entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
+    /// One-off steps replace the entire configured sequence.
+    StepsOverride,
     /// Pipeline positions are in the ordered YAML steps.
     Steps,
     /// Inline entries run first.
@@ -384,6 +386,7 @@ impl Placement {
     /// Stable record spelling.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::StepsOverride => "steps_override",
             Self::Steps => "steps",
             Self::InlineFirst => "inline_first",
             Self::PipelineFirst => "pipeline_first",
@@ -402,7 +405,7 @@ pub struct Plan {
     /// Hooks to run. With pipeline hooks, `pre`/`post` hold the combined entries
     /// (each once) and `both` is empty.
     pub hooks: HooksConfig,
-    /// Script placement, when a pipeline is selected.
+    /// Script placement for a selected pipeline or a one-off sequence.
     pub scripts_placement: Option<Placement>,
     /// For steps, insert each selected pipeline after this many outer includes.
     pub step_pipelines: Option<Vec<(usize, PipelineConfig)>>,
@@ -448,8 +451,8 @@ fn combined_hooks(
 ///
 /// # Errors
 ///
-/// Returns an error for unmatched pipeline selectors or when legacy flags
-/// are supplied alongside YAML steps.
+/// Returns an error for unmatched selectors, or for `--scripts` or
+/// `--pipeline false` supplied alongside YAML steps.
 pub fn plan(
     config: &ProjConfig,
     layers: &[Value],
@@ -457,6 +460,28 @@ pub fn plan(
     argument: Option<&Selection>,
     scripts: Option<Vec<String>>,
 ) -> anyhow::Result<Plan> {
+    plan_with_steps(config, layers, dev, argument, scripts, None)
+}
+
+impl Steps {
+    pub(crate) fn pipelines(names: Vec<String>) -> Self {
+        Self(vec![Step::Pipelines(names)])
+    }
+}
+
+/// Resolve one-off steps before consulting either mode's configured selectors.
+pub(crate) fn plan_with_steps(
+    config: &ProjConfig,
+    layers: &[Value],
+    dev: bool,
+    argument: Option<&Selection>,
+    scripts: Option<Vec<String>>,
+    override_steps: Option<&Steps>,
+) -> anyhow::Result<Plan> {
+    anyhow::ensure!(
+        override_steps.is_none() || (argument.is_none() && scripts.is_none()),
+        "Cannot combine --steps with --pipeline or --scripts"
+    );
     let (inline_scripts, inline_hooks) = if dev {
         (
             config.dev.scripts.clone().or(config.build.scripts.clone()),
@@ -465,15 +490,27 @@ pub fn plan(
     } else {
         (config.build.scripts.clone(), config.build.hooks.clone())
     };
-    if uses_steps(config) {
+    let shorthand = if uses_steps(config) {
         anyhow::ensure!(
-            argument.is_none() && scripts.is_none(),
-            "Cannot combine YAML steps with --pipeline or --scripts"
+            scripts.is_none(),
+            "Cannot combine YAML steps with --scripts"
         );
-    }
-    let steps = if dev { config.dev.steps.as_ref() } else { None }.or(config.build.steps.as_ref());
+        match argument {
+            Some(Selection::None) => anyhow::bail!(
+                "Cannot combine YAML steps with --pipeline false. Use --steps '[]' instead"
+            ),
+            Some(Selection::Entries(names)) => Some(Steps::pipelines(names.clone())),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let one_off = override_steps.or(shorthand.as_ref());
+    let explicit = one_off.is_some() || !dev || config.dev.steps.is_some();
+    let steps = one_off
+        .or(if dev { config.dev.steps.as_ref() } else { None })
+        .or(config.build.steps.as_ref());
     if let Some(Steps(entries)) = steps {
-        let explicit = !dev || config.dev.steps.is_some();
         let mut names = Vec::new();
         let mut selected = Vec::new();
         let mut pipelines = Vec::new();
@@ -494,14 +531,21 @@ pub fn plan(
                         if explicit {
                             selected.push(pipeline);
                         }
-                        pipelines.push((includes, pipeline.clone()));
+                        // A one-off sequence can select a legacy pipeline body.
+                        let mut pipeline = pipeline.clone();
+                        pipeline.steps = pipeline.steps.or(pipeline.scripts.take());
+                        pipelines.push((includes, pipeline));
                         names.push(name);
                     }
                 }
             }
         }
         return Ok(Plan {
-            scripts_placement: (!names.is_empty()).then_some(Placement::Steps),
+            scripts_placement: if one_off.is_some() {
+                Some(Placement::StepsOverride)
+            } else {
+                (!names.is_empty()).then_some(Placement::Steps)
+            },
             hooks_placement: (explicit && !names.is_empty()).then_some(Placement::InlineFirst),
             names,
             scripts: Some(inline),

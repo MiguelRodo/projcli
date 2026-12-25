@@ -186,6 +186,9 @@ pub(crate) struct Snapshot {
     source_head: Option<String>,
     selected_sources: Vec<FileEvidence>,
     selected_sources_omitted: usize,
+    // Index the existing deduplicated sources. Never store selection arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    step_order: Option<Vec<usize>>,
     implicit_renderer_project: bool,
     dependency_scope: String,
     dependencies: Vec<FileEvidence>,
@@ -322,6 +325,7 @@ impl Snapshot {
             source_head,
             selected_sources,
             selected_sources_omitted: omitted,
+            step_order: None,
             implicit_renderer_project,
             dependency_scope: "root_declarations_only".into(),
             dependencies,
@@ -329,6 +333,46 @@ impl Snapshot {
             runners,
             configuration,
         }
+    }
+
+    /// Scripts precede hooks in the observed source list, in first-use order.
+    /// Leave over-limit sequences absent, never a replayable prefix.
+    pub(crate) fn record_step_order(&mut self, scripts: &[Utf8PathBuf]) {
+        if scripts.len() <= MAX_SOURCES {
+            let mut indices = std::collections::HashMap::new();
+            self.step_order = Some(
+                scripts
+                    .iter()
+                    .map(|path| {
+                        let next = indices.len();
+                        *indices.entry(path).or_insert(next)
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// Restore literal paths only when the complete selection was observed.
+    pub(crate) fn replay_steps(&self, root: &Utf8Path) -> anyhow::Result<Vec<Utf8PathBuf>> {
+        use anyhow::Context;
+        let order = self
+            .step_order
+            .as_ref()
+            .filter(|order| order.len() <= MAX_SOURCES && self.selected_sources_omitted == 0)
+            .context("Incomplete startup evidence for one-off steps")?;
+        order
+            .iter()
+            .map(|&index| {
+                let file = self
+                    .selected_sources
+                    .get(index)
+                    .filter(|file| {
+                        !file.name_redacted && !file.outside_project && file.status == "observed"
+                    })
+                    .context("Missing or redacted startup source for one-off steps")?;
+                Ok(root.join(&file.name))
+            })
+            .collect()
     }
 
     /// Selected renv libraries cannot yet be reconstructed in a replay checkout.
@@ -389,6 +433,37 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_off_replay_limit_counts_repeated_script_occurrences() {
+        let root = Utf8Path::new("project");
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "captured_at": "", "stage": "before_start_hooks",
+            "source_scope": "selected_scripts_and_hooks_only", "source_state": "git_not_queried",
+            "selected_sources": [{
+                "name": "fit.py", "outside_project": false, "name_redacted": false,
+                "status": "observed"
+            }],
+            "selected_sources_omitted": 0, "implicit_renderer_project": false,
+            "dependency_scope": "", "dependencies": [], "runner_scope": "", "runners": [],
+            "configuration": {"scope": "", "policy": {}, "policy_blake3": ""}
+        }))
+        .unwrap();
+
+        let mut scripts = vec![root.join("fit.py"); 256];
+        let mut at_limit = snapshot.clone();
+        at_limit.record_step_order(&scripts);
+        assert_eq!(at_limit.step_order, Some(vec![0; 256]));
+        assert_eq!(at_limit.replay_steps(root).unwrap(), scripts);
+
+        scripts.push(root.join("fit.py"));
+        let mut over_limit = snapshot;
+        over_limit.record_step_order(&scripts);
+        let record = serde_json::to_value(&over_limit).unwrap();
+        assert!(record.get("step_order").is_none());
+        assert!(over_limit.replay_steps(root).is_err());
+    }
+
     fn probe(bytes: Vec<u8>) -> Output {
         #[cfg(unix)]
         let status = {
