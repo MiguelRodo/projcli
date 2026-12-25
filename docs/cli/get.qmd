@@ -145,8 +145,9 @@ Without `--label`, the labels recorded for the build are copied. Without
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
   `VERSION` and manifests from one commit of the branch (default: the repository's
   default branch), then its registered GitHub remotes and `archive`.
-- `--tag` reads one Release directly; with `--remote` it replaces that remote's
-  own tag.
+- `--tag` reads one Release directly. With `--remote` it replaces the tag
+  only. A versioned named get keeps the repository recorded for that
+  destination, even when the checkout is a fork.
 - `--remote` names a remote registered in the current project. For GitHub,
   its active registration can select a named credential even when a historical
   BUILDLOG supplies the tag. With `--repo`, reads use the caller’s default

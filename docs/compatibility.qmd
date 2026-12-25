@@ -297,6 +297,20 @@ claim one.
   and extended migrated get fixtures await CI. No live GitHub or native R
   execution was used for this comparison.
 
+### Historical GitHub tag overrides after round five (development source)
+
+- **Same tag selection, different repository precedence.** projr 0.27.0
+  [takes an explicit tag first](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L86-L102)
+  and [chooses the repository separately](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L548-L550).
+  Projcli keeps the resolved repository on historical named reads.
+- **Ponytail review (full).** Returning the repository together with the
+  tag dropped it on an explicit override. Resolve the repository separately
+  and keep the active registration rule for unversioned named reads.
+- **Verification.** [Combined CI](https://github.com/MiguelRodo/projcli/actions/runs/51764886117)
+  at `8c783a3` showed `github_bundle_versioned_tag_override_keeps_the_recorded_repository`
+  requesting the fork when given the same tag explicitly. The corrected
+  loopback case awaits CI. No live provider or native R execution.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

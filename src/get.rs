@@ -2189,11 +2189,10 @@ fn expand_home(path: &str) -> Utf8PathBuf {
     }
 }
 
-/// Resolve a remote's destination: a concrete tag, the build's recorded
-/// destination, else its template. With `optional`, a template that needs an
+/// Resolve a remote's recorded path or tag, falling back to its template.
+/// With `optional`, a template that needs an
 /// unrecorded `@uuid`, an unknown `@version` or a missing branch is skipped
-/// (SATVILab/projr@5f915ef `R/get-project.R:50-97`). Returns the target and
-/// any recorded repository.
+/// (SATVILab/projr@5f915ef `R/get-project.R:50-97`).
 fn remote_target(
     provider: Provider,
     title: &str,
@@ -2201,18 +2200,13 @@ fn remote_target(
     producer: &Producer,
     version: Option<&str>,
     optional: bool,
-) -> Result<Option<(String, Option<String>)>> {
-    match provider {
-        Provider::Github => {
-            if let Some((repository, tag)) = producer.record.github.get(title) {
-                return Ok(Some((tag.clone(), repository.clone())));
-            }
-        }
-        Provider::Local => {
-            if let Some(path) = producer.record.local.get(title) {
-                return Ok(Some((path.clone(), None)));
-            }
-        }
+) -> Result<Option<String>> {
+    let recorded = match provider {
+        Provider::Github => producer.record.github.get(title).map(|(_, tag)| tag),
+        Provider::Local => producer.record.local.get(title),
+    };
+    if let Some(target) = recorded {
+        return Ok(Some(target.clone()));
     }
     let template = match provider {
         Provider::Local => view
@@ -2235,9 +2229,9 @@ fn remote_target(
     );
     match templates.expand(&template) {
         Ok(target) if provider == Provider::Github => {
-            Ok(Some((crate::github_publication::tag_format(&target), None)))
+            Ok(Some(crate::github_publication::tag_format(&target)))
         }
-        Ok(target) => Ok(Some((target, None))),
+        Ok(target) => Ok(Some(target)),
         Err(_) if optional => Ok(None),
         Err(error) => Err(error.context(format!("Cannot resolve the destination of {title}"))),
     }
@@ -2363,7 +2357,7 @@ pub(crate) fn replay_local_archives(
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
         }
-        let Some((target, _)) = remote_target(
+        let Some(target) = remote_target(
             Provider::Local,
             &title,
             view.as_ref(),
@@ -2574,7 +2568,7 @@ pub(crate) fn resolve(
             continue;
         }
         let target = match &request.tag {
-            Some(tag) => Some((tag.clone(), None)),
+            Some(tag) => Some(tag.clone()),
             None => remote_target(
                 provider,
                 &title,
@@ -2584,7 +2578,7 @@ pub(crate) fn resolve(
                 direct_source,
             )?,
         };
-        let Some((target, recorded_repository)) = target else {
+        let Some(target) = target else {
             continue;
         };
         let view = view.unwrap_or(RemoteView {
@@ -2607,8 +2601,12 @@ pub(crate) fn resolve(
                 }
             }
             Provider::Github => {
-                let repository = match recorded_repository
+                let repository = match producer
+                    .record
+                    .github
+                    .get(&title)
                     .filter(|_| !active_github)
+                    .and_then(|(repository, _)| repository.clone())
                     .or(view.repo.clone())
                     .or(producer.repository.clone())
                 {

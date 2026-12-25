@@ -1483,7 +1483,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   potentially truncated listing. Markdown lookup checks the migrated log in
   `.projr/legacy`, then `.projr`, then the project root for the requested entry.
   A concrete recorded destination takes precedence over the recorded remote
-  definition’s repository and tag template. File rows require bare MD5.
+  definition’s repository and tag template. Overriding the tag with
+  `--tag` on a versioned named get keeps that recorded repository.
+  File rows require bare MD5.
   Named credentials always come from the caller.
   The [get and restore guide](cli/get.qmd) describes project prefix selection.
   Publication, archive preflight checks and split payloads remain separate.
