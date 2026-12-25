@@ -528,11 +528,7 @@ pub(crate) fn copy_verified(
 
 /// SHA-256 of the canonical sorted file list, including an empty snapshot.
 pub(crate) fn snapshot_id(files: &Files) -> String {
-    let pairs = files
-        .iter()
-        .map(|(name, hash)| (name.as_str(), hash.as_str()))
-        .collect::<Vec<_>>();
-    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+    manifest_store::sha256_hex(&manifest_store::encode_list(files))
 }
 
 fn same_names(left: &Files, right: &Files) -> bool {

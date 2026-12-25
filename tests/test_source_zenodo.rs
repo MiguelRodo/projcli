@@ -234,6 +234,34 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     assert_eq!(after.len(), before + 1, "metadata only");
     assert_eq!(after.last().unwrap().0, "/api/records/11");
 
+    // A previous ZIP member can match its own record but not the selected file.
+    fs::write(root.join("input/data.csv"), b"member").unwrap();
+    saved["files"]["data.csv"] =
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"member")).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+
+    // Without a published checksum a tagged record cannot prove the selection.
+    let mut unchecked = metadata.clone();
+    unchecked["files"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("checksum");
+    let set_metadata = |value: &serde_json::Value| {
+        routes.lock().unwrap().insert(
+            "/api/records/11".into(),
+            (200, value.to_string().into_bytes()),
+        );
+    };
+    set_metadata(&unchecked);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    let before = api.requests().len();
+    success(proj(&root, &["build"], &env));
+    assert_eq!(api.requests().len(), before + 2);
+    set_metadata(&metadata);
+
     // A changed file selection on the same record is downloaded.
     consumer(
         &root,

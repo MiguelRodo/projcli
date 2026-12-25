@@ -168,7 +168,11 @@ For both URL and Zenodo pins, proj checks local files against the saved
 fetch record using each file's digest format (bare MD5, `md5:`, `blake3:`
 or `sha256:`). Zenodo still requires a metadata request. Without a ZIP to
 extract, the selected names must match the saved names exactly, even with
-`extract: true`. With `if-change`, narrowing the selection triggers a refresh so
+`extract: true`. Before reusing a file as a direct download, proj also checks
+its bytes against the URL pin or Zenodo's published checksum. This prevents
+a same-named ZIP member from standing in for the download. If Zenodo has
+no checksum, a tagged record requires a fresh download.
+With `if-change`, narrowing the selection triggers a refresh so
 `sync-diff` can remove unselected files under the usual conflict rules.
 
 When extracting a ZIP, the saved member names cannot identify the original

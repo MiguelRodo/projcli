@@ -654,32 +654,24 @@ fn plan_remote(
             "{id} has no build versions, so version must be latest. Pin a url with sha256 or a Zenodo record with record."
         );
         // Zenodo metadata names the record (and so the version) before any file download.
-        let resolved = match source {
-            DownloadSource::Zenodo(definition) => Some(source_zenodo::resolve(
-                &id,
-                definition,
-                context.credentials,
-            )?),
-            DownloadSource::Url(_) => None,
-        };
-        let (version, reusable, names, extract) = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => (
+        let (version, reusable, selected, extract, hint) = match source {
+            DownloadSource::Url(definition) => (
                 definition.version(),
                 definition.pinned(),
-                vec![definition.path()],
+                vec![definition.file()],
                 definition.extracts(),
+                "Set sha256 on the remote to verify it.",
             ),
-            (DownloadSource::Zenodo(definition), Some(resolved)) => (
-                resolved.version.clone(),
-                !resolved.mutable,
-                resolved
-                    .files
-                    .iter()
-                    .map(|file| file.path.as_path())
-                    .collect(),
-                definition.extract(),
-            ),
-            _ => unreachable!("Zenodo sources are resolved"),
+            DownloadSource::Zenodo(definition) => {
+                let resolved = source_zenodo::resolve(&id, definition, context.credentials)?;
+                (
+                    resolved.version,
+                    !resolved.mutable,
+                    resolved.files,
+                    definition.extract(),
+                    "Zenodo published no checksum for it.",
+                )
+            }
         };
         if reusable && settings.cue != "always" {
             // The same pinned content and selection already in place is not
@@ -694,8 +686,13 @@ fn plan_remote(
                 current &= record.from.is_none()
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
-                    && same_selection(files, &names, extract)
-                    && local_files(context, label, files)? == *files;
+                    && same_selection(
+                        &context.config.get_path(context.root, label)?,
+                        label,
+                        files,
+                        &selected,
+                        extract,
+                    )?;
             }
             if current {
                 for label in &target.content {
@@ -707,19 +704,7 @@ fn plan_remote(
             }
         }
         // One download serves every selected label (projr `.source_plan_download`).
-        let download = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => {
-                source_url::fetch(&id, definition, context.workspace)?
-            }
-            (DownloadSource::Zenodo(definition), Some(resolved)) => source_url::fetch_files(
-                &id,
-                &resolved.files,
-                definition.extract(),
-                context.workspace,
-                "Zenodo published no checksum for it.",
-            )?,
-            _ => unreachable!("Zenodo sources are resolved"),
-        };
+        let download = source_url::fetch_files(&id, &selected, extract, context.workspace, hint)?;
         for label in &target.content {
             let plan = plan_label(
                 context,
@@ -817,23 +802,45 @@ fn plan_remote(
     Ok(())
 }
 
-/// Require exact selected names unless ZIP extraction replaced them with members.
-fn same_selection(files: &Files, names: &[&Utf8Path], extract: bool) -> bool {
-    let recorded: std::collections::BTreeSet<&str> =
-        files.iter().map(|(name, _)| name.as_str()).collect();
-    let is_zip = |name: &&Utf8Path| {
-        name.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-    };
-    if !extract || !names.iter().any(is_zip) {
-        return recorded.len() == names.len()
-            && names.iter().all(|name| recorded.contains(name.as_str()));
-    }
+/// A saved name may have been an extracted member rather than the download.
+fn same_selection(
+    path: &Utf8Path,
+    label: &str,
+    files: &Files,
+    selected: &[source_url::RemoteFile],
+    extract: bool,
+) -> Result<bool> {
+    use source_url::Checksum;
+    let extracts = |file: &source_url::RemoteFile| extract && source_url::is_zip(&file.path);
+    let tagged = files.iter().any(|(_, hash)| hash.contains(':'));
     // Member names cannot prove ZIP identity. Keep the old heuristic only for bare MD5.
-    files.iter().all(|(_, hash)| !hash.contains(':'))
-        && names
-            .iter()
-            .all(|name| recorded.contains(name.as_str()) != is_zip(name))
+    let has_zip = selected.iter().any(extracts);
+    if (has_zip && tagged)
+        || (!has_zip && files.len() != selected.len())
+        || get::hash_dir_like(path, label, files)? != *files
+    {
+        return Ok(false);
+    }
+    for file in selected {
+        let found = files.binary_search_by(|(name, _)| name.as_str().cmp(file.path.as_str()));
+        if extracts(file) {
+            if found.is_ok() {
+                return Ok(false);
+            }
+            continue;
+        }
+        let Ok(at) = found else { return Ok(false) };
+        let checksum = match &file.checksum {
+            Some(Checksum::Sha256(hash)) => format!("sha256:{hash}"),
+            Some(Checksum::Md5(hash)) => hash.clone(),
+            None if tagged => return Ok(false),
+            None => continue,
+        };
+        if !crate::manifest::matches_record(&path.join(&file.path), &files[at].1, &checksum)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 enum Payload<'a> {

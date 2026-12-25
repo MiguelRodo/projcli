@@ -1368,7 +1368,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   unregistered name is a concrete tag in the checkout's repository. An archive of
   an earlier version with the identical snapshot is used when the exact one is
   missing. A remote whose own manifest records a different snapshot fails
-  ("Sources disagree").
+  ("Sources disagree"). When the checkout retains only the snapshot ID,
+  restore saves the matching list under that ID for offline verification.
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
 - Every label is downloaded in full, staged beside its destination and verified
@@ -1486,7 +1487,9 @@ Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
 
 For pinned URL and published Zenodo downloads, a selection without ZIP
-extraction must match the saved filenames exactly. Extracted member names
+extraction must match the saved filenames exactly. Direct downloads must
+also match the URL pin or published Zenodo checksum. A tagged record without
+a published checksum requires a fresh download. Extracted member names
 cannot establish ZIP identity. Tagged records therefore require a fresh ZIP
 download. Legacy bare MD5 records retain the [name check](cli/source.qmd).
 

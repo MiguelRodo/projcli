@@ -94,6 +94,9 @@ otherwise); a Release without a manifest relies on the checkout's snapshot alone
 Snapshot identifiers and file rows are validated before installation. A valid
 snapshot checksum still requires a safe relative filename on every file row.
 A snapshot found only at the remote is added to the checkout's manifest store.
+If the checkout has the ID but lacks the file list, restore can recover the
+exact CSV from another archive version with that ID. The checkout keeps its
+existing version history. A repeat restore can verify the files offline.
 Restore writes a missing `VERSION` and by default updates the Version field of
 an existing `DESCRIPTION`. In development source the selected `--profile` applies
 to this write too. Set `settings.sync-description-version` to `false` to leave

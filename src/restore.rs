@@ -474,6 +474,19 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             if !release[index] || known {
                 continue;
             }
+            if let Some(id) = snapshots[index].as_ref().and_then(|s| s.id.as_deref()) {
+                let label = &labels[index];
+                if let Some(files) = crate::get::matching_files(remote, label, id)? {
+                    crate::manifest_store::repair_snapshot(
+                        &project.store,
+                        &remote.store,
+                        label,
+                        id,
+                        &files,
+                    )?;
+                }
+                continue;
+            }
             let Some(snapshot) =
                 crate::get::snapshot(&remote.store, &remote.csv, &labels[index], &version)?
             else {

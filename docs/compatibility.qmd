@@ -60,6 +60,28 @@ or executed behavior. Assume static comparison unless an entry explicitly record
   The six focused suites passed 130 tests (3 ignored), plus 48 doctests
   (4 ignored) and all 16 cases of the separate archive probe. These
   fixtures use local Git and loopback HTTP only.
+- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
+  member to a direct download named `data.csv` reused the member. A
+  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
+  list. Both regressions failed locally before the fixes. The direct
+  download check now uses the URL pin or Zenodo checksum alongside the
+  saved digest. The URL and Zenodo suites cover same-name switches,
+  matching pins and a fresh download when a tagged record lacks a
+  published checksum. `test_restore_get` verifies that a conflicting
+  exact ID stops installation, the earlier list keeps its exact CRLF
+  bytes and original ID, and both payload and metadata-only repairs
+  permit offline verification. `test_manifest_store` covers an existing
+  immutable list with conflicting bytes. Seven Linux suites passed 142
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  all 16 local archive probes.
+- **Ponytail review (full).** Shared the selected download and checksum
+  between reuse and transfer, and reused the installer's archive lookup.
+  Repair checks an existing project ID under the restore claim, writes
+  the missing CSV without replacing a competing file and leaves the
+  index alone. No lifecycle order changed. On this branch a late metadata
+  write error can still follow successful data installation. Transactional
+  recovery is separate. Live providers and cross-platform runs remain
+  unverified for these fixes.
 - **Ponytail review (full).** Found that comparing digest strings directly
   when a producer changes algorithms would report a false conflict. Recheck
   touched files with the prior algorithm only when it differs. Reuse the

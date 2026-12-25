@@ -369,3 +369,38 @@ fn url_configuration_is_validated() {
     let error = failure(proj(&root, &["build"]));
     assert!(error.contains("read-only url remote"), "{error}");
 }
+
+#[test]
+fn tagged_member_cannot_stand_in_for_a_same_named_pinned_download() {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("data.csv", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"member").unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let mut routes = Routes::new();
+    routes.insert("/bundle.zip".into(), (200, Vec::new(), bytes.clone()));
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let select = |options: &str| {
+        consumer(
+            &root,
+            &format!(
+                "{{url: \"{}/bundle.zip\", sha256: {}, {options}}}",
+                server.base,
+                sha256(&bytes)
+            ),
+            "{data: {cue: if-change}}",
+        )
+    };
+    select("extract: true");
+    success(proj(&root, &["build"]));
+    let path = root.join(".projr/source/raw-data.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["files"]["data.csv"] = format!("md5:{:x}", md5::compute(b"member")).into();
+    fs::write(&path, record.to_string()).unwrap();
+    select("path: data.csv, extract: false");
+    success(proj(&root, &["build"]));
+    assert_eq!(server.hits.load(Ordering::SeqCst), 2);
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), bytes);
+}

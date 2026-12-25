@@ -670,6 +670,68 @@ pub fn write(
     Ok(())
 }
 
+/// Encode a legacy inventory for comparison with a project snapshot ID.
+pub(crate) fn encode_list(files: &[(String, String)]) -> Vec<u8> {
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    encode_files(&pairs)
+}
+
+/// Repair an indexed but missing project list without changing version history.
+/// Preserve the original CSV spelling. Only legacy rows lack a snapshot file.
+pub(crate) fn repair_snapshot(
+    store: &Utf8Path,
+    archive: &Utf8Path,
+    label: &str,
+    id: &str,
+    files: &[(String, String)],
+) -> anyhow::Result<()> {
+    // As in write_project, the caller owns the project's build claim.
+    let directory = encode_component(label);
+    anyhow::ensure!(
+        read_index(store, Some(label))?
+            .iter()
+            .any(|entry| entry.snapshot == id),
+        "Missing project snapshot identity for {label}"
+    );
+    let bytes = if ready(archive)? {
+        let path = archive.join(&directory).join(format!("files-{id}.csv"));
+        regular_bytes(&path)?.with_context(|| format!("Missing manifest snapshot {path}"))?
+    } else {
+        encode_list(files)
+    };
+    anyhow::ensure!(
+        sha256_hex(&bytes) == id,
+        "Manifest snapshot checksum mismatch for {label}"
+    );
+    save_snapshot(&store.join(directory), id, &bytes)
+}
+
+fn save_snapshot(directory: &Utf8Path, snapshot: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let target = directory.join(format!("files-{snapshot}.csv"));
+    let mut existing = regular_bytes(&target)?;
+    if existing.is_none() {
+        let staged = stage(directory, bytes)?;
+        match staged.persist_noclobber(&target) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                existing = regular_bytes(&target)?;
+            }
+            Err(error) => {
+                return Err(error.error)
+                    .with_context(|| format!("Cannot write manifest snapshot {target}"));
+            }
+        }
+    }
+    anyhow::ensure!(
+        existing.as_deref() == Some(bytes),
+        "Manifest snapshot checksum mismatch in {target}"
+    );
+    Ok(())
+}
+
 fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyhow::Result<()> {
     let name = directory
         .file_name()
@@ -702,18 +764,7 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
         }
         let bytes = encode_files(&files);
         let snapshot = sha256_hex(&bytes);
-        let target = directory.join(format!("files-{snapshot}.csv"));
-        if regular_bytes(&target)?.is_none() {
-            let staged = stage(directory, &bytes)?;
-            match staged.persist_noclobber(&target) {
-                Ok(_) => {}
-                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => {
-                    return Err(error.error)
-                        .with_context(|| format!("Cannot write manifest snapshot {target}"));
-                }
-            }
-        }
+        save_snapshot(directory, &snapshot, &bytes)?;
         incoming.push(IndexEntry {
             label: label.to_owned(),
             version: version.to_owned(),

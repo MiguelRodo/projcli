@@ -1911,3 +1911,65 @@ fn tagged_snapshots_verify_each_file_before_install_and_on_offline_reuse() {
     failure(proj(&root, &restore));
     assert_eq!(fs::read(root.join("input/n.csv")).unwrap(), b"edited");
 }
+
+#[test]
+fn tagged_list_from_earlier_archive_repairs_only_the_missing_project_snapshot() {
+    let (_temp, root) = project("store");
+    let root = Utf8Path::from_path(&root).unwrap();
+    let project = root.join(".projr/manifests");
+    let archive = root.join("store");
+    let older = archive.join("raw-data/v1.9.0");
+    fs::create_dir_all(&older).unwrap();
+    fs::write(root.join("VERSION"), "v2.0.0\n").unwrap();
+    fs::write(older.join("data.csv"), "restored").unwrap();
+    let row = |version: &str| proj::manifest::ManifestRow {
+        label: "raw-data".into(),
+        r#fn: "data.csv".into(),
+        version: version.into(),
+        hash: format!("sha256:{}", proj::manifest_store::sha256_hex(b"restored")),
+    };
+    proj::manifest_store::write(&project, &[row("v2.0.0")], None, false).unwrap();
+    proj::manifest_store::write(&archive.join("manifests"), &[row("v1.9.0")], None, false).unwrap();
+    // A valid alternate CSV spelling has its own ID. Re-encoding it would change history.
+    let bytes = format!("fn,hash\r\ndata.csv,{}\r\n", row("v2.0.0").hash);
+    let id = proj::manifest_store::sha256_hex(bytes.as_bytes());
+    let remote = archive.join("manifests");
+    for store in [&project, &remote] {
+        let mut index = proj::manifest_store::read_index(store, Some("raw-data")).unwrap();
+        fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+        index[0].snapshot = id.clone();
+        fs::write(
+            store.join("raw-data/versions.csv"),
+            proj::manifest_store::encode_index(&index),
+        )
+        .unwrap();
+        fs::write(
+            store.join(proj::manifest_store::snapshot_path(&index[0])),
+            &bytes,
+        )
+        .unwrap();
+    }
+    let missing = project.join(format!("raw-data/files-{id}.csv"));
+    let original = files(project.as_std_path());
+    let restore = ["restore", "--destination", "local:arch", "--clear"];
+    fs::remove_file(&missing).unwrap();
+    let index = remote.join("raw-data/versions.csv");
+    let before = fs::read(&index).unwrap();
+    proj::manifest_store::write(&remote, &[row("v2.0.0")], None, false).unwrap();
+    let inputs = files(&root.as_std_path().join("input"));
+    assert!(failure(proj(root.as_std_path(), &restore)).contains("Sources disagree"));
+    assert_eq!(files(&root.as_std_path().join("input")), inputs);
+    assert!(!missing.exists());
+    fs::write(index, before).unwrap();
+
+    // First repair includes a payload change. The second needs only metadata.
+    for _ in 0..2 {
+        success(proj(root.as_std_path(), &restore));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"restored");
+        assert_eq!(files(project.as_std_path()), original);
+        fs::rename(&archive, root.join("offline")).unwrap();
+        success(proj(root.as_std_path(), &restore));
+        fs::rename(root.join("offline"), &archive).unwrap();
+        fs::remove_file(&missing).unwrap();
+    }
+}
