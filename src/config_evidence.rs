@@ -330,6 +330,11 @@ impl Fingerprint {
                 };
                 writer.value(value, 0, path == "/parameters")?;
             }
+            // Preserve the exact historical encoding when steps are absent.
+            if let Some(steps) = combined.pointer("/build/steps") {
+                writer.string("/build/steps")?;
+                writer.value(steps, 0, false)?;
+            }
             if let Some(cite) = combined.pointer("/build/cite")
                 && (cite.as_bool() == Some(true)
                     || cite.as_object().is_some_and(|settings| {
@@ -575,6 +580,28 @@ mod tests {
         let mut record = zenodo.clone();
         record["remotes"]["zenodo"]["z"]["record"] = 2.into();
         assert_ne!(hash(&zenodo), hash(&record));
+    }
+
+    #[test]
+    fn production_steps_bind_repetitions_and_positions_but_skip_dev() {
+        let base = serde_json::json!({"build":{"steps":["a.R", {"pipeline":"p"}]}});
+        for steps in [
+            serde_json::json!([{"pipeline":"p"}, "a.R"]),
+            serde_json::json!(["a.R", {"pipeline":"p"}, "a.R"]),
+        ] {
+            assert_ne!(
+                hash(&base),
+                hash(&serde_json::json!({"build":{"steps":steps}}))
+            );
+        }
+        assert_eq!(
+            hash(&serde_json::json!({})),
+            hash(&serde_json::json!({"dev":{"steps":[]}}))
+        );
+        assert_ne!(
+            hash(&serde_json::json!({})),
+            hash(&serde_json::json!({"build":{"steps":[]}}))
+        );
     }
 
     #[test]

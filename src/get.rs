@@ -1400,15 +1400,74 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
+/// Return whether the scanner is outside a Markdown fence after each line.
+fn outside_fences() -> impl FnMut(&str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    let mut list_indents = Vec::new();
+    move |line| {
+        let mut text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        // Blank lines and fenced content leave the enclosing list levels intact.
+        if fence.is_none() && !text.trim().is_empty() {
+            while list_indents.last().is_some_and(|&level| level > indent) {
+                list_indents.pop();
+            }
+        }
+        let mut list_indent = list_indents.last().copied().unwrap_or(0);
+        while fence.is_none()
+            && indent <= list_indent + 3
+            && let Some((bullet, rest)) = text.split_once([' ', '\t'])
+            && (matches!(bullet, "-" | "*" | "+")
+                || bullet.strip_suffix(['.', ')']).is_some_and(|n| {
+                    (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                }))
+        {
+            text = rest.trim_start_matches([' ', '\t']);
+            list_indent = line.len() - text.len();
+            list_indents.push(list_indent);
+        }
+        if indent <= list_indent + 3
+            && let Some(marker @ ('`' | '~')) = text.chars().next()
+        {
+            let length = text.chars().take_while(|c| *c == marker).count();
+            if length >= 3 {
+                match fence {
+                    None if marker != '`' || !text[length..].contains('`') => {
+                        fence = Some((marker, length))
+                    }
+                    Some((open, n))
+                        if open == marker && length >= n && text[length..].trim().is_empty() =>
+                    {
+                        fence = None
+                    }
+                    _ => {}
+                }
+            }
+        }
+        fence.is_none()
+    }
+}
+
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut lines = text.lines().peekable();
+    let mut outside = outside_fences();
+    let mut lines = text
+        .lines()
+        .map(move |line| {
+            let version = if outside(line) {
+                buildlog_version(line)
+            } else {
+                None
+            };
+            (line, version)
+        })
+        .peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+            .find_map(|(line, version)| version.map(|v| (line, v)))?;
         let mut body = Vec::new();
-        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1419,37 +1478,27 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
     })
 }
 
+fn is_buildlog_heading(line: &str) -> bool {
+    line.starts_with("**") && line.ends_with("**")
+}
+
 impl BuildlogEntry<'_> {
+    /// An attempt marker inside a fenced example belongs to the example.
+    pub(crate) fn has_attempt_marker(&self) -> bool {
+        let mut outside = outside_fences();
+        self.body
+            .iter()
+            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
+    }
+
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut fence: Option<(char, usize)> = None;
+        let mut outside = outside_fences();
         self.body
             .iter()
             .copied()
             .enumerate()
-            .filter(move |(_, line)| {
-                let text = line.trim_start_matches(' ');
-                if line.len() - text.len() <= 3
-                    && let Some(marker @ ('`' | '~')) = text.chars().next()
-                {
-                    let length = text.chars().take_while(|c| *c == marker).count();
-                    if length >= 3 {
-                        match fence {
-                            None => fence = Some((marker, length)),
-                            Some((open, n))
-                                if open == marker
-                                    && length >= n
-                                    && text[length..].trim().is_empty() =>
-                            {
-                                fence = None
-                            }
-                            _ => {}
-                        }
-                        return false;
-                    }
-                }
-                fence.is_none() && line.starts_with("**") && line.ends_with("**")
-            })
+            .filter(move |(_, line)| outside(line) && is_buildlog_heading(line))
     }
 
     /// The generated Metadata heading follows the entire free-form build description.
@@ -1457,6 +1506,44 @@ impl BuildlogEntry<'_> {
         self.headings()
             .filter_map(|(index, line)| (line == "**Metadata**").then_some(index))
             .last()
+    }
+
+    /// An unfinished example can hide generated YAML even when no heading is visible.
+    pub(crate) fn has_unfinished_example_with(&self, heading: &str) -> bool {
+        let mut outside = outside_fences();
+        let mut hidden = false;
+        let mut lines = self
+            .body
+            .iter()
+            .copied()
+            .filter(|line| !line.trim().is_empty())
+            .peekable();
+        while let Some(line) = lines.next() {
+            if outside(line) {
+                hidden = false;
+            } else if hidden
+                && line == "----"
+                && lines
+                    .peek()
+                    .is_some_and(|next| buildlog_version(next).is_some())
+            {
+                // A fence in an older release cannot close this release's example.
+                return true;
+            } else if is_buildlog_heading(line) && lines.next_if_eq(&"```yaml").is_some() {
+                hidden |= line == heading;
+                // The YAML terminator cannot also close the enclosing example.
+                for yaml in lines.by_ref() {
+                    if yaml == "```" {
+                        break;
+                    }
+                    if outside(yaml) {
+                        hidden = false;
+                        break;
+                    }
+                }
+            }
+        }
+        hidden
     }
 
     /// Read the fenced YAML belonging to a generated heading of this release.
@@ -1589,12 +1676,15 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
+    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if let Some(version) = buildlog_version(&line)
+        let content = line.trim_end_matches(['\r', '\n']);
+        if outside(content)
+            && let Some(version) = buildlog_version(content)
             && version.split('.').count() == 3
             && !version.contains('-')
         {

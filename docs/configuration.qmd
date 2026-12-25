@@ -471,6 +471,7 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
   [Remotes Configuration](#remotes-configuration). Removing a name stops uploads
   without removing that remote as a restore source. `build.local` and
   `build.github` are rejected (projr 0.9).
+- **`steps`** selects [sequential steps](#sequential-steps) in development source.
 - **`scripts`**: An optional list of explicit script paths or glob patterns to execute during the build pipeline.
   - Globbing patterns are supported. An empty list supplies no inline entries.
     A selected pipeline can still supply entries. See [upload-only builds](cli/build.qmd#explicit-empty-script-lists).
@@ -534,6 +535,7 @@ The `_projr.yml` file can also contain a `build` block to configure the behavior
 
 You can define a `dev` block to completely override specific configurations during development builds (`proj build-dev`).
 
+- **`steps`** replaces the whole production sequence, including pipeline references.
 - **`scripts`**: A list of script paths or globs. During development builds, this array entirely overrides `build.scripts`. An explicitly empty array (`[]`) supplies no inline entries. Selected pipelines can still supply scripts. An absent `dev.scripts` inherits `build.scripts`. Hooks can still run.
 - **`scripts`** accepts the same `- exclude:` entries and exclusion-only lists as `build.scripts`.
 - **`hooks`**: A mapping identical to `build.hooks`. Development builds run only `dev.hooks`; `build.hooks` never run in a development build, even when `dev.hooks` is omitted (as in projr, because production hooks may publish or notify).
@@ -546,6 +548,73 @@ You can define a `dev` block to completely override specific configurations duri
 - **`old_dev_remove`**: Retained configuration field. The current preview protections skip CLI cleanup of prior caches during development builds, even when this is `true`. Scripts and hooks still control their own writes.
 
 ## Pipelines
+
+### Sequential steps
+
+In development source, use one list to place a named pipeline between scripts.
+This example runs `before.R`, `fit.R` and `after.R` in that order.
+
+```yaml
+directories:
+  output: {path: _output}
+pipelines:
+  analysis:
+    steps: [fit.R]
+    hooks: {pre: prepare.R}
+build:
+  git: false
+  steps: [before.R, {pipeline: analysis}, after.R]
+```
+
+- `proj build-dev` inherits the three scripts and skips `prepare.R`.
+  Add `dev: {steps: [{pipeline: analysis}]}` to run `prepare.R` then `fit.R`.
+  Use `dev: {steps: []}` to skip all analysis. Any `dev.hooks` still run.
+  A higher-priority list replaces the entire lower-priority list.
+- With `build.steps`, `proj build` runs `build.hooks` and the selected pipelines' hooks.
+  Within each phase, outer hooks run first, then pipeline hooks in selection
+  order. A phase accepts a path or list. Identical entries run once per phase.
+  Hook selectors share exclusions within each combined phase. If an exclusion
+  in one phase hides an active hook in the other from startup checks, the
+  build stops before hooks. Use literal paths for predictable selection.
+  A bare `!` is invalid as a hook exclusion, even in a list. A trailing
+  slash matches directories only. For example, `!@scripts/check.py/`
+  cannot exclude a regular file named `check.py`.
+- If only `dev.steps` is set, production keeps the usual hook lists.
+  For example, a file listed in both `pre` and `both` runs twice before
+  analysis and once afterwards. Replay keeps the same counts even if a
+  local preview override is absent from Git.
+  Startup checks also cover these separate lists. An exclusion in one list
+  cannot hide a hook that another list runs from output protection.
+- A pipeline entry accepts a name, a glob or a list such as
+  `{pipeline: ['model-*', report]}`. Globs expand in definition order.
+  Each pipeline runs once at its first reference. An unknown pipeline or
+  a reference inside another pipeline fails before hooks.
+- Script entries keep their listed order. Within each script glob or directory,
+  development source sorts the full relative paths by UTF-8 bytes, using
+  `/` between folders. For example, `analysis/*/run.R` selects
+  `analysis/model-prep/run.R` before `analysis/model/run.R` because
+  `-` sorts before `/`. This also applies to `scripts` lists.
+- Repeat a literal path to run that script again. Overlapping globs share
+  matches across the outer list, even across pipeline references.
+  For example, `['a*.R', a.R, a.R]` runs `a.R` twice. Each pipeline
+  tracks its own matches and exclusions.
+- `'!draft.R'` and `{exclude: draft.R}` exclude a path throughout its own
+  list. Exclusions alone filter discovery. Beside a pipeline they select
+  no additional scripts. In a Quarto or Bookdown project, give explicit
+  includes inside a pipeline instead of an exclusion-only pipeline body.
+- Omitting both lists keeps automatic discovery. `build.steps: []` disables
+  analysis, including pipeline hooks. Outer hooks and publication remain
+  available. Selected project chapters render together at the last chapter.
+  Selecting a Quarto or Bookdown chapter twice fails before hooks, even
+  when a pipeline supplies the second reference.
+
+Keep one selection syntax throughout the merged configuration. With `steps`,
+the CLI rejects legacy `scripts`, `build.pipeline`, `dev.pipeline`,
+`--pipeline` and `--scripts`. Parallel groups, stages and a one-off
+`--steps` override are outside this version. Published preview.6 uses the
+older syntax below.
+
+### Legacy scripts and pipeline selection
 
 Top-level `pipelines` names ordered groups of scripts and hooks, as in projr 0.9
 (`SATVILab/projr@5f915ef:R/pipeline.R`):
@@ -1518,6 +1587,38 @@ directories:
 build:
   scripts: [scripts-l1, "!lessons/l1/**/draft-*"]
 ~~~
+
+In development source, quote a directory reference such as
+`'@scripts-l1/**/*.R'` in YAML. This selects R files under the declared
+`lessons/l1` directory. The directory path stays literal, even if it contains
+brackets. Only the part after the label is a pattern. For example, replace
+the `scripts` line above with the following selection to skip drafts.
+
+~~~yaml
+  steps:
+    - '@scripts-l1/**/*.R'
+    - exclude: '@scripts-l1/**/draft-*'
+~~~
+
+The same references work in scripts, pipelines and hook file lists,
+including `'!@scripts-l1/**/draft-*'`. Use `@scripts` for the unsuffixed
+group. A referenced script label must be declared even in an exclusion.
+Keep the group inside the project and use relative paths without `..`.
+Declaring a group alone leaves automatic discovery unchanged.
+
+For analysis, excluding an existing directory such as `'!@scripts-l1/draft'`
+removes all scripts below it, including hidden files. In an analysis glob,
+a wildcard skips a leading dot.
+
+Hook exclusions match complete file paths. With the unsuffixed group,
+use `pre: ['@scripts/**/*.py', '!@scripts/draft/**/*.py']` to skip Python
+hooks directly under `draft` and in its subdirectories. A bare
+`'!@scripts/draft'` leaves those hooks selected. Hook lists treat an existing filename
+such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
+Hook includes and exclusions ignore repeated separators and `./` path
+components. For example, `'!./lessons/l1/scratch.py'` excludes the same
+file as `'!@scripts-l1/scratch.py'`. To keep only nested Python hooks, use
+`pre: ['@scripts-l1/**/*.py', '!@scripts-l1/*.py']`.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.
 Patterns are project-relative, independent of the caller's working directory.
