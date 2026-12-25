@@ -2113,6 +2113,7 @@ fn replay_refuses_the_renv_profile_in_a_projr_markdown_entry_before_hooks() {
     fs::write(f.root.join("early.py"), "raise RuntimeError('hook ran')\n").unwrap();
     fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
     fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
     fs::write(
         f.root.join(".projr/BUILDLOG.md"),
         "#### v2.0.1: Completed\n\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {renv: paper}\nbuild: {renv: false}\n```\n",
