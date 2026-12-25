@@ -216,6 +216,21 @@ claim one.
   exception. It now uses the inventory selector. Review also found separate
   legacy CAS selection, which now checks the effective publication list.
 
+- **Round 5, same for ordinary local archives.** [projr 0.27.0
+  ignore-auto.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L503-L531)
+  applies directory rules by selected local title. [CI run 1046](https://github.com/MiguelRodo/projcli/actions/runs/51767867990)
+  reproduced a previously ignored fixture file entering the commit when only
+  scripts were declared, for both ordinary and CAS destinations. Production
+  now resolves the selected paths before filtering content, including one-off
+  archives. No empty send is added.
+- **Ponytail review, new for snapshot stores.** The ordinary list omits CAS
+  and Xet. Both now use literal store paths, including selected legacy CAS
+  paths. Rejecting the project root avoids generating a project-wide ignore.
+  The `scripts_only_build_keeps_` tests in `tests/test_real_git_publication.rs`
+  check the full committed tree, Git ignore state and preserved bytes. The
+  corrected runs, Xet and legacy CAS cases remain unverified. Lifecycle order
+  and publication eligibility are unchanged.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

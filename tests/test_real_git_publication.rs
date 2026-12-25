@@ -477,15 +477,25 @@ fn production_git_commit_ignores_untracked_credential_files() {
 
 #[test]
 fn scripts_only_build_keeps_the_empty_automatic_archive_out_of_git() {
-    assert_empty_automatic_store_ignored("{path: store}");
+    assert_empty_store_ignored("{path: store}");
 }
 
 #[test]
 fn scripts_only_build_keeps_the_empty_automatic_cas_out_of_git() {
-    assert_empty_automatic_store_ignored("{path: store, structure: cas}");
+    assert_empty_store_ignored("{path: store, structure: cas}");
 }
 
-fn assert_empty_automatic_store_ignored(definition: &str) {
+#[test]
+fn scripts_only_build_keeps_the_empty_automatic_xet_out_of_git() {
+    assert_empty_store_ignored("{path: store, structure: xet}");
+}
+
+#[test]
+fn scripts_only_build_keeps_an_empty_legacy_cas_out_of_git() {
+    assert_empty_store_ignored("{path: store, structure: cas, content: [], inspect: file}");
+}
+
+fn assert_empty_store_ignored(definition: &str) {
     let fixture = Fixture::new(false);
     fs::create_dir(fixture.root.join("analysis")).unwrap();
     fs::write(

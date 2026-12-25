@@ -1430,12 +1430,16 @@ repository and tag in the local failure diagnostic. projcli
 metadata (`.projcli-manifests`) is written only when a remote opts in with a
 manifest field.
 
+Production builds keep selected local destinations inside the project in the
+managed Git and applicable R build ignore blocks. This includes one-off archives
+and stores whose automatic content selection yields no labels. An empty selection
+creates no send. A local destination cannot ignore the project root.
+
 Known gaps (the `profile` key, short `.projr/config/` names, pipelines, restore
 from recorded destinations and `build.source` fetching are implemented):
 directory paths and CAS/Xet store paths are not template-expanded; the build UUID
-is not exported to scripts; a local remote `ignore` field is not supported (and
-only the one-off local archive, not other `build.dest` local folders inside the
-project, is Git-ignored automatically); GitHub upload confirmation
+is not exported to scripts; a local remote `ignore` field is not supported.
+GitHub upload confirmation
 (a later slice; readback acceptance of a byte-identical asset, never a retry)
 after a server error (projr deletes and retries once) is not ported.
 
