@@ -8,7 +8,7 @@
 //! updated file by file: only new or changed files move in and only files the
 //! snapshot lacks are removed (when allowed), so unchanged files keep their
 //! inode, timestamps and hard links. Each overwritten or deleted file is first
-//! moved aside; if a later step fails every change is undone, and an original
+//! moved aside; if installation fails every change is undone, and an original
 //! that cannot be moved back is kept and its path reported. This is not crash
 //! atomic: an interrupted process can leave a label partly updated.
 //!
@@ -369,9 +369,10 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 
 /// A private, canonical temporary workspace (macOS temp paths cross a symlink).
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
-    let directory = tempfile::Builder::new()
-        .prefix("projr-get-")
-        .tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let directory = crate::path_safety::private_directory(
+        &fs::canonicalize(std::env::temp_dir())?,
+        "projr-get-",
+    )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
     Ok((directory, path))
@@ -879,9 +880,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: tempfile::Builder::new()
-                .prefix(".projr-get-")
-                .tempdir_in(parent)?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -893,21 +892,6 @@ impl Stage {
         Utf8PathBuf::try_from(self.directory.path().join("new"))
             .context("Staging path must be UTF-8")
     }
-}
-
-/// Removes the empty directories left above `relative` inside `root`, never
-/// `root` itself.
-fn prune_empty(root: &Utf8Path, relative: &str) -> Result<()> {
-    let mut current = Utf8Path::new(relative).parent();
-    while let Some(directory) = current.filter(|directory| !directory.as_str().is_empty()) {
-        let path = root.join(directory);
-        if fs::read_dir(&path)?.next().is_some() {
-            break;
-        }
-        fs::remove_dir(&path)?;
-        current = directory.parent();
-    }
-    Ok(())
 }
 
 /// One local change made by [`commit`], undone in reverse order on failure.
@@ -965,9 +949,50 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         });
         Ok(())
     };
+    // Keep parents needed by incoming files, even when deletion of the
+    // last old file temporarily leaves a private directory empty.
+    let parents: std::collections::HashSet<_> = stage
+        .write
+        .iter()
+        .flat_map(|name| Utf8Path::new(name).ancestors().skip(1))
+        .collect();
+    if !stage.delete.is_empty() && !parents.is_empty() {
+        // The rechecked inventory already supplies exact native spellings.
+        let known: std::collections::HashSet<_> = stage
+            .existing
+            .iter()
+            .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
+            .collect();
+        for parent in parents.difference(&known) {
+            // A missing parent cannot alias a native entry. Mirror writes
+            // may also replace a file blocking this path.
+            match fs::symlink_metadata(path.join(parent)) {
+                Ok(_) => crate::path_safety::validate_native_names(path, parent.as_str(), true)?,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Cannot inspect {}", path.join(parent)));
+                }
+            }
+        }
+    }
     for name in &stage.delete {
         set_aside(name, changes)?;
-        prune_empty(path, name)?;
+        // Move empty parents too. Recreating them on rollback can expose
+        // previously private files through the default directory mode.
+        for parent in Utf8Path::new(name).ancestors().skip(1) {
+            if parent.as_str().is_empty()
+                || parents.contains(parent)
+                || fs::read_dir(path.join(parent))?.next().is_some()
+            {
+                break;
+            }
+            set_aside(parent.as_str(), changes)?;
+        }
     }
     let new = base.join("new");
     for name in &stage.write {
@@ -988,11 +1013,21 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// changed since it was staged. Only the stages' new or changed files move in
 /// and only their deletions are removed; unchanged files are not touched. Each
 /// overwritten or deleted local file is first moved aside beside its
-/// destination. If a later step fails, every change is undone in reverse order;
+/// destination. If installation fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated.
+/// updated. A cleanup warning leaves the completed installation in place.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
+    commit_with_finish(stages, labels, paths, || Ok(()))
+}
+
+/// Keep destination originals until the caller's final metadata writes succeed.
+fn commit_with_finish(
+    stages: Vec<Stage>,
+    labels: &[String],
+    paths: &[Utf8PathBuf],
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
@@ -1020,7 +1055,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
     let result = stages.iter().enumerate().try_for_each(|(position, stage)| {
         apply(position, stage, &paths[stage.index], &mut changes)
     });
-    let Err(failure) = result else {
+    let applied = result.is_ok();
+    let Err(failure) = result.and_then(|()| finish()) else {
         // Removing the stages discards the set-aside originals.
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
@@ -1045,11 +1081,8 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
                 }
             }
             Change::Aside { stage, path, aside } => {
-                let restored = path
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&aside, &path));
-                if restored.is_err() {
+                // Parents roll back first. Never recreate a missing one with default permissions.
+                if fs::rename(&aside, &path).is_err() {
                     kept.insert(stage);
                 }
             }
@@ -1061,7 +1094,10 @@ pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf
         failure = failure.context(format!("Could not remove installed {}", left.join(", ")));
     }
     if kept.is_empty() {
-        return Err(if left.is_empty() {
+        return Err(if left.is_empty() && applied {
+            // Metadata recovery reports its own failures separately.
+            failure.context("Every destination change was undone")
+        } else if left.is_empty() {
             failure.context("Every local change was undone")
         } else {
             failure
@@ -1097,6 +1133,15 @@ impl std::error::Error for NoMatchingFiles {}
 /// are kept. Sources are tried in order, metadata first. Two sources with
 /// different snapshots for one label are an error.
 pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<Vec<Installed>> {
+    install_with_finish(request, transfer, || Ok(()))
+}
+
+/// Keep destination originals until the caller's final metadata writes succeed.
+pub(crate) fn install_with_finish(
+    request: Install<'_>,
+    transfer: &Transfer<'_>,
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<Vec<Installed>> {
     let mut stages: Vec<Stage> = Vec::new();
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
@@ -1254,7 +1299,7 @@ pub(crate) fn install(request: Install<'_>, transfer: &Transfer<'_>) -> Result<V
         }
     }
     // Every label is staged and verified; nothing local has changed yet.
-    commit(stages, request.labels, request.paths)?;
+    commit_with_finish(stages, request.labels, request.paths, finish)?;
     Ok(outcomes)
 }
 

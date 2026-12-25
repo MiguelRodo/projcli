@@ -1395,6 +1395,14 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   be moved back is kept and its path reported. A destination that changes during
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
+- In development source, restore retains displaced files until it records
+  recovered snapshots and finishes any required VERSION and DESCRIPTION
+  writes. A metadata error triggers rollback of the metadata and all changed
+  labels. Manifest rollback targets the affected indexes, newly created
+  file lists and any changes to FORMAT or .gitattributes. Existing directories
+  and unrelated files stay in place, including during legacy import.
+  Cleanup runs separately after installation. A cleanup failure leaves
+  the completed install in place and warns about the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
