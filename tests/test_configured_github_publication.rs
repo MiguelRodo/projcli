@@ -13,11 +13,14 @@ use std::{
     thread,
     time::Duration,
 };
+type Assets = BTreeMap<String, (u64, Vec<u8>)>;
+
 #[derive(Default)]
 struct State {
     exists: bool,
     next: u64,
-    assets: BTreeMap<String, (u64, Vec<u8>)>,
+    assets: Assets,
+    publish_after_version: Option<Assets>,
     uploads: Vec<String>,
     deleted: Vec<String>,
     fail_version: bool,
@@ -166,7 +169,13 @@ impl Server {
                         status = 204;
                         Vec::new()
                     } else {
-                        data.assets[&name].1.clone()
+                        let bytes = data.assets[&name].1.clone();
+                        if name == "VERSION.zip"
+                            && let Some(newer) = data.publish_after_version.take()
+                        {
+                            data.assets = newer;
+                        }
+                        bytes
                     }
                 } else {
                     panic!("Unexpected fixture route {method} {path}")
@@ -2006,6 +2015,72 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
         assert_eq!(revision(&root, "HEAD"), build);
         server.finish();
     }
+}
+
+#[test]
+fn github_latest_first_send_preserves_a_publication_after_the_version_check() {
+    let server = Server::start();
+    seed(
+        &server,
+        "VERSION.zip",
+        fixture_zip(&[("VERSION", b"Project: v1.2.3\n")]),
+    );
+    let original = server.state.lock().unwrap().assets.clone();
+    let checkout = |version: &str, bytes: &str| {
+        let (temporary, root) = setup(&server);
+        latest(&root);
+        let config = root.join("_projr.yml");
+        let yaml = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            yaml.replace("  restrictions: {not_behind_remote: false}\n", ""),
+        )
+        .unwrap();
+        fs::write(root.join("VERSION"), version).unwrap();
+        fs::write(root.join("results/result.csv"), bytes).unwrap();
+        let remote = push_fixture(&root);
+        (temporary, root, remote)
+    };
+    let (_second, second, _second_remote) = checkout("v1.2.4\n", "newer bytes\n");
+    success(invoke(&server, &second, &["build", "--non-interactive"]));
+    let newer = server.state.lock().unwrap().assets.clone();
+    assert_eq!(
+        members(&newer["output.zip"].1)["result.csv"],
+        b"newer bytes\n"
+    );
+    assert_eq!(
+        members(&newer["VERSION.zip"].1)["VERSION"],
+        b"Project: v1.2.5\noutput: v1.2.5\n"
+    );
+
+    // Replay the completed publication immediately after the stale checkout reads v1.2.3.
+    {
+        let mut state = server.state.lock().unwrap();
+        state.assets = original;
+        state.publish_after_version = Some(newer.clone());
+        state.uploads.clear();
+        state.deleted.clear();
+    }
+    let (_first, first, _first_remote) = checkout("v1.2.3\n", "stale bytes\n");
+    let stale = invoke(&server, &first, &["build", "--non-interactive"]);
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.publish_after_version.is_none());
+        assert_eq!(
+            members(&state.assets["output.zip"].1)["result.csv"],
+            b"newer bytes\n",
+            "stale first send replaced the latest data"
+        );
+        assert_eq!(state.assets, newer);
+        assert!(state.uploads.is_empty() && state.deleted.is_empty());
+    }
+    assert!(!stale.status.success());
+    let diagnostic = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest history changed"),
+        "{diagnostic}"
+    );
+    server.finish();
 }
 
 #[test]
