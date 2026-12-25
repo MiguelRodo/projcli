@@ -1959,7 +1959,7 @@ pub fn build_project_with_policies(
                 backup.restore_result(finish)
             } else {
                 match finish {
-                    Ok(()) => Ok(()),
+                    Ok(()) => backup.discard(),
                     Err(error) => Err(backup.restore(error)),
                 }
             };
@@ -2026,14 +2026,22 @@ pub fn build_project_with_policies(
             let version_tag =
                 (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
             let publication = (|| -> anyhow::Result<()> {
+                // Once disposal starts, the backup may be incomplete. Keep the local
+                // release on failure and never proceed to staging or sending.
+                let mut begin_distribution = || -> anyhow::Result<()> {
+                    if let Some(backup) = publication_backup.take() {
+                        distribution_started = true;
+                        backup.discard()?;
+                    }
+                    Ok(())
+                };
                 let mut committed_transition = None;
                 if commit_first {
                     if let Some(target) = &push_target {
                         crate::git::validate_push_target_in(project_root, &environment, target)?;
                     }
                     log.seal_git_with_plan(&plan)?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2201,8 +2209,7 @@ pub fn build_project_with_policies(
                         ordinary.len(),
                         |pending| {
                             if !ordinary.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::publication::publish_local(
                                 project_root,
@@ -2220,8 +2227,7 @@ pub fn build_project_with_policies(
                         github.len(),
                         |_| {
                             if !github.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::github_publication::publish(
                                 project_root,
@@ -2247,8 +2253,7 @@ pub fn build_project_with_policies(
                                 "cas",
                                 1,
                                 |_| {
-                                    distribution_started = true;
-                                    drop(publication_backup.take());
+                                    begin_distribution()?;
                                     crate::cas::ingest_directory(
                                         project_root,
                                         &remote.path,
@@ -2272,8 +2277,7 @@ pub fn build_project_with_policies(
                         crate::cas_remote::provider(target),
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::cas_remote::publish(
                                 project_root,
                                 target,
@@ -2290,8 +2294,7 @@ pub fn build_project_with_policies(
                         "xet_local",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::xet_remote::publish(
                                 project_root,
                                 target,
@@ -2307,8 +2310,7 @@ pub fn build_project_with_policies(
                         "xet_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_xet_github::publish(
                                 project_root,
                                 target,
@@ -2324,8 +2326,7 @@ pub fn build_project_with_policies(
                         "cas_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_cas_github::publish(
                                 project_root,
                                 target,
@@ -2340,8 +2341,7 @@ pub fn build_project_with_policies(
                     committed_transition
                 } else if config.git.commit {
                     log.seal_git()?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2415,7 +2415,7 @@ pub fn build_project_with_policies(
         })();
         if let Some(backup) = publication_backup {
             return match publication_result {
-                Ok(()) => Ok(()),
+                Ok(()) => backup.discard(),
                 Err(error) => Err(backup.restore(error)),
             };
         }

@@ -669,12 +669,17 @@ not move hooks, output clearing, promotion, publication or version transitions.
 %%| fig-alt: "After an owned production failure, possible distribution keeps ordinary Git evidence. Earlier failures retain a local-only diagnostic after recovery."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  A["Owned production attempt fails"] --> B{"Distribution may have started?"}
-  B -->|"Yes"| C["Preserve ordinary attempt / Git receipt evidence"]
+  A["Owned production attempt fails"] --> B{"Publication boundary reached?"}
+  B -->|"Yes"| C["Preserve local release and attempt evidence<br/>even if backup cleanup failed before staging or sending"]
   B -->|"No"| D["Restore captured managed state before action entry"]
   D --> E["Retain local-only diagnostic; no successful release claim"]
   E --> F["History: failed, local_only; Git excludes only diagnostics"]
 ```
+
+At the publication boundary, the build removes its private recovery
+copy before staging or sending. Cleanup may remove only part of the backup.
+If it fails, the build stops there and preserves the local release. This branch
+does not prove that a commit or transfer took place.
 
 Diagnostics use opaque IDs and coarse stages, never copied exception text or
 credentials. Rejected ownership creates no competing log. Previews are unchanged.

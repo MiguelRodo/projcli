@@ -274,6 +274,12 @@ failure makes preview fail and reports retained recovery data when available.
 Declared cache is disposable and excluded from recovery; preview/cache artifacts
 remain there. No Git/publication operations execute in preview.
 
+In development source, the build enters publication by discarding the
+private recovery copy before staging or sending. If cleanup fails, the build
+stops and preserves the local release because the backup may be incomplete.
+Successful recovery also removes its copy and reports cleanup errors alongside
+any original failure. Failed restoration still retains available recovery data.
+
 Recovery uses private temporary storage outside project cache. Unsafe linked or
 overlapping recovery paths fail before analysis; file-based/worktree VCS pointers
 are unsupported for this bounded metadata guarantee. This does not redirect arbitrary

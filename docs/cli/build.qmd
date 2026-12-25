@@ -396,7 +396,13 @@ Do not delete a claim merely because another build is taking longer than expecte
 Managed destinations cannot overlap .projr; reserved live claims at every repository depth are never committed
 by the build's optional Git integration. After installing `build.source` inputs,
 the build removes its private downloads before start hooks. A cleanup failure
-stops the build and leaves installed inputs in place. If your temporary directory is in the
+stops the build and leaves installed inputs in place.
+
+At publication, the build removes its recovery copy before Git staging or
+the first send. If removal fails, the build keeps the local release and stops.
+Check the reported location for private files before committing manually.
+
+If your temporary directory is in the
 repository, the build skips its own private `PROJ_RUN_CONTEXT` file when
 staging changes. On Unix this also covers the same file under the same
 name through another mount. Other platforms compare canonical paths.

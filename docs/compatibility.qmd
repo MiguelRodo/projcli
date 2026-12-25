@@ -69,6 +69,15 @@ claim one.
   `tests/test_source_url.rs` checks installed bytes and requires the hook's
   edit to be the only file committed under the temporary and input directories.
   Verification of the fix is pending.
+- **Round 5.** The unprivileged Unix regression in
+  `tests/test_real_git_publication.rs` reproduced a committed copy of ignored
+  `.projr/config/local.yml` on combined CI source `94fc696` (run `159962801203`).
+  The recovery copy inherited directory mode `0555`. Ponytail review found
+  that implicit deletion could silently leave the copy beside a tracked edit.
+  All Git and provider entry paths now use the same checked cleanup of the
+  disposable backup. Successful restoration checks cleanup too. A rollback
+  failure still retains available originals. The test verifies config bytes
+  and mode, the adjacent edit and the committed paths. The fix awaits CI.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
