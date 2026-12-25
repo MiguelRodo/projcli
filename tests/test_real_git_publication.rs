@@ -945,6 +945,46 @@ fn build_refuses_git_routed_to_another_worktree_before_analysis() {
 }
 
 #[test]
+fn git_build_rejects_temporary_files_in_an_unhashed_include_before_copying() {
+    let fixture = Fixture::new(false);
+    let input = fixture.root.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        r#"directories:
+  raw: {path: input, hash: false}
+  output: {path: released, include: raw, ignore: []}
+build:
+  scripts: []
+  git: {commit: true, push: false}
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "Include empty raw directory"]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fixture.git(&["ls-files", "--stage"]);
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("TMPDIR", &input)
+        .env("TEMP", &input)
+        .env("TMP", &input)
+        .output()
+        .unwrap();
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fixture.git(&["ls-files", "--stage"]), index);
+    let released = fixture.root.join("released");
+    assert_eq!(fs::read_dir(&released).unwrap().count(), 1);
+    assert_eq!(
+        fs::read(released.join("previous.csv")).unwrap(),
+        b"previous\n21\n"
+    );
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("temporary directory overlaps"), "{error}");
+}
+
+#[test]
 fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
     for (nested, staged, alias) in [
         (false, false, false),

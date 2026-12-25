@@ -377,8 +377,11 @@ dev:
     let output = run(root, &["build-dev"]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        fs::read_to_string(root.join("cache/order")).unwrap(),
-        "nested/b\na\n"
+        fs::read_to_string(root.join("cache/order"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["nested/b", "a"]
     );
 }
 

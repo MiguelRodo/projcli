@@ -278,7 +278,7 @@ pub(crate) fn validate_temporary_directory<'a>(
         let directory = crate::path_safety::resolve_path(path.as_std_path(), true)?;
         anyhow::ensure!(
             !temporary.starts_with(directory),
-            "System temporary directory overlaps a build source. Choose a temporary directory outside it"
+            "System temporary directory overlaps a build source or publication destination. Choose a temporary directory outside it"
         );
         Ok(())
     };

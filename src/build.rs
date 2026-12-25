@@ -900,7 +900,14 @@ pub fn build_project_with_policies(
             staged_outputs
                 .iter()
                 .map(|(staged, _)| staged)
-                .chain(publication_sources.map(|(_, source)| source)),
+                .chain(publication_sources.map(|(_, source)| source))
+                // Even a no-op send can inventory the existing local destination.
+                .chain(
+                    ordinary
+                        .iter()
+                        .filter(|_| output_build)
+                        .map(|target| &target.base),
+                ),
         )?;
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
