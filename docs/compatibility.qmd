@@ -46,6 +46,9 @@ claim one.
 - **Ponytail review (full).** Preview recovery could hide a modified sentinel.
   Check its bytes and the fixture entries immediately after every query.
   Record the two matching paths relative to the disposable fixture.
+  Round 1 found that adapter-only pull requests skipped this comparison.
+  The path workflow now includes both adapter source trees. Static review
+  confirmed the filters cover `R/project.R` and `projcli/_api.py`.
 - **Unverified.** Native projr joins by platform, `projr_path_get_staging()`,
   `projr_path_get_staging_dir()`, `projr_path_get_files()`, shared caches
   across checkouts or branches and producer previews remain separate comparisons.
