@@ -113,6 +113,12 @@ claim one.
   Ponytail review traced the duplicate to the local failure handler. A successful
   local record now suppresses a second diagnostic for the same attempt. The
   cleanup error still fails the command. Verification of this fix is pending.
+- **Round 7.** Ponytail review found that the URL regression covered only
+  successful removal. A new unprivileged Unix test in `tests/test_source_url.rs`
+  makes the populated download workspace read-only during the Python version
+  probe. It expects a cleanup error naming that workspace, installed input
+  bytes and a fetch record, a skipped start hook and unchanged Git HEAD and
+  index. Runtime verification is pending. Production behavior is unchanged.
 - **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
