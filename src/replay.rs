@@ -297,6 +297,7 @@ fn analysis(
             "Replay of citation updates is not implemented"
         );
     }
+    let ordered = crate::pipeline::uses_steps(&project);
     let selection = match &checkout.pipeline {
         PipelineRecord::Projcli(Some(p)) => {
             ensure!(
@@ -306,9 +307,19 @@ fn analysis(
             Some(crate::pipeline::Selection::Entries(p.names.clone()))
         }
         PipelineRecord::Projcli(None) => Some(crate::pipeline::Selection::None),
-        PipelineRecord::Projr(recorded) => recorded.clone(),
+        PipelineRecord::Projr(recorded) if !ordered => recorded.clone(),
+        PipelineRecord::Projr(_) | PipelineRecord::ProjrSteps => anyhow::bail!(
+            "Replay of ordered steps from a projr BUILDLOG requires the recorded step list"
+        ),
     };
-    let plan = crate::pipeline::plan(&project, &layers, false, selection.as_ref(), None)?;
+    let argument = selection.as_ref().filter(|_| !ordered);
+    let plan = crate::pipeline::plan(&project, &layers, false, argument, None)?;
+    if ordered && matches!(selection, Some(crate::pipeline::Selection::None)) {
+        ensure!(
+            plan.names.is_empty(),
+            "Unexpected pipeline in recorded build"
+        );
+    }
     if let PipelineRecord::Projr(Some(crate::pipeline::Selection::Entries(names))) =
         &checkout.pipeline
     {
@@ -328,37 +339,23 @@ fn analysis(
         );
     }
     let all_hooks = crate::pipeline::hook_groups(&project);
-    let mut scripts = match &plan.scripts {
-        Some(entries) => crate::script_selection::resolve(root, entries, &cfg, || {
-            build::resolve_fallback_scripts(root, &all_hooks)
-        })?,
-        None => build::resolve_fallback_scripts(root, &all_hooks)?,
-    };
+    let mut scripts = crate::script_selection::resolve(root, &plan, &cfg, || {
+        build::resolve_fallback_scripts(root, &all_hooks, &cfg)
+    })?;
     scripts.retain(|file| file != &root.join("README.Rmd"));
-    let stage_hooks = |entries: &Option<Vec<String>>| -> Result<Vec<Utf8PathBuf>> {
-        let mut files = Vec::new();
-        for stage in [entries, &plan.hooks.both].into_iter().flatten() {
-            files.extend(build::resolve_explicit_scripts(root, stage)?);
-        }
-        Ok(files)
-    };
-    let pre = stage_hooks(&plan.hooks.pre)?;
-    let post = stage_hooks(&plan.hooks.post)?;
-    // Build startup evidence resolves the combined hook list in pre/post/both order.
-    let validation_hooks = [&plan.hooks.pre, &plan.hooks.post, &plan.hooks.both]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>();
+    let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
+    let run_analysis = !steps.is_empty();
+    let resolved_hooks = build::startup_hooks(root, &plan.hooks, &cfg)?;
     ensure!(
-        pre.iter()
-            .chain(&post)
+        resolved_hooks
+            .pre
+            .iter()
+            .chain(&resolved_hooks.post)
             .all(|path| !crate::engines::is_document(path)),
         "Document-rendering hooks have no supported output plan"
     );
     let mut sources = scripts.clone();
-    sources.extend(build::resolve_explicit_scripts(root, &validation_hooks)?);
+    sources.extend(resolved_hooks.protected.iter().cloned());
     for path in &sources {
         let path = checked_path(root, path)?;
         ensure!(
@@ -409,6 +406,9 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
+            plan.step_pipelines
+                .as_ref()
+                .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
@@ -428,7 +428,7 @@ fn analysis(
         crate::build_state::BuildState::capture(&[], &[root.join("VERSION").into_std_path_buf()])?;
     let hooks = |list: &[Utf8PathBuf]| -> Result<()> {
         for path in list {
-            checked_path(root, path)?;
+            build::check_captured_hook(root, path)?;
             build::execute_script(
                 root,
                 path,
@@ -449,10 +449,10 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
-        if staged.try_exists()? {
+        if run_analysis && staged.try_exists()? {
             fs::remove_dir_all(checked_path(root, &staged)?)?;
         }
-        hooks(&pre)?;
+        hooks(&resolved_hooks.pre)?;
         fs::create_dir_all(checked_path(root, &staged)?)?;
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
@@ -465,14 +465,13 @@ fn analysis(
             if label.eq_ignore_ascii_case("output-r-data") {
                 // The production build retains curated package files under all clear policies.
                 fs::create_dir_all(path)?;
-            } else if is_managed_output(label) {
+            } else if run_analysis && is_managed_output(label) {
                 empty(root, path)?;
             }
         }
         for path in &sources {
             checked_path(root, path)?;
         }
-        let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
         build::execute_build_pipeline(
             root,
             &steps,
@@ -500,7 +499,7 @@ fn analysis(
         }
         for (label, dest) in dirs
             .iter()
-            .filter(|(label, _)| crate::paths::is_generated_output(label))
+            .filter(|(label, _)| run_analysis && crate::paths::is_generated_output(label))
         {
             let source = checked_path(root, &staged.join(label))?;
             if source.try_exists()? {
@@ -508,7 +507,7 @@ fn analysis(
                 crate::copy_dir_recursive(&source, dest)?;
             }
         }
-        hooks(&post)?;
+        hooks(&resolved_hooks.post)?;
         ensure!(
             raw == crate::yml::get_combined_yml(Some(&profile), root)?,
             "Replay configuration changed during execution"
@@ -525,7 +524,7 @@ fn analysis(
 
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
 /// Creates a new `destination` checkout, verifies and installs its baseline's
-/// recorded raw inputs, removes stale outputs and cache files in the checkout,
+/// recorded raw inputs, clears managed outputs only for a nonempty analysis,
 /// then compares release paths and MD5s. Omitting the destination leaves
 /// a successful clone in a temporary directory. An explicit destination is
 /// also retained on execution failure for inspection. `branch`, `commit` and `version`
