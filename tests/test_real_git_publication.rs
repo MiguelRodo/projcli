@@ -984,6 +984,92 @@ build:
     assert!(error.contains("temporary directory overlaps"), "{error}");
 }
 
+fn history_after_recovery_cleanup_error(commit: bool) -> serde_json::Value {
+    let fixture = Fixture::new(false);
+    let scratch = fixture.root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    if !commit {
+        let config = fixture.root.join("_projr.yml");
+        let yaml = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            yaml.replace("git: {commit: true, push: false}", "git: false"),
+        )
+        .unwrap();
+    }
+    let script = fixture.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap();
+    fs::write(
+        script,
+        analysis
+            + r#"
+scratch = Path('scratch')
+backup, = scratch.glob('proj-build-recovery-*')
+backup.rename(scratch / 'moved-backup')
+"#,
+    )
+    .unwrap();
+    fixture.git(&[
+        "commit",
+        "-am",
+        "Move the disposable recovery directory during analysis",
+    ]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fixture.git(&["ls-files", "--stage"]);
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Owned staging retained at") && error.contains("proj-build-recovery-"),
+        "{error}"
+    );
+    assert!(scratch.join("moved-backup").is_dir());
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fixture.git(&["ls-files", "--stage"]), index);
+    fixture.assert_release_files();
+    let version = if commit { "v1.2.4\n" } else { "v1.2.4-1\n" };
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("VERSION")).unwrap(),
+        version
+    );
+
+    let root = fixture.root.canonicalize().unwrap();
+    let history =
+        proj::history::read(camino::Utf8Path::from_path(&root).unwrap(), None, 20).unwrap();
+    let history = serde_json::to_value(history).unwrap();
+    let entries = history["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry["release_version"], "v1.2.4");
+    assert_eq!(entry["git"]["push"], "not_requested");
+    assert!(entry["git"]["head"].is_null());
+    entry.clone()
+}
+
+#[test]
+fn local_cleanup_error_keeps_one_completed_local_record_without_publication() {
+    let entry = history_after_recovery_cleanup_error(false);
+    assert_eq!(entry["status"], "completed");
+    assert_eq!(entry["git"]["commit"], "not_requested");
+    assert_eq!(entry["distribution_may_have_started"], false);
+}
+
+#[test]
+fn cleanup_error_stops_git_before_staging_and_keeps_one_failed_attempt() {
+    let entry = history_after_recovery_cleanup_error(true);
+    assert_eq!(entry["status"], "failed");
+    assert_eq!(entry["git"]["commit"], "not_attempted");
+}
+
 #[cfg(unix)]
 #[test]
 fn git_keeps_sibling_edit_without_read_only_config_recovery_copy() {
