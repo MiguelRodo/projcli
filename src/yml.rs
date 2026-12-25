@@ -353,7 +353,8 @@ pub enum RenvSnapshot {
     Never,
 }
 
-fn renv_setting<'de, D: serde::Deserializer<'de>>(
+/// Decode the snapshot policy for both pre-starter checks and the full build configuration.
+pub(crate) fn renv_setting<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RenvSnapshot, D::Error> {
     match Value::deserialize(deserializer)? {

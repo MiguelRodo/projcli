@@ -48,17 +48,15 @@ pub(crate) fn selected_profile(
         .iter()
         .find_map(|layer| layer.pointer("/profile/renv")?.as_str());
     let inherited = environment.value("RENV_PROFILE").filter(|v| !v.is_empty());
-    let Some(value) = inherited
-        .map(|v| v.to_str().context("Invalid RENV_PROFILE encoding"))
-        .transpose()?
-        .or(configured)
-    else {
-        return Ok(None);
+    let value = match (inherited, configured) {
+        (None, None) => return Ok(None),
+        (Some(_), None) if !renv_detected(root)? && !has_profiles_directory(root)? => {
+            return Ok(None);
+        }
+        (Some(value), _) => value.to_str().context("Invalid RENV_PROFILE encoding")?,
+        (None, Some(name)) => name,
     };
     let name = crate::profile::renv_name(value)?;
-    if configured.is_none() && !renv_detected(root)? && !root.join("renv/profiles").try_exists()? {
-        return Ok(None);
-    }
     for key in ["RENV_PATHS_RENV", "RENV_PATHS_LOCKFILE"] {
         anyhow::ensure!(
             environment.value(key).is_none_or(|v| v.is_empty()),
@@ -82,8 +80,9 @@ pub(crate) fn selected_profile(
             Err(e) => Err(e).with_context(|| format!("Cannot inspect renv marker at {path}")),
         }
     };
+    let activation = regular(&root.join("renv/activate.R"))?;
     anyhow::ensure!(
-        regular(&lock)? || (directory.try_exists()? && regular(&root.join("renv/activate.R"))?),
+        regular(&lock)? || (activation && directory.try_exists()?),
         "renv profile '{name}' has no lockfile ({lock}) or activation in this project"
     );
     if name != "default" {
@@ -113,6 +112,21 @@ pub(crate) fn production_actions(
         readme,
         renv,
     })
+}
+
+fn has_profiles_directory(root: &Utf8Path) -> anyhow::Result<bool> {
+    match fs::metadata(root.join("renv/profiles")) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error).context("Cannot inspect renv/profiles"),
+    }
 }
 
 fn renv_detected(root: &Utf8Path) -> anyhow::Result<bool> {

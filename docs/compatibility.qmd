@@ -5688,6 +5688,18 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   replay on recorded or current selection. An environment-only choice absent
   from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
   cannot be inferred. Keep managed destinations away from selected renv state.
+- **Different.** [projr validates an inherited name](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L391-L410)
+  before checking project markers. Projcli deliberately skips this validation
+  in unrelated projects so a shell setting such as `RENV_PROFILE=_work`
+  cannot prevent a Python preview. As in projr, only a directory counts
+  for the `renv/profiles` marker.
+- **Ponytail review, round 1.** At `3a8907c`, five new `test_config_layout`
+  cases failed. Check marker applicability before inherited names, distinguish
+  plain files from profile directories, validate activation even with a lock,
+  protect every local CAS store captured by preview recovery and deserialize
+  directory mappings after starter inheritance. The required-key order control
+  passed for missing and file-supplied `RENV_PROFILE`. Verification of the
+  corrections is pending.
 - **Evidence.** At `8837d30` a disposable Python preview rejected both valid
   and missing profiles during parsing. Added `test_config_layout` cases for
   selection, missing markers, activation, snapshot policy and output overlap.

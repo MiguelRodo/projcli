@@ -300,34 +300,30 @@ pub fn build_project_with_policies(
             let (combined, layers) =
                 crate::yml::get_combined_layers(Some(&profile_text), project_root)
                     .context("Failed to read project configuration")?;
-            let directory_order = crate::run_context::directory_order(&combined);
-            let analysis_configuration =
-                (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
-            let project: ProjConfig = serde_json::from_value(combined)
-                .context("Failed to deserialize combined configuration")?;
             let renv =
                 crate::r_housekeeping::selected_profile(project_root, &layers, &environment)?;
-            anyhow::ensure!(
-                is_dev
-                    || project.build.output_run == Some(false)
-                    || project.build.renv == crate::yml::RenvSnapshot::Never
-                    || renv.as_deref().is_none_or(|name| name == "default"),
-                "Named renv snapshots are not supported. Set build.renv: false or use the default profile"
-            );
-            Ok((
-                directory_order,
-                analysis_configuration,
-                project,
-                layers,
-                renv,
-            ))
+            if !is_dev && renv.as_deref().is_some_and(|name| name != "default") {
+                let build = &combined["build"];
+                anyhow::ensure!(
+                    build["output_run"].as_bool() == Some(false)
+                        || crate::yml::renv_setting(&build["renv"])?
+                            == crate::yml::RenvSnapshot::Never,
+                    "Named renv snapshots are not supported. Set build.renv: false or use the default profile"
+                );
+            }
+            Ok((combined, layers, renv))
         };
         let mut settings = read_configuration()?;
         if crate::profile::write_starter(project_root, &environment)? {
             settings = read_configuration()?;
         }
-        let (directory_order, analysis_configuration, project_config, layers, renv_profile) =
-            settings;
+        // Null directory overrides can inherit their mappings from the starter.
+        let (combined, layers, renv_profile) = settings;
+        let directory_order = crate::run_context::directory_order(&combined);
+        let analysis_configuration =
+            (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
+        let project_config: ProjConfig = serde_json::from_value(combined)
+            .context("Failed to deserialize combined configuration")?;
         if let Some(name) = &renv_profile {
             environment.set("RENV_PROFILE", name.as_str());
         }
@@ -1029,6 +1025,15 @@ pub fn build_project_with_policies(
                         .get(name)
                         .map(|remote| &remote.path)
                 }))
+                // Preview recovery captures every local store, including unselected ones.
+                .chain(
+                    config
+                        .remotes
+                        .local
+                        .iter()
+                        .filter(|_| is_dev)
+                        .flat_map(|stores| stores.values().map(|remote| &remote.path)),
+                )
             {
                 let physical =
                     crate::path_safety::resolve_path(project_root.join(base).as_std_path(), true)?;
