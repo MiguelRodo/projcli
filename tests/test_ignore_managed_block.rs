@@ -234,7 +234,14 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
     fs::write(root.join("real/inputs/sample.csv"), "sample").unwrap();
     assert_git_ignores(&root, &["inputs/sample.csv", "real/inputs/sample.csv"]);
     assert!(git.lines().any(|rule| rule == "real/inputs/**"), "{git}");
-    for rule in ["^inputs$", "^inputs/$", "^real/inputs$", "^real/inputs/$"] {
+    for rule in [
+        "^inputs$",
+        "^inputs/$",
+        "^real/inputs$",
+        "^real/inputs/$",
+        "^linked/inputs$",
+        "^linked/inputs/$",
+    ] {
         assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
     }
 }
