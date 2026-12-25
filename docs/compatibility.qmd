@@ -7474,15 +7474,19 @@ build:
   steps: [before.R, {pipeline: analysis}, after.R]
 ```
 
-With `projr_build_dev()`, expect `before.R → fit.R → after.R`. Add
+From the example root, run `projr::projr_build_dev(project = getwd())`.
+The explicit root authorizes the build in a fresh Rscript session. Expect
+`before.R → fit.R → after.R`. Add
 `dev: {steps: [{pipeline: analysis}]}` to run `pre.R → fit.R → post.R`
 instead. The [pipeline selection code](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179)
 adds pipeline hooks only on explicit selection. Use `dev: {steps: []}` to
 skip analysis. Separate development hooks still run.
 
-**New acceptance check.** With Python 3.8+, `Rscript` on PATH and the pinned
-projr package installed with its `RemoteSha` in the default R library search
-path, run the following from the repository root. Choose a new evidence file.
+**New acceptance check.** Use Python 3.8+ and put `Rscript` on PATH.
+The fixture uses a fresh home and drops inherited `R_LIBS*` settings.
+Ensure `Rscript --vanilla` can load the pinned projr package with its
+`RemoteSha` and dependencies from a site or system library. Run the
+following from the repository root and choose a new evidence file.
 
 ```bash
 python3 tests/acceptance/native_steps.py /path/to/proj --evidence steps.json
@@ -7512,6 +7516,9 @@ retry must complete in that same project.
   restore its empty contents after each run. The driver now removes the
   previous trace before invoking either tool. A missing trace counts as
   zero markers, which fails every expected sequence in this check.
+- **Repeated on 25 December.** All 16 comparisons passed on `9fd43aa8`.
+  A fresh Rscript control stopped for missing approval when the project
+  argument was omitted. Providing the root ran the selected scripts.
 - **Unverified here.** Production builds, two-way archive retrieval, parallel
   groups and adapters are outside this development check.
 
