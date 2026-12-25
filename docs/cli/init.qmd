@@ -119,7 +119,8 @@ installation. The remote fixture validates emitted files with the
 
 ## Initialize renv only when selected
 
-init renv remains a separate action using already installed renv. General init
+`proj init renv` uses the installed renv and loads environment files for the
+[active profiles](../configuration.qmd#choosing-profiles), including `always`. General init
 calls it only with --renv, default off. It does not restore dependencies. Existing
 renv state or .Rprofile is protected by that action's existing refusal behavior.
 

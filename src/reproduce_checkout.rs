@@ -1,4 +1,5 @@
 //! Select a tracked projr or projcli build in a fresh local Git clone.
+use crate::run_context::BuildProfiles;
 use anyhow::{Context, Result, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -17,9 +18,9 @@ pub struct Checkout {
     pub build_commit: String,
     /// Commit checked out for execution.
     pub code_commit: String,
-    /// Active profiles recorded in the original build.
+    /// Active and always profiles recorded in the original build.
     #[serde(skip)]
-    pub(crate) profiles: Vec<String>,
+    pub(crate) profiles: BuildProfiles,
     /// Pipeline selection recorded by projr or projcli.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
@@ -29,9 +30,10 @@ pub struct Checkout {
 }
 
 /// A projcli attempt records resolved names and placement. Projr replay
-/// records resolved names, or relies on checkout configuration in older logs.
+/// distinguishes ordered selections from older name-only or unrecorded ones.
 pub(crate) enum PipelineRecord {
     Projr(Option<crate::pipeline::Selection>),
+    ProjrSteps,
     Projcli(Option<crate::attempt_log::PipelineEvidence>),
 }
 
@@ -232,11 +234,7 @@ fn projr_build(
         let log = log_at(dir, revision)?;
         let entries: Vec<_> = crate::get::buildlog_entries(&log)
             .filter(|entry| {
-                version.is_none_or(|v| entry.version == v)
-                    && !entry
-                        .body
-                        .iter()
-                        .any(|line| line.starts_with("- Attempt: attempt-"))
+                version.is_none_or(|v| entry.version == v) && !entry.has_attempt_marker()
             })
             .collect();
         if entries.is_empty() {
@@ -300,12 +298,15 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
     profiles.join(",")
 }
 
-fn projr_pipeline(
-    entry: &crate::get::BuildlogEntry<'_>,
-) -> Result<Option<crate::pipeline::Selection>> {
+fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
     use crate::pipeline::Selection;
+    anyhow::ensure!(
+        !entry.has_unfinished_example_with("**Pipeline**"),
+        "An unfinished fence hides the Pipeline section in the build log for {}.",
+        entry.version
+    );
     let Some(block) = entry.yaml_block("**Pipeline**")? else {
-        return Ok(None);
+        return Ok(PipelineRecord::Projr(None));
     };
     let names = match block.get("name") {
         Some(serde_json::Value::String(name)) => vec![name.clone()],
@@ -319,11 +320,14 @@ fn projr_pipeline(
             .collect::<Result<Vec<_>>>()?,
         _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
     };
-    Ok(Some(if names.is_empty() {
+    if block.get("steps").is_some_and(|steps| !steps.is_null()) {
+        return Ok(PipelineRecord::ProjrSteps);
+    }
+    Ok(PipelineRecord::Projr(Some(if names.is_empty() {
         Selection::None
     } else {
         Selection::Entries(names)
-    }))
+    })))
 }
 
 fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
@@ -492,7 +496,10 @@ pub fn checkout(
                 build,
                 code,
                 record.release_version,
-                record.profiles,
+                BuildProfiles {
+                    active: record.profiles,
+                    always: record.always_profiles,
+                },
                 PipelineRecord::Projcli(record.pipelines),
                 record.startup_provenance,
             )
@@ -503,8 +510,7 @@ pub fn checkout(
             let entry = crate::get::buildlog_entries(&log)
                 .find(|entry| entry.header == header)
                 .context("Original build entry is missing")?;
-            let profiles =
-                crate::run_context::select_profiles(Some(&projr_profiles(&entry)), stage_path)?;
+            let profiles = crate::run_context::normalized_profiles(&projr_profiles(&entry))?;
             let code = match explicit {
                 Some(code) => code,
                 None => delayed_code(stage_path, &build, entry.version)?,
@@ -513,8 +519,11 @@ pub fn checkout(
                 build,
                 code,
                 entry.version.to_owned(),
-                profiles,
-                PipelineRecord::Projr(projr_pipeline(&entry)?),
+                BuildProfiles {
+                    active: profiles,
+                    always: Vec::new(),
+                },
+                projr_pipeline(&entry)?,
                 None,
             )
         };

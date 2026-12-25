@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'frontends/r/projcli/R/**'
+      - 'frontends/python/projcli/**'
       - 'Cargo.*'
       - '.github/workflows/path-contract-acceptance.yml'
 jobs:

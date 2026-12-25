@@ -161,33 +161,51 @@ pub fn config_file_profile(file: &str) -> String {
     }
 }
 
-/// Whether a directory holds a projr base configuration (projr's root criterion).
-///
-/// `_projr.yml` counts unless the directory is itself a configuration directory;
-/// `.projr/config/` or `_projr/config/` holding `_projr.yml` or `default.yml` also counts.
-pub(crate) fn has_base_config(path: &Utf8Path) -> bool {
-    let is_config_dir = path.file_name() == Some("config")
-        && path
-            .parent()
-            .and_then(Utf8Path::file_name)
-            .is_some_and(|name| name == ".projr" || name == "_projr");
-    (!is_config_dir && path.join("_projr.yml").is_file())
-        || CONFIG_DIRS.iter().any(|dir| {
-            ["_projr.yml", "default.yml"]
-                .iter()
-                .any(|name| path.join(dir).join(name).is_file())
-        })
+/// Tests the base configuration in reader precedence order. Only absence permits ascent.
+pub(crate) fn has_base_config(path: &Utf8Path) -> anyhow::Result<bool> {
+    if CONFIG_DIRS.iter().any(|dir| path.ends_with(dir)) {
+        return Ok(false);
+    }
+    if let Some(base) = existing_config(path, "default")? {
+        anyhow::ensure!(
+            fs::metadata(&base)
+                .with_context(|| format!("Cannot inspect configuration {base}"))?
+                .is_file(),
+            "Configuration must resolve to a regular file: {base}"
+        );
+        return Ok(true);
+    }
+
+    // A dangling directory link also makes every file beneath it look absent.
+    for dir in CONFIG_DIRS {
+        let mut prefix = path.to_owned();
+        for part in dir.split('/') {
+            prefix.push(part);
+            if !crate::yml::configuration_entry_exists(&prefix)? {
+                break;
+            }
+            anyhow::ensure!(
+                fs::metadata(&prefix)
+                    .with_context(|| format!("Cannot inspect configuration directory {prefix}"))?
+                    .is_dir(),
+                "Expected a configuration directory: {prefix}"
+            );
+        }
+    }
+    Ok(false)
 }
 
 /// Profiles named by the `profile` key, split by kind.
 ///
 /// projr accepts a string, a list of strings, or a mapping with `projr` and
-/// `quarto` entries (`R/profile.R:238-270`). `profile.renv` is an error.
+/// `quarto` entries (`R/profile.R:443-510` at c9c7fc6d). `profile.renv` is an error.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ProfileKey {
-    /// projr configuration profiles.
+    /// Default projr profiles, replaced by a command or environment selection.
     pub projr: Vec<String>,
-    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset.
+    /// Profiles appended after the selection, even with an explicit override.
+    pub always: Vec<String>,
+    /// Quarto render profiles, applied when `QUARTO_PROFILE` is unset or empty.
     pub quarto: Vec<String>,
 }
 
@@ -195,7 +213,7 @@ pub struct ProfileKey {
 ///
 /// # Errors
 ///
-/// Fails for `profile.renv`, unknown mapping keys and non-string entries.
+/// Fails for `profile.renv`, unknown mapping keys, empty strings and non-string entries.
 ///
 /// ```rust
 /// use proj::profile::parse_profile_key;
@@ -204,49 +222,70 @@ pub struct ProfileKey {
 /// assert!(parse_profile_key(&serde_json::json!({"renv": "x"})).is_err());
 /// ```
 pub fn parse_profile_key(value: &Value) -> anyhow::Result<ProfileKey> {
-    fn strings(value: &Value, name: &str) -> anyhow::Result<Vec<String>> {
+    let mut key = ProfileKey::default();
+    apply_profile_key(&mut key, value)?;
+    Ok(key)
+}
+
+// Apply each present field separately. A null inherits, while [] clears that field.
+fn apply_profile_key(key: &mut ProfileKey, value: &Value) -> anyhow::Result<()> {
+    fn assign(target: &mut Vec<String>, value: &Value, name: &str) -> anyhow::Result<()> {
         let invalid = || anyhow::anyhow!("{name} must be a string or a list of strings");
-        match value {
-            Value::Null => Ok(Vec::new()),
-            Value::String(text) => Ok(vec![text.clone()]),
+        *target = match value {
+            Value::Null => return Ok(()),
+            Value::String(text) => vec![text.clone()],
             Value::Array(items) => items
                 .iter()
                 .map(|item| item.as_str().map(str::to_owned).ok_or_else(invalid))
-                .collect(),
-            _ => Err(invalid()),
-        }
+                .collect::<anyhow::Result<_>>()?,
+            _ => return Err(invalid()),
+        };
+        anyhow::ensure!(
+            target.iter().all(|name| !name.is_empty()),
+            "{name} cannot contain empty strings"
+        );
+        Ok(())
     }
     let Value::Object(map) = value else {
-        return Ok(ProfileKey {
-            projr: strings(value, "profile")?,
-            quarto: Vec::new(),
-        });
+        return assign(&mut key.projr, value, "profile");
     };
     anyhow::ensure!(
         !map.contains_key("renv"),
         "profile.renv is not supported yet."
     );
-    if let Some(key) = map
-        .keys()
-        .find(|key| !["projr", "quarto"].contains(&key.as_str()))
-    {
-        anyhow::bail!("Unknown profile key '{key}'; use projr or quarto");
+    for name in map.keys() {
+        anyhow::ensure!(
+            matches!(name.as_str(), "projr" | "quarto" | "default" | "always"),
+            "Unknown profile key '{name}'"
+        );
     }
-    let get = |kind: &str| {
-        map.get(kind).map_or(Ok(Vec::new()), |value| {
-            strings(value, &format!("profile.{kind}"))
-        })
+    // Preserve the existing nonempty-only Quarto override.
+    if !matches!(&value["quarto"], Value::Array(items) if items.is_empty()) {
+        assign(&mut key.quarto, &value["quarto"], "profile.quarto")?;
+    }
+    let projr = if let Some(nested) = map.get("projr") {
+        anyhow::ensure!(
+            !map.contains_key("default") && !map.contains_key("always"),
+            "Set default and always either directly or under profile.projr, not both."
+        );
+        let Value::Object(fields) = nested else {
+            return assign(&mut key.projr, nested, "profile.projr");
+        };
+        for name in fields.keys() {
+            anyhow::ensure!(
+                matches!(name.as_str(), "default" | "always"),
+                "Unknown profile.projr key '{name}'"
+            );
+        }
+        nested
+    } else {
+        value
     };
-    Ok(ProfileKey {
-        projr: get("projr")?,
-        quarto: get("quarto")?,
-    })
+    assign(&mut key.projr, &projr["default"], "profile.projr.default")?;
+    assign(&mut key.always, &projr["always"], "profile.projr.always")
 }
 
-/// Profiles from the `profile` key of the local file, else the default file.
-///
-/// Each kind is taken from the first of the two files that names one, as projr's
-/// `.profile_config` does. Named profile files cannot set the key.
+/// Resolve base and local settings without consulting named profiles.
 pub(crate) fn configured_profiles(root: &Utf8Path) -> anyhow::Result<ProfileKey> {
     let mut selected = ProfileKey::default();
     for file in ["default", "local"] {
@@ -255,14 +294,8 @@ pub(crate) fn configured_profiles(root: &Utf8Path) -> anyhow::Result<ProfileKey>
         };
         let value = crate::yml::read_configuration_file(&path)?;
         if let Some(key) = value.get("profile") {
-            let key =
-                parse_profile_key(key).with_context(|| format!("Invalid profile key in {path}"))?;
-            if !key.projr.is_empty() {
-                selected.projr = key.projr;
-            }
-            if !key.quarto.is_empty() {
-                selected.quarto = key.quarto;
-            }
+            apply_profile_key(&mut selected, key)
+                .with_context(|| format!("Invalid profile key in {path}"))?;
         }
     }
     Ok(selected)
