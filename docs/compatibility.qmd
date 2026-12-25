@@ -9,6 +9,28 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Manual lines in automatic ignore updates (development source)
+
+- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
+  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
+  with their original endings and skips identical writes. Automatic updates in
+  projcli now follow this approach so a rule refresh preserves user edits.
+  Both reject files containing NUL bytes.
+- **Different.** projcli still generates its own rules and requires UTF-8.
+  This supersedes the earlier LF-only limitation for automatic updates.
+  Manual add and remove commands are outside this change.
+- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
+  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
+  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
+  Before the fix, CI reproduced altered manual bytes on refresh and starter
+  seeding and rejected a first marker after the byte-order mark. Tests also
+  check unchanged modification times for both files, matching rule endings
+  and refusal of NUL bytes. Post-change execution and a paired native run
+  remain unverified here.
+- **Ponytail review.** The preview starter had a second LF-only writer.
+  Both paths now use the same guarded update. Seeding still leaves an
+  existing managed block alone.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

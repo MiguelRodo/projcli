@@ -128,6 +128,29 @@ fn refresh_recognizes_a_start_marker_immediately_after_the_bom() {
 }
 
 #[test]
+fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
+    let before = format!("{START}\r\n_tmp/**\n");
+    let after = format!("\n{FILE_RULES}{END}\r\n");
+    let temp = project(Some(&format!("{before}obsolete\r\n{after}")));
+    let expected = format!("{before}{after}");
+    assert_eq!(refresh(temp.path()), expected);
+    assert_eq!(refresh(temp.path()), expected);
+}
+
+#[test]
+fn refresh_refuses_nul_bytes_before_rewriting() {
+    let original = "private\0\n";
+    let temp = project(Some(original));
+    let output = init(temp.path());
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("NUL byte"));
+    assert_eq!(
+        fs::read_to_string(temp.path().join(".gitignore")).unwrap(),
+        original
+    );
+}
+
+#[test]
 fn malformed_markers_fail_without_rewriting_and_lookalike_comments_are_rules() {
     for text in [
         format!("{START}\n{START}\n{END}\n"),
