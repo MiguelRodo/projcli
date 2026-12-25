@@ -2,7 +2,7 @@
 //!
 //! Follows SATVILab/projr@5f915ef `R/get.R`, `R/get-install.R`,
 //! `R/get-project.R` and `R/restore-build.R`. Every selected label's files are
-//! checked against a build's `.projr/manifests` snapshot (MD5 per file) before
+//! checked against a build's `.projr/manifests` snapshot (recorded file digest) before
 //! any destination changes. Each label is staged beside its destination and all
 //! labels are staged before the first changes. A changed destination is then
 //! updated file by file: only new or changed files move in and only files the
@@ -30,7 +30,7 @@ use std::{
     fs,
 };
 
-/// A snapshot's files: sorted `(path, md5)` pairs.
+/// A snapshot's files: sorted `(path, digest)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
 
 /// One label's recorded file list at one build version.
@@ -40,9 +40,7 @@ pub(crate) struct Snapshot {
     pub(crate) files: Option<Files>,
     /// Versions with this file list up to and including the requested one.
     pub(crate) versions: Vec<String>,
-    /// The four-column rows, as recorded.
-    pub(crate) rows: Vec<ManifestRow>,
-    /// SHA-256 of the canonical file list.
+    /// SHA-256 of the exact indexed CSV or the canonical legacy list.
     pub(crate) id: Option<String>,
 }
 
@@ -89,7 +87,7 @@ fn sort_versions(versions: &mut Vec<String>) {
 }
 
 /// projr's `.restore_build_files`: a lone blank row is an empty directory;
-/// otherwise paths must be unique, relative and normalized, hashes lowercase MD5.
+/// otherwise paths must be unique, relative and normalized, hashes valid.
 pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
     if rows.len() == 1 && rows[0].r#fn.is_empty() && rows[0].hash.is_empty() {
         return Ok(Vec::new());
@@ -105,11 +103,7 @@ pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
                 && !name.ends_with('/')
                 && name.as_bytes().get(1) != Some(&b':')
                 && name.split('/').all(|part| part != "." && part != "..")
-                && row.hash.len() == 32
-                && row
-                    .hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                && crate::manifest::digest_format(&row.hash).is_ok(),
             "Invalid file list in build snapshot."
         );
         files.push((name.clone(), row.hash.clone()));
@@ -181,46 +175,44 @@ pub(crate) fn snapshot(
     label: &str,
     version: &str,
 ) -> Result<Option<Snapshot>> {
-    let (rows, id, mut versions) = if manifest_store::ready(store)? {
+    let (files, id, mut versions) = if manifest_store::ready(store)? {
         let index = manifest_store::read_index(store, Some(label))?;
         let Some(hit) = index.iter().find(|entry| entry.version == version) else {
             return Ok(None);
         };
-        if missing(&store.join(manifest_store::snapshot_path(hit)))? {
-            return Ok(Some(Snapshot {
-                id: Some(hit.snapshot.clone()),
-                ..Default::default()
-            }));
-        }
+        let files = if missing(&store.join(manifest_store::snapshot_path(hit)))? {
+            None
+        } else {
+            let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
+            Some(files_of(&rows)?)
+        };
         let versions = index
             .iter()
             .filter(|entry| entry.snapshot == hit.snapshot)
             .map(|entry| entry.version.clone())
             .collect();
-        let rows = manifest_store::expand(store, std::slice::from_ref(hit))?;
-        (rows, hit.snapshot.clone(), versions)
+        (files, hit.snapshot.clone(), versions)
     } else {
         let groups = legacy_groups(csv, label)?;
-        let Some(rows) = groups.get(version).cloned() else {
+        let Some(rows) = groups.get(version) else {
             return Ok(None);
         };
-        let files = files_of(&rows)?;
+        let files = files_of(rows)?;
         let id = snapshot_id(&files);
         let versions = groups
             .into_iter()
             .filter(|(_, group)| files_of(group).is_ok_and(|other| other == files))
             .map(|(version, _)| version)
             .collect();
-        (rows, id, versions)
+        (Some(files), id, versions)
     };
     sort_versions(&mut versions);
     if let Some(position) = versions.iter().position(|v| v == version) {
         versions.truncate(position + 1);
     }
     Ok(Some(Snapshot {
-        files: Some(files_of(&rows)?),
+        files,
         versions,
-        rows,
         id: Some(id),
     }))
 }
@@ -247,29 +239,57 @@ pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<O
     Ok(None)
 }
 
-/// Versions in a store's index sharing `id`; a later upload can repair an archive.
-fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
+/// Find the first archived list matching the project's snapshot identity.
+pub(crate) fn matching_archive_files(
+    sources: &[Source],
+    label: &str,
+    id: &str,
+) -> Result<Option<Files>> {
+    sources
+        .iter()
+        .filter(|source| matches!(source.kind, Kind::Local { .. } | Kind::Github { .. }))
+        .find_map(|source| matching_files(source, label, id).transpose())
+        .transpose()
+}
+
+/// Versions in this archive with the same indexed or legacy file list.
+fn matching_versions(source: &Source, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
         return Ok(Vec::new());
     };
-    if !manifest_store::ready(store)? {
-        return Ok(Vec::new());
+    if manifest_store::ready(&source.store)? {
+        return Ok(manifest_store::read_index(&source.store, Some(label))?
+            .into_iter()
+            .filter(|entry| entry.snapshot == id)
+            .map(|entry| entry.version)
+            .collect());
     }
-    Ok(manifest_store::read_index(store, Some(label))?
-        .into_iter()
-        .filter(|entry| entry.snapshot == id)
-        .map(|entry| entry.version)
-        .collect())
+    let mut versions = Vec::new();
+    for (version, rows) in legacy_groups(&source.csv, label)? {
+        if snapshot_id(&files_of(&rows)?) == id {
+            versions.push(version);
+        }
+    }
+    Ok(versions)
 }
 
 /// MD5 of every regular file below `path`; links and special files are errors.
 /// A cache label's framework-owned `projr/` subdirectory is excluded, as projr's
 /// `.build_label_get_dir_exc` does.
 pub(crate) fn hash_dir(path: &Utf8Path, label: &str) -> Result<Files> {
+    hash_dir_like(path, label, &[])
+}
+
+/// Recompute local digests with each file's recorded format in a sorted snapshot.
+pub(crate) fn hash_dir_like(
+    path: &Utf8Path,
+    label: &str,
+    expected: &[(String, String)],
+) -> Result<Files> {
     if missing(path)? {
         return Ok(Vec::new());
     }
-    crate::manifest::inventory_directory(path, is_cache(label))
+    crate::manifest::inventory(path, is_cache(label), true, expected)
 }
 
 /// projr's label class tests strip `-` and `_` and ignore case (`R/dir.R:162-165`).
@@ -486,7 +506,7 @@ pub(crate) fn metadata_source(root: &Utf8Path) -> Source {
     }
 }
 
-/// Copy a guarded directory and verify its staged MD5 inventory.
+/// Copy a guarded directory and verify its staged inventory.
 pub(crate) fn copy_verified(
     source: &Utf8Path,
     dest: &Utf8Path,
@@ -498,7 +518,7 @@ pub(crate) fn copy_verified(
     if is_cache(label) && fs::symlink_metadata(dest.join("projr")).is_ok() {
         fs::remove_dir_all(dest.join("projr"))?;
     }
-    if hash_dir(dest, label)? == *expected {
+    if hash_dir_like(dest, label, expected)? == *expected {
         return Ok(true);
     }
     for entry in fs::read_dir(dest)? {
@@ -514,11 +534,7 @@ pub(crate) fn copy_verified(
 
 /// SHA-256 of the canonical sorted file list, including an empty snapshot.
 pub(crate) fn snapshot_id(files: &Files) -> String {
-    let pairs = files
-        .iter()
-        .map(|(name, hash)| (name.as_str(), hash.as_str()))
-        .collect::<Vec<_>>();
-    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
+    manifest_store::sha256_hex(&manifest_store::encode_list(files))
 }
 
 fn same_names(left: &Files, right: &Files) -> bool {
@@ -933,7 +949,6 @@ fn create_dirs(path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
 /// Applies stage number `position` to `path`: deletions first, then writes. A
 /// local file is moved aside before it is overwritten or deleted.
 fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Change>) -> Result<()> {
-    create_dirs(path, changes)?;
     let base = Utf8Path::from_path(stage.directory.path()).context("Staging path must be UTF-8")?;
     let set_aside = |name: &str, changes: &mut Vec<Change>| -> Result<()> {
         let target = path.join(name);
@@ -954,7 +969,8 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
     };
     // Keep parents needed by incoming files, even when deletion of the
     // last old file temporarily leaves a private directory empty.
-    let parents: HashSet<_> = if stage.delete.is_empty() {
+    // Even without deletions, existing empty folders can alias incoming parents.
+    let parents: HashSet<_> = if stage.delete.is_empty() && missing(path)? {
         HashSet::new()
     } else {
         stage
@@ -970,17 +986,23 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
             .iter()
             .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
             .collect();
-        // Every ancestor is already in parents. Check each unknown existing
-        // component against one listing shared by all its siblings.
+        // An empty directory at a file target also needs its exact name
+        // for rollback. Share one listing across all unknown siblings.
+        let targets = stage.write.iter().map(Utf8Path::new);
         let mut siblings = HashMap::<_, HashSet<_>>::new();
-        for parent in parents.difference(&known) {
-            let Some(name) = parent.file_name() else {
+        for component in parents.iter().copied().chain(targets) {
+            if known.contains(component) {
+                continue;
+            }
+            let Some(name) = component.file_name() else {
                 continue;
             };
-            let mut target = path.join(parent);
+            let mut target = path.join(component);
             // A missing parent cannot alias a native entry. Mirror writes
             // may also replace a file blocking this path.
             match fs::symlink_metadata(&target) {
+                // Regular file targets are checked against the inventory at replacement.
+                Ok(meta) if !meta.is_dir() && !parents.contains(component) => continue,
                 Ok(_) => {
                     target.pop();
                     siblings.entry(target).or_default().insert(name);
@@ -1013,6 +1035,7 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
             }
         }
     }
+    create_dirs(path, changes)?;
     for name in &stage.delete {
         set_aside(name, changes)?;
         // Move empty parents too. Recreating them on rollback can expose
@@ -1033,7 +1056,17 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
         create_dirs(target.parent().context("Invalid file path")?, changes)?;
         crate::path_safety::resolve_path(target.as_std_path(), true)?;
         if !missing(&target)? {
-            refuse_directory_overwrite(&target)?;
+            if fs::symlink_metadata(&target)?.is_dir() {
+                refuse_directory_overwrite(&target)?;
+            } else {
+                anyhow::ensure!(
+                    stage
+                        .existing
+                        .binary_search_by(|(file, _)| file.cmp(name))
+                        .is_ok(),
+                    "Ambiguous native filesystem alias in store destination: {target}"
+                );
+            }
             set_aside(name, changes)?;
         }
         fs::rename(new.join(name), &target).with_context(|| format!("Cannot install {target}"))?;
@@ -1064,7 +1097,7 @@ fn commit_with_finish(
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
-            hash_dir(path, &labels[stage.index])? == stage.existing,
+            hash_dir_like(path, &labels[stage.index], &stage.existing)? == stage.existing,
             "{path} changed while restoring; nothing was replaced"
         );
         // Deletions run first, so a write onto a directory is safe only when
@@ -1158,7 +1191,7 @@ impl std::fmt::Display for NoMatchingFiles {
 
 impl std::error::Error for NoMatchingFiles {}
 
-/// Stages every label beside its destination, verifying each file's MD5 against
+/// Stages every label beside its destination, verifying each file's digest against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
 /// Matching directories are left untouched. Without `overwrite`, local files that
@@ -1179,13 +1212,12 @@ pub(crate) fn install_with_finish(
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
         let path = &request.paths[index];
-        let existing = hash_dir(path, label)?;
         let present = !missing(path)?;
         let mut expected: Option<Files> = None;
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        let snapshots = request
+        let mut snapshots = request
             .sources
             .iter()
             .map(|source| snapshot(&source.store, &source.csv, label, request.version))
@@ -1201,6 +1233,24 @@ pub(crate) fn install_with_finish(
                 request.version
             );
         }
+        // The producer may have the payload but only an ID for its list.
+        // Prefer an agreed exact-version list before searching other versions.
+        if request.sources.first().is_some_and(Source::metadata_like)
+            && let Some((Some(project), others)) = snapshots.split_first_mut()
+            && project.files.is_none()
+            && let Some(id) = &project.id
+        {
+            project.files = match others.iter().flatten().find_map(|snap| snap.files.as_ref()) {
+                Some(files) => Some(files.clone()),
+                None => matching_archive_files(request.sources, label, id)?,
+            };
+        }
+        let formats = snapshots
+            .iter()
+            .flatten()
+            .find_map(|s| s.files.as_deref())
+            .unwrap_or_default();
+        let existing = hash_dir_like(path, label, formats)?;
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
             if let Kind::Zenodo { label: own, .. } = &source.kind
                 && own != label
@@ -1249,7 +1299,7 @@ pub(crate) fn install_with_finish(
             }
             if !source.metadata_like() {
                 snap.versions
-                    .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
+                    .extend(matching_versions(source, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
             }
             if !request.overwrite
@@ -2531,8 +2581,7 @@ pub(crate) fn resolve(
                 };
                 let mut present = false;
                 for source in &sources[1..] {
-                    present |=
-                        !matching_versions(&source.store, &label, snap.id.as_deref())?.is_empty();
+                    present |= !matching_versions(source, &label, snap.id.as_deref())?.is_empty();
                 }
                 if !present {
                     for source in &sources[1..] {
