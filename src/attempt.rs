@@ -15,15 +15,6 @@ pub(crate) struct Attempt {
     created_directory: bool,
 }
 
-/// Check the reserved name without reading claim contents or acquiring ownership.
-/// Links, ambiguous names and inspection errors leave ownership unknown.
-pub(crate) fn claim_exists(root: &camino::Utf8Path) -> anyhow::Result<bool> {
-    let claim = root.join(".projr/build.lock");
-    crate::path_safety::resolve_path(claim.as_std_path(), true)?;
-    crate::path_safety::validate_native_names(root, ".projr/build.lock", false)?;
-    crate::yml::configuration_entry_exists(&claim)
-}
-
 impl Attempt {
     /// Opaque attempt identity with no user or host information.
     pub(crate) fn id(&self) -> &str {
