@@ -78,7 +78,8 @@ pub struct ProjConfig {
     pub parameters: serde_yaml::Value,
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// projr `profile` key (default and local files only); validated when read.
+    /// Only base and local files select projr profiles. Named files may set
+    /// `profile.quarto`. Each layer is validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -126,7 +127,7 @@ pub enum HashingApproach {
     Legacy,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputClearStage {
     None,
@@ -1324,7 +1325,8 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named profile files cannot set the `profile` key. Reading never modifies project files.
+/// Named files may set `profile.quarto`. Only base and local files may select
+/// projr profiles. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
@@ -1399,8 +1401,10 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none(),
-                "The profile key is read only from the default and local files, not from {}.",
+                layer.get("profile").is_none_or(|key| key
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
+                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1414,6 +1418,23 @@ fn load_layers(
     }
     layers.reverse();
     Ok((base_val, layers))
+}
+
+/// Read Quarto settings independently of projr selection, in active layer order.
+/// A null inherits, while an explicit empty list clears lower-priority settings.
+pub(crate) fn configured_quarto_profiles(
+    root: &Utf8Path,
+    active: &str,
+) -> anyhow::Result<Vec<String>> {
+    let (_, layers) = load_layers(Some(active), root)?;
+    for layer in layers {
+        if let Some(key) = layer.get("profile")
+            && key.get("quarto").is_some_and(|value| !value.is_null())
+        {
+            return Ok(crate::profile::parse_profile_key(key)?.quarto);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Returns the selected merged configuration without creating files or directories.

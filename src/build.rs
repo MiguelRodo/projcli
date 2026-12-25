@@ -295,11 +295,7 @@ pub fn build_project_with_policies(
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
         // A first build writes projr's starter configuration (user decision, 25 November).
         crate::profile::write_starter(project_root, &environment)?;
-        let quarto_profiles = crate::run_context::select_quarto_profiles(
-            environment.text("QUARTO_PROFILE"),
-            project_root,
-        )?;
-        environment.set_quarto_profiles(&quarto_profiles);
+        let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
@@ -603,12 +599,7 @@ pub fn build_project_with_policies(
 
         // 4. VERSION Initialization Check
         let checkout_version = crate::version::checkout_version(project_root)?;
-        let original_version = checkout_version.clone().unwrap_or(crate::ProjVersion {
-            major: 0,
-            minor: 0,
-            patch: 1,
-            dev: 0,
-        });
+        let original_version = crate::build_plan::version_base(checkout_version.as_ref());
 
         let version_before = original_version.to_string(true);
         let seed_preview_version = is_dev
@@ -772,15 +763,13 @@ pub fn build_project_with_policies(
             crate::get::ReadCredentials::Registered(&environment),
         )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
-        let staging_version = if !is_dev || checkout_version.is_some() {
-            Some(initial_version.clone())
-        } else {
-            None
-        };
-        let version_stage = crate::paths::version_stage(
-            &config.build_root(project_root)?,
-            staging_version.as_ref(),
-        );
+        let (staging_version, version_stage) = crate::build_plan::staging(
+            project_root,
+            &config,
+            mode,
+            checkout_version.as_ref(),
+            &initial_version,
+        )?;
         crate::path_safety::resolve_path(version_stage.as_std_path(), true)?;
         anyhow::ensure!(
             !version_stage.try_exists()? || version_stage.is_dir(),

@@ -5581,6 +5581,48 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named Quarto settings (development source)
+
+- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
+  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
+  resolve Quarto settings independently from projr layer selection.
+  The first non-null setting wins. This supersedes the older restriction
+  on named files described in the 0.9 comparison.
+- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
+  also permits renv in projr. Projcli still refuses it.
+- **Ponytail review (full).** Resolving only the merged `profile` key could
+  lose a lower Quarto setting when a higher layer contains projr shorthand.
+  Inspect the ordered layers and freeze the selection once for the environment
+  files, run context and renderer. Replay resolves the recorded active list.
+- **Ponytail review follow-up.** At `8837d30`, three of five disposable
+  Python builds read the wrong marker. A local override still loaded draft
+  values and explicit `local` and `default` fell through to projr names.
+  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
+  by choosing files once after `_environment.local`. Parse Quarto names
+  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
+  `test_config_layout` checks the context, final variable and marker together.
+  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
+  narrower ASCII letter, digit, underscore and hyphen rule for these names.
+- **Ponytail review, round 2.** The earlier CLI failed all twelve root and
+  nested comparisons before analysis. At `075a17d` the CLI passed all twelve
+  and five environment checks. A separate probe
+  loaded draft values for a space in `QUARTO_PROFILE`, and an inherited test
+  marker masked the selected file. Clear that marker in the fixture.
+  Follow projr's raw nonempty check for both [file selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L103-L109)
+  and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
+  `test_config_layout` and the fake renderer in `test_engine_order`
+  distinguish an empty value from a single space.
+- **Ponytail review, round 3.** At `e8bf1c6`, one of eight disposable Python
+  builds chose draft because an inherited empty `QUARTO_PROFILE` blocked
+  `_environment.local`. Follow [projr's empty-value check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L197-L204)
+  for this key alone, after platform key normalization. Keep protected keys
+  excluded. Extend `test_config_layout` with local and late assignments and
+  a single-space override against a local assignment.
+- **Unverified after round 3.** `test_config_layout` covers priority, clearing,
+  inherited overrides and invalid named selections. `test_real_git_publication`
+  checks the same Quarto names during a build and Git replay. Post-change
+  runtime and platform verification pending.
+
 ## Default and always profiles (development source)
 
 - **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
@@ -5610,8 +5652,9 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Different.** Named profile files still cannot select Quarto or renv in
-  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Historical difference.** This earlier slice rejected both Quarto and renv
+  in named files. The named Quarto settings change above allows Quarto.
+  Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded
@@ -7288,9 +7331,9 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   steps without starting a build. The CLI uses its existing ordered and
   legacy build selectors in both modes.
 - **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
-  includes versions, paths, packages and publication details. This first
-  CLI query lists selected files before native rendering and reports
-  deferred checks. It skips Git inspection even when no base exists.
+  includes packages and publication details. The CLI query lists selected
+  files before native rendering and reports deferred checks. It skips Git
+  inspection even when no base exists.
 - **New.** Ordinary JSON and machine `result.plan` report ordered files and
   phase hooks. Redacted paths occupy a null slot so repeated selections
   keep their positions.
@@ -7305,3 +7348,26 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   plan with a separate Python preview. `test_machine_interface` covers
   capabilities, the query result and static errors. Runtime tests, paired
   native comparisons and CI remain pending. No release or installation changed.
+
+## Offline version and output planning (development source)
+
+- **Same intent.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L255)
+  reports current and proposed versions, staging, directories and clearing.
+  The CLI shares its version and cache decisions with the corresponding build.
+- **Different.** Plans retain the CLI's three release components and existing
+  first patch proposal of `v0.0.2`. The CLI reports the effective ordinary
+  output clear stage and project-relative mappings. Native document collection,
+  write validation and build preflight remain deferred.
+- **New.** Static blockers preserve selection when the version source is
+  invalid or a bump overflows. Paths use startup evidence redaction.
+- **Ponytail review.** A file count alone misses automatic project renders.
+  The plan now checks the engine sequence and leaves a clear decision pending
+  when native Quarto exclusions alone decide whether analysis runs. A lookup
+  for undeclared package data must not imply a managed write, so only declared
+  mappings appear. The plan and cleanup share the curated-data exception.
+- **Unverified.** The earlier baseline rejected all four starter/configured
+  queries across production and preview. Added `test_build_plan_paths` cases
+  for the seed, overrides, blockers, redaction, clearing and comparison with
+  separate Python builds. Local review covered formatting and diff checks.
+  Execution, CI and paired native comparisons remain pending. No release or
+  installation changed.

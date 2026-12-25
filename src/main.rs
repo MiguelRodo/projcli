@@ -37,6 +37,15 @@ pub struct BuildPlanOptions {
     /// Inspect development selection instead of production.
     #[arg(long)]
     dev: bool,
+    /// Plan a major release.
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    major: bool,
+    /// Plan a minor release.
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    minor: bool,
+    /// Plan a patch release (the production default).
+    #[arg(long, group = "bump", conflicts_with = "dev")]
+    patch: bool,
     /// Override the active projr profiles, as for build.
     #[arg(long)]
     profile: Option<String>,
@@ -48,11 +57,25 @@ pub struct BuildPlanOptions {
     pipeline: Option<proj::pipeline::Selection>,
 }
 
+fn production_mode(major: bool, minor: bool) -> proj::BuildMode {
+    if major {
+        proj::BuildMode::ProdMajor
+    } else if minor {
+        proj::BuildMode::ProdMinor
+    } else {
+        proj::BuildMode::ProdPatch
+    }
+}
+
 impl BuildPlanOptions {
     fn inspect(&self, root: &camino::Utf8Path) -> anyhow::Result<serde_json::Value> {
-        proj::build_plan::inspect(
+        proj::build_plan::inspect_mode(
             root,
-            self.dev,
+            if self.dev {
+                proj::BuildMode::Dev
+            } else {
+                production_mode(self.major, self.minor)
+            },
             self.profile.as_deref(),
             self.steps.as_ref(),
             self.pipeline.as_ref(),
@@ -194,7 +217,7 @@ pub enum Commands {
         #[command(subcommand)]
         command: IgnoreCommands,
     },
-    /// List local steps and hooks as JSON, offline. Skips execution and build preflight.
+    /// Inspect steps, hooks, versions and output paths as JSON without starting a build.
     BuildPlan(BuildPlanOptions),
     /// Build operations
     Build {
@@ -1109,13 +1132,7 @@ fn main() {
                         }
                     })
                 };
-                let mode = if *major {
-                    proj::BuildMode::ProdMajor
-                } else if *minor {
-                    proj::BuildMode::ProdMinor
-                } else {
-                    proj::BuildMode::ProdPatch
-                };
+                let mode = production_mode(*major, *minor);
 
                 let mut desc = description.clone();
                 if desc.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {

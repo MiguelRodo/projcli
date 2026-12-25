@@ -233,12 +233,12 @@ pub(crate) fn source_name(root: &Utf8Path, path: &Utf8Path) -> (Option<String>, 
         .and_then(|path| path.to_str())
         .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
     let outside = relative.is_none();
-    let safe_name = relative.filter(|name| {
-        name.len() <= 256
-            && !name.contains([':', '@', '?', '#'])
-            && !name.chars().any(char::is_control)
-    });
-    (safe_name, outside)
+    (relative.filter(|name| reportable_name(name)), outside)
+}
+
+/// Apply the same redaction to directory labels and project-relative paths.
+pub(crate) fn reportable_name(name: &str) -> bool {
+    name.len() <= 256 && !name.contains([':', '@', '?', '#']) && !name.chars().any(char::is_control)
 }
 
 fn observe_sources(
