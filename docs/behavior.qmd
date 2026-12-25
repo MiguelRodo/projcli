@@ -341,7 +341,9 @@ selected local CAS stores even with `output_run: false`. Both modes reject
 overlapping standalone document targets, asset directories and notebook
 intermediates before renderer probes. Named production
 snapshots outside the root lockfile and replay of a selected renv profile
-are unsupported and fail before hooks. Quarto selection takes
+are unsupported and fail before hooks. Replay also refuses a non-null
+`profile.renv` in the selected projr BUILDLOG configuration even if the
+local override is absent from the checkout. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting

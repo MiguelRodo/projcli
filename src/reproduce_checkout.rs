@@ -24,6 +24,9 @@ pub struct Checkout {
     /// Pipeline selection recorded by projr or projcli.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
+    /// Whether the original native snapshot or projr configuration selected renv.
+    #[serde(skip)]
+    pub(crate) recorded_renv_profile: bool,
     /// Optional recorded startup checks for native same-revision replay.
     #[serde(skip)]
     pub(crate) startup: Option<crate::provenance::Snapshot>,
@@ -486,7 +489,7 @@ pub fn checkout(
         _ => false,
     };
     let explicit = code.filter(|_| version.is_some());
-    let (build_commit, code_commit, version, profiles, pipeline, startup) =
+    let (build_commit, code_commit, version, profiles, pipeline, recorded_renv_profile, startup) =
         if let Some((build, record)) = native.filter(|_| use_native) {
             let code = explicit.unwrap_or_else(|| build.clone());
             (
@@ -498,6 +501,10 @@ pub fn checkout(
                     always: record.always_profiles,
                 },
                 PipelineRecord::Projcli(record.pipelines),
+                record
+                    .startup_provenance
+                    .as_ref()
+                    .is_some_and(|s| s.selected_renv_profile()),
                 record.startup_provenance,
             )
         } else {
@@ -521,6 +528,13 @@ pub fn checkout(
                     always: Vec::new(),
                 },
                 PipelineRecord::Projr(projr_pipeline(&entry)?),
+                entry
+                    .yaml_block("**`projr` config**")?
+                    .is_some_and(|config| {
+                        config
+                            .pointer("/profile/renv")
+                            .is_some_and(|v| !v.is_null())
+                    }),
                 None,
             )
         };
@@ -539,6 +553,7 @@ pub fn checkout(
         version,
         profiles,
         pipeline,
+        recorded_renv_profile,
         startup,
         build_commit,
         code_commit,

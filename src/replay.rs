@@ -369,10 +369,7 @@ fn analysis(
     let dirs = directories(root, &cfg, &sources)?;
     let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
     ensure!(
-        !checkout
-            .startup
-            .as_ref()
-            .is_some_and(|s| s.selected_renv_profile())
+        !checkout.recorded_renv_profile
             && crate::r_housekeeping::selected_profile(root, &layers, &env)?.is_none(),
         "Replay of a selected renv profile is not implemented"
     );

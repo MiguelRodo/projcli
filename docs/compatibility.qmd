@@ -5852,6 +5852,13 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   fill an empty inherited value. Static review traced both cases through
   profile selection and confirmed that nonempty overrides still win.
   Post-fix CI is pending.
+- **Ponytail review, round 4.** CI run `51764308833` reached `early.py`
+  in the `test_real_git_publication` Markdown fixture despite a recorded
+  `profile.renv`. Read [projr’s merged configuration](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L557-L563)
+  from the selected entry. Apply the same replay refusal as for native
+  startup evidence when the field is present and non-null. Static review
+  confirmed that absent and null selections leave checkout checks active.
+  Post-fix CI is pending.
 - **Evidence.** At `8837d30` a disposable Python preview rejected both valid
   and missing profiles during parsing. Added `test_config_layout` cases for
   selection, missing markers, activation, snapshot policy and output overlap.

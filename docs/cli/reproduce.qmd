@@ -51,7 +51,9 @@ products beside the source documents and compares the newly rendered files under
 the configured docs path. Rendered HTML may differ byte-for-byte between runs.
 Project-wide Quarto and Bookdown documents, enabled R housekeeping (including
 detected README and renv actions), a selected renv profile in the startup
-record or checkout, existing selected citation files, directory includes and dependency reconstruction for DESCRIPTION/renv.lock
+record or checkout, a non-null `profile.renv` in the selected projr BUILDLOG
+configuration, existing selected citation files, directory includes and
+dependency reconstruction for DESCRIPTION/renv.lock
 currently fail before any hook. This version uses available, unpinned local
 libraries. Script output
 streams to stderr in human and machine modes.
