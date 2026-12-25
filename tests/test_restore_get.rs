@@ -1194,6 +1194,91 @@ fn native_record_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
 }
 
 #[test]
+fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() {
+    let (_temp, root) = native_record_checkout();
+    fs::write(root.join("VERSION"), "v1.2.4-1\n").unwrap();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    fs::write(
+        root.join(".projr/legacy/BUILDLOG.md"),
+        "#### v1.2.3: previous\n",
+    )
+    .unwrap();
+    proj::manifest_store::write(
+        &root.join(".projr/manifests"),
+        &[proj::manifest::ManifestRow {
+            label: "raw-data".into(),
+            r#fn: String::new(),
+            version: "v1.2.3".into(),
+            hash: String::new(),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/local.csv"), "edited").unwrap();
+    let server = Server::start(study_release());
+    let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
+    assert!(server.finish().is_empty());
+    assert_eq!(fs::read(root.join("input/local.csv")).unwrap(), b"edited");
+    let error = failure(result);
+    assert!(
+        error.contains("--version") || error.contains("v1.2.4.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn github_bundle_unversioned_get_uses_the_current_repository() {
+    let (_temp, root) = changed_registration();
+    let file = root.join("_projr.yml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("owner/repo", "owner/new"),
+    )
+    .unwrap();
+    let mut routes = study_release();
+    routes.extend(
+        study_release()
+            .into_iter()
+            .map(|(path, route)| (path.replace("owner/repo", "owner/new"), route)),
+    );
+    let server = Server::start(routes);
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    );
+    let requests = server.finish();
+    success(result);
+    assert!(
+        requests
+            .iter()
+            .all(|path| path.starts_with("/repos/owner/new/")),
+        "{requests:?}"
+    );
+    assert_eq!(
+        fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+        b"pilot"
+    );
+}
+
+#[test]
+fn github_bundle_historical_inline_archive_does_not_inherit_the_active_prefix() {
+    let (_temp, root) = changed_registration();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    let log = root.join(".projr/BUILDLOG.md");
+    let recorded = fs::read_to_string(&log)
+        .unwrap()
+        .replace("remotes:", "build:");
+    fs::write(root.join(".projr/legacy/BUILDLOG.md"), recorded).unwrap();
+    fs::remove_file(log).unwrap();
+    assert_study_restore(&root);
+}
+
+#[test]
 fn github_bundle_json_record_blocks_registered_get_fallback() {
     let (_temp, root) = native_record_checkout();
     assert_json_record_refused(
