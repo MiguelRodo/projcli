@@ -812,6 +812,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h2 class="anchored" data-anchor-id="parameters-configuration">Parameters Configuration</h2>
 <p>The <code>_projr.yml</code> file supports a top-level <code>parameters</code> block for arbitrary nested parameter evaluation. Use it for analysis inputs such as a model name, random seed or reporting date.</p>
 <p>The configuration engine also supports several aliases for this block: <code>parameter</code>, <code>params</code>, and <code>param</code>. However, <strong>multiple alias conflicts within the same configuration file are structurally rejected during validation</strong> to prevent mapping confusion.</p>
+<p>In development source, <a href="./cli/yml.html"><code>proj yml parameter</code></a> returns JSON <code>null</code> when no selected layer defines the block. If the merged value is an empty mapping or sequence, the query returns <code>{}</code> or <code>[]</code>, respectively. Setting <code>parameters: {}</code> in a local override preserves inherited mapping keys.</p>
 </section>
 <section id="remotes-configuration" class="level2">
 <h2 class="anchored" data-anchor-id="remotes-configuration">Remotes Configuration</h2>
