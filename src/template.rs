@@ -148,6 +148,12 @@ pub(crate) fn needs_git_tag(text: &str) -> bool {
         .any(|(at, _)| starts_token(&text[at + 1..], "git-tag"))
 }
 
+/// Whether the path needs a checkout branch, respecting placeholder boundaries.
+pub(crate) fn needs_branch(text: &str) -> bool {
+    text.match_indices('@')
+        .any(|(at, _)| placeholder(&text[at + 1..]) == Some("branch"))
+}
+
 /// Whether expansion needs a project version, respecting placeholder boundaries.
 pub(crate) fn needs_version(text: &str) -> bool {
     text.match_indices('@')

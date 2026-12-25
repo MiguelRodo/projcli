@@ -601,6 +601,23 @@ fn protect_producer_inputs(token: &str, outputs: &[&str], reason: &str) {
 }
 
 #[test]
+fn markdown_registration_cannot_use_json_empty_array_defaults() {
+    let temp = project();
+    let root = temp.path();
+    let log = markdown("v1.10.0", "archives/v1.10.0")
+        + "**`projr` config**\n```yaml\nremotes: {local: {arch: []}}\n```\n";
+    fs::write(root.join("BUILDLOG.md"), log).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    let file = root.join("input/file.txt");
+    fs::write(&file, "edited").unwrap();
+    let result = restore(root, &["--version", "1.10.0"]);
+    assert_eq!(fs::read(file).unwrap(), b"edited");
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("Invalid recorded local layout"), "{error}");
+}
+
+#[test]
 fn invalid_recorded_local_path_cannot_select_the_default_archive() {
     let temp = project();
     let root = temp.path();

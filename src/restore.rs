@@ -399,6 +399,22 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .destination
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
+    if !local && todo.contains(&true) {
+        // A rejected transport or snapshot layout cannot authorize a clear,
+        // even when there is no payload or Zenodo could supply every label.
+        let destination = request.destination.as_deref().unwrap_or("archive");
+        let title = destination.strip_prefix("github:").unwrap_or(destination);
+        let github = selected_github(&raw, &record, title)?;
+        // Preserve the snapshot guard when only a local default was registered.
+        if request.destination.is_none() && github.is_none() && !record.github.contains_key(title) {
+            let local_default = crate::get::recorded_view(&record, "local", title)?
+                .or_else(|| crate::get::remote_view(&raw, "local", title));
+            anyhow::ensure!(
+                local_default.is_none_or(|view| view.ordinary),
+                "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
+            );
+        }
+    }
     if needs_payload || (local && todo.contains(&true)) {
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
@@ -406,15 +422,8 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             .collect();
         // Without an explicit destination, the Zenodo record a build recorded
         // for a raw label is a fallback after the archive.
-        // A CAS/Xet archive never falls back to Zenodo (projr `!cas`).
-        let cas_archive = ["github", "local"].iter().any(|provider| {
-            matches!(
-                raw["remotes"][provider]["archive"]["structure"].as_str(),
-                Some("cas" | "xet")
-            )
-        });
         let origins = match request.destination {
-            None if !cas_archive => {
+            None => {
                 // projcli attempts keep raw origins in the accompanying Markdown log.
                 let log = if record.uuid.is_some() {
                     crate::get::attempt_origins(root, &version)?
@@ -429,10 +438,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
-        if covered {
-            // Raw origins may cover an unavailable default archive, never an invalid one.
-            crate::get::recorded_view(&record, "github", "archive")?;
-        }
         match remote_source(root, &raw, &record, request, &transfer) {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
@@ -633,6 +638,28 @@ fn remote_source(
     )
 }
 
+/// Select the build's Release layout without contacting a provider. The
+/// current registration supplies the layout only when history omits it.
+fn selected_github(
+    raw: &Value,
+    record: &crate::get::Record,
+    title: &str,
+) -> anyhow::Result<Option<crate::get::RemoteView>> {
+    let recorded = crate::get::recorded_view(record, "github", title)?;
+    let historical = recorded.is_some();
+    let selected = recorded.or_else(|| crate::get::remote_view(raw, "github", title));
+    if let Some(view) = &selected {
+        anyhow::ensure!(
+            view.ordinary,
+            "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
+        );
+        if !historical {
+            definition(&raw["remotes"]["github"][title])?;
+        }
+    }
+    Ok(selected)
+}
+
 /// Resolve a read-only archive location using an already selected build's
 /// record, branch context and original repository for relative paths and origin.
 pub(crate) fn archive_source(
@@ -685,30 +712,26 @@ pub(crate) fn archive_source(
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let active = crate::get::remote_view(raw, "github", title);
-    let recorded = crate::get::recorded_view(record, "github", title)?;
-    for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
-        anyhow::ensure!(
-            view.ordinary,
-            "CAS/Xet remotes restore explicit snapshots with proj remote restore --snapshot"
-        );
-    }
+    let selected = selected_github(raw, record, title)?;
     let resolved = record.github.get(title);
-    let direct_tag = resolved.is_none() && recorded.is_none() && active.is_none();
+    let direct_tag = resolved.is_none() && selected.is_none();
     anyhow::ensure!(!direct_tag || !explicit, "Unknown github remote: {title}");
-    let view = recorded.or(active).unwrap_or(crate::get::RemoteView {
+    let view = selected.unwrap_or(crate::get::RemoteView {
         append: true,
         archive: true,
         ..Default::default()
     });
-    let token = if let Some(value) = raw["remotes"]["github"].get(title) {
-        let definition = definition(value)?;
-        match credentials {
-            crate::get::ReadCredentials::Registered(_) => definition.token,
-            crate::get::ReadCredentials::Default(_) => None,
+    let token = match credentials {
+        crate::get::ReadCredentials::Registered(_) => {
+            let active = &raw["remotes"]["github"][title];
+            let token = crate::git::configured_token_name(active)?;
+            anyhow::ensure!(
+                token.is_none() || crate::get::unsupported_transport(active).is_none(),
+                "Unsupported archive transport for the configured GitHub credential"
+            );
+            token.map(str::to_owned)
         }
-    } else {
-        None
+        crate::get::ReadCredentials::Default(_) => None,
     };
     let (repository, tag) = match resolved {
         Some((repository, tag)) => (repository.clone(), tag.clone()),

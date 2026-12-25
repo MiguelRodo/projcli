@@ -101,7 +101,8 @@ claim one.
 - **Round 3, same intent by static comparison.** [Title lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L174-L181)
   and [discovery](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L390-L408)
   check recorded registrations before older inline definitions per title.
-  A present null or empty list uses defaults. Nonempty arrays fail validation.
+  A present null uses defaults. Native R JSON also accepts an empty list.
+  Markdown YAML requires a mapping or null.
 - **Ponytail review.** CI snapshot 1027 failed both historical local reads
   in `test_local_build_history`. The shared reader now checks both recorded
   sections for lookup and discovery without admitting live inline definitions.
@@ -133,6 +134,24 @@ claim one.
   path was protected but unavailable for reads. Reuse the verified candidate
   search only where no recorded path overrides the label. Post-fix execution,
   native comparison and live providers remain unverified.
+
+- **Round 5, same intent by static comparison.** Prefer the
+  [selected build's layout](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L264-L279)
+  and exclude [CAS from Zenodo fallback](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L444-L449).
+  Check [string selectors](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1171-L1185)
+  before applying Release defaults. Only active registrations can select a credential.
+- **Different.** Check transport offline before clearing an empty input.
+  Protect current and recorded archive locations independently of which
+  supplies bytes. Preserve a manifest-verified literal `@branch` directory
+  outside Git when history leaves the mapping unspecified.
+- **Ponytail review and evidence.** CI snapshot 1075 reproduced six failures
+  at `2eae4230` across `test_local_build_history`, `test_restore_get` and
+  `test_source_zenodo`. An older empty snapshot erased a newer archive file
+  and a recorded Zenodo destination allowed a local edit to be deleted.
+  Check the selected layout before fallback and keep the archive overlap
+  guard separate from source selection. Added a Markdown registration test
+  to distinguish invalid YAML arrays from native JSON defaults. Post-fix
+  execution, native comparison and live providers remain unverified.
 
 ## Checkout ownership during a nested build (development source)
 
