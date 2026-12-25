@@ -798,6 +798,9 @@ preflight and before start hooks:
 - Selected script/hook file names, observed byte lengths and BLAKE3 fingerprints.
   Names are relative to the physical project root; external, overlong or URL-like names
   are replaced with opaque ordinal names and explicitly marked redacted.
+- Separate fingerprints of the resolved pre and post hook sequences for
+  both legacy selections and ordered steps. Same-commit replay compares
+  each recorded phase before execution. Older records can lack these fields.
 - A Git revision when Git integration is enabled, with a state saying that its
   preflight gate was accepted. With Git disabled, Git is not queried and the
   revision is unknown. Neither state proves an unchanged execution tree.

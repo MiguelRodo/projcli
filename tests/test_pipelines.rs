@@ -234,6 +234,7 @@ fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
             &["d-hook"][..],
         ),
         ("'[bd]-hook.py', '!hooks/../b-hook.py'", &["d-hook"]),
+        ("'[bd]-hook.py', '![hooks]/../b-hook.py'", &["d-hook"]),
         ("'[bd]-hook.py', '!hooks/../[b]-hook.py'", &["d-hook"]),
         ("'[bd]-hook.py', '!./b-hook.py'", &["d-hook"]),
         (
@@ -258,6 +259,7 @@ fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
             "build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"
         ));
         fs::create_dir(root.join("hooks")).unwrap();
+        fs::create_dir(root.join("[hooks]")).unwrap();
         let output = build(&root, &["build", "--patch"]);
         assert!(output.status.success(), "{output:?}");
         assert_eq!(order(&root), expected, "{pre}");

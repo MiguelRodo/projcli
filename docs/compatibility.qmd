@@ -7883,3 +7883,23 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   routes and shallow stars), `test_script_groups`, `test_output_lifecycle`
   and `test_real_git_publication` (one call per phase even with ignored
   preview settings). Earlier results above apply to their recorded trees.
+
+### Replay of hook phases and Windows paths
+
+- **New in projcli.** Both legacy and ordered selections record the pre and
+  post sequences separately. Same-commit replay checks each available phase
+  fingerprint. Earlier records without these fields retain their existing checks.
+  Inline steps preserve the combined phase inventory order of
+  [main at 34443137](https://github.com/MiguelRodo/projcli/blob/34443137d686f854e622a93536e9d616c78a0041/src/pipeline.rs#L508).
+- **Ponytail review round 11.** Both real Git regressions failed on
+  `c04b1f89`. Losing an ignored bracketed file let replay drop a legacy
+  pre hook while retaining the post hook. Inline steps listed a post hook
+  before a shared hook, reversing the earlier startup inventory. The fix
+  keeps legacy script selection separate from ordered script fingerprints.
+- **Windows.** Job `160048482394` on `f409e577` failed two
+  `test_pipelines` cases. The literal check now inspects the route before
+  Windows can collapse `missing/..` or `*/..`. Existing bracketed directory
+  names still work literally. The wildcard rejection and same-file exclusion
+  tests retain their original assertions.
+- **Pending.** Runtime verification of both corrections, including the added
+  bracketed directory case and Windows execution, remains pending.

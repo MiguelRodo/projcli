@@ -1059,10 +1059,14 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
-                    pipeline_plan
-                        .step_pipelines
-                        .as_ref()
-                        .map(|_| (project_root, resolved_files.as_slice(), &resolved_hooks)),
+                    (
+                        project_root,
+                        pipeline_plan
+                            .step_pipelines
+                            .is_some()
+                            .then_some(resolved_files.as_slice()),
+                        &resolved_hooks,
+                    ),
                     analysis_configuration,
                 ),
             ))
@@ -2543,13 +2547,14 @@ pub(crate) fn startup_hooks(
     };
     let mut pre = Vec::new();
     let mut post = Vec::new();
+    // Ordered steps and named pipelines historically recorded the combined phases.
+    let combined = plan.step_pipelines.is_some() || plan.hooks_placement.is_some();
     let mut inputs = Vec::new();
     for hooks in &plan.hooks {
         let start = resolve(&hooks.pre)?;
         let end = resolve(&hooks.post)?;
         let both = resolve(&hooks.both)?;
-        // Preserve the recorded pre, post, both order for inline-only builds.
-        if plan.hooks_placement.is_none() {
+        if !combined {
             inputs.extend(start.iter().chain(&end).chain(&both).cloned());
         }
         pre.extend(start);
@@ -2557,8 +2562,7 @@ pub(crate) fn startup_hooks(
         post.extend(end);
         post.extend(both);
     }
-    if plan.hooks_placement.is_some() {
-        // Named pipelines historically recorded the two combined phases.
+    if combined {
         inputs.extend(pre.iter().chain(&post).cloned());
     }
     // Ordered steps reject exclusions that would hide another list's active hook.
@@ -2738,7 +2742,11 @@ fn resolve_hook_patterns(
             )
         };
         let target = base.join(&suffix);
-        let literal = !directory_only && target.is_file();
+        // Windows can erase a missing directory or wildcard followed by ".." during lookup.
+        let literal = !directory_only
+            && (!cfg!(windows) || !suffix.contains(['*', '?']))
+            && hook_route(&target)?.is_some()
+            && target.is_file();
         if exclusion.is_none() {
             // Only legacy, unlabelled hooks accept bracket classes on a missing path.
             if active.is_some_and(|plan| reference.is_some() || plan.step_pipelines.is_some())

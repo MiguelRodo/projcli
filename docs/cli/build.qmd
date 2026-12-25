@@ -262,7 +262,9 @@ checks every remaining path for symlinks before removing duplicates.
 Hook exclusions match the selected paths without searching the tree again.
 For example, `!hooks/nested/../**/skip.py` excludes selected copies of
 `skip.py` under `hooks/` when `nested/` is an ordinary directory.
-A missing `nested/` leaves the selection unchanged. Put any `..` before
+A missing `nested/` leaves the selection unchanged, including on Windows.
+An existing directory named `[hooks]` in `![hooks]/../skip.py` is literal
+when the path leads to an existing file. Put any `..` before
 the first wildcard. A hook exclusion such as `!hooks/*/../skip.py`
 fails preflight.
 

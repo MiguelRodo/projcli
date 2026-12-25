@@ -406,9 +406,11 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
-            plan.step_pipelines
-                .as_ref()
-                .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
+            (
+                root.as_path(),
+                plan.step_pipelines.is_some().then_some(scripts.as_slice()),
+                &resolved_hooks,
+            ),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
