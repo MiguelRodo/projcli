@@ -283,6 +283,11 @@ The `_projr.yml` file supports a top-level `parameters` block for arbitrary nest
 
 The configuration engine also supports several aliases for this block: `parameter`, `params`, and `param`. However, **multiple alias conflicts within the same configuration file are structurally rejected during validation** to prevent mapping confusion.
 
+In development source, [`proj yml parameter`](cli/yml.qmd) returns JSON
+`null` when no selected layer defines the block. If the merged value is an empty
+mapping or sequence, the query returns `{}` or `[]`, respectively.
+Setting `parameters: {}` in a local override preserves inherited mapping keys.
+
 ## Remotes Configuration
 
 Define named storage locations under `remotes.local` or `remotes.github`.
@@ -326,7 +331,9 @@ commit and before sending:
   requires `build.git.commit`.
 - `package` is the `R CMD build --no-build-vignettes --no-manual
   --no-resave-data` source tarball of the build commit, or of the project
-  directory when `build.git.commit` is off. It requires a root `DESCRIPTION`
+  directory when `build.git.commit` is off. In the latter case, the development
+  branch checks before hooks that the system temporary directory is outside
+  the project. Package generation requires a root `DESCRIPTION`
   and R; `R` is the executable beside the configured `Rscript`. With
   `settings.sync-description-version` (the default) the tarball carries the
   build version.

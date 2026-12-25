@@ -180,6 +180,68 @@ while not Path('continue').exists():
 }
 
 #[test]
+fn preview_script_can_catch_a_nested_build_refusal_and_keep_its_claim() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    // Only the outer preview selects preview.py, even if the nested build gets through.
+    fixture(&root, "[inner.py]");
+    fs::write(root.join("VERSION"), b"v1.2.3\n").unwrap();
+    fs::write(
+        root.join("inner.py"),
+        "from pathlib import Path\nPath('inner-ran').touch()\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("preview.py"),
+        r#"import os, subprocess
+from pathlib import Path
+proj = os.environ['FIXTURE_BIN']
+lock = Path('.projr/build.lock')
+owner = lock.read_bytes()
+inner = subprocess.run([proj, '--non-interactive', 'build', '--patch'],
+                       capture_output=True, timeout=10)
+if inner.returncode == 0 or b'project build writer' not in inner.stderr:
+    raise RuntimeError(inner)
+if lock.read_bytes() != owner:
+    raise RuntimeError('nested build changed the preview claim')
+version = subprocess.check_output([proj, 'version', 'get'], timeout=10)
+Path('after-refusal').write_bytes(version.strip())
+"#,
+    )
+    .unwrap();
+    let output = project_command(&root)
+        .args(["build-dev", "--scripts", "preview.py"])
+        .env("FIXTURE_BIN", env!("CARGO_BIN_EXE_proj"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(root.join("after-refusal")).unwrap(), b"v1.2.3.1");
+    assert!(!root.join("inner-ran").exists());
+    assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+    assert!(!root.join(".projr/build.lock").exists());
+}
+
+#[test]
+fn build_release_preserves_a_replacement_claim() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    fixture(&root, "[analysis.py]");
+    let replacement = br#"{"attempt_id":"attempt-other"}"#;
+    fs::write(root.join("replacement"), replacement).unwrap();
+    fs::write(
+        root.join("analysis.py"),
+        "from pathlib import Path\nPath('.projr/build.lock').write_bytes(Path('replacement').read_bytes())\n",
+    )
+    .unwrap();
+    let output = command(&root).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read(root.join(".projr/build.lock")).unwrap(),
+        replacement
+    );
+}
+
+#[test]
 fn stale_claim_and_invalid_configuration_preserve_exact_prior_state() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();

@@ -32,6 +32,14 @@ An **output build** means the production `proj build` path. A **preview** means
 `proj build-dev`. Clearing here means final-output clearing, not arbitrary
 deletion of project files or preparation of a fresh cache.
 
+In development source, [`proj restore`](cli/get.qmd) runs separately from
+these build stages. It keeps displaced inputs until it finishes recording
+recovered snapshots and writing any missing `VERSION` and synchronized
+`DESCRIPTION`. A failure during those writes rolls back the inputs and
+affected metadata while leaving unrelated manifest entries in place.
+This includes errors inspecting provisional indexes or verifying existing
+snapshot lists. Only a successful metadata write releases the originals.
+
 ## The three stages
 
 ```{mermaid}
@@ -77,7 +85,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -91,7 +99,7 @@ flowchart TB
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
+  Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
@@ -132,6 +140,9 @@ flowchart TB
   Fallback directory/entry errors also stop here. The recovery
   capture stage reports its own enumeration phase and OS cause before controlled
   project writes. These diagnostics are included in preview.3; ordering is unchanged.
+- In current source, preflight rejects a system temporary directory at or
+  under the project root when generating `package` without a Git commit.
+  R reads the live project while recovery copies still exist.
 - Development source (projr 0.9 remotes slice): destination placeholders resolve
   once with the run version and are frozen; production builds then check selected
   archive versions (`build.restrictions.not_behind_remote`, read-only) and stop
@@ -152,7 +163,8 @@ flowchart TB
   distribution restores the file's exact bytes. The frozen plan is not reread.
 - Development source (projr 0.9 `build.source` slice): after the archive version
   check, production builds plan their `build.source` fetches (projr
-  `R/build.R:563-566`). Before staging, projcli rejects input destinations
+  `R/build.R:563-566`). Before staging, projcli checks temporary storage against
+  the selected build trees and fetch destinations. It rejects input destinations
   that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
   directories those links need to traverse before `..`.
   Remote metadata is read and needed files are downloaded
@@ -461,15 +473,19 @@ capture, choose sealing points or complete the unfinished build-record work.
 
 CSV capture is released in preview.3. Released diagrams above
 retain their status. Production with output_run enabled adds these points without
-changing clear/analysis adjacency; preview skips CSV capture.
+changing clear/analysis adjacency. Previews and builds with output disabled
+skip CSV capture but still check the temporary directory against their include
+sources and reserved destinations before hooks. These modes copy raw inputs
+and staged managed sources into staged results.
 
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
 %%| fig-cap: "Current source: production CSV capture within managed recovery."
-%%| fig-alt: "Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
+%%| fig-alt: "Check temporary storage and validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  A["Validate existing CSV history"] --> B["Start hooks and preparation"]
+  T["Check system temporary directory<br/>against include sources and destinations,<br/>fetch destinations, inventory, promotion, CAS/Xet<br/>and active local stores"] --> A["Validate existing CSV history"]
+  A --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]
