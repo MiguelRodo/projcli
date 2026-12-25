@@ -97,6 +97,9 @@ pub(crate) struct Retry {
     /// Local latest histories in plan order. Older receipts lack this evidence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) latest: Vec<crate::publication_history::Token>,
+    /// GitHub latest Release and asset fingerprints in send-plan order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) github_latest: Vec<String>,
     /// Expected directory history, build history and VERSION hashes by local base digest.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) expected_latest: BTreeMap<String, [String; 3]>,
