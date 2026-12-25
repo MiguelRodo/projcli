@@ -314,7 +314,7 @@ pub(crate) enum Kind {
     Metadata,
     /// A producing project's own directories (`get local --path`).
     Project {
-        root: Utf8PathBuf,
+        protected: Vec<Utf8PathBuf>,
         dirs: BTreeMap<String, Utf8PathBuf>,
     },
     /// A local remote's `<base>/<label>/<version>` hierarchy.
@@ -1376,6 +1376,8 @@ pub(crate) struct Record {
     pub(crate) uuid: Option<String>,
     /// GitHub title -> (repository, tag).
     pub(crate) github: BTreeMap<String, (Option<String>, String)>,
+    /// Non-Release targets filed under destinations.github by projr.
+    pub(crate) unsupported_github: BTreeMap<String, &'static str>,
     /// Local title -> recorded path (relative to the project, or projr's absolute).
     pub(crate) local: BTreeMap<String, String>,
     /// The build's merged configuration (projr history only).
@@ -1648,6 +1650,16 @@ fn native_record(bytes: &[u8], version: &str) -> Result<Record> {
             if provider == "local" {
                 record.local.insert(title.clone(), target);
             } else {
+                if !entry["transport"].is_null() && entry["transport"] != "github" {
+                    // Never echo arbitrary historical metadata in diagnostics.
+                    let kind = if entry["transport"] == "zenodo" {
+                        "zenodo"
+                    } else {
+                        "unknown"
+                    };
+                    record.unsupported_github.insert(title.clone(), kind);
+                    continue;
+                }
                 let repo = match &entry["repo"] {
                     Value::Null => None,
                     Value::String(repo) if repository_name(repo) => Some(repo.clone()),
@@ -2195,10 +2207,18 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
         request,
         &transfer,
         ReadCredentials::Registered(&RunEnvironment::inherited()),
-        if provider == Provider::Local {
-            local_history
-        } else {
-            local_buildlog_record
+        match provider {
+            Provider::Local if request.remote.is_some() && request.version.is_none() => {
+                // Use the current registration but keep any concrete destination.
+                |root, version| {
+                    Ok(local_history(root, version)?.map(|record| Record {
+                        yml: None,
+                        ..record
+                    }))
+                }
+            }
+            Provider::Local => local_history,
+            Provider::Github => local_buildlog_record,
         },
     )?
     .context("No published manifest found for the selected source.")?;
@@ -2209,8 +2229,11 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
     for source in &sources {
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
-            Kind::Project { root, dirs } => {
-                protected.push(root.clone());
+            Kind::Project {
+                protected: paths,
+                dirs,
+            } => {
+                protected.extend(paths.iter().cloned());
                 protected.extend(dirs.values().cloned());
             }
             _ => {}
@@ -2449,14 +2472,36 @@ fn resolve_with_history(
         for label in config.directories.keys() {
             dirs.insert(label.clone(), config.get_path(producer_root, label)?);
         }
+        let mut protected = vec![producer_root.clone()];
+        if let Some(yml) = &producer.record.yml
+            && let Some(recorded) = recorded_map(&yml["directories"])?
+        {
+            // Validate just the paths. A native record may include unrelated R settings.
+            let mut paths = serde_json::Map::new();
+            for (label, directory) in recorded {
+                if let Some(path) = directory.get("path").filter(|path| !path.is_null()) {
+                    paths.insert(label.clone(), serde_json::json!({"path": path}));
+                }
+            }
+            let original = crate::restore::projected_config(
+                &serde_json::json!({"directories": paths}),
+                producer_root,
+            )?;
+            for label in original.directories.keys() {
+                let path = original.get_path(producer_root, label)?;
+                if dirs.get(label) == Some(&path) {
+                    continue;
+                }
+                if let Some(current) = dirs.insert(label.clone(), path) {
+                    protected.push(current);
+                }
+            }
+        }
         sources.push(Source {
             name: "project".into(),
             store: manifest_store::project_store(producer_root),
             csv: producer_root.join("manifest.csv"),
-            kind: Kind::Project {
-                root: producer_root.clone(),
-                dirs,
-            },
+            kind: Kind::Project { protected, dirs },
         });
     }
     let has_metadata = producer.metadata.is_some();

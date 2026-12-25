@@ -69,6 +69,22 @@ claim one.
   The [Linux suite](https://github.com/MiguelRodo/projcli/actions/runs/51750014612)
   passed all eight cases. A comparison with a native producer is pending.
   No live service was used.
+- **Round 1, same intent by static comparison.** [Local get selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L372-L408)
+  and [recorded restore titles](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L992-L1025)
+  distinguish current named reads from historical locations. Prefer recorded
+  producer paths and exact local layouts, including removed registrations.
+  A concrete destination still takes precedence over a path template.
+- **Different.** projcli falls back per label to active mappings and guards
+  both sets against overlap. Restore rejects a selected [Zenodo publishing target](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/remote-zenodo.R#L518-L546)
+  before GitHub access. Ordinary local copies and recorded Zenodo raw sources
+  remain separate. Historical credentials do not select a token.
+- **Ponytail review and evidence.** The [combined pre-fix CI run](https://github.com/MiguelRodo/projcli/actions/runs/51756121186/job/160000185854)
+  failed four location cases in `test_local_build_history` and the transport
+  case in `test_restore_get`. A separate GitHub-read refusal in that combined
+  tree masked the transport error and also blocked the raw-source control.
+  The loopback regression now checks default and explicit archive selection,
+  zero requests and a working local copy. Post-fix execution, integration and
+  direct comparison with a native producer remain unverified.
 
 ## Checkout ownership during a nested build (development source)
 

@@ -410,7 +410,7 @@ fn exact_restore_uses_recorded_local_layout_and_label_setting() {
         let build = json!({
             "version":"v1.10.0",
             "yml":{"remotes":{"local":{"arch":{
-                "path":"store","structure":layout,"path-append-label":append
+                "path":"store","structure":layout,"path-append-label":append,"title":"arch"
             }}}},
             "destinations":{"local":{"arch":{"destination":"store"}}}
         });

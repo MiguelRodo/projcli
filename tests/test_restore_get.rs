@@ -2289,8 +2289,17 @@ fn restore_refuses_recorded_zenodo_transport_without_contacting_github_or_blocki
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("file.txt"), "abc").unwrap();
     let server = Server::start(BTreeMap::new());
-    let error = failure(github(&server, root.as_std_path(), &["restore"])).to_lowercase();
-    assert!(!root.join("input").exists());
+    for args in [
+        &["restore"][..],
+        &["restore", "--destination", "github:archive"],
+    ] {
+        let error = failure(github(&server, root.as_std_path(), args)).to_lowercase();
+        assert!(
+            error.contains("zenodo") && error.contains("transport"),
+            "{error}"
+        );
+        assert!(!root.join("input").exists());
+    }
     success(github(
         &server,
         root.as_std_path(),
@@ -2299,8 +2308,4 @@ fn restore_refuses_recorded_zenodo_transport_without_contacting_github_or_blocki
     assert_eq!(fs::read(root.join("input/file.txt")).unwrap(), b"abc");
     let requests = server.finish();
     assert!(requests.is_empty(), "{requests:?}");
-    assert!(
-        error.contains("zenodo") && error.contains("transport"),
-        "{error}"
-    );
 }

@@ -393,6 +393,13 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
     if needs_payload || (local && todo.contains(&true)) {
+        if !local {
+            let destination = request.destination.as_deref().unwrap_or("archive");
+            let title = destination.strip_prefix("github:").unwrap_or(destination);
+            if let Some(kind) = record.unsupported_github.get(title) {
+                anyhow::bail!("Unsupported recorded archive transport: {kind}");
+            }
+        }
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
             .map(|i| labels[i].as_str())
@@ -637,8 +644,22 @@ pub(crate) fn archive_source(
     );
     let registered = |provider: &str, title: &str| raw["remotes"][provider].get(title).cloned();
     if let Some(title) = destination.strip_prefix("local:") {
-        let value =
-            registered("local", title).with_context(|| format!("Unknown local remote: {title}"))?;
+        let value = match record
+            .yml
+            .as_ref()
+            .and_then(|yml| yml["remotes"]["local"].get(title))
+        {
+            Some(remote) => {
+                anyhow::ensure!(remote.is_object(), "Invalid recorded local definition");
+                serde_json::json!({
+                    "path": remote["path"],
+                    "structure": remote["structure"],
+                    "path-append-label": remote["path-append-label"],
+                })
+            }
+            None => registered("local", title)
+                .with_context(|| format!("Unknown local remote: {title}"))?,
+        };
         anyhow::ensure!(
             !matches!(
                 value.get("structure").and_then(Value::as_str),
