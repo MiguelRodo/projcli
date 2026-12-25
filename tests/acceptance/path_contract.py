@@ -421,6 +421,9 @@ def main() -> None:
         args.evidence.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + '\n')
         print(json.dumps(evidence, ensure_ascii=False))
 
+    from recorded_archive import compare_archive
+    compare_archive(binary)
+
 
 if __name__ == '__main__':
     main()
