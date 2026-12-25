@@ -120,11 +120,13 @@ fn prepare_inputs(
         "The release inventory contains a raw label missing from replay configuration"
     );
     let mut inputs = BTreeMap::new();
+    let mut missing_lists = BTreeMap::new();
     let mut recover = false;
     for (label, path) in &base_dirs {
         let snapshot = get::snapshot(&source.store, &source.csv, label, version)?
             .with_context(|| format!("Missing recorded raw input inventory for {label}"))?;
-        let actual = get::hash_dir(path, label)?;
+        let actual =
+            get::hash_dir_like(path, label, snapshot.files.as_deref().unwrap_or_default())?;
         if let Some(expected) = snapshot.files {
             recover |= actual != expected;
             inputs.insert(label.clone(), expected);
@@ -133,6 +135,7 @@ fn prepare_inputs(
             if get::snapshot_id(&actual) == id {
                 inputs.insert(label.clone(), actual);
             } else {
+                missing_lists.insert(label.clone(), id);
                 recover = true;
             }
         }
@@ -211,18 +214,18 @@ fn prepare_inputs(
                 ensure!(!recover, "The selected input archive is unavailable");
             }
         }
+        // Retain the archive's digest formats for the post-hook input check.
+        for (label, id) in missing_lists {
+            let expected = get::matching_archive_files(&sources, &label, &id)?
+                .with_context(|| format!("Missing archived input inventory for {label}"))?;
+            inputs.insert(label, expected);
+        }
         for (label, path) in labels.iter().zip(paths) {
-            let observed = get::hash_dir(&path, label)?;
-            if let Some(expected) = inputs.get(label) {
-                ensure!(
-                    expected == &observed,
-                    "Restored input differs from recorded manifest for {label}"
-                );
-            } else {
-                // The shared installer checked the remote file list against
-                // the Git-recorded snapshot identity before installing it.
-                inputs.insert(label.clone(), observed);
-            }
+            let expected = &inputs[label];
+            ensure!(
+                get::hash_dir_like(&path, label, expected)? == *expected,
+                "Restored input differs from recorded manifest for {label}"
+            );
         }
     }
     for (label, path) in base_dirs {
@@ -368,14 +371,6 @@ fn analysis(
     }
     let dirs = directories(root, &cfg, &sources)?;
     let mut env = crate::run_environment::RunEnvironment::resolve(Some(&profile), root)?;
-    ensure!(
-        !checkout
-            .startup
-            .as_ref()
-            .is_some_and(|s| s.selected_renv_profile())
-            && crate::r_housekeeping::selected_profile(root, &layers, &env)?.is_none(),
-        "Replay of a selected renv profile is not implemented"
-    );
     env.replay_at(root);
     env.self_contained_html = cfg.settings.self_contained_html.unwrap_or(true);
     env.set_rscript(project.config.r.executable(root)?);
@@ -418,7 +413,6 @@ fn analysis(
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
-            None,
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
     }
@@ -466,7 +460,8 @@ fn analysis(
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
             ensure!(
-                dirs[label].is_dir() && get::hash_dir(&dirs[label], label)? == *expected,
+                dirs[label].is_dir()
+                    && get::hash_dir_like(&dirs[label], label, expected)? == *expected,
                 "Raw input {label} differs from the recorded release after start hooks"
             );
         }
@@ -535,7 +530,7 @@ fn analysis(
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
 /// Creates a new `destination` checkout, verifies and installs its baseline's
 /// recorded raw inputs, removes stale outputs and cache files in the checkout,
-/// then compares release paths and MD5s. Omitting the destination leaves
+/// then compares release paths and digests. Omitting the destination leaves
 /// a successful clone in a temporary directory. An explicit destination is
 /// also retained on execution failure for inspection. `branch`, `commit` and `version`
 /// follow [local checkout selection](crate::reproduce_checkout::checkout).

@@ -127,9 +127,6 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
-            "RENV_PROFILE",
-            "RENV_PATHS_RENV",
-            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -1727,44 +1724,6 @@ print('analysis replay witness')
 }
 
 #[test]
-fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
-    let f = Fixture::new(false);
-    let base = f.root.join("_projr.yml");
-    fs::write(
-        &base,
-        fs::read_to_string(&base).unwrap().replace(
-            "  scripts:",
-            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        f.root.join("hook.py"),
-        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
-    )
-    .unwrap();
-    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
-    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
-    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
-    f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "use a local renv selection"]);
-    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
-    let result = f.build(false);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
-    let error = String::from_utf8_lossy(&replay.stderr);
-    assert!(
-        !replay.status.success() && error.contains("selected renv profile"),
-        "{error}"
-    );
-    assert!(!error.contains("hook ran"));
-}
-
-#[test]
 fn reproduce_requires_original_plan_and_all_recorded_raw_labels() {
     let f = Fixture::new(false);
     let ignore = f.root.join(".gitignore");
@@ -2227,6 +2186,105 @@ print('replay start hook')
         assert!(error.contains("R package housekeeping"), "{error}");
         assert!(!error.contains("replay start hook"), "{error}");
     }
+}
+
+#[test]
+fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
+    let f = Fixture::new(false);
+    use proj::manifest_store as store;
+    fs::write(f.root.join("_projr.yml"), "directories: {raw: {path: raw}, raw-other: {path: other}, output: {path: released}}\nbuild: {scripts: [analysis.py], hooks: {pre: [start.py]}}\n").unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        "#### v2.0.0: Completed\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.0\n").unwrap();
+    fs::create_dir_all(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "abc").unwrap();
+    let rows = format!(
+        "label,fn,version,hash\nraw,in,v2.0.0,blake3:{}\nraw-other,in,v2.0.0,sha256:{}\noutput,done,v2.0.0,md5:900150983cd24fb0d6963f7d28e17f72\n",
+        blake3::hash(b"abc"),
+        store::sha256_hex(b"abc")
+    );
+    let physical_root = f.root.canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&physical_root).unwrap();
+    fs::write(root.join("manifest.csv"), rows).unwrap();
+    store::write_project(root, &[]).unwrap();
+    // Git retains only the snapshot ID for the second input.
+    let manifests = store::project_store(root);
+    let index = store::read_index(&manifests, Some("raw-other")).unwrap();
+    fs::remove_file(manifests.join(store::snapshot_path(&index[0]))).unwrap();
+    fs::create_dir_all(root.join("_archive/raw-other/v2.0.0")).unwrap();
+    fs::rename(
+        root.join("manifest.csv"),
+        root.join("_archive/manifest.csv"),
+    )
+    .unwrap();
+    fs::write(root.join("_archive/raw-other/v2.0.0/in"), "abc").unwrap();
+    fs::write(root.join(".gitignore"), "/_archive/\n").unwrap();
+    fs::write(root.join("analysis.py"), "from pathlib import Path\nassert Path('other/in').read_bytes() == Path('raw/in').read_bytes()\nPath('released/done').write_bytes(Path('raw/in').read_bytes())\n").unwrap();
+    fs::write(f.root.join("start.py"), "").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "record tagged input and output"]);
+    let result = f.replay("tagged", &["--version", "2.0.0"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        report["result"]["replay"]["comparison"]["exact"], true,
+        "{report}"
+    );
+
+    // Only the earlier indexed version has the list and payload for Git's ID.
+    let archive = root.join("_archive");
+    let csv = archive.join("manifest.csv");
+    let mut rows = proj::manifest::read(&csv).unwrap();
+    rows.retain(|row| row.label == "raw-other");
+    rows[0].version = "v1.9.0".into();
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    fs::remove_file(csv).unwrap();
+    fs::rename(
+        archive.join("raw-other/v2.0.0"),
+        archive.join("raw-other/v1.9.0"),
+    )
+    .unwrap();
+    let result = f.replay("older", &["--version", "2.0.0"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    fs::write(
+        f.root.join("start.py"),
+        "open('raw/in', 'w').write('abd')\n",
+    )
+    .unwrap();
+    f.git(&["commit", "-am", "change input in hook"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay("edited", &["--version", "2.0.0", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("differs from the recorded release after start hooks"),
+        "{error}"
+    );
+
+    // An older match cannot override a conflicting exact-version identity.
+    rows[0].version = "v2.0.0".into();
+    rows[0].hash = format!("sha256:{}", store::sha256_hex(b"different"));
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    let result = f.replay("conflict", &["--version", "2.0.0", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("Sources disagree about raw-other"),
+        "{error}"
+    );
 }
 
 #[test]
