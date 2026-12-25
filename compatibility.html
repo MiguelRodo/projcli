@@ -760,6 +760,7 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#rust-dependency-cleanup" id="toc-rust-dependency-cleanup" class="nav-link" data-scroll-target="#rust-dependency-cleanup">Rust dependency cleanup</a></li>
   <li><a href="#ponytail-v5.4.0-companion-skills" id="toc-ponytail-v5.4.0-companion-skills" class="nav-link" data-scroll-target="#ponytail-v5.4.0-companion-skills">Ponytail v5.4.0 companion skills</a></li>
   <li><a href="#active-version-in-build-scripts-and-hooks-projr-0.27.0" id="toc-active-version-in-build-scripts-and-hooks-projr-0.27.0" class="nav-link" data-scroll-target="#active-version-in-build-scripts-and-hooks-projr-0.27.0">Active version in build scripts and hooks (projr 0.27.0)</a></li>
+  <li><a href="#nested-project-discovery-with-broken-configuration-paths" id="toc-nested-project-discovery-with-broken-configuration-paths" class="nav-link" data-scroll-target="#nested-project-discovery-with-broken-configuration-paths">Nested project discovery with broken configuration paths</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -2681,6 +2682,16 @@ The permission rollback test proves rollback; the inode, mtime and hard-link tes
 <li><strong>Different.</strong> The same native preview exposed <code>v0.0.1</code>. Projcli exposes <code>v0.0.1.1</code> to match its captured preview version and nested <code>proj version get</code>. This preserves the existing development counter and formatting policy.</li>
 <li><strong>Local verification.</strong> All 15 tests in <code>test_run_environment</code>, <code>test_environment_inputs</code> and <code>test_run_context</code> passed on Linux. The new Python script and pre-hook regression checks both commands with an absent or stale inherited value and a conflicting project assignment. A separate automatic-discovery probe passed all four cases. Concurrent library builds left the parent value unchanged. Native renderer behavior remains unverified.</li>
 <li><strong>Ponytail review (full).</strong> Replay already sets the variable. Both ordinary build modes now set it alongside the private run context, using the CLI’s dotted version text. The cache key would give a different preview spelling. Project files already exclude <code>PROJR_BUILD_*</code>. No lifecycle order changed.</li>
+</ul>
+</section>
+<section id="nested-project-discovery-with-broken-configuration-paths" class="level2">
+<h2 class="anchored" data-anchor-id="nested-project-discovery-with-broken-configuration-paths">Nested project discovery with broken configuration paths</h2>
+<ul>
+<li><strong>Same layout.</strong> The nearest configured ancestor owns the build. Configuration directories belong to the surrounding project. See <a href="https://github.com/SATVILab/projr/blob/5f915ef/R/path.R#L260-L288">projr root detection</a> and <a href="https://github.com/SATVILab/projr/blob/5f915ef/R/yml.R#L308-L338">file precedence</a>.</li>
+<li><strong>New safeguard in development source.</strong> Only a missing base allows ascent. Failed inspection and invalid marker types stop automatic selection before an enclosing project’s analysis or cleanup. Explicit and inherited roots bypass discovery. The public optional lookups return <code>None</code> on inspection errors. Native projr failure behavior and Windows links remain unverified.</li>
+<li><strong>Local verification.</strong> An unprivileged Linux build probe passed 24 of 24 cases across three base locations, up from 15. A separate five-case probe confirmed that an inaccessible configuration directory also preserves parent output. The library and nine integration suites passed 208 tests, including <code>test_root_markers</code> checks for unchanged parent output and VERSION, no script execution and no starter creation. Rustdoc passed 48 examples with four ignored and generated the API reference with warnings denied.</li>
+<li><strong>Ponytail review (full).</strong> Checking only the final entry misses a dangling link to a configuration directory because the OS reports the child file as absent. Discovery checks directory components before ascending and reuses the profile reader’s precedence. The regression covers both directory levels. Concurrent replacement during inspection remains outside this check.</li>
+<li><strong>Review verification.</strong> With a dangling base file, automatic discovery stopped before any writes. Selecting the directory explicitly bypassed discovery and left a local failure record. The lifecycle diagram now limits the no-write guarantee to failed automatic discovery.</li>
 </ul>
 
 
