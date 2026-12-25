@@ -74,7 +74,10 @@ In development source, a projr fetch record with a non-null `selection` or
 `receiver` describes a restricted fetch. When fetching the whole label, the
 CLI checks the source even if every recorded file matches. For that fetch,
 `sync-diff` and `sync-purge` keep local files absent from the source.
-Recorded digests still identify edits. The `if-empty` cue still leaves
+The same protection applies on a change of producer label. For example,
+switching from `raw-old` to `raw-new` adds `new.csv` and keeps `old.csv`
+for that fetch. With no previous record, ordinary sync and conflict rules
+apply. Recorded digests still identify edits. The `if-empty` cue still leaves
 nonempty folders alone.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch

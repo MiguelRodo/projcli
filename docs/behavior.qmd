@@ -1514,7 +1514,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   development CLI excludes records with a non-null projr `selection` or
   `receiver` from whole-label pin reuse and skips sync deletions when
-  expanding such a fetch. The fetched inputs are installed just before
+  expanding such a fetch. Changing the recorded producer label has the
+  same effect. With no prior record, ordinary sync deletion rules apply.
+  The fetched inputs are installed just before
   start hooks and are not rolled back if the build later fails (projr).
   They are the build's recorded inputs.
   After installation, projcli removes the fetch plan's private downloads.

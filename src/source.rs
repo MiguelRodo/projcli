@@ -339,9 +339,8 @@ pub(crate) fn configured(config: &ProjConfig) -> Result<Vec<Target>> {
 /// projr's fetch record, `.projr/source/<label>.json` (Git-ignored).
 #[derive(Default)]
 struct Record {
-    /// A restricted projr fetch can identify edits but cannot establish whole-label coverage.
-    partial: bool,
-    from: Option<String>,
+    /// Only a previous fetch can establish a change in producer label or scope.
+    selection_changed: bool,
     remote: Option<String>,
     version: Option<String>,
     files: Option<Files>,
@@ -353,7 +352,7 @@ fn record_path(root: &Utf8Path, label: &str) -> Utf8PathBuf {
 
 /// Reads a fetch record written by projr or projcli. A malformed record is an
 /// error rather than a silently missing baseline.
-fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
+fn read_record(root: &Utf8Path, label: &str, producer: &str) -> Result<Record> {
     let path = record_path(root, label);
     if !crate::yml::configuration_entry_exists(&path)? {
         return Ok(Record::default());
@@ -378,13 +377,15 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         }
         Some(_) => anyhow::bail!(invalid()),
     };
+    let from = match value.get("from") {
+        Some(Value::String(from)) => from.as_str(),
+        None | Some(Value::Null) => label,
+        Some(_) => anyhow::bail!(invalid()),
+    };
     Ok(Record {
-        partial: !value["selection"].is_null() || !value["receiver"].is_null(),
-        from: match value.get("from") {
-            Some(Value::String(from)) => Some(from.clone()),
-            None | Some(Value::Null) => None,
-            Some(_) => anyhow::bail!(invalid()),
-        },
+        selection_changed: from != producer
+            || !value["selection"].is_null()
+            || !value["receiver"].is_null(),
         remote: value
             .get("remote")
             .and_then(Value::as_str)
@@ -681,13 +682,12 @@ fn plan_remote(
             // downloaded again (a Zenodo record's metadata is still read).
             let mut current = true;
             for label in &target.content {
-                let record = read_record(context.root, label)?;
+                let record = read_record(context.root, label, target.producer_label(label))?;
                 let Some(files) = &record.files else {
                     current = false;
                     continue;
                 };
-                current &= !record.partial
-                    && record.from.is_none()
+                current &= !record.selection_changed
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
                     && same_selection(
@@ -729,13 +729,12 @@ fn plan_remote(
         // A pinned build already in place needs no network access.
         let mut current = true;
         for label in &target.content {
-            let record = read_record(context.root, label)?;
+            let record = read_record(context.root, label, target.producer_label(label))?;
             let Some(files) = &record.files else {
                 current = false;
                 break;
             };
-            current &= !record.partial
-                && record.from.as_deref().unwrap_or(label) == target.producer_label(label)
+            current &= !record.selection_changed
                 && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
                 && local_files(context, label, files)? == *files;
@@ -865,7 +864,8 @@ fn plan_label(
     let settings = &target.settings;
     let id = target.id();
     let path = context.config.get_path(context.root, label)?;
-    let record = read_record(context.root, label)?;
+    let from = target.producer_label(label);
+    let record = read_record(context.root, label, from)?;
     let mut plan = LabelPlan {
         label: label.to_owned(),
         from: target.from.get(label).cloned(),
@@ -891,7 +891,6 @@ fn plan_label(
         plan.previous = None;
         return Ok((plan, None));
     }
-    let from = target.producer_label(label);
     let (snapshot_id, expected) = match payload {
         Payload::Archive(resolved) => {
             let store = &resolved.sources[0];
@@ -993,15 +992,16 @@ fn plan_label(
         changed
     };
     // sync-purge behaves as sync-diff: the resulting files are the same (projr).
-    let mut delete: Vec<String> = if !record.partial && settings.strategy.starts_with("sync-") {
-        local
-            .iter()
-            .filter(|(name, _)| !remote_map.contains_key(name.as_str()))
-            .map(|(name, _)| name.clone())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut delete: Vec<String> =
+        if !record.selection_changed && settings.strategy.starts_with("sync-") {
+            local
+                .iter()
+                .filter(|(name, _)| !remote_map.contains_key(name.as_str()))
+                .map(|(name, _)| name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
     let touched: Vec<&String> = write
         .iter()
         .filter(|name| local_map.contains_key(name.as_str()))

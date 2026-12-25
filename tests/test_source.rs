@@ -1388,7 +1388,8 @@ fn source_maps_consumer_labels_to_archived_labels_and_rechecks_changed_pins() {
         fs::read(root.join("input/data.csv")).unwrap(),
         b"raw-source"
     );
-    assert!(!root.join("input/model.csv").exists());
+    // A changed selection cannot authorize deletion of the prior producer's files.
+    assert_eq!(fs::read(root.join("input/model.csv")).unwrap(), b"model");
     assert!(record(&root).get("from").is_none());
 
     // A per-remote mapping overrides global and writes the producer into BUILDLOG.
@@ -1404,7 +1405,11 @@ fn source_maps_consumer_labels_to_archived_labels_and_rechecks_changed_pins() {
             .unwrap()
             .contains("\"from\": \"output\"")
     );
-    assert!(!root.join("input/data.csv").exists());
+    assert_eq!(
+        fs::read(root.join("input/data.csv")).unwrap(),
+        b"raw-source"
+    );
+    assert_eq!(record(&root)["from"], "output");
 
     // The R reader accepts a mixed YAML sequence of identity and mapped labels.
     let mixed = registration
