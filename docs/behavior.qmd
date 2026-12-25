@@ -56,7 +56,23 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
-- Named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
+- Development source supports [sequential YAML steps](configuration.qmd#sequential-steps)
+  from projr 0.27.0. A preview inherits `build.steps` without pipeline hooks
+  unless `dev.steps` replaces the whole selection. Explicit pipeline references
+  add their hooks after outer hooks, once per identical entry per phase. Each pipeline
+  expands once in place. Each list retains repeated literal scripts, shares
+  glob matches across references and applies its own exclusions. Production
+  startup evidence binds `build.steps` and the resolved script order, including
+  repeats, and both resolved hook sequences. Same-commit replay checks these
+  sequences before hooks when the record includes them.
+  Production with `build.steps` and its replay use the startup hook paths.
+  Each must still be a regular project file without symbolic links at launch.
+  New matches are ignored. File contents can still change. Legacy production
+  and previews continue resolving hook patterns at each phase.
+  Only steps active in
+  the selected mode trigger this hook merge. Legacy selectors cannot
+  be mixed with steps. Parallel groups and stages remain unsupported.
+- Legacy named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
 - Production builds check archive versions before any hook or rendering, as in projr (`build.restrictions.not_behind_remote`, default on, names or `<type>:<title>` only; `rule` defaults to `base_version_not_behind`, with `target_version_not_behind` as the override). The proposed version must be newer than each checked archive's completed project version and, under the base rule, the last completed local version must not be behind it. Lookups are read-only; a populated archive without a readable version stops the build. The December 2026 review retained this default. Base and recorded-destination lookups search the full bounded history, including releases outside the 100-entry display window. With no eligible attempt, the base comes from the projr BUILDLOG, then a release VERSION.
 - Remotes follow projr 0.9 (user decision, MiguelRodo/issues#910): archives are defined only under `remotes.<type>.<title>` and selected by `build.dest` (a name, a list or a mapping with per-archive `content`/`cue`/`inspect`/`strategy`); `<type>:<title>` disambiguates a title used by both types. Inline `build.local`/`build.github` archives are rejected. GitHub remotes accept `repo`, `tag` and `branch`; missing Releases are created before hooks with a pending note that a successful publication replaces, and are kept (possibly empty) if the build fails. Destination names/paths and release names accept `@version`, `@branch` and `@uuid`, resolved once before hooks and recorded, including GitHub owner/repo (approved), in the attempt record.
@@ -328,14 +344,32 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named layers can set only `quarto` under `profile`. They cannot select
-projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+Named layers can set `quarto` and `renv` under `profile`. They cannot select
+projr profiles. In development source, builds resolve each tool independently.
+A nonempty `RENV_PROFILE` after environment loading overrides the first
+non-null `profile.renv` in local, active and base order. Without a YAML
+selection or project markers, skip inherited name validation. Validate both
+the selected lockfile and activation script when present before writing
+starter files. Resolve inherited directories against the starter and pass
+the selected name to children. Preview recovery must keep every local CAS
+store it captures separate from selected renv state. Production checks
+selected local CAS stores even with `output_run: false`. Both modes reject
+overlapping standalone document targets, asset directories and notebook
+intermediates before renderer probes. Named production
+snapshots outside the root lockfile and replay of a selected renv profile
+are unsupported and fail before hooks. Replay also refuses a non-null
+`profile.renv` in the selected projr BUILDLOG configuration even if the
+local override is absent from the checkout. Replay refuses an unfinished
+example that hides the Pipeline or projr configuration YAML. With a selected
+renv profile, check ordinary local destinations for overlap before acquiring
+any destination lock for history capture. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
 environment files once. Inherited values take priority, except that a file
-can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
-variable unchanged, including when it is absent. A nonempty comma-separated
+can fill an empty `QUARTO_PROFILE` or `RENV_PROFILE`. An empty file
+assignment leaves either variable unchanged, including when it is absent.
+A nonempty comma-separated
 `QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
 overrides YAML and reaches Quarto unchanged
 but selects no Quarto environment files.
@@ -1315,6 +1349,18 @@ Unmatched includes fail. Discovery skips declared cache/output/docs and framewor
 metadata, rejects symbolic links, and does not use shell expansion. Preview prints
 the resolved order. Existing explicit empty selection remains empty.
 
+In development source, scripts, steps and hooks resolve `@scripts/` and
+`@scripts-<name>/` against declared source groups before matching includes
+or exclusions. Unknown script labels fail preflight even in exclusion-only
+lists. Directory roots stay literal and inside the project. Excluding an
+existing analysis directory removes every descendant, including hidden
+files. Each analysis include sorts matches by the UTF-8 bytes of the full
+relative path with `/` separators. Existing hook files match literally.
+Hook exclusions match file paths. Excluding a directory alone leaves
+its hooks selected. Use `'!@scripts/draft/**/*.py'` to exclude Python hooks
+throughout that subtree. A single `*` stays within a directory, as in an include.
+Both ignore redundant path separators and current-directory components.
+
 Independent documents below scripts-l1 go to the one docs destination's l1
 subfolder, retaining nested paths and renderer sidecars. Bare scripts retains
 relative paths directly under docs. Other inputs keep existing flat placement.
@@ -1669,10 +1715,26 @@ selected together. A top-level `proj reproduce` verifies the recorded release's 
 inputs, executes its local scripts, hooks and standalone Quarto or R Markdown
 documents in a detached clone using
 the selected build version, promotes outputs and compares their file bytes.
+When the analysis plan is empty, replay skips output clearing and promotion.
+Hooks retain access to tracked final results and the recorded version's
+staged files. Replay leaves those files in their original locations.
 When production would update an existing citation file, replay stops before
 the start hooks. The caller's source tree and publication destinations remain separate from the
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
-profiles. When a later pre-build logs the release, replay selects the older
+profiles. For these histories, development source refuses execution when the
+checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
+`steps`, including `[]`. Release headings inside fenced examples, including
+fences in list items and their continuation lines, cannot select
+a version or split an entry. Attempt markers in fenced examples do not
+disqualify the surrounding entry. Inline code leaves subsequent metadata
+visible. Checkout without execution remains available for ordered builds.
+If an unfinished fence hides a literal
+`**Pipeline**` heading followed by fenced YAML, both checkout and replay
+reject the ambiguous selection before hooks. Each generated YAML block
+closes independently of the enclosing example. A `----` separator followed
+by a release header ends the check even if the older entry contains a
+closing fence or its own Pipeline section.
+When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
 Replay captures the output baseline before running hooks. Replay and comparison
 use the checkout’s preferred log for output labels (`.projr/BUILDLOG.md`, else

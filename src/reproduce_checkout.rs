@@ -25,15 +25,19 @@ pub struct Checkout {
     /// Pipeline selection recorded by projr or projcli.
     #[serde(skip)]
     pub(crate) pipeline: PipelineRecord,
+    /// Whether the original native snapshot or projr configuration selected renv.
+    #[serde(skip)]
+    pub(crate) recorded_renv_profile: bool,
     /// Optional recorded startup checks for native same-revision replay.
     #[serde(skip)]
     pub(crate) startup: Option<crate::provenance::Snapshot>,
 }
 
 /// A projcli attempt records resolved names and placement. Projr replay
-/// records resolved names, or relies on checkout configuration in older logs.
+/// distinguishes ordered selections from older name-only or unrecorded ones.
 pub(crate) enum PipelineRecord {
     Projr(Option<crate::pipeline::Selection>),
+    ProjrSteps,
     Projcli(Option<crate::attempt_log::PipelineEvidence>),
 }
 
@@ -232,11 +236,7 @@ fn projr_build(
         let log = log_at(dir, revision)?;
         let entries: Vec<_> = crate::get::buildlog_entries(&log)
             .filter(|entry| {
-                version.is_none_or(|v| entry.version == v)
-                    && !entry
-                        .body
-                        .iter()
-                        .any(|line| line.starts_with("- Attempt: attempt-"))
+                version.is_none_or(|v| entry.version == v) && !entry.has_attempt_marker()
             })
             .collect();
         if entries.is_empty() {
@@ -300,12 +300,23 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
     profiles.join(",")
 }
 
-fn projr_pipeline(
+fn replay_yaml(
     entry: &crate::get::BuildlogEntry<'_>,
-) -> Result<Option<crate::pipeline::Selection>> {
+    heading: &str,
+) -> Result<Option<serde_json::Value>> {
+    ensure!(
+        !entry.has_unfinished_example_with(heading),
+        "An unfinished fence hides the {} section in the build log for {}.",
+        heading.trim_matches('*'),
+        entry.version
+    );
+    entry.yaml_block(heading)
+}
+
+fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
     use crate::pipeline::Selection;
-    let Some(block) = entry.yaml_block("**Pipeline**")? else {
-        return Ok(None);
+    let Some(block) = replay_yaml(entry, "**Pipeline**")? else {
+        return Ok(PipelineRecord::Projr(None));
     };
     let names = match block.get("name") {
         Some(serde_json::Value::String(name)) => vec![name.clone()],
@@ -319,11 +330,14 @@ fn projr_pipeline(
             .collect::<Result<Vec<_>>>()?,
         _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
     };
-    Ok(Some(if names.is_empty() {
+    if block.get("steps").is_some_and(|steps| !steps.is_null()) {
+        return Ok(PipelineRecord::ProjrSteps);
+    }
+    Ok(PipelineRecord::Projr(Some(if names.is_empty() {
         Selection::None
     } else {
         Selection::Entries(names)
-    }))
+    })))
 }
 
 fn delayed_code(dir: &Utf8Path, build: &str, version: &str) -> Result<String> {
@@ -485,7 +499,7 @@ pub fn checkout(
         _ => false,
     };
     let explicit = code.filter(|_| version.is_some());
-    let (build_commit, code_commit, version, profiles, pipeline, startup) =
+    let (build_commit, code_commit, version, profiles, pipeline, recorded_renv_profile, startup) =
         if let Some((build, record)) = native.filter(|_| use_native) {
             let code = explicit.unwrap_or_else(|| build.clone());
             (
@@ -497,6 +511,10 @@ pub fn checkout(
                     always: record.always_profiles,
                 },
                 PipelineRecord::Projcli(record.pipelines),
+                record
+                    .startup_provenance
+                    .as_ref()
+                    .is_some_and(|s| s.selected_renv_profile()),
                 record.startup_provenance,
             )
         } else {
@@ -519,7 +537,12 @@ pub fn checkout(
                     active: profiles,
                     always: Vec::new(),
                 },
-                PipelineRecord::Projr(projr_pipeline(&entry)?),
+                projr_pipeline(&entry)?,
+                replay_yaml(&entry, "**`projr` config**")?.is_some_and(|config| {
+                    config
+                        .pointer("/profile/renv")
+                        .is_some_and(|v| !v.is_null())
+                }),
                 None,
             )
         };
@@ -538,6 +561,7 @@ pub fn checkout(
         version,
         profiles,
         pipeline,
+        recorded_renv_profile,
         startup,
         build_commit,
         code_commit,
