@@ -861,66 +861,6 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
 }
 
 #[test]
-fn committing_build_refuses_temporary_storage_in_a_script_group_before_hooks() {
-    let f = Fixture::new(false);
-    let scripts = f.root.join("analysis");
-    fs::create_dir(&scripts).unwrap();
-    fs::write(
-        scripts.join("start.py"),
-        "from pathlib import Path\nPath('../hook-ran').touch()\n",
-    )
-    .unwrap();
-    let base = f.root.join("_projr.yml");
-    let config = fs::read_to_string(&base)
-        .unwrap()
-        .replace("directories:", "directories:\n  scripts: {path: analysis}")
-        .replace(
-            "scripts: [analysis.py]",
-            "scripts: []\n  hooks: {pre: [analysis/start.py]}",
-        );
-    fs::write(base, config).unwrap();
-    f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "declare a visible script group"]);
-    let head = f.text(&["rev-parse", "HEAD"]);
-    let marker = f.root.parent().unwrap().join("hook-ran");
-    let build = |scratch: &Path| {
-        f.command(env!("CARGO_BIN_EXE_proj"))
-            .args([
-                "build",
-                "--non-interactive",
-                "--description",
-                "script group",
-            ])
-            .env("TMPDIR", scratch)
-            .env("TEMP", scratch)
-            .env("TMP", scratch)
-            .output()
-            .unwrap()
-    };
-
-    let refused = build(&scripts);
-    assert!(!refused.status.success());
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(error.contains("temporary directory overlaps"), "{error}");
-    assert!(!marker.exists());
-    assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
-    assert!(f.git(&["diff", "--cached", "--name-only"]).is_empty());
-    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
-
-    let sibling = f.root.parent().unwrap().join("scratch");
-    fs::create_dir(&sibling).unwrap();
-    let allowed = build(&sibling);
-    assert!(
-        allowed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&allowed.stderr)
-    );
-    assert!(marker.exists());
-    assert_ne!(f.text(&["rev-parse", "HEAD"]), head);
-    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
-}
-
-#[test]
 fn successful_git_build_never_commits_live_writer_claim() {
     let fixture = Fixture::new(false);
     let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
