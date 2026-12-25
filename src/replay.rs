@@ -120,11 +120,13 @@ fn prepare_inputs(
         "The release inventory contains a raw label missing from replay configuration"
     );
     let mut inputs = BTreeMap::new();
+    let mut missing_lists = BTreeMap::new();
     let mut recover = false;
     for (label, path) in &base_dirs {
         let snapshot = get::snapshot(&source.store, &source.csv, label, version)?
             .with_context(|| format!("Missing recorded raw input inventory for {label}"))?;
-        let actual = get::hash_dir(path, label)?;
+        let actual =
+            get::hash_dir_like(path, label, snapshot.files.as_deref().unwrap_or_default())?;
         if let Some(expected) = snapshot.files {
             recover |= actual != expected;
             inputs.insert(label.clone(), expected);
@@ -133,6 +135,7 @@ fn prepare_inputs(
             if get::snapshot_id(&actual) == id {
                 inputs.insert(label.clone(), actual);
             } else {
+                missing_lists.insert(label.clone(), id);
                 recover = true;
             }
         }
@@ -211,18 +214,18 @@ fn prepare_inputs(
                 ensure!(!recover, "The selected input archive is unavailable");
             }
         }
+        // Retain the archive's digest formats for the post-hook input check.
+        for (label, id) in missing_lists {
+            let expected = get::matching_archive_files(&sources, &label, &id)?
+                .with_context(|| format!("Missing archived input inventory for {label}"))?;
+            inputs.insert(label, expected);
+        }
         for (label, path) in labels.iter().zip(paths) {
-            let observed = get::hash_dir(&path, label)?;
-            if let Some(expected) = inputs.get(label) {
-                ensure!(
-                    expected == &observed,
-                    "Restored input differs from recorded manifest for {label}"
-                );
-            } else {
-                // The shared installer checked the remote file list against
-                // the Git-recorded snapshot identity before installing it.
-                inputs.insert(label.clone(), observed);
-            }
+            let expected = &inputs[label];
+            ensure!(
+                get::hash_dir_like(&path, label, expected)? == *expected,
+                "Restored input differs from recorded manifest for {label}"
+            );
         }
     }
     for (label, path) in base_dirs {
@@ -312,8 +315,29 @@ fn analysis(
             "Replay of ordered steps from a projr BUILDLOG requires the recorded step list"
         ),
     };
-    let argument = selection.as_ref().filter(|_| !ordered);
-    let plan = crate::pipeline::plan(&project, &layers, false, argument, None)?;
+    // Only the selected pipeline names are needed to reconstruct hooks. The
+    // override's resolved scripts are literal sources, never globs to expand again.
+    let one_off = match &checkout.pipeline {
+        PipelineRecord::Projcli(Some(p))
+            if p.scripts_placement == crate::pipeline::Placement::StepsOverride.as_str() =>
+        {
+            ensure!(
+                checkout.code_commit == checkout.build_commit,
+                "One-off steps require replay at the recorded build commit"
+            );
+            Some(crate::pipeline::Steps::pipelines(p.names.clone()))
+        }
+        _ => None,
+    };
+    let argument = selection.as_ref().filter(|_| !ordered && one_off.is_none());
+    let plan = crate::pipeline::plan_with_steps(
+        &project,
+        &layers,
+        false,
+        argument,
+        None,
+        one_off.as_ref(),
+    )?;
     if ordered && matches!(selection, Some(crate::pipeline::Selection::None)) {
         ensure!(
             plan.names.is_empty(),
@@ -339,9 +363,17 @@ fn analysis(
         );
     }
     let all_hooks = crate::pipeline::hook_groups(&project);
-    let mut scripts = crate::script_selection::resolve(root, &plan, &cfg, || {
-        build::resolve_fallback_scripts(root, &all_hooks, &cfg)
-    })?;
+    let mut scripts = if one_off.is_some() {
+        checkout
+            .startup
+            .as_ref()
+            .context("One-off steps require startup evidence")?
+            .replay_steps(root)?
+    } else {
+        crate::script_selection::resolve(root, &plan, &cfg, || {
+            build::resolve_fallback_scripts(root, &all_hooks, &cfg)
+        })?
+    };
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
@@ -463,7 +495,8 @@ fn analysis(
         let dirs = directories(root, &cfg, &sources)?;
         for (label, expected) in &inputs {
             ensure!(
-                dirs[label].is_dir() && get::hash_dir(&dirs[label], label)? == *expected,
+                dirs[label].is_dir()
+                    && get::hash_dir_like(&dirs[label], label, expected)? == *expected,
                 "Raw input {label} differs from the recorded release after start hooks"
             );
         }
@@ -531,7 +564,7 @@ fn analysis(
 /// Replay a Git-recorded local build with its selected production scripts and hooks.
 /// Creates a new `destination` checkout, verifies and installs its baseline's
 /// recorded raw inputs, clears managed outputs only for a nonempty analysis,
-/// then compares release paths and MD5s. Omitting the destination leaves
+/// then compares release paths and digests. Omitting the destination leaves
 /// a successful clone in a temporary directory. An explicit destination is
 /// also retained on execution failure for inspection. `branch`, `commit` and `version`
 /// follow [local checkout selection](crate::reproduce_checkout::checkout).

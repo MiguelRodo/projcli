@@ -37,7 +37,7 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   either contributes no inline entries. With no script list and no selected
   pipeline, discovery includes an automatic Quarto or Bookdown project render
   when present. An empty combined list disables discovery. In development source,
-  `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
+  legacy `--pipeline false` disables the pipeline and its hooks. Inline hooks and production export remain available
   for upload-only workflows. Development previews never publish. Analysis cleanup
   and promotion are skipped when no analysis is selected, preserving upload inputs.
 - With no configuration anywhere above, the invocation directory is the root
@@ -65,13 +65,16 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   startup evidence binds `build.steps` and the resolved script order, including
   repeats, and both resolved hook sequences. Same-commit replay checks these
   sequences before hooks when the record includes them.
-  Production with `build.steps` and its replay use the startup hook paths.
+  Ordered production builds and their replays use the startup hook paths,
+  including when the CLI supplies the sequence.
   Each must still be a regular project file without symbolic links at launch.
   New matches are ignored. File contents can still change. Legacy production
   and previews continue resolving hook patterns at each phase.
-  Only steps active in
-  the selected mode trigger this hook merge. Legacy selectors cannot
-  be mixed with steps. Parallel groups and stages remain unsupported.
+  Only steps active in the selected mode trigger this hook merge. Keep legacy and ordered
+  YAML selectors separate. A one-off `--steps` JSON array replaces the whole
+  selection in either mode. In ordered projects `--pipeline` is shorthand for
+  a list containing a single pipeline reference. Both count as explicit
+  selections for pipeline hooks. Parallel groups and stages remain unsupported.
 - Legacy named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
 - Production builds check archive versions before any hook or rendering, as in projr (`build.restrictions.not_behind_remote`, default on, names or `<type>:<title>` only; `rule` defaults to `base_version_not_behind`, with `target_version_not_behind` as the override). The proposed version must be newer than each checked archive's completed project version and, under the base rule, the last completed local version must not be behind it. Lookups are read-only; a populated archive without a readable version stops the build. The December 2026 review retained this default. Base and recorded-destination lookups search the full bounded history, including releases outside the 100-entry display window. With no eligible attempt, the base comes from the projr BUILDLOG, then a release VERSION.
@@ -819,6 +822,8 @@ preflight and before start hooks:
 - Selected script/hook file names, observed byte lengths and BLAKE3 fingerprints.
   Names are relative to the physical project root; external, overlong or URL-like names
   are replaced with opaque ordinal names and explicitly marked redacted.
+- One-off sequences of up to 256 script occurrences add `step_order` indexes
+  into that same list. A longer selection omits the entire index list.
 - A Git revision when Git integration is enabled, with a state saying that its
   preflight gate was accepted. With Git disabled, Git is not queried and the
   revision is unknown. Neither state proves an unchanged execution tree.
@@ -1415,8 +1420,28 @@ rules also include projr's project-state rules (`/.projr/manifests/.versions.loc
 file (for example `_projr-local.yml` or `.projr/config/local.yml`), `.quarto/**` and
 `index_files/**` when those folders exist, and, for packages, projr's R-build rules
 for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`,
-`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`). Line endings and a byte-order mark are not
-preserved byte-for-byte (files are rewritten with LF), unlike projr.
+`_environment*` and root `.qmd`/`.Rmd` sources (projr `R/ignore-auto.R:59-160`).
+Automatic refresh and starter seeding preserve the UTF-8 byte-order mark,
+manual lines and existing delimiters byte for byte, including mixed line endings
+and a missing final newline. New lines use the first line ending in the file,
+defaulting to LF. An unchanged block needs no write. A NUL byte stops the
+update of that file. A bare CR anywhere in `.gitignore` also stops refresh
+and starter seeding before rewriting it. Mixed LF and CRLF remain valid.
+`.Rbuildignore` still accepts bare CR. When separate CR and LF endings meet
+during replacement, the writer uses CRLF for one ending so the blank line
+survives. Automatic refresh rejects generated rules containing CR, LF or NUL
+before updating either file. Manual add and remove reject the same characters
+in supplied paths before trimming. They read the same logical lines, including
+bare CR in `.Rbuildignore`, reject bare CR in `.gitignore` and reject NUL in
+either file. Manual edits retain a leading byte-order mark and use LF on write.
+Manual edits discard only empty separator lines. Lines containing spaces
+alone remain intact because R treats them as regular expressions.
+Both manual commands check marker pairing before editing each file. Manual add
+checks for duplicates only above the start marker so a managed rule can also
+be kept permanently outside the block. Manual remove checks only below the
+end marker, including when creating the block, so later managed rules do
+not override requested Git exceptions. Manual and automatic edits replace
+existing files while preserving the original bytes of hard-linked backups.
 
 
 Production builds and directory initialization refresh the managed Git ignore
@@ -1469,7 +1494,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   including nested links. Links whose entire paths stay clear of the
   destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
-  projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
+  projr legacy `manifest.csv`) with its recorded digest. Development source
+  accepts lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` per
+  file for restore, get, source and reproduction. New captures keep writing bare MD5.
+  A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
@@ -1477,7 +1505,13 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   unregistered name is a concrete tag in the checkout's repository. An archive of
   an earlier version with the identical snapshot is used when the exact one is
   missing. A remote whose own manifest records a different snapshot fails
-  ("Sources disagree").
+  ("Sources disagree"). When the checkout retains only the snapshot ID,
+  restore saves the matching list under that ID for offline verification.
+  In development source, a first restore also preserves the indexed
+  archive's exact CSV bytes and ID. A legacy archive can supply the files
+  at another version whose canonical list matches the checkout's ID.
+  For `get local --path`, a matching archive list can verify the producer's
+  own files when the producer has only the ID.
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
 - Every label is downloaded in full, staged beside its destination and verified
@@ -1491,9 +1525,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
 - In development source, restore retains displaced files until it records
-  recovered snapshots and finishes any required VERSION and DESCRIPTION
-  writes. A metadata error triggers rollback of the metadata and all changed
-  labels. Manifest rollback targets the affected indexes, newly created
+  recovered snapshots, repairs missing indexed file lists and finishes any
+  required VERSION and DESCRIPTION writes. A metadata error triggers rollback
+  of the metadata and all changed labels. Manifest rollback targets the
+  affected indexes, newly created
   file lists and any changes to FORMAT or .gitattributes. Existing directories
   and unrelated files stay in place, including during legacy import.
   Index inspection errors stop import. The writer reuses an existing
@@ -1545,17 +1580,28 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
-  private staging, MD5-verified against the remote's snapshot. Under `cue:
+  private staging, verified against the remote's snapshot. Under `cue:
   if-empty`, folders with files are left alone without network access; a pinned
   exact version already in place (per the fetch record) needs none either. The
-  fetched inputs are installed just before start hooks and are not rolled back
-  if the build later fails (projr). They are the build's recorded inputs.
+  development CLI excludes records with a non-null projr `selection` or
+  `receiver` from whole-label pin reuse and skips sync deletions when
+  expanding such a fetch. Changing the recorded producer label has the
+  same effect. With no prior record, ordinary sync deletion rules apply.
+  The fetched inputs are installed just before
+  start hooks and are not rolled back if the build later fails (projr).
+  They are the build's recorded inputs.
   After installation, projcli removes the fetch plan's private downloads.
   Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
-  MD5s): a file the fetch would overwrite or delete that differs from the last
-  fetch is a conflict. `conflict: error` stops; `local` keeps such files;
+  digests). A file the fetch would overwrite or delete that differs from the last
+  fetch is a conflict. In development source, a recorded location must match
+  the resolved consumer directory for pins and conflict checks. Legacy records
+  without locations still apply by label. Retained files use the previous
+  fetch hash or count as untracked when their origin is unknown. Matching
+  hashes across releases do not transfer ownership to a newer release.
+  Undoing a kept edit to the last fetched bytes permits a later update.
+  `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
   `<type>:<title>`), `--version` (also `current`, which restores this checkout's
@@ -1606,6 +1652,15 @@ base comes only from the process environment. `proj restore` without
 `--destination` falls back from the archive to each raw label's recorded
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
+
+In development source, repeated names in a Zenodo `files` selection fail
+before metadata lookup, even with a saved pin.
+For pinned URL and published Zenodo downloads, a selection without ZIP
+extraction must match the saved filenames exactly. Direct downloads must
+also match the URL pin or published Zenodo checksum. A tagged record without
+a published checksum requires a fresh download. Extracted member names
+cannot establish ZIP identity. Tagged records therefore require a fresh ZIP
+download. Legacy bare MD5 records retain the [name check](cli/source.qmd).
 
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
@@ -1663,7 +1718,8 @@ commit-first builds never leave it untracked.)
 
 `proj reproduce compare --baseline PATH --version V` compares configured final
 output and documentation directories to the release's recorded file paths and
-MD5s. A missing directory differs from an existing empty directory. A missing
+digests. Replay also checks each raw input with its recorded digest before
+analysis, including after start hooks. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling
@@ -1687,7 +1743,9 @@ checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
 fences in list items and their continuation lines, cannot select
 a version or split an entry. Attempt markers in fenced examples do not
 disqualify the surrounding entry. Inline code leaves subsequent metadata
-visible. Checkout without execution remains available for ordered builds.
+visible. A projcli `steps_override` marker requires same-commit
+startup evidence with a complete script order, capped at 256 entries.
+BUILDLOG alone cannot supply that evidence. Checkout without execution remains available.
 If an unfinished fence hides a literal
 `**Pipeline**` heading followed by fenced YAML, both checkout and replay
 reject the ambiguous selection before hooks. Each generated YAML block
