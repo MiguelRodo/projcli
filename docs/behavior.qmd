@@ -62,7 +62,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   add their hooks after outer hooks, once per identical entry per phase. Each pipeline
   expands once in place. Each list retains repeated literal scripts, shares
   glob matches across references and applies its own exclusions. Production
-  startup evidence binds `build.steps` when present. Only steps active in
+  startup evidence binds `build.steps` and the resolved script order, including
+  repeats. Same-commit replay checks that order before hooks when the record
+  includes it. Only steps active in
   the selected mode trigger this hook merge. Keep legacy and ordered
   YAML selectors separate. A one-off `--steps` JSON array replaces the whole
   selection in either mode. In ordered projects `--pipeline` is shorthand for
