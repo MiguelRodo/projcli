@@ -144,6 +144,36 @@ fn order(root: &Path) -> Vec<String> {
 }
 
 #[test]
+fn targeted_ignore_matches_generated_reports_after_resolving_parent_components() {
+    let (_temp, root) = project("", &[]);
+    fs::create_dir(root.join("work")).unwrap();
+    for group in ["l1", "l2"] {
+        let unit = root.join("source").join(group).join("unit");
+        fs::create_dir_all(&unit).unwrap();
+        fs::write(unit.join("report.qmd"), "---\nformat: html\n---\nText\n").unwrap();
+    }
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  scripts-l1: {path: work/../source/l1, ignore-rbuild: false}
+  scripts-l2: {path: source/l2, ignore-git: false}
+  cache: {path: _tmp}
+  docs: {path: docs}
+build: {git: false, scripts: [scripts-l1, scripts-l2]}
+",
+    )
+    .unwrap();
+    succeeded(&build(&root, None));
+    let git = fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(
+        git.lines()
+            .any(|rule| rule == "/source/l1/unit/report.html"),
+        "{git}"
+    );
+    assert!(!git.contains("source/l2"), "{git}");
+}
+
+#[test]
 fn quarto_project_renders_at_its_last_document_beside_standalone_rmarkdown() {
     let (_temp, root) = project(
         "  scripts: [a.R, index.qmd, b.R, about.qmd, appendix.Rmd, c.R]\n",

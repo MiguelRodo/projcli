@@ -204,6 +204,38 @@ fn targeted_ignore_resolves_parent_components_for_git_and_rbuild() {
 
 #[cfg(unix)]
 #[test]
+fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    let root = real.join("study");
+    fs::create_dir_all(&root).unwrap();
+    let alias = temp.path().join("linked");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:
+  raw-data: {{path: {}, ignore-git: true, ignore-rbuild: true}}
+  raw-extra: {{path: {}, ignore-git: true, ignore-rbuild: true}}
+",
+            serde_json::to_string(&alias.join("study/inputs")).unwrap(),
+            serde_json::to_string(&alias.join("external")).unwrap(),
+        ),
+    )
+    .unwrap();
+    let git = refresh(&root);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    assert!(!git.contains("external") && !rbuild.contains("external"));
+    assert!(git.lines().any(|rule| rule == "inputs/**"), "{git}");
+    for rule in ["^inputs$", "^inputs/$"] {
+        assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+    }
+    assert_git_ignores(&root, &["inputs/sample.csv"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn targeted_ignore_rejects_trailing_line_breaks_before_either_write() {
     for (path, git, rbuild) in [(r"inputs\n", true, false), (r"inputs\r", false, true)] {
         let temp = project(Some("scratch/\n"));
