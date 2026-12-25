@@ -18,9 +18,6 @@ fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
-        .env_remove("RENV_PROFILE")
-        .env_remove("RENV_PATHS_RENV")
-        .env_remove("RENV_PATHS_LOCKFILE")
         .env_remove("QUARTO_PROFILE");
     if let Some(profile) = projr_profile {
         command.env("PROJR_PROFILE", profile);
@@ -98,7 +95,7 @@ fn profile_key_follows_projr_precedence() {
 }
 
 #[test]
-fn named_profiles_can_only_set_quarto_and_renv_in_the_profile_key() {
+fn profile_key_is_validated_and_forbidden_in_named_profiles() {
     for (file, content, message) in [
         (
             "_projr-local.yml",
@@ -132,8 +129,8 @@ fn named_profiles_can_only_set_quarto_and_renv_in_the_profile_key() {
         ),
         (
             "_projr.yml",
-            "profile:\n  renv: [x]\n",
-            "profile.renv must be a string",
+            "profile:\n  renv: x\n",
+            "profile.renv is not supported yet.",
         ),
         (
             "_projr.yml",
@@ -153,32 +150,12 @@ fn named_profiles_can_only_set_quarto_and_renv_in_the_profile_key() {
         (
             "_projr-named.yml",
             "profile: other\n",
-            "Only the default and local files can select projr profiles. Use profile.quarto or profile.renv in _projr-named.yml.",
+            "The profile key is read only from the default and local files, not from _projr-named.yml.",
         ),
         (
             ".projr/config/named.yml",
             "profile: other\n",
-            "Use profile.quarto or profile.renv in named.yml.",
-        ),
-        (
-            "_projr-named.yml",
-            "profile: {projr: other, quarto: print}",
-            "Only the default and local",
-        ),
-        (
-            "_projr-named.yml",
-            "profile: {always: other}",
-            "Only the default and local",
-        ),
-        (
-            "_projr-named.yml",
-            "profile: {renv: ../test}",
-            "Invalid profile.renv",
-        ),
-        (
-            "_projr-named.yml",
-            "profile: {quarto: [1]}",
-            "profile.quarto must be a string",
+            "not from named.yml.",
         ),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -202,264 +179,16 @@ fn named_profiles_can_only_set_quarto_and_renv_in_the_profile_key() {
 }
 
 #[test]
-fn named_quarto_settings_choose_environment_and_frozen_context_in_layer_order() {
-    for (selection, local, expected, marker) in [
-        (None, None, "draft,display", "draft"),
-        (Some("site,analysis"), None, "print", "print"),
-        (Some("default"), None, "shared", "shared"),
-        (None, Some("machine"), "machine", "machine"),
-        (None, Some("[]"), "", "analysis"),
-        (None, Some("null"), "draft,display", "draft"),
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        put(
-            root,
-            "_projr.yml",
-            "profile: {projr: {default: [analysis, site], always: common}, quarto: base}\nbuild: {git: false, scripts: [record.py]}\n",
-        );
-        put(
-            root,
-            "_projr-analysis.yml",
-            "profile: {quarto: [draft, display]}\n",
-        );
-        put(root, ".projr/config/site.yml", "profile: {quarto: print}\n");
-        put(
-            root,
-            ".projr/config/common.yml",
-            "profile: {quarto: shared}\n",
-        );
-        if let Some(local) = local {
-            put(
-                root,
-                "_projr-local.yml",
-                &format!("profile: {{quarto: {local}}}\n"),
-            );
-        }
-        for name in [
-            "analysis", "draft", "display", "print", "shared", "machine", "base",
-        ] {
-            put(
-                root,
-                &format!("_environment-{name}"),
-                &format!("TEST_NAMED_ENGINE={name}\n"),
-            );
-        }
-        put(
-            root,
-            "record.py",
-            r#"import os,json
-from pathlib import Path
-ctx = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8'))
-assert 'QUARTO_PROFILE' not in os.environ
-Path('seen').write_text(','.join(ctx['quarto_profiles']) + '/' + os.environ['TEST_NAMED_ENGINE'])
-"#,
-        );
-        let output = proj(root, &["build-dev"], selection);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("seen")).unwrap(),
-            format!("{expected}/{marker}")
-        );
-    }
-}
-
-#[test]
-fn renv_selection_uses_active_layers_and_the_completed_child_environment() {
-    for (profiles, local, overlay, expected) in [
-        (None, "null", "", "paper"),
-        (Some("common,study"), "null", "", "shared"),
-        (Some("analysis"), "null", "", "shared"),
-        (None, "' local.v2-3 '", "", "local.v2-3"),
-        (None, "local", "RENV_PROFILE=machine", "machine"),
-        (None, "default", "RENV_PROFILE=", "default"),
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        put(
-            root,
-            "_projr.yml",
-            "profile: {projr: {default: [analysis, study], always: common}, renv: base}\nbuild: {git: false, scripts: [record.py]}\n",
-        );
-        put(root, "_projr-analysis.yml", "profile: {quarto: draft}\n");
-        put(
-            root,
-            ".projr/config/study.yml",
-            "profile: {quarto: site, renv: paper}\n",
-        );
-        put(root, "_projr-common.yml", "profile: {renv: shared}\n");
-        put(
-            root,
-            "_projr-local.yml",
-            &format!("profile: {{renv: {local}}}\n"),
-        );
-        put(root, "_environment", overlay);
-        let lock = if expected == "default" {
-            "renv.lock".to_owned()
-        } else {
-            format!("renv/profiles/{expected}/renv.lock")
-        };
-        put(root, &lock, "{}");
-        put(
-            root,
-            "record.py",
-            "import os, pathlib\npathlib.Path('seen').write_text(os.environ['RENV_PROFILE'])\n",
-        );
-        let result = proj(root, &["build-dev"], profiles);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), expected);
-        assert_eq!(fs::read_to_string(root.join(lock)).unwrap(), "{}");
-    }
-}
-
-#[test]
-fn renv_preflight_preserves_starters_and_refuses_unmanaged_snapshots() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    put(
-        root,
-        "_projr-study.yml",
-        "profile: {renv: paper}\nbuild: {git: false, scripts: [record.py]}\n",
-    );
-    put(root, "record.py", "open('seen','w').close()\n");
-    put(root, "renv/activate.R", "");
-    put(root, "renv.lock", "original");
-    let failed = |cmd: &str, message: &str| {
-        let result = proj(root, &[cmd], Some("study"));
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !result.status.success() && error.contains(message),
-            "{error}"
-        );
-        for name in ["_projr.yml", ".gitignore", "seen", "VERSION"] {
-            assert!(!root.join(name).exists(), "{name}");
-        }
-        assert_eq!(
-            fs::read_to_string(root.join("renv.lock")).unwrap(),
-            "original"
-        );
-    };
-    failed("build-dev", "no lockfile");
-    fs::create_dir_all(root.join("renv/profiles/paper")).unwrap();
-    failed("build", "Named renv snapshots");
-    put(root, "VERSION", "v1.2.3\n");
-    put(
-        root,
-        "_projr-local.yml",
-        "build: {r: {renv-snapshot: false}}\n",
-    );
-    let result = proj(root, &["build"], Some("study"));
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(root.join("seen").exists());
-    assert!(!root.join("renv/profiles/paper/renv.lock").exists());
-}
-
-#[test]
-fn named_lock_alone_blocks_default_snapshots_and_overlapping_output() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let lock = "renv/profiles/study/renv.lock";
-    put(root, lock, "{}");
-    put(root, "record.py", "open('seen','w').close()\n");
-    put(root, "_environment.local", "RENV_PROFILE=study\n");
-    for (mode, error) in [
-        ("auto", "Named renv snapshots"),
-        ("never", "overlaps selected renv state"),
-    ] {
-        put(
-            root,
-            "_projr.yml",
-            &format!(
-                "directories: {{output: {{path: renv}}}}\nbuild: {{git: false, scripts: [record.py], renv: {mode}}}\n"
-            ),
-        );
-        let result = proj(root, &["build"], None);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !result.status.success() && stderr.contains(error),
-            "{stderr}"
-        );
-        assert_eq!(fs::read_to_string(root.join(lock)).unwrap(), "{}");
-        assert!(!root.join("seen").exists());
-    }
-}
-
-#[test]
 fn build_freezes_the_configured_quarto_profile_in_the_run_context() {
-    let script = r#"import json, os
-from pathlib import Path
-context = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())
-Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
-    os.getenv('QUARTO_PROFILE', '-'), os.environ['TEST_QUARTO_MARKER']]))
-"#;
-    // Configured names, inherited override, file defining publication, context/variable/marker.
-    for (yaml, inherited, file, expected) in [
-        ("[print, web]", None, None, "print,web/-/print"),
-        ("[print, web]", Some("native"), None, "/native/native"),
-        (
-            "draft",
-            None,
-            Some("_environment.local"),
-            "/publication/publication",
-        ),
-        ("draft", None, Some("_environment"), "/publication/draft"),
-        ("local", None, None, "local/-/local"),
-        ("local", Some("local"), None, "/local/local"),
-        (
-            "draft",
-            Some("default"),
-            Some("_environment.local"),
-            "/default/default",
-        ),
-        (
-            "draft",
-            Some("required, local"),
-            None,
-            "/required, local/local",
-        ),
-    ] {
+    let script = "import json, os\nfrom pathlib import Path\ncontext = json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text())\nPath('quarto.json').write_text(json.dumps(context['quarto_profiles']))\n";
+    for (environment, expected) in [(None, "[\"print\", \"web\"]"), (Some("native"), "[]")] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         put(
             root,
             "_projr.yml",
-            "profile: named\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
+            "profile:\n  quarto: [print, web]\ndirectories:\n  cache:\n    path: _tmp\nbuild:\n  scripts: [record.py]\n  git: false\n",
         );
-        put(
-            root,
-            "_projr-named.yml",
-            &format!("profile: {{quarto: {yaml}}}\n"),
-        );
-        if let Some(file) = file {
-            put(root, file, "QUARTO_PROFILE=publication\n");
-        }
-        for name in [
-            "print",
-            "native",
-            "draft",
-            "publication",
-            "local",
-            "default",
-            "required",
-        ] {
-            put(
-                root,
-                &format!("_environment-{name}"),
-                &format!("TEST_QUARTO_MARKER={name}\n"),
-            );
-        }
         put(root, "record.py", script);
         let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
         command
@@ -470,9 +199,8 @@ Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
             .env_remove(proj::PROJECT_ROOT_ENV)
             .env_remove(proj::RUN_CONTEXT_ENV)
             .env_remove("PROJR_PROFILE")
-            .env_remove("TEST_QUARTO_MARKER")
             .env_remove("QUARTO_PROFILE");
-        if let Some(value) = inherited {
+        if let Some(value) = environment {
             command.env("QUARTO_PROFILE", value);
         }
         let output = command.output().unwrap();
@@ -481,7 +209,10 @@ Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), expected);
+        assert_eq!(
+            fs::read_to_string(root.join("quarto.json")).unwrap(),
+            expected
+        );
     }
 }
 

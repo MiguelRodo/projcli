@@ -367,10 +367,9 @@ fn read_record(root: &Utf8Path, label: &str) -> Result<Record> {
         Some(Value::Object(map)) => {
             let mut files = Vec::new();
             for (name, hash) in map {
-                files.push((
-                    name.clone(),
-                    hash.as_str().with_context(invalid)?.to_owned(),
-                ));
+                let hash = hash.as_str().with_context(invalid)?;
+                crate::manifest::digest_format(hash).with_context(invalid)?;
+                files.push((name.clone(), hash.to_owned()));
             }
             files.sort();
             Some(files)
@@ -458,7 +457,7 @@ struct LabelPlan {
     snapshot: Option<String>,
     /// The remote's files (for the record).
     files: Option<Files>,
-    /// Every local file when planned; installation fails if they change.
+    /// For updates, every local file when planned. Installation fails if they change.
     local: Files,
     write: Vec<String>,
     delete: Vec<String>,
@@ -555,10 +554,16 @@ struct Planning<'a> {
     destinations: &'a [Utf8PathBuf],
 }
 
-fn local_files(context: &Planning<'_>, label: &str) -> Result<(Utf8PathBuf, Files)> {
-    let path = context.config.get_path(context.root, label)?;
-    let files = get::hash_dir(&path, label)?;
-    Ok((path, files))
+fn local_files(
+    context: &Planning<'_>,
+    label: &str,
+    expected: &[(String, String)],
+) -> Result<Files> {
+    get::hash_dir_like(
+        &context.config.get_path(context.root, label)?,
+        label,
+        expected,
+    )
 }
 
 fn plan_remote(
@@ -570,7 +575,7 @@ fn plan_remote(
     let id = target.id();
     let settings = &target.settings;
     let bare = |label: &str, status: Status| -> Result<LabelPlan> {
-        let (path, local) = local_files(context, label)?;
+        let path = context.config.get_path(context.root, label)?;
         Ok(LabelPlan {
             label: label.to_owned(),
             from: target.from.get(label).cloned(),
@@ -581,7 +586,7 @@ fn plan_remote(
             status,
             snapshot: None,
             files: None,
-            local,
+            local: Vec::new(),
             write: Vec::new(),
             delete: Vec::new(),
             kept: Vec::new(),
@@ -602,7 +607,7 @@ fn plan_remote(
         // Folders with files are left alone, so the remote is skipped (works offline).
         let mut present = true;
         for label in &target.content {
-            present &= !local_files(context, label)?.1.is_empty();
+            present &= !local_files(context, label, &[])?.is_empty();
         }
         if present {
             for label in &target.content {
@@ -617,7 +622,7 @@ fn plan_remote(
         let version = producer.version();
         let mut directories = Vec::new();
         for label in &target.content {
-            if settings.cue == "if-empty" && !local_files(context, label)?.1.is_empty() {
+            if settings.cue == "if-empty" && !local_files(context, label, &[])?.is_empty() {
                 plans.push(bare(label, Status::Present)?);
                 continue;
             }
@@ -649,32 +654,24 @@ fn plan_remote(
             "{id} has no build versions, so version must be latest. Pin a url with sha256 or a Zenodo record with record."
         );
         // Zenodo metadata names the record (and so the version) before any file download.
-        let resolved = match source {
-            DownloadSource::Zenodo(definition) => Some(source_zenodo::resolve(
-                &id,
-                definition,
-                context.credentials,
-            )?),
-            DownloadSource::Url(_) => None,
-        };
-        let (version, reusable, names, extract) = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => (
+        let (version, reusable, selected, extract, hint) = match source {
+            DownloadSource::Url(definition) => (
                 definition.version(),
                 definition.pinned(),
-                vec![definition.path()],
+                vec![definition.file()],
                 definition.extracts(),
+                "Set sha256 on the remote to verify it.",
             ),
-            (DownloadSource::Zenodo(definition), Some(resolved)) => (
-                resolved.version.clone(),
-                !resolved.mutable,
-                resolved
-                    .files
-                    .iter()
-                    .map(|file| file.path.as_path())
-                    .collect(),
-                definition.extract(),
-            ),
-            _ => unreachable!("Zenodo sources are resolved"),
+            DownloadSource::Zenodo(definition) => {
+                let resolved = source_zenodo::resolve(&id, definition, context.credentials)?;
+                (
+                    resolved.version,
+                    !resolved.mutable,
+                    resolved.files,
+                    definition.extract(),
+                    "Zenodo published no checksum for it.",
+                )
+            }
         };
         if reusable && settings.cue != "always" {
             // The same pinned content and selection already in place is not
@@ -682,14 +679,20 @@ fn plan_remote(
             let mut current = true;
             for label in &target.content {
                 let record = read_record(context.root, label)?;
+                let Some(files) = &record.files else {
+                    current = false;
+                    continue;
+                };
                 current &= record.from.is_none()
                     && record.remote.as_deref() == Some(id.as_str())
                     && record.version.as_deref() == Some(version.as_str())
-                    && record
-                        .files
-                        .as_ref()
-                        .is_some_and(|files| same_selection(files, &names, extract))
-                    && record.files.as_ref() == Some(&local_files(context, label)?.1);
+                    && same_selection(
+                        &context.config.get_path(context.root, label)?,
+                        label,
+                        files,
+                        &selected,
+                        extract,
+                    )?;
             }
             if current {
                 for label in &target.content {
@@ -701,19 +704,7 @@ fn plan_remote(
             }
         }
         // One download serves every selected label (projr `.source_plan_download`).
-        let download = match (source, &resolved) {
-            (DownloadSource::Url(definition), _) => {
-                source_url::fetch(&id, definition, context.workspace)?
-            }
-            (DownloadSource::Zenodo(definition), Some(resolved)) => source_url::fetch_files(
-                &id,
-                &resolved.files,
-                definition.extract(),
-                context.workspace,
-                "Zenodo published no checksum for it.",
-            )?,
-            _ => unreachable!("Zenodo sources are resolved"),
-        };
+        let download = source_url::fetch_files(&id, &selected, extract, context.workspace, hint)?;
         for label in &target.content {
             let plan = plan_label(
                 context,
@@ -735,10 +726,14 @@ fn plan_remote(
         let mut current = true;
         for label in &target.content {
             let record = read_record(context.root, label)?;
+            let Some(files) = &record.files else {
+                current = false;
+                break;
+            };
             current &= record.from.as_deref().unwrap_or(label) == target.producer_label(label)
                 && record.remote.as_deref() == Some(id.as_str())
                 && record.version.as_deref() == Some(get::v_add(requested).as_str())
-                && record.files.as_ref() == Some(&local_files(context, label)?.1);
+                && local_files(context, label, files)? == *files;
         }
         if current {
             for label in &target.content {
@@ -807,22 +802,45 @@ fn plan_remote(
     Ok(())
 }
 
-/// Whether recorded files came from the same download selection: exactly the
-/// selected names without extraction; with extraction, every selected non-ZIP
-/// name and no selected ZIP itself (it would have been unzipped).
-fn same_selection(recorded: &Files, names: &[&Utf8Path], extract: bool) -> bool {
-    let recorded: std::collections::BTreeSet<&str> =
-        recorded.iter().map(|(name, _)| name.as_str()).collect();
-    if !extract {
-        return recorded.len() == names.len()
-            && names.iter().all(|name| recorded.contains(name.as_str()));
+/// A saved name may have been an extracted member rather than the download.
+fn same_selection(
+    path: &Utf8Path,
+    label: &str,
+    files: &Files,
+    selected: &[source_url::RemoteFile],
+    extract: bool,
+) -> Result<bool> {
+    use source_url::Checksum;
+    let extracts = |file: &source_url::RemoteFile| extract && source_url::is_zip(&file.path);
+    let tagged = files.iter().any(|(_, hash)| hash.contains(':'));
+    // Member names cannot prove ZIP identity. Keep the old heuristic only for bare MD5.
+    let has_zip = selected.iter().any(extracts);
+    if (has_zip && tagged)
+        || (!has_zip && files.len() != selected.len())
+        || get::hash_dir_like(path, label, files)? != *files
+    {
+        return Ok(false);
     }
-    names.iter().all(|name| {
-        let zip = name
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
-        recorded.contains(name.as_str()) != zip
-    })
+    for file in selected {
+        let found = files.binary_search_by(|(name, _)| name.as_str().cmp(file.path.as_str()));
+        if extracts(file) {
+            if found.is_ok() {
+                return Ok(false);
+            }
+            continue;
+        }
+        let Ok(at) = found else { return Ok(false) };
+        let checksum = match &file.checksum {
+            Some(Checksum::Sha256(hash)) => format!("sha256:{hash}"),
+            Some(Checksum::Md5(hash)) => hash.clone(),
+            None if tagged => return Ok(false),
+            None => continue,
+        };
+        if !crate::manifest::matches_record(&path.join(&file.path), &files[at].1, &checksum)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 enum Payload<'a> {
@@ -841,7 +859,7 @@ fn plan_label(
 ) -> Result<(LabelPlan, Option<String>)> {
     let settings = &target.settings;
     let id = target.id();
-    let (path, local) = local_files(context, label)?;
+    let path = context.config.get_path(context.root, label)?;
     let record = read_record(context.root, label)?;
     let mut plan = LabelPlan {
         label: label.to_owned(),
@@ -853,13 +871,16 @@ fn plan_label(
         status: Status::Current,
         snapshot: None,
         files: None,
-        local: local.clone(),
+        local: Vec::new(),
         write: Vec::new(),
         delete: Vec::new(),
         kept: Vec::new(),
         staging: None,
     };
-    if settings.cue == "if-empty" && !local.is_empty() {
+    if settings.cue == "if-empty" {
+        plan.local = get::hash_dir(&plan.path, label)?;
+    }
+    if !plan.local.is_empty() {
         plan.status = Status::Present;
         plan.version = None;
         plan.previous = None;
@@ -878,6 +899,9 @@ fn plan_label(
             (Some(get::snapshot_id(&files)), Some(files))
         }
     };
+    let formats = expected.as_deref().unwrap_or_default();
+    plan.local = get::hash_dir_like(&plan.path, label, formats)?;
+    let local = &plan.local;
     plan.snapshot = snapshot_id;
     let staging = context.workspace.join("files").join(label);
     let mut downloaded = false;
@@ -934,11 +958,11 @@ fn plan_label(
         | (Some(files), _, Payload::Producer(_) | Payload::Download(_)) => files.clone(),
         _ => {
             download(&mut downloaded)?;
-            get::hash_dir(&staging, from)?
+            get::hash_dir_like(&staging, from, formats)?
         }
     };
     plan.files = Some(remote.clone());
-    if settings.cue == "if-change" && settings.inspect != "none" && local == remote {
+    if settings.cue == "if-change" && settings.inspect != "none" && *local == remote {
         return Ok((plan, None));
     }
     let remote_map: BTreeMap<&str, &str> = remote
@@ -985,11 +1009,20 @@ fn plan_label(
                 .iter()
                 .map(|(name, hash)| (name.as_str(), hash.as_str()))
                 .collect();
-            touched
-                .into_iter()
-                .filter(|name| base.get(name.as_str()) != local_map.get(name.as_str()))
-                .cloned()
-                .collect()
+            let mut edited = Vec::new();
+            for name in touched {
+                if let Some(previous) = base.get(name.as_str())
+                    && crate::manifest::matches_record(
+                        &plan.path.join(name),
+                        local_map[name.as_str()],
+                        previous,
+                    )?
+                {
+                    continue;
+                }
+                edited.push(name.clone());
+            }
+            edited
         }
     };
     let mut conflict = None;
@@ -1176,7 +1209,7 @@ pub(crate) fn install(root: &Utf8Path, plan: &Plan) -> Result<Vec<LabelOutcome>>
         }
         expected.sort();
         anyhow::ensure!(
-            get::hash_dir(&new, &label.label)? == expected,
+            get::hash_dir_like(&new, &label.label, &expected)? == expected,
             "Staged {} does not match the planned files; nothing was replaced",
             label.label
         );

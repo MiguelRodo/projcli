@@ -264,16 +264,10 @@ fn quarto_profiles_reach_quarto_with_the_staging_output_directory() {
     for (configured, environment, expected) in [
         ("profile:\n  quarto: [print, a4]\n", None, "print,a4"),
         ("profile:\n  quarto: [print]\n", Some("env"), "env"),
-        ("profile: report\n", None, "web,compact"),
     ] {
         let (_temp, root) = project("  scripts: [index.qmd, a.R]\n", &["a.R", "index.qmd"]);
         let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
         fs::write(root.join("_projr.yml"), format!("{configured}{config}")).unwrap();
-        fs::write(
-            root.join("_projr-report.yml"),
-            "profile: {quarto: [web, compact]}\n",
-        )
-        .unwrap();
         fs::write(root.join("_quarto.yml"), "project:\n  type: default\n").unwrap();
         succeeded(&build(&root, environment));
         assert_eq!(

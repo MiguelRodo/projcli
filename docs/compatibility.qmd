@@ -498,8 +498,8 @@ claim one.
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
 - **Different (since the Zenodo slice).** Pinned reuse also requires the
-  recorded files to match the `path`/`extract` selection, so changing either
-  with the same `sha256` downloads again. projr keeps the earlier files.
+  recorded files to match the selected names. Extracted ZIPs have the
+  limitations described above under ordinary manifest file digests.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
@@ -968,6 +968,101 @@ remain blockers to production-safety claims; arbitrary external script effects
 are outside managed rollback. No mechanical edition upgrade or CAS redesign is
 claimed. This review uses the actual Ponytail full-mode skill to prioritize root
 causes and data-preservation checks over cosmetic rewriting.
+
+## Ordinary manifest file digests (development source)
+
+- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
+  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
+  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
+  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
+  files and `R/source.R:2002–2014,2079–2088` checks local files against
+  the relevant record. Get, restore and source now apply these checks.
+  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
+- **Different.** New projcli captures still use bare MD5. Publication
+  comparisons and CAS identities are unchanged. Tagged writes by projcli
+  and live providers remain unverified here.
+- **New CLI coverage.** Replay checks raw inputs before analysis and
+  compares outputs using the recorded format per file. A Git snapshot ID
+  alone can identify a bare MD5 list locally. Tagged lists need the manifest
+  from Git or an archive. URL and published Zenodo pins follow the same
+  file check as `R/source.R:1564–1577`, retaining remote, version and
+  selection checks. Zenodo still reads metadata.
+- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
+  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
+  a corrupt second payload with both destinations preserved, offline restore
+  and source, and refusal after local edits. `tests/test_source.rs` checks
+  the previous fetch's SHA-256 against both original and edited inputs when
+  the next archive uses bare MD5. A separate two-version local probe using
+  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
+  4 of 16 cases on `df10681` and all 16 after the change.
+- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
+  each read both producers' local archives (8/8). The separate explicit
+  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
+  snapshots unverified. Those runs predate the replay and pin changes.
+- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
+  as changed, an offline URL pin retried the download, and a published
+  Zenodo pin made an extra file request. Reused the existing per-file
+  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
+  entries. `test_real_git_publication` checks tagged replay, including
+  an input list recovered by its Git snapshot ID and a rejected hook edit.
+  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
+  records, local edits and metadata-only reuse with unchanged selection.
+- **Round 2 review.** On `755f13a`, narrowing a tagged Zenodo selection
+  with `extract: true` kept an unselected CSV. Replay tried GitHub when
+  only an older local version supplied Git's tagged list. Require exact
+  names when no ZIP is extracted. Check exact-version identities before
+  looking up a missing list by project ID, then use its per-file formats.
+  `test_source_zenodo` checks removal under sync-diff. `test_source_url`
+  checks that extracted ZIPs refresh with tagged digests and preserve bare
+  MD5 reuse. The record lacks ZIP identity, so changes between extracted
+  ZIP selections can still require `cue: always` with legacy records.
+  `test_real_git_publication` covers local v1.9.0 recovery for v2.0.0,
+  rejection of a conflicting v2.0.0 identity and the post-hook input check.
+  The six focused suites passed 130 tests (3 ignored), plus 48 doctests
+  (4 ignored) and all 16 cases of the separate archive probe. These
+  fixtures use local Git and loopback HTTP only.
+- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
+  member to a direct download named `data.csv` reused the member. A
+  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
+  list. Both regressions failed locally before the fixes. The direct
+  download check now uses the URL pin or Zenodo checksum alongside the
+  saved digest. The URL and Zenodo suites cover same-name switches,
+  matching pins and a fresh download when a tagged record lacks a
+  published checksum. `test_restore_get` verifies that a conflicting
+  exact ID stops installation, the earlier list keeps its exact CRLF
+  bytes and original ID, and both payload and metadata-only repairs
+  permit offline verification. `test_manifest_store` covers an existing
+  immutable list with conflicting bytes. Seven Linux suites passed 142
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  all 16 local archive probes.
+- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
+  fixture's temporary path through the `/var` symlink. The fixture now
+  resolves its physical root before writing the project manifest. The
+  path guard is unchanged. On Linux, `test_real_git_publication` passed
+  again (65 passed, 3 ignored) and the tagged replay passed separately
+  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
+- **Ponytail review (full).** Shared the selected download and checksum
+  between reuse and transfer, and reused the installer's archive lookup.
+  Repair checks an existing project ID under the restore claim, writes
+  the missing CSV without replacing a competing file and leaves the
+  index alone. No build lifecycle order changed. Live providers and
+  cross-platform runs remain unverified for these fixes.
+- **New restore safeguard (Ponytail review, full).** The initial integration
+  wrote missing lists before verifying every payload. A corrupt
+  second payload left both lists behind. The first list remained after a
+  denied second list write or a failed VERSION write. Restore now runs
+  repairs alongside recovered rows in the installer's final step, following
+  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
+  When only lists need repair, rollback tracks the exact list paths so it
+  can leave read-only indexes untouched. `test_restore_get` covers all
+  three failures, retry and offline reuse. Seven Linux suites passed 155
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  eight local restore checks. Equivalent native failure handling remains
+  unverified. Process interruption is outside the rollback guarantee.
+- **Ponytail review (full).** Found that comparing digest strings directly
+  when a producer changes algorithms would report a false conflict. Recheck
+  touched files with the prior algorithm only when it differs. Reuse the
+  guarded inventory walker, its streaming buffer and the existing installer.
 
 ## Active configuration and unsupported fields (prepared change)
 
@@ -5581,58 +5676,6 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
-## Named renv selection (development source)
-
-- **Same intent.** Follow projr 0.27.0
-  [tool selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421),
-  [marker checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/misc.R#L374-L393)
-  and [child selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-renv-library.R#L1-L57).
-  Build children receive the resolved name. Null inherits across ordered layers.
-- **Different.** Require portable names, regular project-local markers and
-  no renv state or lockfile redirection. The root recovery set cannot restore a
-  named lockfile. Refuse non-default production snapshots before starter writes.
-  Library placement, package restoration and named snapshots from
-  [the upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile-renv.R#L50-L263)
-  remain outside this change. Dependency evidence still covers root declarations.
-- **Ponytail review (full).** An ignored local selector can disappear on
-  checkout. Bind the effective name by digest in startup policy and refuse
-  replay on recorded or current selection. An environment-only choice absent
-  from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
-  cannot be inferred. Keep managed destinations away from selected renv state.
-- **Evidence.** At `8837d30` a disposable Python preview rejected both valid
-  and missing profiles during parsing. Added `test_config_layout` cases for
-  selection, missing markers, activation, snapshot policy and output overlap.
-  `test_real_git_publication` covers replay without a local override.
-  Post-change runtime and platform verification pending.
-
-## Named Quarto settings (development source)
-
-- **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
-  and [tool profile selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L389)
-  resolve Quarto settings independently from projr layer selection.
-  The first non-null setting wins. This supersedes the older restriction
-  on named files described in the 0.9 comparison.
-- **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. See the separate renv selection comparison above.
-- **Ponytail review (full).** Resolving only the merged `profile` key could
-  lose a lower Quarto setting when a higher layer contains projr shorthand.
-  Inspect the ordered layers and freeze the selection once for the environment
-  files, run context and renderer. Replay resolves the recorded active list.
-- **Ponytail review follow-up.** At `8837d30`, three of five disposable
-  Python builds read the wrong marker. A local override still loaded draft
-  values and explicit `local` and `default` fell through to projr names.
-  Match [projr's environment order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L75-L112)
-  by choosing files once after `_environment.local`. Parse Quarto names
-  independently and preserve [later rendering overrides](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L248-L258).
-  `test_config_layout` checks the context, final variable and marker together.
-  `test_environment_inputs` checks invalid path rejection. Projcli keeps its
-  narrower ASCII letter, digit, underscore and hyphen rule for these names.
-- **Unverified.** The earlier CLI failed all twelve root and nested fixture
-  comparisons before analysis. `test_config_layout` covers priority, clearing,
-  inherited overrides and invalid named selections. `test_real_git_publication`
-  checks the same Quarto names during a build and Git replay. Post-change
-  runtime and platform verification pending.
-
 ## Default and always profiles (development source)
 
 - **Same selection rules.** [projr 0.27.0 profile resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L331-L510)
@@ -5662,9 +5705,8 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `default` when the active and always lists give opposite precedence to two
   values. Older attempts and projr logs supply only active names. Replay adds
   no layers from the checkout.
-- **Historical difference.** This earlier slice rejected both Quarto and renv
-  in named files. The named Quarto settings change above allows Quarto.
-  Projr's isolated layer getter differs from `proj yml get --profile`,
+- **Different.** Named profile files still cannot select Quarto or renv in
+  projcli. Projr's isolated layer getter differs from `proj yml get --profile`,
   which selects merged overlays. No release or installation changed.
 - **Ponytail review.** Reapplying `always` while interpreting a BUILDLOG or
   comparing a replay could select a different output directory. Pass the recorded
@@ -6205,6 +6247,81 @@ main on 28 November, checked with the commits API), static source:
   parser became `remote_registry::role_parse` for both keys; `remotes.*.get`
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
+
+## Restore rollback through metadata writes
+
+- **Same write order.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569)
+  installs the selected files, records recovered manifest rows and writes
+  a missing VERSION. The Rust CLI also honors DESCRIPTION synchronization.
+- **New Rust safeguard in development source.** A missing
+  FORMAT beside an existing index or a denied VERSION write left edited
+  inputs replaced and extra files deleted despite the error. Restore now
+  keeps the original inputs until metadata writes succeed. Only restores
+  recording recovered rows back up manifest entries. Rollback errors
+  retain their own diagnostics and recovery paths.
+- **Ponytail review of the recovery scope.** Removing the
+  entire store to roll back a failed VERSION write could delete unrelated
+  history before encountering a read-only directory. Restore now uses
+  the writer's label grouping and CSV encoding to identify new file lists
+  and saves the affected indexes, FORMAT and .gitattributes. An interrupted
+  import can discard provisional indexes for other labels, so those are
+  included too. Existing directories and immutable lists stay in place.
+  The normal build writer and store format are unchanged.
+- **Ponytail review (full).** Retaining only the input files would still
+  leave a newly created manifest after a denied VERSION write. The installer
+  now runs the metadata writes before releasing its originals. Recovery
+  also skips unchanged DESCRIPTION bytes and permissions so a read-only
+  parent cannot cause a second, misleading write failure. Build lifecycle
+  order is unchanged.
+- **Directory permissions.** Clearing a directory to replace its last
+  file could recreate a private 0700 parent as 0755 on Unix. Keep the
+  parent if an incoming file needs it. Otherwise move emptied directories
+  aside and restore them before their children. Private staging and ZIP
+  extraction folders request 0700 on Unix.
+- **Shared installer review.** Cleanup happens after installation. Turning a
+  cleanup warning into an error would stop `source` before it records the
+  inputs it already installed. Keep the warning and report the retained
+  folder. The restore transaction does not cover source records.
+- **Ponytail review, round 1.** The initial recovery copy allowed Unix
+  mode 0755. A failed rollback now retains a private recovery root (0700).
+  An unreadable provisional index and a truncated unindexed file list both
+  produced false success. Only a missing index counts as absent and the
+  writer compares exact encoded bytes before reusing a list, including
+  after a competing create. The projr CSV encoding is unchanged. Tests
+  preserve the damaged evidence, verify reuse of a valid list and deny
+  VERSION creation after a successful DESCRIPTION update. A second injected
+  failure checks the retained backup mode and original CRLF bytes on Linux.
+- **Ponytail review, round 2.** With one obsolete input and 32 sample
+  directories, the original Linux fixture counted three input directory
+  scans when the samples contained files and 35 when they were empty.
+  The installer now checks exact native spellings of existing parents
+  absent from the file inventory in one pass per containing directory.
+  `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
+  The revised scan counts await CI verification.
+- **Ponytail review, round 3.** Fresh downloads and source staging can
+  install files without deleting any. The shared installer now skips
+  collecting parents in that case. A path-count model for 32 writes to
+  `sample-N/data` found 33 distinct parents including the relative root.
+  The revised rule collects zero without deletions and the same 33 with
+  one obsolete file. This model measures no runtime performance.
+- **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
+  missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
+  absent and unfinished stores, read-only sibling and nested directories,
+  a legacy import, exact prior bytes, original file identity and successful
+  retry. The local run passed 110 tests across `test_restore_get`,
+  `test_source`, `test_local_remote_download`, `test_attempt_writer`,
+  `test_manifest_store`, `test_description_sync`, `test_github_zip` and
+  `test_path_safety`. Eight manifest recovery probes, four installation
+  probes and two directory permission probes passed. Rustdoc passed with
+  warnings denied and 48 doctests passed with four ignored.
+- **Integrated CI evidence.** The named Ubuntu CI results for `efff270`
+  confirmed 113 passing tests across those eight suites, including the three
+  review regressions. Pinned acceptance passed and the documentation built
+  without warnings. Clippy required octal notation for the test directory
+  permissions. It passed on the `41f70fb` integration after that correction.
+- **Limits.** Native projr failure behavior and other operating systems
+  remain unverified.
+  Process interruption and concurrent edits remain outside rollback guarantees.
 
 ## Per-file installation and build.source fingerprint (29 November 2026)
 

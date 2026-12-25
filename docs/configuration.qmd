@@ -78,43 +78,9 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-A named file can set either or both tool profiles, for example
-`profile: {quarto: [print, web], renv: paper}`. Only the base and
-local files can select projr profiles.
-
-Builds set `RENV_PROFILE` for child processes. A nonempty value in the
-run environment wins. Otherwise, the first non-null `profile.renv` wins
-in local, active (including always), then base order. Use a single name
-starting with an ASCII letter or digit. Subsequent characters can also
-include dots, underscores and hyphens. Use a portable directory name
-without a trailing dot or reserved device name.
-
-For `paper`, provide `renv/profiles/paper/renv.lock` or the profile
-directory and `renv/activate.R`. For `default`, provide `renv.lock` or
-`renv/activate.R`. An inherited name by itself leaves a project without
-renv markers or YAML selection alone. Selected profiles require project-local
-state without `RENV_PATHS_RENV` or `RENV_PATHS_LOCKFILE` overrides.
-Keep managed destinations separate from `renv/` and `renv.lock`.
-
-For a non-default profile use `build-dev` or disable production snapshots
-with `build: {renv: false}`. The CLI passes the selection to child processes.
-It does not set R library paths or restore dependencies.
-
-When `QUARTO_PROFILE` is unset, the first non-null `profile.quarto` wins.
-The search order is local, selected profiles in the order listed, remaining
-always profiles, then base. An empty list clears lower settings. For example,
-if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
-selects `draft` instead of `print` when `fast` is first and local has no
-override.
-
-Projcli reads `_environment.local` first, keeping inherited values. It then
-uses the comma-separated `QUARTO_PROFILE` or the YAML choice to read
-`_environment-<profile>` files, followed by projr profiles and finally
-`_environment`. Quarto names can include `local` and `default` and never
-select projr layers. Each profile file loads once, skipping `required`.
-A later assignment of `QUARTO_PROFILE` can supply a missing value for
-rendering without changing which files load.
-
+Projcli still rejects `profile.renv` and a `profile` key in a named profile
+file. `QUARTO_PROFILE` does not select projr profiles.
+It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,
 `_environment-<profile>` and `_environment.local`. Builds set
