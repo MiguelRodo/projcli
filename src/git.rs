@@ -90,6 +90,28 @@ impl SystemGit {
 
     // Keep whole-repository scope, excluding reserved live claims at every depth.
     fn writer_exclusion(&self) -> anyhow::Result<Vec<String>> {
+        // An inherited GIT_WORK_TREE can point elsewhere and still report an empty prefix.
+        anyhow::ensure!(
+            self.run_cmd(&["rev-parse", "--is-inside-work-tree"])? == "true",
+            "Project is outside the Git worktree selected for the build"
+        );
+        // End hooks still need the private file after the commit. TMPDIR can
+        // be anywhere in the worktree, including beside a nested project.
+        let active = if let Some(context) = &self.environment.build_context {
+            let prefix = self.run_cmd(&["rev-parse", "--show-prefix"])?;
+            let project = self.repo_path.canonicalize()?;
+            let root = project
+                .ancestors()
+                .nth(prefix.matches('/').count())
+                .context("Cannot identify the Git worktree root")?;
+            let name = context
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("Invalid private context filename")?;
+            Some((root.to_owned(), name, context))
+        } else {
+            None
+        };
         let listed = git_command_in(Some(&self.repo_path), &self.environment)?
             .current_dir(&self.repo_path)
             .args([
@@ -107,6 +129,11 @@ impl SystemGit {
                 ":(top,glob)**/.projr/v[0-9]*/**",
                 ":(top,glob)**/.projr/pending-publications/**",
             ])
+            .args(
+                active
+                    .as_ref()
+                    .map(|(_, name, _)| format!(":(top,glob)**/{name}")),
+            )
             .output()?;
         anyhow::ensure!(
             listed.status.success(),
@@ -126,6 +153,30 @@ impl SystemGit {
             let (kind, path) = row
                 .split_first_chunk::<2>()
                 .context("Invalid git ls-files entry")?;
+            if let Some((root, name, context)) = &active
+                && path.rsplit(|byte| *byte == b'/').next() == Some(name.as_bytes())
+            {
+                let relative =
+                    std::str::from_utf8(path).context("Non-UTF-8 Git context candidate")?;
+                let candidate = root.join(relative);
+                // A bind mount can expose the context under another directory.
+                #[cfg(unix)]
+                let same = {
+                    use std::os::unix::fs::MetadataExt;
+                    let original = context.metadata()?;
+                    let file = candidate.symlink_metadata()?;
+                    (original.dev(), original.ino()) == (file.dev(), file.ino())
+                };
+                #[cfg(not(unix))]
+                let same = candidate.canonicalize()? == **context;
+                if same {
+                    anyhow::ensure!(
+                        kind == b"? ",
+                        "The private build context must not be staged by Git"
+                    );
+                    exclusions.insert(format!(":(top,exclude,literal){relative}"));
+                }
+            }
             let path = String::from_utf8_lossy(path);
             let components: Vec<_> = path.split('/').collect();
             for (index, component) in components.iter().enumerate() {

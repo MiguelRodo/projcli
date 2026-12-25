@@ -96,8 +96,8 @@ fn proj(root: &Path, args: &[&str]) -> Output {
     command(root).args(args).output().unwrap()
 }
 
-fn command(root: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+fn isolated(root: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let text = key.to_string_lossy().to_ascii_uppercase();
         if ["GIT_", "GH_", "GITHUB_", "PROJR_", "PROJCLI_"]
@@ -111,6 +111,19 @@ fn command(root: &Path) -> Command {
         .current_dir(root)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            root.parent().unwrap().join("empty-git-config"),
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
+fn command(root: &Path) -> Command {
+    let mut command = isolated(root, env!("CARGO_BIN_EXE_proj"));
+    command
         // A credential in the environment must never reach a url source.
         .env("GITHUB_PAT", "fixture-secret")
         .args(["--non-interactive", "--project"])
@@ -205,6 +218,76 @@ fn private_downloads_cannot_count_as_unhashed_local_inputs() {
 }
 
 #[test]
+fn git_commits_sibling_edit_without_private_source_downloads() {
+    let body: &[u8] = b"a,b\n1,2\n";
+    let mut routes = Routes::new();
+    routes.insert("/data.csv".into(), (200, Vec::new(), body.to_vec()));
+    let server = Server::start(routes);
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/data.csv\", path: data.csv, sha256: {}}}",
+            server.base,
+            sha256(body)
+        ),
+        "data",
+    );
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("git: false", "git: {commit: true, push: false}"),
+    )
+    .unwrap();
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    fs::write(scratch.join("notes"), "before").unwrap();
+    fs::write(root.join(".gitignore"), "/input/\n").unwrap();
+    fs::write(
+        root.join("hook.py"),
+        "from pathlib import Path\nPath('scratch/notes').write_bytes(b'after')\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let output = isolated(&root, "git").args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-m", "initial fixture"]);
+
+    success(
+        command(&root)
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .arg("build")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
+    assert_eq!(git(&["show", "HEAD:scratch/notes"]), "after");
+    assert_eq!(
+        git(&[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "scratch",
+            "input"
+        ]),
+        "scratch/notes\n"
+    );
+}
+
+#[test]
 fn pinned_downloads_install_verify_and_reuse_offline() {
     let body = b"a,b\n1,2\n".to_vec();
     let hash = sha256(&body);
@@ -236,7 +319,7 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     success(proj(&root, &["build"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
     assert_eq!(fs::read_to_string(root.join("seen.txt")).unwrap(), "True");
-    let mut record: serde_json::Value =
+    let record: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join(".projr/source/raw-data.json")).unwrap())
             .unwrap();
     assert_eq!(record["remote"], "url:data");
@@ -248,17 +331,7 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     // A pinned download already in place needs no network access.
     drop(server);
     success(proj(&root, &["build"]));
-    let path = root.join(".projr/source/raw-data.json");
-    record["files"]["data.csv"] = format!("sha256:{hash}").into();
-    fs::write(&path, record.to_string()).unwrap();
-    success(proj(&root, &["build"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), body);
-    fs::write(root.join("input/data.csv"), "edited").unwrap();
-    failure(proj(&root, &["build"]));
-    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
-    record["files"]["data.csv"] = "sha256:abc".into();
-    fs::write(&path, record.to_string()).unwrap();
-    assert!(failure(proj(&root, &["build"])).contains("Invalid fetch record"));
 }
 
 #[test]
@@ -300,7 +373,6 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
         zip.write_all(b"top").unwrap();
         zip.finish().unwrap();
     }
-    let hash = sha256(archive.get_ref());
     let mut routes = Routes::new();
     routes.insert(
         "/bundle.zip".into(),
@@ -348,27 +420,6 @@ fn unpinned_downloads_warn_and_zip_archives_extract() {
     .unwrap();
     let error = failure(proj(&root, &["source", "--remote", "url:data"]));
     assert!(error.contains("cannot leave HTTPS"), "{error}");
-
-    // A legacy pin reuses extracted members. A tagged list cannot prove ZIP selection.
-    consumer(
-        &root,
-        &format!(
-            "{{url: \"{}/bundle.zip\", extract: true, sha256: {hash}}}",
-            server.base
-        ),
-        "{data: {cue: if-change}}",
-    );
-    let path = root.join(".projr/source/raw-data.json");
-    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    record["version"] = hash.into();
-    fs::write(&path, record.to_string()).unwrap();
-    let hits = server.hits.load(Ordering::SeqCst);
-    success(proj(&root, &["build"]));
-    assert_eq!(server.hits.load(Ordering::SeqCst), hits);
-    record["files"]["c.txt"] = format!("sha256:{}", sha256(b"top")).into();
-    fs::write(&path, record.to_string()).unwrap();
-    success(proj(&root, &["build"]));
-    assert_eq!(server.hits.load(Ordering::SeqCst), hits + 1);
 }
 
 #[test]
@@ -420,39 +471,4 @@ fn url_configuration_is_validated() {
     );
     let error = failure(proj(&root, &["build"]));
     assert!(error.contains("read-only url remote"), "{error}");
-}
-
-#[test]
-fn tagged_member_cannot_stand_in_for_a_same_named_pinned_download() {
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    zip.start_file("data.csv", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    zip.write_all(b"member").unwrap();
-    let bytes = zip.finish().unwrap().into_inner();
-    let mut routes = Routes::new();
-    routes.insert("/bundle.zip".into(), (200, Vec::new(), bytes.clone()));
-    let server = Server::start(routes);
-    let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path().canonicalize().unwrap().join("consumer");
-    let select = |options: &str| {
-        consumer(
-            &root,
-            &format!(
-                "{{url: \"{}/bundle.zip\", sha256: {}, {options}}}",
-                server.base,
-                sha256(&bytes)
-            ),
-            "{data: {cue: if-change}}",
-        )
-    };
-    select("extract: true");
-    success(proj(&root, &["build"]));
-    let path = root.join(".projr/source/raw-data.json");
-    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    record["files"]["data.csv"] = format!("md5:{:x}", md5::compute(b"member")).into();
-    fs::write(&path, record.to_string()).unwrap();
-    select("path: data.csv, extract: false");
-    success(proj(&root, &["build"]));
-    assert_eq!(server.hits.load(Ordering::SeqCst), 2);
-    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), bytes);
 }

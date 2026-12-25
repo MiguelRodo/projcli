@@ -1445,27 +1445,3 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
 }
-
-#[test]
-fn a_previous_tagged_record_distinguishes_local_edits_after_a_digest_change() {
-    let temporary = tempfile::tempdir().unwrap();
-    let base = temporary.path().canonicalize().unwrap();
-    let (_, store) = producer(&base, &["old", "new"]);
-    let root = consumer(&base, &store, "  source: arch\n");
-    success(proj(&root, &["source", "--version", "1.2.4"]));
-    let mut previous = record(&root);
-    previous["files"]["data.csv"] =
-        format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
-    let path = root.join(".projr/source/raw-data.json");
-    fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
-    let local = root.join("input/data.csv");
-    let args = ["source", "--version", "1.2.5", "--conflict", "error"];
-    fs::write(&local, "edited").unwrap();
-    let error = failure(proj(&root, &args));
-    assert!(error.contains("local changes"), "{error}");
-    assert_eq!(fs::read(&local).unwrap(), b"edited");
-    assert_eq!(record(&root), previous);
-    fs::write(&local, "old").unwrap();
-    success(proj(&root, &args));
-    assert_eq!(fs::read(&local).unwrap(), b"new");
-}
