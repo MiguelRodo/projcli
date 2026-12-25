@@ -799,31 +799,6 @@ impl GithubReleaseClient {
     ) -> anyhow::Result<ReleaseAsset> {
         asset_name(name)?;
         validate_destination(root, destination)?;
-        let matches: Vec<_> = self
-            .assets(tag)?
-            .into_iter()
-            .filter(|asset| asset.name == name)
-            .collect();
-        anyhow::ensure!(
-            matches.len() == 1,
-            "Requested GitHub asset is missing or ambiguous"
-        );
-        let asset = matches.into_iter().next().unwrap();
-        self.download_listed(root, &asset, destination, max_bytes)?;
-        Ok(asset)
-    }
-
-    /// Download the exact ID from this repository's previously selected listing.
-    /// A removed asset fails the read instead of switching to its replacement.
-    pub(crate) fn download_listed(
-        &self,
-        root: &Utf8Path,
-        asset: &ReleaseAsset,
-        destination: &Utf8Path,
-        max_bytes: u64,
-    ) -> anyhow::Result<()> {
-        asset_name(&asset.name)?;
-        validate_destination(root, destination)?;
         let permissions = match fs::symlink_metadata(destination) {
             Ok(metadata) => {
                 #[cfg(windows)]
@@ -836,6 +811,16 @@ impl GithubReleaseClient {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
+        let matches: Vec<_> = self
+            .assets(tag)?
+            .into_iter()
+            .filter(|asset| asset.name == name)
+            .collect();
+        anyhow::ensure!(
+            matches.len() == 1,
+            "Requested GitHub asset is missing or ambiguous"
+        );
+        let asset = matches.into_iter().next().unwrap();
         anyhow::ensure!(
             asset.size <= max_bytes,
             "GitHub asset exceeds the requested byte limit"
@@ -902,7 +887,7 @@ impl GithubReleaseClient {
             .persist(destination)
             .map_err(|error| error.error)
             .context("Cannot install complete asset download")?;
-        Ok(())
+        Ok(asset)
     }
 }
 fn validate_destination(root: &Utf8Path, destination: &Utf8Path) -> anyhow::Result<()> {
