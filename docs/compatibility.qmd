@@ -7202,3 +7202,24 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   exclusion, the two bracketed hook selections, discovery, shallow
   exclusion and nested ordering. Formatting and diff checks are local.
   This revision awaits integrated CI. No new native or release claim.
+
+## Sequential YAML review, round 3 (25 December 2026)
+
+- **Same selection contract.** An [ordered selection recorded by projr
+  0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
+  can be empty. A BUILDLOG-only replay must still stop before hooks.
+  A one-line backtick span no longer opens a fence. The release selector
+  checks attempt markers outside fenced examples using the heading scanner.
+- **CLI decisions.** Hook includes and exclusions normalize redundant
+  separators and current-directory components. Directory-only patterns
+  stay directory-only. Replay with no analysis retains the clone's tracked
+  stage and final outputs without promoting anything.
+- **Ponytail review.** Four disposable Linux probes on `ae7d776` reproduced
+  the excluded hook running, inline code allowing an early hook and analysis,
+  a quoted attempt hiding the real release, and a missing staged file in the
+  post hook after a successful production build. The Git probe verified the
+  staged file was committed before replay.
+- **Pending.** `test_script_groups` now checks mixed path spellings and
+  `test_real_git_publication` checks quoted and inline history, selection
+  refusal and preservation of tracked staged bytes. This revision has
+  formatting and diff checks only. Runtime and CI verification are pending.

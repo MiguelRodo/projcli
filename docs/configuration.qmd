@@ -1532,7 +1532,9 @@ Excluding an existing directory such as `'!@scripts-l1/draft'` removes
 all scripts below it, including hidden files. For actual script globs,
 a wildcard skips a leading dot. Hook lists treat an existing filename
 such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
-To keep only nested Python hooks, use
+Hook includes and exclusions ignore repeated separators and `./` path
+components. For example, `'!./lessons/l1/scratch.py'` excludes the same
+file as `'!@scripts-l1/scratch.py'`. To keep only nested Python hooks, use
 `pre: ['@scripts-l1/**/*.py', '!@scripts-l1/*.py']`.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.

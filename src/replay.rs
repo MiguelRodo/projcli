@@ -461,7 +461,7 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
-        if staged.try_exists()? {
+        if run_analysis && staged.try_exists()? {
             fs::remove_dir_all(checked_path(root, &staged)?)?;
         }
         hooks(&pre)?;
