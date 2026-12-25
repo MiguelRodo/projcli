@@ -547,16 +547,33 @@ fn manual_add_survives_refresh_when_the_same_rule_was_managed() {
     fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
     let path = root.join(".Rbuildignore");
     let rule = r"^notes\.txt$";
-    fs::write(&path, format!("{START}\r{rule}\r{END}\r")).unwrap();
+    fs::write(&path, format!(" \r{START}\r{rule}\r{END}\r")).unwrap();
     for _ in 0..2 {
         let output = run(root, &["ignore", "add", "--type", "rbuild", "notes.txt"]);
         assert!(output.status.success(), "{output:?}");
+        assert!(fs::read(&path).unwrap().starts_with(b" \n"));
     }
     refresh(root);
     let updated = fs::read_to_string(path).unwrap();
     let (manual, managed) = updated.split_once(START).unwrap();
+    assert!(manual.starts_with(" \n"), "{updated:?}");
     assert_eq!(manual.matches(rule).count(), 1, "{updated}");
     assert!(!managed.contains(rule), "{updated}");
+}
+
+#[test]
+fn manual_remove_preserves_one_space_r_exclusion_when_creating_block() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, " \r").unwrap();
+    let output = run(root, &["ignore", "remove", "--type", "rbuild", "notes.txt"]);
+    assert!(output.status.success(), "{output:?}");
+    let edited = fs::read_to_string(&path).unwrap();
+    assert!(edited.starts_with(&format!(" \n\n{START}\n")), "{edited:?}");
+    refresh(root);
+    assert!(fs::read(path).unwrap().starts_with(b" \n"));
 }
 
 #[test]
