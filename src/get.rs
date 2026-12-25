@@ -53,7 +53,8 @@ pub struct Installed {
     pub label: String,
     /// Final directory.
     pub path: Utf8PathBuf,
-    /// `verified` when the directory already matched, `installed` otherwise.
+    /// `verified` when the directory already matched, `present` for a populated
+    /// source skipped under `if-empty`, `installed` otherwise.
     pub status: &'static str,
 }
 
@@ -353,7 +354,108 @@ pub(crate) struct Source {
     pub(crate) name: String,
 }
 
+/// Missing directories are valid for offline pins and unpublished archives.
+fn reject_link(path: &Utf8Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            anyhow::bail!("Cannot verify symbolic links in {path}.")
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("Cannot inspect {path}")),
+    }
+}
+
+/// Protect local payloads even when a sync only deletes files. Source planning
+/// can skip a label or reuse an older version without opening its manifest.
+pub(crate) fn check_archive_label(
+    base: &Utf8Path,
+    label: &str,
+    archive: bool,
+    append: bool,
+    version: Option<&str>,
+    destinations: &[Utf8PathBuf],
+) -> Result<()> {
+    let directory = if append {
+        base.join(label)
+    } else {
+        base.to_owned()
+    };
+    if append {
+        reject_link(&directory)?;
+    }
+    if !archive {
+        if append {
+            reject_link(&base.join(format!("{label}-empty")))?;
+        }
+        return Ok(());
+    }
+    if let Some(version) = version {
+        reject_link(&directory.join(version))?;
+        reject_link(&directory.join(format!("{version}-empty")))?;
+    }
+    // Only inspect links immediately under the selected producer label.
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("Cannot list {directory}")),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // Version links can differ in case on case-insensitive filesystems.
+        let lower = name.to_ascii_lowercase();
+        let version = lower.strip_suffix("-empty").unwrap_or(&lower);
+        if check_version(version).is_ok() {
+            let path = directory.join(name);
+            check_destinations(None, destinations, std::slice::from_ref(&path))
+                .with_context(|| format!("Cannot verify symbolic links in {path}."))?;
+            let mut traversed = Vec::new();
+            link_directories(&path, &mut traversed, 0)?;
+            if traversed.is_empty() {
+                continue;
+            }
+            for destination in destinations {
+                let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
+                    destination.as_std_path(),
+                    true,
+                )?)?;
+                let key = crate::path_safety::portable_path_key(&resolved);
+                anyhow::ensure!(
+                    !traversed.iter().any(|dir| dir.starts_with(&key)),
+                    "Cannot preserve symbolic links in {path} when updating {destination}."
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Source {
+    /// Check the selected payload roots before any destination changes.
+    pub(crate) fn check_archive_labels(
+        &self,
+        labels: &[String],
+        version: &str,
+        destinations: &[Utf8PathBuf],
+    ) -> Result<()> {
+        if let Kind::Local {
+            base,
+            archive,
+            append,
+        } = &self.kind
+        {
+            for label in labels {
+                check_archive_label(base, label, *archive, *append, Some(version), destinations)?;
+            }
+        }
+        Ok(())
+    }
+
     fn metadata_like(&self) -> bool {
         matches!(self.kind, Kind::Metadata | Kind::Project { .. })
     }
@@ -760,6 +862,13 @@ fn link_directories(
     Ok(())
 }
 
+/// Directories a path must traverse even though a later `..` leaves them.
+fn traversed_parents(path: &Utf8Path) -> impl Iterator<Item = &Utf8Path> {
+    path.ancestors()
+        .filter(|step| step.ends_with(".."))
+        .filter_map(Utf8Path::parent)
+}
+
 /// Rejects destinations that are files or links, contain the project root,
 /// fall inside project metadata, overlap one another or overlap
 /// `protected` source paths (projr `.restore_build_check_paths` and the
@@ -771,6 +880,7 @@ pub(crate) fn check_destinations(
 ) -> Result<()> {
     let overlaps = |a: &std::path::Path, b: &std::path::Path| a.starts_with(b) || b.starts_with(a);
     let mut identities = Vec::new();
+    let mut parents = Vec::new();
     for path in paths {
         if let Ok(metadata) = fs::symlink_metadata(path) {
             anyhow::ensure!(
@@ -779,6 +889,13 @@ pub(crate) fn check_destinations(
             );
         }
         identities.push(crate::path_safety::resolve_path(path.as_std_path(), true)?);
+        // Stage::beside creates missing parents even when a later .. backs out.
+        for parent in traversed_parents(path) {
+            if !parent.try_exists()? {
+                let resolved = crate::path_safety::resolve_path(parent.as_std_path(), true)?;
+                parents.push((path, Utf8PathBuf::try_from(resolved)?));
+            }
+        }
     }
     if let Some(root) = root {
         let root =
@@ -814,20 +931,12 @@ pub(crate) fn check_destinations(
                 !root.starts_with(&identity) && !protected(&identity),
                 "Overlapping or protected restore directory: {path}"
             );
-            // Stage::beside creates missing parents even when a later .. backs out.
-            for step in path.ancestors().filter(|step| step.ends_with("..")) {
-                let parent = step.parent().context("Restore path has no parent")?;
-                if !parent.try_exists()? {
-                    let resolved = Utf8PathBuf::try_from(crate::path_safety::resolve_path(
-                        parent.as_std_path(),
-                        true,
-                    )?)?;
-                    anyhow::ensure!(
-                        !protected(&crate::path_safety::portable_path_key(&resolved)),
-                        "Overlapping or protected restore directory: {path}"
-                    );
-                }
-            }
+        }
+        for (path, resolved) in &parents {
+            anyhow::ensure!(
+                !protected(&crate::path_safety::portable_path_key(resolved)),
+                "Overlapping or protected restore directory: {path}"
+            );
         }
     }
     for (index, identity) in identities.iter().enumerate() {
@@ -838,13 +947,26 @@ pub(crate) fn check_destinations(
                 paths[index]
             );
         }
-        for path in protected {
-            let protected = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+    }
+    for path in protected {
+        // A clear can break the archive path without touching its final target.
+        for parent in traversed_parents(path) {
+            let required = crate::path_safety::resolve_path(parent.as_std_path(), false)?;
             anyhow::ensure!(
-                !overlaps(identity, &protected),
+                !identities.iter().any(|dest| required.starts_with(dest)),
                 "The download destination overlaps the source: {path}"
             );
         }
+        let source = crate::path_safety::resolve_path(path.as_std_path(), false)?;
+        anyhow::ensure!(
+            !identities
+                .iter()
+                .any(|identity| overlaps(identity, &source))
+                && !parents
+                    .iter()
+                    .any(|(_, parent)| parent.as_std_path().starts_with(&source)),
+            "The download destination overlaps the source: {path}"
+        );
     }
     Ok(())
 }
@@ -2004,17 +2126,25 @@ fn source_version(source: &Source, transfer: &Transfer<'_>) -> Result<Option<Str
 }
 
 pub(crate) fn labels_at(source: &Source, version: &str) -> Result<Vec<String>> {
+    labels_matching(source, |candidate| candidate == version)
+}
+
+/// List unique labels whose manifest rows match the caller's version policy.
+pub(crate) fn labels_matching(
+    source: &Source,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
     let mut labels: Vec<String> = Vec::new();
     let found: Vec<String> = if manifest_store::ready(&source.store)? {
         manifest_store::read_index(&source.store, None)?
             .into_iter()
-            .filter(|entry| entry.version == version)
+            .filter(|entry| include(&entry.version))
             .map(|entry| entry.label)
             .collect()
     } else {
         crate::manifest::read(&source.csv)?
             .into_iter()
-            .filter(|row| row.version == version)
+            .filter(|row| include(&row.version))
             .map(|row| row.label)
             .collect()
     };
@@ -2091,7 +2221,7 @@ fn remote_target(
             .unwrap_or_else(|| title.to_owned()),
     };
     let version = match (version, producer.root.as_deref()) {
-        (None, Some(root)) if !optional && crate::template::needs_version(&template) => {
+        (None, Some(root)) if crate::template::needs_version(&template) => {
             completed_version_file(root)?
         }
         _ => version.map(str::to_owned),
@@ -2157,6 +2287,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
     let mut protected = Vec::new();
     for source in &sources {
+        source.check_archive_labels(&labels, &version, &paths)?;
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
             Kind::Project { root, dirs } => {
@@ -2281,6 +2412,178 @@ impl<'a> ReadCredentials<'a> {
             Self::Registered(env) | Self::Default(env) => env,
         }
     }
+}
+
+/// Concrete archive chosen before reading its manifest or looking up any credentials.
+pub(crate) enum Archive {
+    /// A project-relative or absolute local archive, with its resolved base.
+    Local {
+        base: Utf8PathBuf,
+        archive: bool,
+        append: bool,
+    },
+    /// A GitHub Release and its asset naming rules.
+    Github(GithubTarget),
+}
+
+impl Archive {
+    fn open(
+        self,
+        title: &str,
+        transfer: &Transfer<'_>,
+        environment: &RunEnvironment,
+        has_metadata: bool,
+    ) -> Result<Option<Source>> {
+        match self {
+            Self::Local {
+                base,
+                archive,
+                append,
+            } => {
+                let source = local_source(format!("local:{title}"), base, archive, append);
+                Ok((manifest_store::ready(&source.store)?
+                    || !missing(&source.csv)?
+                    || has_metadata)
+                    .then_some(source))
+            }
+            Self::Github(target) => github_source(target, transfer, environment),
+        }
+    }
+
+    /// Open a manifest at the requested pin or read the advertised version for unpinned calls.
+    /// The source planner verifies a pin against manifest history before fetching.
+    pub(crate) fn read(
+        self,
+        title: &str,
+        pin: Option<&str>,
+        transfer: &Transfer<'_>,
+        environment: &RunEnvironment,
+    ) -> Result<Option<(Source, String)>> {
+        let Some(source) = self.open(title, transfer, environment, false)? else {
+            return Ok(None);
+        };
+        let version = match pin {
+            Some(version) => v_add(version),
+            None => source_version(&source, transfer)?
+                .context("No completed build recorded at this source. Supply --version.")?,
+        };
+        Ok(Some((source, version)))
+    }
+}
+
+impl Producer {
+    fn archive(
+        &self,
+        root: &Utf8Path,
+        provider: Provider,
+        title: &str,
+        view: RemoteView,
+        address: (String, Option<String>),
+        credentials: ReadCredentials<'_>,
+    ) -> Result<Archive> {
+        let (target, recorded_repository) = address;
+        match provider {
+            Provider::Local => {
+                let path = expand_home(&target);
+                let base = if path.is_absolute() {
+                    path
+                } else {
+                    self.root.as_deref().unwrap_or(root).join(path)
+                };
+                Ok(Archive::Local {
+                    base,
+                    archive: view.archive,
+                    append: view.append,
+                })
+            }
+            Provider::Github => {
+                let environment = credentials.environment();
+                let repository = match view
+                    .repo
+                    .or(recorded_repository)
+                    .or(self.repository.clone())
+                {
+                    Some(repository) => repository,
+                    None => crate::restore::repository_in(
+                        root,
+                        None,
+                        github_api(environment),
+                        environment,
+                    )?,
+                };
+                anyhow::ensure!(
+                    repository_name(&repository),
+                    "Invalid GitHub repository: {repository}"
+                );
+                let token = if matches!(credentials, ReadCredentials::Registered(_)) {
+                    let active = &self.yml["remotes"]["github"][title];
+                    crate::git::configured_token_name(active)?.map(str::to_owned)
+                } else {
+                    None
+                };
+                Ok(Archive::Github(GithubTarget {
+                    token,
+                    repository,
+                    tag: target,
+                    prefix: view.path,
+                    append: view.append,
+                    archive: view.archive,
+                    direct_tag: false,
+                }))
+            }
+        }
+    }
+}
+
+/// Resolve an active source without contacting the archive. A historical destination
+/// can supply an expansion only while its recorded address matches the registration.
+/// An optional address can stay unresolved when a skipped fetch lacks a template value.
+pub(crate) fn source_archive(
+    root: &Utf8Path,
+    provider_key: &str,
+    title: &str,
+    profile: Option<&str>,
+    credentials: ReadCredentials<'_>,
+    optional: bool,
+) -> Result<Option<Archive>> {
+    let profiles = crate::run_context::select_profiles(profile, root)?;
+    let mut producer = local_producer(root, Some(&profiles.join(",")), None)?;
+    let view = remote_view(&producer.yml, provider_key, title)
+        .with_context(|| format!("Unknown {provider_key} remote: {title}"))?;
+    let previous = producer
+        .record
+        .yml
+        .as_ref()
+        .and_then(|yml| remote_view(yml, provider_key, title));
+    let provider = if provider_key == "local" {
+        if previous.is_none_or(|old| old.path != view.path) {
+            producer.record.local.remove(title);
+        }
+        Provider::Local
+    } else {
+        if previous.is_none_or(|old| {
+            old.repo != view.repo || old.tag != view.tag || old.title != view.title
+        }) {
+            producer.record.github.remove(title);
+        }
+        Provider::Github
+    };
+    // An omitted GitHub repo follows the checkout's current origin, even when
+    // a previous build supplies the tag.
+    let Some((target, _)) = remote_target(
+        provider,
+        title,
+        Some(&view),
+        &producer,
+        producer.version.as_deref(),
+        optional,
+    )?
+    else {
+        return Ok(None);
+    };
+    producer
+        .archive(root, provider, title, view, (target, None), credentials)
+        .map(Some)
 }
 
 /// Resolves a `proj get` request without installing anything. None when no
@@ -2433,7 +2736,7 @@ pub(crate) fn resolve(
                 direct_source,
             )?,
         };
-        let Some((target, recorded_repository)) = target else {
+        let Some(target) = target else {
             continue;
         };
         let view = view.unwrap_or(RemoteView {
@@ -2441,63 +2744,17 @@ pub(crate) fn resolve(
             append: true,
             ..Default::default()
         });
-        match provider {
-            Provider::Local => {
-                let path = expand_home(&target);
-                let base = if path.is_absolute() {
-                    path
-                } else {
-                    producer.root.as_deref().unwrap_or(root).join(path)
-                };
-                let source =
-                    local_source(format!("local:{title}"), base, view.archive, view.append);
-                if manifest_store::ready(&source.store)? || !missing(&source.csv)? || has_metadata {
-                    sources.push(source);
-                }
-            }
-            Provider::Github => {
-                let repository = match view
-                    .repo
-                    .clone()
-                    .or(recorded_repository)
-                    .or(producer.repository.clone())
-                {
-                    Some(repository) => repository,
-                    None => crate::restore::repository_in(
-                        root,
-                        None,
-                        github_api(environment),
-                        environment,
-                    )?,
-                };
-                anyhow::ensure!(
-                    repository_name(&repository),
-                    "Invalid GitHub repository: {repository}"
-                );
-                let token = if matches!(credentials, ReadCredentials::Registered(_))
-                    && request.remote.is_some()
-                {
-                    let active = &producer.yml["remotes"][provider_key][&title];
-                    crate::git::configured_token_name(active)?.map(str::to_owned)
-                } else {
-                    None
-                };
-                if let Some(source) = github_source(
-                    GithubTarget {
-                        token,
-                        repository,
-                        tag: target,
-                        prefix: view.path.clone(),
-                        append: view.append,
-                        archive: view.archive,
-                        direct_tag: request.tag.is_some() && request.remote.is_none(),
-                    },
-                    transfer,
-                    environment,
-                )? {
-                    sources.push(source);
-                }
-            }
+        let policy = if request.remote.is_some() {
+            credentials
+        } else {
+            ReadCredentials::Default(environment)
+        };
+        let mut archive = producer.archive(root, provider, &title, view, target, policy)?;
+        if let Archive::Github(github) = &mut archive {
+            github.direct_tag = request.tag.is_some() && request.remote.is_none();
+        }
+        if let Some(source) = archive.open(&title, transfer, environment, has_metadata)? {
+            sources.push(source);
         }
     }
     if sources.is_empty() {

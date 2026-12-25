@@ -85,7 +85,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, protect version metadata and local archives, check source pins for if-change and stage required downloads, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -99,7 +99,7 @@ flowchart TB
   E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
-  Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
+  Q["Source: plan build.source fetches<br/>Protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Check local archives against inputs<br/>Protect archives from outputs and staging<br/>even when all inputs are present<br/>Protect parent and version link paths<br/>Check build pin, location and selection<br/>only for if-change reuse<br/>Verify needed files in private staging<br/>Apply local conflict policy"]
   I["Source: install fetched raw inputs<br/>(kept if the build later fails)<br/>Remove private downloads"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
@@ -174,9 +174,18 @@ flowchart TB
   the selected build trees and fetch destinations. It rejects input destinations
   that overlap the targets of `VERSION` or `DESCRIPTION` links or contain
   directories those links need to traverse before `..`.
-  Remote metadata is read and needed files are downloaded
-  and MD5-verified into private staging, and local edits since the last fetch
-  stop the build there. The fetched inputs are installed after the optional R
+  The planner checks raw destinations, managed outputs and the active
+  staging directory against selected local archives. It rejects overlaps,
+  missing parents that staging would create inside an archive before `..`
+  and destinations containing directories needed to reach an archive or
+  follow a version link. Exact producer pins use manifest history without
+  reading the archive's latest VERSION. Only `if-change` reuses pins. With `if-empty`,
+  an empty extraction requires another fetch. A pin requires the same source,
+  selection and local bytes. An archive pin identifies the selected build even
+  when it reuses an earlier label snapshot. Zenodo still reads metadata to
+  resolve the record and file names. Required downloads are
+  MD5-verified in private staging. Conflicts stop the build here by default.
+  The fetched inputs are installed after the optional R
   snapshot (projr `R/build.R:597`). The build removes the private downloads
   before start hooks. Cleanup failure stops the build. Installed raw inputs
   survive this and later failures because recovery excludes raw directories.
