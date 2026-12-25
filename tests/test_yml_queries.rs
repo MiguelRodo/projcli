@@ -231,3 +231,25 @@ fn checked_query_preserves_active_profile_ignore_scalars() {
     }
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
+
+#[test]
+fn targeted_ignore_checked_query_preserves_authored_values_across_layers() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  output: {path: results, ignore-git: false}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("_projr-team.yml"),
+        "directories:\n  output: {ignore-rbuild: ignore}\n",
+    )
+    .unwrap();
+    let response = query(root, &["yml", "get", "--profile", "team", "--check"], true);
+    assert_eq!(
+        response["result"]["configuration"]["directories"]["output"],
+        json!({"path":"results", "ignore-git":false, "ignore-rbuild":"ignore"})
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
