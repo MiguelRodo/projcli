@@ -215,6 +215,56 @@ fn refresh_keeps_bare_cr_in_rbuildignore() {
 }
 
 #[test]
+fn manual_remove_keeps_one_bare_cr_rbuildignore_block_across_refreshes() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, "^custom$\r").unwrap();
+    refresh(root);
+    let seeded = fs::read_to_string(&path).unwrap();
+    assert!(seeded.contains(&format!("{START}\r")));
+    assert!(seeded.ends_with(&format!("{END}\r^custom$\r")));
+
+    let output = run(root, &["ignore", "remove", "--type", "rbuild", "notes.txt"]);
+    assert!(output.status.success(), "{output:?}");
+    refresh(root);
+    let rules = fs::read_to_string(path).unwrap();
+    assert_eq!(rules.matches(START).count(), 1);
+    assert_eq!(rules.matches(END).count(), 1);
+    let (_, manual) = rules.split_once(END).unwrap();
+    assert!(manual.contains("^custom$"));
+    assert!(manual.contains(r"^!notes\.txt$"));
+}
+
+#[test]
+fn refresh_refuses_nul_in_generated_rules_before_changing_either_file() {
+    use proj::yml::{IgnoreConfig, ProjConfig, ResolvedDir};
+
+    let temp = project(Some("scratch/\r\n"));
+    let canonical = temp.path().canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&canonical).unwrap();
+    fs::write(root.join(".Rbuildignore"), "^custom$\n").unwrap();
+    let mut config = ProjConfig::default()
+        .validate_and_resolve(root, false)
+        .unwrap();
+    config.directories.insert(
+        "raw".into(),
+        ResolvedDir {
+            path: root.join("tmp\0data"),
+            ignore: IgnoreConfig::Single("all".into()),
+            safe: None,
+            hash: None,
+        },
+    );
+
+    let error = proj::ignore::update_ignores_for(root, &config).unwrap_err();
+    assert!(error.to_string().contains("NUL"), "{error}");
+    assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"scratch/\r\n");
+    assert_eq!(fs::read(root.join(".Rbuildignore")).unwrap(), b"^custom$\n");
+}
+
+#[test]
 fn refresh_refuses_nul_bytes_before_rewriting() {
     let original = "private\0\n";
     let temp = project(Some(original));
