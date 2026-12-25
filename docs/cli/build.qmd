@@ -2,10 +2,8 @@
 
 Run the analysis steps selected for your project, then save the results as configured.
 
-In development source, choose [sequential steps](../configuration.qmd#sequential-steps)
-in `_projr.yml` with `build.steps`. Use `dev.steps` to replace the whole
-sequence for a preview. Omit both for automatic discovery. Legacy
-configurations use `build.scripts` and `build.pipeline`. `proj build` is a production build: it can change
+Choose scripts with `build.scripts` or a pipeline in `_projr.yml`. Omit both
+for automatic discovery. `proj build` is a production build: it can change
 the version, replace managed results, commit and upload. Start with `proj build-dev`
 when checking an analysis. Plain R scripts use separate child processes by default;
 `config.r.session: shared` selects one shared child for those scripts only.
@@ -17,55 +15,6 @@ a patch build provides `v0.0.2` and `proj build-dev` provides `v0.0.1.1`.
 Both commands override any inherited value without changing the caller's
 environment.
 
-In development source, use [declared script groups](../configuration.qmd#selecting-a-script-source-group-candidate)
-in YAML includes and exclusions. With `directories.scripts.path: analysis`,
-`steps: ['analysis/*.py', {exclude: '@scripts/scratch.py'}]` skips the
-scratch script. An excluded directory also skips its hidden files.
-Within each analysis include, paths sort by UTF-8 bytes with `/` separators.
-Unknown script labels stop the build before hooks.
-Use `@scripts-alt` for a declared `scripts-alt` directory. An exclusion
-such as `!@scripts_alt/scratch.py` stops the build before hooks.
-
-Production selects start and end hooks at startup for `build.steps`,
-`--steps` and the ordered-project `--pipeline` shorthand.
-For example, if analysis creates `hooks/02.py`, a post hook pattern of
-`hooks/*.py` runs only files already selected at startup. Each selected
-hook must still be a regular file inside the project, with no symbolic
-links in its path, when it runs. The file contents can change. Previews
-and legacy production without an override still resolve hooks at each phase.
-
-## One-off steps
-
-In development source, `proj build` and `proj build-dev` accept `--steps`
-with a JSON array. It replaces the entire configured sequence for this
-run. Use script paths, globs, `!exclusions`, or single-key `exclude` and
-`pipeline` objects. The same [ordering rules](../configuration.qmd#sequential-steps)
-apply as in YAML. These examples use shell quoting for Bash.
-
-```bash
-proj build-dev --steps '["before.R",{"pipeline":"analysis"},"after.R"]'
-proj build-dev --steps '["*.R",{"exclude":"draft.R"}]'
-proj build-dev --steps '[]'
-```
-
-With `directories.scripts.path: analysis`, the following command selects
-each matching script except the scratch script. The same label works in
-includes and exclusions.
-
-```bash
-proj build-dev --steps '["@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"}]'
-```
-
-Outer hooks still run, even with `[]`. Selected pipelines add their hooks
-in both modes. An empty array skips analysis and leaves production
-versioning and publication available. Do not combine `--steps` with
-`--scripts` or `--pipeline`.
-
-For projects with YAML steps, `--pipeline 'model-*,analysis'` replaces the
-sequence with just those pipelines. It accepts comma-separated names and
-globs. Use `--steps '[]'` to select none. The legacy `--pipeline false`
-and `--scripts` forms require a project without YAML steps.
-
 ## Arguments & Flags
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
@@ -74,10 +23,10 @@ and `--scripts` forms require a project without YAML steps.
   the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
   Both build commands reject `--profile ""`. Use `--profile default` to
   keep only the always profiles, or omit the flag to use normal selection.
-- `--pipeline NAME|GLOB|false` in legacy projects selects pipelines in place of
+- `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
-  runs none. In a legacy preview, pipeline hooks run with this flag,
-  `dev.pipeline` or an explicit reference in `--steps`. See [Pipelines](../configuration.qmd#pipelines).
+  runs none. In a development build, pipeline hooks run only with this flag or
+  `dev.pipeline`. See [Pipelines](../configuration.qmd#pipelines).
 - `--scripts SCRIPT...` (`proj build-dev` only): Scripts in place of `dev.scripts`
   and `build.scripts`, still combined with any selected pipeline; `--scripts`
   with no value runs no inline scripts.
@@ -122,6 +71,9 @@ and `--scripts` forms require a project without YAML steps.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **renv profiles** select the child `RENV_PROFILE` for both build commands.
+  For a profile other than `default`, set `build.renv: false` in production
+  output builds. See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
@@ -204,14 +156,6 @@ their existing semantics. This change does not introduce automatic output
 redirection, recursive discovery or a new project-root policy.
 
 ## Explicit empty script lists
-
-In development source, `build.steps: []` skips the entire analysis and all
-pipeline hooks. This allows upload of existing results. `dev.steps: []`
-selects only the outer development hooks. The [shared development example](../compatibility.qmd#native-steps-comparison)
-shows which scripts run for an inherited pipeline, an explicit selection
-and an empty sequence in both projr and proj.
-
-The following combination rules apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
