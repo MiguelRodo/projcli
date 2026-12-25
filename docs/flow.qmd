@@ -15,9 +15,7 @@ active profiles and local overrides. It checks the selected scripts, hooks,
 folder paths, storage destinations and required tools. An explicit `scripts: []`
 means no analysis scripts; it does not trigger automatic discovery instead.
 
-In development source, a [one-off selection](cli/build.qmd#one-off-steps)
-replaces the sequence before preflight.
-Preflight resolves [script directory labels](configuration.qmd#selecting-a-script-source-group-candidate)
+In development source, preflight resolves [script directory labels](configuration.qmd#selecting-a-script-source-group-candidate)
 for both includes and exclusions. It merges hooks according to the active
 mode's steps. A preview override leaves production hook counts unchanged.
 
