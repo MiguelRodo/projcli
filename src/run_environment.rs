@@ -31,6 +31,8 @@ pub(crate) fn user_only(key: &str) -> bool {
 #[derive(Clone)]
 pub(crate) struct RunEnvironment {
     values: BTreeMap<OsString, OsString>,
+    /// Owned by this build. Inherited variables cannot select Git exclusions.
+    pub(crate) build_context: Option<std::path::PathBuf>,
     working_directory: Option<std::path::PathBuf>,
     rscript: Option<std::path::PathBuf>,
     runner_logs_to_stderr: bool,
@@ -46,6 +48,7 @@ impl RunEnvironment {
             values: std::env::vars_os()
                 .map(|(key, value)| (normalize_key(&key), value))
                 .collect(),
+            build_context: None,
             working_directory: None,
             rscript: None,
             runner_logs_to_stderr: false,
@@ -118,14 +121,14 @@ impl RunEnvironment {
                 }
                 let key = normalize_key(OsStr::new(&key));
                 // projr ignores empty assignments but can fill an empty override (R/env.R:155,197).
-                let quarto = key == "QUARTO_PROFILE";
-                if quarto && value.is_empty() {
+                let tool_profile = key == "QUARTO_PROFILE" || key == "RENV_PROFILE";
+                if tool_profile && value.is_empty() {
                     continue;
                 }
                 if self
                     .values
                     .get(&key)
-                    .is_none_or(|current| quarto && current.is_empty())
+                    .is_none_or(|current| tool_profile && current.is_empty())
                 {
                     self.values.insert(key, value.into());
                 }
