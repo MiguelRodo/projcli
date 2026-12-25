@@ -7336,3 +7336,16 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   heading check for all generated YAML blocks and skips each terminator.
   The fixture also covers a separately closed example. Formatting and diff
   checks are local. Runtime verification of the fix awaits CI.
+
+## Sequential YAML review, round 10 (25 December 2026)
+
+- **New guard in projcli.** [projr 0.27.0 records even an empty step list](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
+  Checkout and replay reject a hidden Pipeline block when its enclosing
+  example reaches a `----` separator followed by a release header. This
+  check precedes both pipeline selection and fallback to checkout scripts.
+- **Ponytail review.** Actions job `160014523187` on `9dd35a7` reproduced
+  the early hook running after an older release closed the example.
+  The regression in `032a57d` covers older releases with and without a
+  Pipeline section and retains the closed examples.
+- **Pending.** Local checks cover formatting and the diff. Runtime verification
+  awaits CI. This guard recognizes generated release boundaries only.

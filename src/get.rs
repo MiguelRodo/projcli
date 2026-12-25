@@ -1443,6 +1443,14 @@ impl BuildlogEntry<'_> {
         while let Some(line) = lines.next() {
             if outside(line) {
                 hidden = false;
+            } else if hidden
+                && line == "----"
+                && lines
+                    .peek()
+                    .is_some_and(|next| buildlog_version(next).is_some())
+            {
+                // A fence in an older release cannot close this release's example.
+                return true;
             } else if is_buildlog_heading(line) && lines.next_if_eq(&"```yaml").is_some() {
                 hidden |= line == heading;
                 // The YAML terminator cannot also close the enclosing example.

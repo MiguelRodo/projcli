@@ -300,12 +300,12 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
 
 fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
     use crate::pipeline::Selection;
+    anyhow::ensure!(
+        !entry.has_unfinished_example_with("**Pipeline**"),
+        "An unfinished fence hides the Pipeline section in the build log for {}.",
+        entry.version
+    );
     let Some(block) = entry.yaml_block("**Pipeline**")? else {
-        anyhow::ensure!(
-            !entry.has_unfinished_example_with("**Pipeline**"),
-            "An unfinished fence hides the Pipeline section in the build log for {}.",
-            entry.version
-        );
         return Ok(PipelineRecord::Projr(None));
     };
     let names = match block.get("name") {
