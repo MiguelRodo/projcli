@@ -4620,7 +4620,7 @@ fn replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints() {
         .as_object_mut()
         .unwrap();
     assert!(config.remove("ordered_hooks_blake3").is_some());
-    config.remove("ordered_scripts_blake3");
+    assert!(config.remove("ordered_scripts_blake3").is_some());
     fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
     fs::remove_file(f.root.join(".projr/attempts").join(name)).unwrap();
     f.git(&["add", "--", &snapshot]);

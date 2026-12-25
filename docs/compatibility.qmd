@@ -8037,3 +8037,21 @@ retry must complete in that same project.
   tests retain their original assertions.
 - **Pending.** Runtime verification of both corrections, including the added
   bracketed directory case and Windows execution, remains pending.
+
+### Replay of legacy analysis and overlapping hooks
+
+- **Same for historical projcli records.** [The earlier hook resolver](https://github.com/MiguelRodo/projcli/blob/56fbced13d417a659a8dafdae186d3e7c851d06e/src/build.rs#L2589-L2622)
+  appended `both` after resolving each list. Replay preserves those separate
+  calls for inline builds without steps or pipelines when startup evidence
+  lacks hook fingerprints. New builds keep one call per phase.
+- **New for legacy script selections.** Production and same-commit replay
+  now fingerprint the analysis sequence independently of both hook phases.
+  A shared file in the source inventory cannot conceal a dropped analysis
+  call. Older records still check all available evidence.
+- **Ponytail review round 12.** Local `test_real_git_publication` failures
+  on `76e4abec` confirmed both cases. In
+  `replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints`,
+  replay produced `xax` instead of `xxax`. In
+  `replay_rejects_a_missing_legacy_analysis_script_still_selected_as_a_hook`,
+  replay appended `xa` to the production trace despite the missing final
+  analysis call. Runtime verification of the corrections remains pending.

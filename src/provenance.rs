@@ -118,11 +118,7 @@ impl ConfigurationEvidence {
         execution: crate::build::ExecutionDirectory,
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
-        (root, ordered_scripts, hooks): (
-            &Utf8Path,
-            Option<&[Utf8PathBuf]>,
-            &crate::build::StartupHooks,
-        ),
+        (root, scripts, hooks): (&Utf8Path, &[Utf8PathBuf], &crate::build::StartupHooks),
         analysis: Option<crate::config_evidence::Fingerprint>,
         renv_profile: Option<&str>,
     ) -> Self {
@@ -145,7 +141,7 @@ impl ConfigurationEvidence {
             }
             digest.finalize().to_hex().to_string()
         };
-        let ordered_scripts_blake3 = ordered_scripts.map(sequence);
+        let ordered_scripts_blake3 = Some(sequence(scripts));
         let ordered_hooks_blake3 = Some([sequence(&hooks.pre), sequence(&hooks.post)]);
         let mut policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
@@ -332,6 +328,11 @@ impl Snapshot {
             runners,
             configuration,
         }
+    }
+
+    /// Older inline builds ran the pre, post and both lists separately.
+    pub(crate) fn lacks_hook_sequences(&self) -> bool {
+        self.configuration.ordered_hooks_blake3.is_none()
     }
 
     /// Selected renv libraries cannot yet be reconstructed in a replay checkout.

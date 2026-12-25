@@ -561,7 +561,7 @@ pub fn build_project_with_policies(
             }
         }
 
-        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &config)?;
+        let resolved_hooks = startup_hooks(project_root, &pipeline_plan, &config, false)?;
 
         if quarto_exists
             && bookdown_exists
@@ -1109,14 +1109,7 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
-                    (
-                        project_root,
-                        pipeline_plan
-                            .step_pipelines
-                            .is_some()
-                            .then_some(resolved_files.as_slice()),
-                        &resolved_hooks,
-                    ),
+                    (project_root, &resolved_files, &resolved_hooks),
                     analysis_configuration,
                     renv_profile.as_deref(),
                 ),
@@ -2577,6 +2570,7 @@ pub(crate) fn startup_hooks(
     root: &camino::Utf8Path,
     plan: &crate::pipeline::Plan,
     config: &crate::yml::ValidatedConfig,
+    legacy_replay: bool,
 ) -> anyhow::Result<StartupHooks> {
     let mut ordered_exclusions = HookExclusions::default();
     let mut resolve = |phase: &Option<Vec<String>>| -> anyhow::Result<_> {
@@ -2596,6 +2590,13 @@ pub(crate) fn startup_hooks(
         }
         Ok(matches)
     };
+    let unique = |paths: Vec<HookMatch>| {
+        let mut seen = std::collections::HashSet::new();
+        paths
+            .into_iter()
+            .filter_map(|(identity, path)| seen.insert(identity).then_some(path))
+            .collect::<Vec<_>>()
+    };
     let mut pre = Vec::new();
     let mut post = Vec::new();
     // Ordered steps and named pipelines historically recorded the combined phases.
@@ -2607,6 +2608,19 @@ pub(crate) fn startup_hooks(
         let both = resolve(&hooks.both)?;
         if !combined {
             inputs.extend(start.iter().chain(&end).chain(&both).cloned());
+            // Older inline builds deduplicated within each list before appending both.
+            if legacy_replay && plan.hooks.len() == 1 {
+                let both = unique(both);
+                let mut pre = unique(start);
+                let mut post = unique(end);
+                pre.extend_from_slice(&both);
+                post.extend(both);
+                return Ok(StartupHooks {
+                    pre,
+                    post,
+                    protected: unique(inputs),
+                });
+            }
         }
         pre.extend(start);
         pre.extend(both.iter().cloned());
@@ -2624,13 +2638,6 @@ pub(crate) fn startup_hooks(
             selected.1
         );
     }
-    let unique = |paths: Vec<HookMatch>| {
-        let mut seen = std::collections::HashSet::new();
-        paths
-            .into_iter()
-            .filter_map(|(identity, path)| seen.insert(identity).then_some(path))
-            .collect()
-    };
     Ok(StartupHooks {
         pre: unique(pre),
         post: unique(post),
