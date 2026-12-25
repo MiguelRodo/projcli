@@ -4372,7 +4372,9 @@ captured-version/restoration checks remain intact; production guards are unchang
   before returning. Build defaults and fingerprints are unchanged.
 - **Evidence and limits.** `test_yml_queries` checks omission, explicit
   `{}`, aliased `[]`, `false`, missing selectors and invalid configurations.
-  `test_config_aliases` checks the existing alias rules. Differences in short
+  `test_strict_build_config` checks all four parameter aliases across layers
+  and rejects conflicting spellings in one file. A CLI probe confirmed that
+  an empty local mapping preserves a base `seed` of 42. Differences in short
   aliases, profile selection and YAML scalar interpretation remain separate.
   This change does not verify other platforms or frontend integrations.
 

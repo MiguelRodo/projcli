@@ -1159,8 +1159,9 @@ and unrelated machine replies remain secret-free validation/query responses. Err
 never echo configuration/selector values. Reuse core per-layer aliases, merging,
 runtime validation and literal selectors; no R eval(parse) or separate YAML engine.
 In development source, a whole-parameter query returns JSON `null` when
-all selected layers omit parameters. Explicit empty mappings and sequences
-retain their types. Build defaults and fingerprints stay unchanged.
+all selected layers omit parameters. Empty mappings and sequences retain
+their types after merging. An empty mapping in a higher-priority layer
+preserves inherited mapping keys. Build defaults and fingerprints stay unchanged.
 Default query profiles preserve managed context, while configuration contents remain
 current observations. R configuration helpers support merged active views; legacy
 isolated-layer semantics require explicit existing-function callbacks. Callback
