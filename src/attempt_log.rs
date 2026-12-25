@@ -67,6 +67,9 @@ pub(crate) struct Record {
     pub(crate) started_at: String,
     pub(crate) recorded_at: String,
     pub(crate) profiles: Vec<String>,
+    /// Ordered layers retained when a child query overrides the active names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) always_profiles: Vec<String>,
     pub(crate) build_mode: String,
     pub(crate) version_after: Option<String>,
     pub(crate) version_before: String,
@@ -465,6 +468,7 @@ impl AttemptLog {
             started_at: attempt.started_at().to_owned(),
             recorded_at: timestamp(),
             profiles,
+            always_profiles: Vec::new(),
             build_mode: mode.into(),
             version_after: None,
             version_before: before,
@@ -490,6 +494,12 @@ impl AttemptLog {
             pending: None,
             later: Vec::new(),
         })
+    }
+
+    /// Preserve the original always order for explicit profile overrides during replay.
+    pub(crate) fn with_always_profiles(mut self, always: Vec<String>) -> Self {
+        self.record.always_profiles = always;
+        self
     }
 
     /// Record the destinations resolved before hooks.

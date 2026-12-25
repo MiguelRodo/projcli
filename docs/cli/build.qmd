@@ -18,7 +18,11 @@ environment.
 ## Arguments & Flags
 
 - `--major`, `--minor`, `--patch`: Specifies the version bump strategy for a production build.
-- `--profile`: An optional profile to configure execution context.
+- `--profile` overrides the default profiles and `PROJR_PROFILE`. The build
+  appends [always profiles](../configuration.qmd#choosing-profiles) and passes
+  the resulting comma-separated list to scripts and hooks as `PROJR_PROFILE`.
+  Both build commands reject `--profile ""`. Use `--profile default` to
+  keep only the always profiles, or omit the flag to use normal selection.
 - `--pipeline NAME|GLOB|false`: Pipelines to run, comma-separated, in place of
   `build.pipeline` (`proj build`) or `dev.pipeline` (`proj build-dev`); `false`
   runs none. In a development build, pipeline hooks run only with this flag or

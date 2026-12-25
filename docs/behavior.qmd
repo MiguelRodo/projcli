@@ -298,10 +298,24 @@ transport boundary over existing anyhow errors, not a second domain-error overha
 
 ## Captured run inputs (first path-contract slice)
 
-One effective profile list is selected before config/environment reads: CLI,
-nonempty PROJR_PROFILE, then the `profile` key of the local file, then of the
-base file (projr `R/profile.R:223-270`). Earlier profiles still win; local config is
-highest. Named profile files cannot set the key. QUARTO_PROFILE no longer selects
+Current source selects projr profiles before loading named layers or environment
+files. A CLI selection takes priority over nonempty `PROJR_PROFILE`, then
+`profile.projr.default`. Append `profile.projr.always` in every case and retain
+the first occurrence of each name (projr c9c7fc6d `R/profile.R:331-510`).
+Local overrides for the two fields are independent. Empty lists clear a field.
+Null inherits the base value. Empty YAML strings, including list members,
+are invalid. Both build commands reject an explicitly empty profile argument.
+For `init renv` and the initial `publish retry` Git checks, environment files
+follow the active profiles. Retry uses the saved list exactly for the send.
+Earlier profiles win and local configuration has highest priority.
+An empty environment value uses defaults. Whitespace alone overrides them
+with no selected names before `always`. The YAML profile `required` is valid
+even though environment loading excludes `_environment-required`.
+Child configuration queries keep the captured selection. Explicit child
+overrides retain the captured always list. Replay uses the recorded active list
+without adding layers from the checkout. Child overrides during replay keep
+the ordered `always_profiles` from the attempt when present.
+Named profile files cannot set `profile`. QUARTO_PROFILE no longer selects
 projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
 files before the projr profiles, as in projr. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API
@@ -592,7 +606,7 @@ deferred; existing hook ordering and failure recovery are unchanged.
 
 Production builds with enabled ordinary/CAS publication or optional Git retain
 one JSON snapshot per attempt under .projr/attempts. The snapshot records the opaque
-attempt ID, UTC times, selected profiles, logical version transition, local-release
+attempt ID, UTC times, active and always profiles, logical version transition, local-release
 completion and provider operation outcomes. It is a companion to the existing
 four-column CSV; it does not replace CSV or choose a new archive/CAS identity.
 

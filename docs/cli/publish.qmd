@@ -32,6 +32,8 @@ The build's own sends read from this copy. If the push or a send fails, the
 receipt stays, and the next production build is refused until it is resolved.
 
 `proj publish retry` resolves it. It selects the receipt for the current branch.
+Its initial Git checks load environment files for the [active profiles](../configuration.qmd#choosing-profiles),
+including `always`. The send uses the exact projr profile list saved by the build.
 Pass `--version` (with or without a leading `v`) when there are several. In order,
 it:
 
