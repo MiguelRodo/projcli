@@ -33,6 +33,12 @@ fn fixture(selection: &str) -> tempfile::TempDir {
 fn directory_references_and_globs_keep_order_filter_assets_and_use_zero_depth_double_star() {
     for (selection, expected) in [
         ("[scripts-l1]", vec!["a", "nested/b", "skip"]),
+        ("['@scripts-l1']", vec!["a", "nested/b", "skip"]),
+        (
+            "['source with spaces/*.py', '!@scripts-l1/skip.py']",
+            vec!["a"],
+        ),
+        ("['@scripts-l1', '!@scripts-l1/nested']", vec!["a", "skip"]),
         ("['source with spaces/*.py']", vec!["a", "skip"]),
         (
             "['source with spaces/**/*.py','!source with spaces/skip*']",
@@ -339,5 +345,67 @@ fn metadata_directory_names_follow_windows_case_rules() {
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("project metadata"));
         assert!(!temp.path().join("cache").exists());
+    }
+}
+
+#[test]
+fn label_globs_keep_the_directory_literal_across_steps_and_hooks() {
+    let temp = fixture("[]");
+    let root = temp.path();
+    fs::rename(root.join("source with spaces"), root.join("source [1]")).unwrap();
+    fs::create_dir(root.join("source 1")).unwrap();
+    fs::write(root.join("source 1/wrong.py"), "raise AssertionError").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        r#"
+directories:
+  scripts: {path: 'source [1]'}
+  scripts-side: {path: 'source [1]/nested'}
+  cache: {path: cache}
+build:
+  git: false
+  steps: [{pipeline: normal}]
+pipelines:
+  normal:
+    steps: ['@scripts/*.py', {exclude: '@scripts/sk*.py'}]
+dev:
+  hooks:
+    pre: ['@scripts-side/*.py', '@scripts/skip.py', '!@scripts/sk*.py']
+"#,
+    )
+    .unwrap();
+    let output = run(root, &["build-dev"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("cache/order")).unwrap(),
+        "nested/b\na\n"
+    );
+}
+
+#[test]
+fn bad_label_references_fail_before_even_the_first_hook() {
+    for selection in [
+        "scripts: ['!@scripts-missing/*.py']",
+        "steps: ['source with spaces/*.py', {exclude: '@scripts/skip.py'}]",
+        "steps: ['@scripts-l1/../outside.py']",
+        "steps: ['@scripts-l1//outside.py']",
+        "hooks: {pre: outside.py, post: ['@scripts-l1/[a].py']}",
+        "hooks: {pre: outside.py, post: ['!@scripts-missing/*.py']}",
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        fs::write(root.join("outside.py"), "open('ran', 'w').close()").unwrap();
+        let hook = if selection.starts_with("hooks:") {
+            ""
+        } else {
+            "hooks: {pre: outside.py}"
+        };
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  scripts-l1: {{path: 'source with spaces'}}\n  cache: {{path: cache}}\nbuild:\n  git: false\ndev:\n  {hook}\n  {selection}\n"
+        )).unwrap();
+        let output = run(root, &["build-dev"]);
+        assert!(!output.status.success(), "{selection} {output:?}");
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("cache/order").exists());
     }
 }

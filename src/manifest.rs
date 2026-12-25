@@ -254,19 +254,75 @@ pub fn capture_directory(
         .collect()
 }
 
+fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&str, bool)> {
+    config.directories.iter().filter_map(|(label, directory)| {
+        let cache = label.to_ascii_lowercase().starts_with("cache");
+        directory
+            .hash
+            .unwrap_or(!cache)
+            .then_some((label.as_str(), cache))
+    })
+}
+
+/// Reject private storage under any tree the build inventories or copies.
+pub(crate) fn validate_temporary_directory<'a>(
+    root: &Utf8Path,
+    config: &crate::yml::ValidatedConfig,
+    includes: &crate::directory_include::Includes,
+    is_dev: bool,
+    transfer_sources: impl Iterator<Item = &'a camino::Utf8PathBuf>,
+) -> anyhow::Result<()> {
+    let temporary = fs::canonicalize(std::env::temp_dir())
+        .context("Cannot resolve system temporary directory")?;
+    let check = |path: &Utf8Path| -> anyhow::Result<()> {
+        let directory = crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        anyhow::ensure!(
+            !temporary.starts_with(directory),
+            "System temporary directory overlaps a build source. Choose a temporary directory outside it"
+        );
+        Ok(())
+    };
+    // Includes still copy into staging during previews and output-disabled builds.
+    for source in includes.sources() {
+        check(source).with_context(|| format!("Cannot use directory include source {source}"))?;
+    }
+    if is_dev {
+        return Ok(());
+    }
+    if config.output_run.unwrap_or(true) {
+        for (label, _) in build_labels(config) {
+            check(&config.get_path(root, label)?)
+                .with_context(|| format!("Cannot use inventoried directory '{label}'"))?;
+        }
+    }
+    // Legacy local CAS uses configured content directly, without a tree plan.
+    if let Some(remotes) = &config.remotes.local {
+        for target in &config.dest {
+            let remote = remotes
+                .get(target)
+                .context("Validated publication target disappeared")?;
+            for label in &remote.content {
+                check(&config.get_path(root, label)?)?;
+            }
+        }
+    }
+    for path in transfer_sources {
+        check(path)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn capture_build(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
     version: &str,
     pre: bool,
 ) -> anyhow::Result<Vec<ManifestRow>> {
-    let mut labels: Vec<_> = config.directories.iter().collect();
+    let mut labels: Vec<_> = build_labels(config).collect();
     labels.sort_by_key(|(label, _)| *label);
     let mut rows = Vec::new();
-    for (label, directory) in labels {
-        let lower = label.to_ascii_lowercase();
-        let cache = lower.starts_with("cache");
-        if (lower.starts_with("raw") || cache) != pre || !directory.hash.unwrap_or(!cache) {
+    for (label, cache) in labels {
+        if (label.to_ascii_lowercase().starts_with("raw") || cache) != pre {
             continue;
         }
         rows.extend(capture_directory(

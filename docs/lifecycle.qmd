@@ -32,6 +32,14 @@ An **output build** means the production `proj build` path. A **preview** means
 `proj build-dev`. Clearing here means final-output clearing, not arbitrary
 deletion of project files or preparation of a fresh cache.
 
+In development source, [`proj restore`](cli/get.qmd) runs separately from
+these build stages. It keeps displaced inputs until it finishes recording
+recovered snapshots and writing any missing `VERSION` and synchronized
+`DESCRIPTION`. A failure during those writes rolls back the inputs and
+affected metadata while leaving unrelated manifest entries in place.
+This includes errors inspecting provisional indexes or verifying existing
+snapshot lists. Only a successful metadata write releases the originals.
+
 ## The three stages
 
 ```{mermaid}
@@ -88,7 +96,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active steps,<br/>resolve script labels,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>and plan build.source fetches<br/>(verified private staging; local<br/>edits stop the build)"]
@@ -123,6 +131,12 @@ flowchart TB
   version throughout the run and leaves the subsequent dev1 only on success.
 - Validate declared paths, ordered source groups/globs, script/hook exclusions, supported renderer plans,
   dependencies and explicitly enabled Git actions before controlled build writes.
+  Development source expands [sequential steps](configuration.qmd#sequential-steps)
+  before hooks. Each pipeline runs at its first reference. Outer hooks precede
+  selected pipeline hooks once per identical entry per phase. A preview inheriting
+  production steps skips pipeline hooks. Preview-only steps leave production
+  hook lists unchanged. Resolve declared script labels in includes and
+  exclusions before running hooks.
   Probes can have their own effects: this is not a blanket read-only/environment
   sanitization guarantee.
   The malformed-exclusion correction is included in preview.3;
@@ -214,10 +228,14 @@ rejects such lists before clearing. With no script list and no selected
 pipeline, a Quarto or Bookdown project renders even without top-level
 scripts and follows the analysis branch.
 
-For upload-only builds in development source, set `build.scripts: []`
+For upload-only builds in development source, set `build.steps: []`.
+With legacy configuration, set `build.scripts: []`
 and run `proj build --pipeline false`.
 This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.
+
+In development source, replay also skips clearing and copying generated
+outputs when analysis is empty. End hooks can read tracked results.
 
 On preview.6, use `build.scripts: []` explicitly because empty discovery
 can still clear results or promote old staged files.
@@ -458,15 +476,19 @@ capture, choose sealing points or complete the unfinished build-record work.
 
 CSV capture is released in preview.3. Released diagrams above
 retain their status. Production with output_run enabled adds these points without
-changing clear/analysis adjacency; preview skips CSV capture.
+changing clear/analysis adjacency. Previews and builds with output disabled
+skip CSV capture but still check the temporary directory against their include
+sources before hooks. These modes copy raw inputs and staged managed sources
+into staged results.
 
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
 %%| fig-cap: "Current source: production CSV capture within managed recovery."
-%%| fig-alt: "Validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
+%%| fig-alt: "Check temporary storage and validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  A["Validate existing CSV history"] --> B["Start hooks and preparation"]
+  T["Check system temporary directory<br/>against planned include sources,<br/>inventory, promotion and CAS/Xet"] --> A["Validate existing CSV history"]
+  A --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
   D --> E["Restore renderer and native state<br/>Promote selected output/docs"]

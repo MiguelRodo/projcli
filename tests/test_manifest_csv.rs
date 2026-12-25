@@ -6,7 +6,11 @@ fn path(path: &Path) -> &Utf8Path {
     Utf8Path::from_path(path).unwrap()
 }
 fn invoke(root: &Path, mode: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_proj"))
+    command(root, mode).output().unwrap()
+}
+fn command(root: &Path, mode: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proj"));
+    command
         .args([mode, "--non-interactive", "--project"])
         .arg(root)
         .current_dir(root)
@@ -14,9 +18,8 @@ fn invoke(root: &Path, mode: &str) -> std::process::Output {
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
         .env_remove("QUARTO_PROFILE")
-        .env_remove("PROJR_CLEAR_OUTPUT")
-        .output()
-        .unwrap()
+        .env_remove("PROJR_CLEAR_OUTPUT");
+    command
 }
 fn fixture(root: &Path, extra: &str) {
     fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
@@ -189,6 +192,207 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
         &cache.into_iter().cloned().collect::<Vec<_>>(),
         "v1.2.4",
     );
+}
+
+#[test]
+fn private_build_files_cannot_enter_an_inventory() {
+    for (location, label, include) in [
+        ("input", "raw", false),
+        ("input/scratch", "raw", false),
+        ("released/scratch", "output", false),
+        ("input", "raw", true),
+        ("input/scratch", "raw", true),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let physical_root = temporary.path().canonicalize().unwrap();
+        let root = physical_root.as_path();
+        fixture(root, "  hooks: {pre: [start.py]}\n");
+        if include {
+            fs::write(
+                root.join("_projr.yml"),
+                r#"directories:
+  raw: {path: input, hash: false}
+  output: {path: released, hash: false, include: raw}
+  output-next: {path: downstream, include: output}
+build: {scripts: [], git: false, hooks: {pre: [start.py]}}
+"#,
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("start.py"),
+            "from pathlib import Path\nPath('ran').touch()\n",
+        )
+        .unwrap();
+        let scratch = root.join(location);
+        fs::create_dir_all(&scratch).unwrap();
+        let mut build = command(root, "build");
+        build
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch);
+        let output = build.output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(error.contains("temporary directory overlaps"), "{error}");
+        if include {
+            assert!(error.contains("directory include source"), "{error}");
+        } else {
+            assert!(
+                error.contains(&format!("inventoried directory '{label}'")),
+                "{error}"
+            );
+        }
+        assert!(!root.join("ran").exists());
+        assert!(!root.join(".projr/manifests").exists());
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-4\n");
+        assert_eq!(fs::read(root.join("input/a.csv")).unwrap(), b"abc");
+        assert_eq!(
+            fs::read(root.join("released/result.csv")).unwrap(),
+            b"hello"
+        );
+    }
+}
+
+#[test]
+fn staged_includes_check_only_the_selected_sources_before_private_writes() {
+    for (mode, version) in [("build", "v1.2.4"), ("build-dev", "v1.2.3-4")] {
+        for label in ["raw", "output-data", "docs"] {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().canonicalize().unwrap();
+            fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
+            fs::write(root.join("_projr.yml"), format!(
+                "directories:\n  {label}: {{path: input}}\n  output: {{path: final, include: {label}}}\nbuild: {{scripts: [], git: false, output_run: false}}\ndev: {{scripts: []}}\n"
+            )).unwrap();
+            let stage = root.join(".projr").join(version);
+            let source = if label == "raw" {
+                root.join("input")
+            } else {
+                stage.join(label)
+            };
+            let scratch = source.join("work");
+            fs::create_dir_all(&scratch).unwrap();
+            fs::write(source.join("sample"), b"ordinary").unwrap();
+            let run = |temp: &Path| {
+                command(&root, mode)
+                    .env("TMPDIR", temp)
+                    .env("TMP", temp)
+                    .env("TEMP", temp)
+                    .output()
+                    .unwrap()
+            };
+            let rejected = run(&scratch);
+            let error = String::from_utf8_lossy(&rejected.stderr);
+            assert!(!rejected.status.success());
+            assert!(error.contains("directory include source"), "{error}");
+            let dest = stage.join("output").join(label);
+            assert!(!dest.exists());
+            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3-4\n");
+            let sibling = root.join("scratch");
+            fs::create_dir(&sibling).unwrap();
+            success(run(&sibling));
+            assert_eq!(fs::read(dest.join("sample")).unwrap(), b"ordinary");
+            assert!(!root.join("final").exists());
+        }
+    }
+}
+
+#[test]
+fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
+    for (location, content, blocked) in [
+        (".projr/v1.2.4/output", None, true),
+        (".projr/v1.2.4/output/nested", None, true),
+        ("input", Some("true"), true),
+        ("input/nested", Some("[raw]"), true),
+        ("input", Some("[raw-other]"), false),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap().join("project");
+        let scratch = root.join(location);
+        fs::create_dir_all(&scratch).unwrap();
+        fs::create_dir_all(root.join("input")).unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        fs::write(root.join("input/value.txt"), b"ordinary").unwrap();
+        fs::write(root.join("VERSION"), b"v1.2.3\n").unwrap();
+        fs::write(
+            root.join("analysis.py"),
+            "from pathlib import Path\nPath('ran').touch()\n",
+        )
+        .unwrap();
+        let mut config = String::from(
+            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n",
+        );
+        if let Some(content) = content {
+            config.push_str(&format!("  dest: {{snapshots: {{}}}}\nremotes:\n  local:\n    snapshots: {{path: ../store, structure: cas, manifest: remote, content: {content}}}\n"));
+        }
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        let output = command(&root, "build")
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .output()
+            .unwrap();
+        if blocked {
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success());
+            assert!(error.contains("temporary directory overlaps"), "{error}");
+            assert!(!root.join("ran").exists());
+            assert!(!root.join("results").exists());
+            assert!(!root.join("../store").exists());
+            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+        } else {
+            success(output);
+            assert!(root.join("ran").exists());
+        }
+    }
+}
+
+#[test]
+fn temporary_directory_check_allows_unselected_inputs_and_siblings() {
+    for mode in ["build-dev", "disabled", "unhashed", "sibling"] {
+        let temporary = tempfile::tempdir().unwrap();
+        let physical_root = temporary.path().canonicalize().unwrap();
+        let root = physical_root.as_path();
+        fixture(
+            root,
+            if mode == "disabled" {
+                "  output_run: false\n"
+            } else {
+                ""
+            },
+        );
+        let scratch = root.join(if mode == "sibling" {
+            "input-other"
+        } else {
+            "input"
+        });
+        fs::create_dir_all(&scratch).unwrap();
+        if mode == "unhashed" {
+            let file = root.join("_projr.yml");
+            let config = fs::read_to_string(&file)
+                .unwrap()
+                .replace("path: input", "path: input, hash: false");
+            fs::write(file, config).unwrap();
+        }
+        let action = if mode == "build-dev" { mode } else { "build" };
+        success(
+            command(root, action)
+                .env("TMPDIR", &scratch)
+                .env("TEMP", &scratch)
+                .env("TMP", &scratch)
+                .output()
+                .unwrap(),
+        );
+        if mode == "sibling" {
+            let rows = proj::manifest_store::read_project(path(root)).unwrap();
+            let raw: Vec<_> = rows
+                .iter()
+                .filter(|row| row.label == "raw")
+                .map(|row| row.r#fn.as_str())
+                .collect();
+            assert_eq!(raw, ["a.csv"]);
+        }
+    }
 }
 
 #[test]

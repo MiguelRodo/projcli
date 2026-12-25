@@ -56,7 +56,16 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
-- Named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
+- Development source supports [sequential YAML steps](configuration.qmd#sequential-steps)
+  from projr 0.27.0. A preview inherits `build.steps` without pipeline hooks
+  unless `dev.steps` replaces the whole selection. Explicit pipeline references
+  add their hooks after outer hooks, once per identical entry per phase. Each pipeline
+  expands once in place. Each list retains repeated literal scripts, shares
+  glob matches across references and applies its own exclusions. Production
+  startup evidence binds `build.steps` when present. Only steps active in
+  the selected mode trigger this hook merge. Legacy selectors cannot
+  be mixed with steps. Parallel groups and stages remain unsupported.
+- Legacy named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
 - Production builds check archive versions before any hook or rendering, as in projr (`build.restrictions.not_behind_remote`, default on, names or `<type>:<title>` only; `rule` defaults to `base_version_not_behind`, with `target_version_not_behind` as the override). The proposed version must be newer than each checked archive's completed project version and, under the base rule, the last completed local version must not be behind it. Lookups are read-only; a populated archive without a readable version stops the build. The December 2026 review retained this default. Base and recorded-destination lookups search the full bounded history, including releases outside the 100-entry display window. With no eligible attempt, the base comes from the projr BUILDLOG, then a release VERSION.
 - Remotes follow projr 0.9 (user decision, MiguelRodo/issues#910): archives are defined only under `remotes.<type>.<title>` and selected by `build.dest` (a name, a list or a mapping with per-archive `content`/`cue`/`inspect`/`strategy`); `<type>:<title>` disambiguates a title used by both types. Inline `build.local`/`build.github` archives are rejected. GitHub remotes accept `repo`, `tag` and `branch`; missing Releases are created before hooks with a pending note that a successful publication replaces, and are kept (possibly empty) if the build fails. Destination names/paths and release names accept `@version`, `@branch` and `@uuid`, resolved once before hooks and recorded, including GitHub owner/repo (approved), in the attempt record.
@@ -249,7 +258,8 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits. The project must
+be inside the selected Git worktree at preflight and staging. No-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -560,7 +570,14 @@ The production inventory uses projr 0.6+'s directory manifest store
 the earlier projcli root manifest.csv; a projr-written root manifest.csv is
 imported once and left unchanged. It is independent of CAS. Preserve the
 four-column row semantics (label, fn, version, MD5 hash) and production
-pre/post/history semantics. This does not decide attempt identity, sealing, retention,
+pre/post/history semantics. Before creating the private run context or recovery
+backup, every build checks the physical sources selected by its output include
+plan. The system temporary directory cannot be at or below those sources.
+Previews and builds with output disabled use staged managed outputs and docs
+and configured raw inputs. Production also checks sources selected for
+inventory, staged output promotion or CAS/Xet publication. Include and publication sources can participate even
+when hashing is disabled. Temporary files from
+other sources still count as ordinary data. This does not decide attempt identity, sealing, retention,
 remote-only discovery or Git policy. The local candidate and bounded deviations
 are in [storage design](storage-design.qmd#compatible-csv-inventory).
 CAS is an additional remote structure alongside latest and ordinary archive,
@@ -594,9 +611,13 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes only reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
-existing whole-repository staging scope. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging.
+The build also excludes its exact temporary child context from whole-repository
+staging, including when the temporary directory is beside a nested project.
+Unix builds also exclude paths with the same generated filename, device and
+inode, including a second mount of the temporary directory. Other platforms
+compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -1158,6 +1179,9 @@ New yml get/parameter operations explicitly return selected data; existing yml r
 and unrelated machine replies remain secret-free validation/query responses. Errors
 never echo configuration/selector values. Reuse core per-layer aliases, merging,
 runtime validation and literal selectors; no R eval(parse) or separate YAML engine.
+In development source, a whole-parameter query returns JSON `null` when
+all selected layers omit parameters. Explicit empty mappings and sequences
+retain their types. Build defaults and fingerprints stay unchanged.
 Default query profiles preserve managed context, while configuration contents remain
 current observations. R configuration helpers support merged active views; legacy
 isolated-layer semantics require explicit existing-function callbacks. Callback
@@ -1265,6 +1289,12 @@ duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;
 Unmatched includes fail. Discovery skips declared cache/output/docs and framework
 metadata, rejects symbolic links, and does not use shell expansion. Preview prints
 the resolved order. Existing explicit empty selection remains empty.
+
+In development source, scripts, steps and hooks resolve `@scripts/` and
+`@scripts-<name>/` against declared source groups before matching includes
+or exclusions. Unknown script labels fail preflight even in exclusion-only
+lists. Directory roots stay literal and inside the project. Existing
+discovery and per-list ordering rules apply.
 
 Independent documents below scripts-l1 go to the one docs destination's l1
 subfolder, retaining nested paths and renderer sidecars. Bare scripts retains
@@ -1395,6 +1425,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   be moved back is kept and its path reported. A destination that changes during
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
+- In development source, restore retains displaced files until it records
+  recovered snapshots and finishes any required VERSION and DESCRIPTION
+  writes. A metadata error triggers rollback of the metadata and all changed
+  labels. Manifest rollback targets the affected indexes, newly created
+  file lists and any changes to FORMAT or .gitattributes. Existing directories
+  and unrelated files stay in place, including during legacy import.
+  Index inspection errors stop import. The writer reuses an existing
+  immutable list only when its bytes match the encoded snapshot.
+  Recovery folders request mode 0700 on Unix.
+  Cleanup runs separately after installation. A cleanup failure leaves
+  the completed install in place and warns about the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
@@ -1567,10 +1608,16 @@ selected together. A top-level `proj reproduce` verifies the recorded release's 
 inputs, executes its local scripts, hooks and standalone Quarto or R Markdown
 documents in a detached clone using
 the selected build version, promotes outputs and compares their file bytes.
+When the analysis plan is empty, replay skips output clearing and promotion.
+End hooks still run with the tracked results available.
 When production would update an existing citation file, replay stops before
 the start hooks. The caller's source tree and publication destinations remain separate from the
 replay. Projr-only histories use the dated BUILDLOG header and its recorded
-profiles. When a later pre-build logs the release, replay selects the older
+profiles. For these histories, development source refuses execution when the
+checkout uses ordered steps or the BUILDLOG Pipeline block records non-null
+`steps`, including `[]`. Release headings inside fenced examples cannot select
+a version or split an entry. Checkout without execution remains available.
+When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
 Replay captures the output baseline before running hooks. A matching local or
 GitHub archive manifest can provide an output file list whose snapshot identity

@@ -111,7 +111,7 @@ pub(crate) struct Target {
     project_metadata: Utf8PathBuf,
     metadata: Vec<Utf8PathBuf>,
     history: Vec<Utf8PathBuf>,
-    labels: Vec<(String, Utf8PathBuf)>,
+    pub(crate) labels: Vec<(String, Utf8PathBuf)>,
     style: Style,
     format: Format,
 }
