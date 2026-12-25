@@ -861,6 +861,66 @@ fn hostile_inherited_git_routing_cannot_modify_another_temporary_repository() {
 }
 
 #[test]
+fn committing_build_refuses_temporary_storage_in_a_script_group_before_hooks() {
+    let f = Fixture::new(false);
+    let scripts = f.root.join("analysis");
+    fs::create_dir(&scripts).unwrap();
+    fs::write(
+        scripts.join("start.py"),
+        "from pathlib import Path\nPath('../hook-ran').touch()\n",
+    )
+    .unwrap();
+    let base = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&base)
+        .unwrap()
+        .replace("directories:", "directories:\n  scripts: {path: analysis}")
+        .replace(
+            "scripts: [analysis.py]",
+            "scripts: []\n  hooks: {pre: [analysis/start.py]}",
+        );
+    fs::write(base, config).unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "declare a visible script group"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let marker = f.root.parent().unwrap().join("hook-ran");
+    let build = |scratch: &Path| {
+        f.command(env!("CARGO_BIN_EXE_proj"))
+            .args([
+                "build",
+                "--non-interactive",
+                "--description",
+                "script group",
+            ])
+            .env("TMPDIR", scratch)
+            .env("TEMP", scratch)
+            .env("TMP", scratch)
+            .output()
+            .unwrap()
+    };
+
+    let refused = build(&scripts);
+    assert!(!refused.status.success());
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains("temporary directory overlaps"), "{error}");
+    assert!(!marker.exists());
+    assert_eq!(f.text(&["rev-parse", "HEAD"]), head);
+    assert!(f.git(&["diff", "--cached", "--name-only"]).is_empty());
+    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
+
+    let sibling = f.root.parent().unwrap().join("scratch");
+    fs::create_dir(&sibling).unwrap();
+    let allowed = build(&sibling);
+    assert!(
+        allowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert!(marker.exists());
+    assert_ne!(f.text(&["rev-parse", "HEAD"]), head);
+    assert_eq!(f.text(&["ls-files", "--", "analysis"]), "analysis/start.py");
+}
+
+#[test]
 fn successful_git_build_never_commits_live_writer_claim() {
     let fixture = Fixture::new(false);
     let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
@@ -4006,15 +4066,56 @@ fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_proj
 #[cfg(unix)]
 #[test]
 fn a_retry_resends_the_frozen_code_archive() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
     let delivery = fixture.with_local_content("[output, code]");
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_frozen_code_retry(&fixture, &delivery);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retry_resends_the_frozen_code_archive_when_automatic_cas_skips_scripts() {
+    let fixture = Fixture::new(true);
+    let parent = fixture.root.parent().unwrap().canonicalize().unwrap();
+    let delivery = parent.join("delivery");
+    fs::create_dir(&delivery).unwrap();
+    fs::create_dir(fixture.root.join("analysis")).unwrap();
+    fixture.git(&["mv", "analysis.py", "analysis/analysis.py"]);
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        r#"directories:
+  scripts: {path: analysis}
+build:
+  scripts: []
+  git: {commit: true, push: true}
+  restrictions: {not_behind: false}
+  dest: [delivery, store]
+remotes:
+  local:
+    delivery: {path: ../delivery, content: [code]}
+    store: {path: ../store, structure: cas}
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "select automatic CAS with only scripts"]);
+    assert_frozen_code_retry(&fixture, &delivery);
+    assert!(!parent.join("store").exists());
+}
+
+#[cfg(unix)]
+fn assert_frozen_code_retry(fixture: &Fixture, delivery: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o555)).unwrap();
     let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(delivery, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
-    let expected = code_archive(&fixture, &build);
+    assert_eq!(
+        fixture.git_at(&fixture.upstream, &["rev-parse", TARGET]),
+        format!("{build}\n").as_bytes(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let expected = code_archive(fixture, &build);
     let pending = fixture.pending_publication();
     let payload = fixture
         .root
