@@ -153,6 +153,7 @@ pub(crate) fn update_ignores_for_generated(
             };
 
             if let Some(path_str) = path_str_opt {
+                validate_directory(camino::Utf8Path::new(&path_str))?;
                 let path_str = if cfg!(windows) {
                     path_str.replace('\\', "/")
                 } else {
@@ -326,11 +327,58 @@ fn git_literal(value: &str) -> String {
     escaped
 }
 
-/// Recover concrete local paths only from our managed directory rules. Re-escaping
-/// must reproduce the rule exactly, so a wildcard can never become a directory.
+/// Keep a relative directory name on one line in both managed ignore files.
+pub(crate) fn validate_directory(relative: &camino::Utf8Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !relative.as_str().contains(['\r', '\n', '\0']),
+        "Invalid line break or NUL in ignore directory"
+    );
+    Ok(())
+}
+
+// Only walk the components of a selected, recognised projr template. Never
+// follow a link, expand a user glob or descend into an archive's contents.
+fn inherited_directories(
+    root: &camino::Utf8Path,
+    template: &str,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let mut parents = vec![root.to_owned()];
+    for part in template.split('/') {
+        let matcher = crate::template::archive_pattern(part)
+            .map(|(pattern, _)| regex::Regex::new(&pattern))
+            .transpose()?;
+        let mut children = Vec::new();
+        for parent in parents {
+            if let Some(matcher) = &matcher {
+                for entry in fs::read_dir(&parent)? {
+                    let entry = entry?;
+                    if let Some(name) = entry.file_name().to_str()
+                        && matcher.is_match(name)
+                        && entry.file_type()?.is_dir()
+                    {
+                        children.push(parent.join(name));
+                    }
+                }
+            } else {
+                let child = parent.join(part);
+                match fs::symlink_metadata(&child) {
+                    Ok(metadata) if metadata.is_dir() => children.push(child),
+                    Ok(_) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        parents = children;
+    }
+    Ok(parents)
+}
+
+/// Keep concrete managed directory rules and narrow exact projr template
+/// rules to existing directories. Never copy wildcards from the ignore file.
 pub(crate) fn prior_archives(
     root: &camino::Utf8Path,
-    patterns: &regex::RegexSet,
+    templates: &[String],
 ) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
     let path = root.join(".gitignore");
     if !path.try_exists()? {
@@ -341,8 +389,19 @@ pub(crate) fn prior_archives(
     let Some((start, end)) = managed_block(&lines, &path)? else {
         return Ok(Vec::new());
     };
+    let rules = &lines[start + 1..end];
     let mut paths = Vec::new();
-    for line in &lines[start + 1..end] {
+    let mut patterns = Vec::new();
+    for template in templates {
+        if let Some((pattern, git)) = crate::template::archive_pattern(template) {
+            if rules.contains(&git) {
+                paths.extend(inherited_directories(root, template)?);
+            }
+            patterns.push(pattern);
+        }
+    }
+    let patterns = regex::RegexSet::new(patterns)?;
+    for line in rules {
         let Some(rule) = line.strip_suffix("/**") else {
             continue;
         };

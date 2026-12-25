@@ -239,12 +239,30 @@ claim one.
   then regenerates the applicable Git and R rules. Self-review identified
   that snapshot paths and `@branching` must stay literal. Git rules must
   round-trip with literal escaping. The match does not establish who created
-  a rule or infer missing, wildcard or deselected rules. Each distinct
+  a rule or infer missing or deselected rules. Each distinct
   retained directory adds a rule, including previous UUIDs.
   `rotating_local_archives_keep_both_releases_ignored_without_hiding_siblings`
   checks two commits, branch changes, escaped literals, sibling inclusion
   and R rules. `prior_archive_patterns_require_literal_text_and_complete_tokens`
   checks matching boundaries. Both await CI. Native R execution is unverified.
+- **Round 6, same newline restriction and additional safeguards.** CI run
+  1079 reproduced both `empty_local_destinations_cannot_` failures and both
+  `inherited_projr_` failures from `85472cb6` in
+  `tests/test_real_git_publication.rs`. Empty destinations could hide attempt
+  records or introduce a second Git rule. Selected local ignore paths now
+  use the existing project control guard before hooks. Directory rules
+  reject CR and LF as in [projr dir-ignore.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L179-L182).
+- **Different on migration.** A second build committed previous archive
+  files after replacing concrete Git rules with projr's version or UUID
+  pattern. The reader now recognises only the exact managed Git spelling
+  [projr generates for selected local paths](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L503-L531).
+  It follows the active template one directory level per component and
+  writes concrete Git and applicable R rules for matching directories.
+  Self-review kept the broader Git glob out of filesystem matching and
+  added the sibling check with `git check-ignore --no-index`. Matching
+  directories may be unrelated to a build. Links, arbitrary globs,
+  R-only rules and missing history supply no paths. The corrected cases
+  await CI. The fixtures substitute pinned rules without running R.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

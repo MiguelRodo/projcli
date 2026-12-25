@@ -436,11 +436,19 @@ expanded.
 For local archives inside the project, a production build writes concrete
 directory rules to the managed Git block and the R build block when applicable.
 For example, `store/@version` keeps `store/v1.2.4/**` alongside
-`store/v1.2.5/**` on the next build. A matching earlier concrete rule must
-still exist in the managed Git block. The build does not scan the store or
-recover missing rules from history. It does not ignore every sibling under
-`store/`. If you change or deselect the template, protect any old archives
-you want to keep excluded with manual rules outside the managed block.
+`store/v1.2.5/**` on the next build. The managed Git block must contain
+either the earlier concrete rule or the exact projr 0.27.0 Git pattern for
+the selected template. For example, when the block contains
+`/store/v[0-9]*/**`, projcli checks existing directory names under `store`.
+It retains `v1.2.4` and leaves `v1notes` visible. It skips links and does not
+read archive contents to make that decision. A matching name alone cannot
+prove that a directory is an archive.
+
+Missing rules and arbitrary globs do not supply prior paths. If you change
+or deselect the template, protect old archives with manual rules outside
+the managed block. Selected destinations inside the project must avoid
+protected paths such as `.projr` and line breaks, even for an empty send.
+Use a quoted YAML path or the `|-` block style to avoid a trailing newline.
 
 A single production build can also send to the title `archive` without listing
 it under `build.dest`: `proj build --archive-local` or `--archive-github`

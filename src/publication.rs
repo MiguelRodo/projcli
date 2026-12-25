@@ -239,7 +239,7 @@ pub(crate) fn ignore_paths(
     templates: &crate::template::Templates,
 ) -> anyhow::Result<Vec<Utf8PathBuf>> {
     let mut paths = Vec::new();
-    let mut patterns = Vec::new();
+    let mut archive_templates = Vec::new();
     for (_, definition) in selected.local.iter().flatten() {
         let path = definition.get("path").and_then(Value::as_str);
         let (expanded, base) = local_base(root, path, templates)?;
@@ -248,17 +248,11 @@ pub(crate) fn ignore_paths(
             && base.starts_with(root)
             && let Ok(relative) = identity(&root.join(path))?.strip_prefix(root)
         {
-            let template = relative.iter().collect::<Vec<_>>().join("/");
-            patterns.extend(crate::template::archive_pattern(&template));
+            archive_templates.push(relative.iter().collect::<Vec<_>>().join("/"));
         }
         paths.push(base);
     }
-    if !patterns.is_empty() {
-        paths.extend(crate::ignore::prior_archives(
-            root,
-            &regex::RegexSet::new(patterns)?,
-        )?);
-    }
+
     let legacy = config
         .remotes
         .local
@@ -275,10 +269,16 @@ pub(crate) fn ignore_paths(
     {
         paths.push(identity(&root.join(path))?);
     }
-    anyhow::ensure!(
-        !paths.iter().any(|path| path == root),
-        "Cannot ignore the project root as a local destination"
-    );
+    if !archive_templates.is_empty() {
+        paths.extend(crate::ignore::prior_archives(root, &archive_templates)?);
+    }
+    for path in &paths {
+        if let Ok(relative) = path.strip_prefix(root) {
+            crate::ignore::validate_directory(relative)?;
+            crate::cas_tree::project_target(root, path, false)
+                .context("Local ignore path overlaps protected project state")?;
+        }
+    }
     Ok(paths)
 }
 
