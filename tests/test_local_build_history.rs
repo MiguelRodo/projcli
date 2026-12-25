@@ -732,7 +732,7 @@ fn get_local_reads_manifest_verified_literal_producer_input() {
     let literal = root.join("@version/raw-data");
     fs::create_dir_all(&literal).unwrap();
     fs::write(literal.join("file.txt"), "v1.10.0").unwrap();
-    installed(
+    let get = |out: &str| {
         run(
             consumer.path(),
             &[
@@ -743,12 +743,23 @@ fn get_local_reads_manifest_verified_literal_producer_input() {
                 "--version",
                 "1.10.0",
                 "--out",
-                "out",
+                out,
                 "--label",
                 "raw-data",
             ],
-        ),
+        )
+    };
+    installed(
+        get("out"),
         &consumer.path().join("out/raw-data/file.txt"),
         "v1.10.0",
     );
+
+    // Even an identical expanded path from projr supersedes the literal fallback.
+    fs::write(
+        root.join(".projr/builds/v1.10.0.json"),
+        json!({"version":"v1.10.0","yml":{"directories":{"raw-data":{"path":"@version/raw-data"}}}}).to_string(),
+    ).unwrap();
+    assert!(!get("recorded").status.success());
+    assert!(!consumer.path().join("recorded/raw-data/file.txt").exists());
 }

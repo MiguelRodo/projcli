@@ -119,6 +119,21 @@ claim one.
   overwrite. Prefix tests cover each location independently and together.
   Post-fix runtime checks and native comparison remain unverified.
 
+- **Round 4, same intent by static comparison.** Use [projr's home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  before checking a recorded local archive against restore destinations.
+  A projcli attempt keeps its literal path. Refuse an explicit Zenodo archive
+  before deciding whether any payload is needed.
+- **Different.** projr [resolves Git tags](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L143-L153).
+  Reject `@git-tag` in producer directory and unresolved recorded local archive
+  templates until custom tags are supported. Ordinary get skips CAS/Xet in
+  discovery and refuses explicit reads instead of attempting ordinary layout.
+- **Ponytail review and evidence.** [Pre-fix CI](https://github.com/MiguelRodo/projcli/actions/runs/51767732132)
+  reproduced three deletions, an ordinary CAS read and an unreadable literal
+  input across `test_local_build_history` and `test_restore_get`. The literal
+  path was protected but unavailable for reads. Reuse the verified candidate
+  search only where no recorded path overrides the label. Post-fix execution,
+  native comparison and live providers remain unverified.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)

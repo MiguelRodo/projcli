@@ -315,7 +315,7 @@ pub(crate) enum Kind {
     /// A producing project's own directories (`get local --path`).
     Project {
         protected: Vec<Utf8PathBuf>,
-        dirs: BTreeMap<String, Utf8PathBuf>,
+        dirs: BTreeMap<String, Vec<Utf8PathBuf>>,
     },
     /// A local remote's `<base>/<label>/<version>` hierarchy.
     Local {
@@ -606,13 +606,16 @@ fn fetch(
             Ok(true)
         }
         Kind::Project { dirs, .. } => {
-            let Some(path) = dirs.get(label) else {
+            let Some(paths) = dirs.get(label) else {
                 return Ok(false);
             };
-            if expected.is_empty() && missing(path)? {
+            if expected.is_empty()
+                && let Some(primary) = paths.first()
+                && missing(primary)?
+            {
                 return Ok(true);
             }
-            fetch_directories(std::slice::from_ref(path), dest, label, expected)
+            fetch_directories(paths, dest, label, expected)
         }
         Kind::Local {
             base,
@@ -1400,6 +1403,15 @@ pub(crate) fn recorded_view(
     let definition = recorded_registries(record, provider)
         .into_iter()
         .find_map(|registry| registry.get(title));
+    if provider == "local"
+        && !record.local.contains_key(title)
+        && let Some(path) = definition.and_then(|v| v["path"].as_str())
+    {
+        anyhow::ensure!(
+            !crate::template::needs_git_tag(path),
+            "Unsupported local archive placeholder: @git-tag"
+        );
+    }
     if provider == "github"
         && let Some(reason) = record
             .unsupported_github
@@ -2163,10 +2175,23 @@ fn physical(path: &Utf8Path) -> Result<Utf8PathBuf> {
     Ok(result)
 }
 
-fn expand_home(path: &str) -> Utf8PathBuf {
-    match (path.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => Utf8PathBuf::from(home).join(rest),
-        _ => Utf8PathBuf::from(path),
+fn expand_home(path: &str) -> Result<Utf8PathBuf> {
+    if path == "~" || path.starts_with("~/") {
+        let home = std::env::var("HOME").context("Cannot resolve home-relative producer path")?;
+        anyhow::ensure!(Utf8Path::new(&home).is_absolute(), "HOME must be absolute");
+        return Ok(Utf8PathBuf::from(format!("{home}{}", &path[1..])));
+    }
+    Ok(Utf8PathBuf::from(path))
+}
+
+impl Record {
+    /// Anchor a read at the producer. A projcli attempt stores literal paths.
+    pub(crate) fn local_path(&self, root: &Utf8Path, target: &str) -> Result<Utf8PathBuf> {
+        if self.uuid.is_some() {
+            Ok(root.join(target))
+        } else {
+            Ok(root.join(expand_home(target)?))
+        }
     }
 }
 
@@ -2290,7 +2315,7 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
                 dirs,
             } => {
                 protected.extend(paths.iter().cloned());
-                protected.extend(dirs.values().cloned());
+                protected.extend(dirs.values().flatten().cloned());
             }
             _ => {}
         }
@@ -2376,12 +2401,7 @@ pub(crate) fn replay_local_archives(
         else {
             continue;
         };
-        // Build-time locations are concrete, including a literal leading "~".
-        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
-            producer_root.join(target)
-        } else {
-            producer_root.join(expand_home(&target))
-        };
+        let path = producer.record.local_path(producer_root, &target)?;
         sources.push(local_source(
             format!("local:{title}"),
             path,
@@ -2524,7 +2544,11 @@ fn resolve_with_history(
             producer.record.uuid.clone(),
         );
         let producer_path = |path: &Utf8Path| -> Result<Utf8PathBuf> {
-            Ok(producer_root.join(expand_home(&templates.expand(path.as_str())?)))
+            anyhow::ensure!(
+                !crate::template::needs_git_tag(path.as_str()),
+                "Unsupported producer directory placeholder: @git-tag"
+            );
+            Ok(producer_root.join(expand_home(&templates.expand(path.as_str())?)?))
         };
         let mut dirs = BTreeMap::new();
         let mut protected = vec![producer_root.clone()];
@@ -2532,10 +2556,11 @@ fn resolve_with_history(
             let expanded = producer_path(&directory.path)?;
             // The build inventories the active path literally, even with placeholders.
             let literal = config.get_path(producer_root, label)?;
-            if literal != expanded {
-                protected.push(literal);
+            let mut candidates = vec![expanded];
+            if !candidates.contains(&literal) {
+                candidates.push(literal);
             }
-            dirs.insert(label.clone(), expanded);
+            dirs.insert(label.clone(), candidates);
         }
         if let Some(yml) = &producer.record.yml
             && let Some(recorded) = recorded_map(&yml["directories"])?
@@ -2553,11 +2578,8 @@ fn resolve_with_history(
             )?;
             for (label, directory) in original.directories {
                 let path = producer_path(&directory.path)?;
-                if dirs.get(&label) == Some(&path) {
-                    continue;
-                }
-                if let Some(current) = dirs.insert(label, path) {
-                    protected.push(current);
+                if let Some(current) = dirs.insert(label, vec![path]) {
+                    protected.extend(current);
                 }
             }
         }
@@ -2600,8 +2622,14 @@ fn resolve_with_history(
             view.is_some() || request.remote.is_none(),
             "Unknown {provider_key} remote: {title}"
         );
-        if direct_source && view.as_ref().is_some_and(|view| view.disabled) {
-            continue;
+        if let Some(view) = &view {
+            if direct_source && (view.disabled || !view.ordinary) {
+                continue;
+            }
+            anyhow::ensure!(
+                view.ordinary,
+                "CAS/Xet remotes require an explicit snapshot"
+            );
         }
         let target = match &request.tag {
             Some(tag) => Some((tag.clone(), None)),
@@ -2624,12 +2652,9 @@ fn resolve_with_history(
         });
         match provider {
             Provider::Local => {
-                let path = expand_home(&target);
-                let base = if path.is_absolute() {
-                    path
-                } else {
-                    producer.root.as_deref().unwrap_or(root).join(path)
-                };
+                let base = producer
+                    .record
+                    .local_path(producer.root.as_deref().unwrap_or(root), &target)?;
                 let source =
                     local_source(format!("local:{title}"), base, view.archive, view.append);
                 if manifest_store::ready(&source.store)? || !missing(&source.csv)? || has_metadata {

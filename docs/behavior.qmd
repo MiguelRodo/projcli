@@ -1418,13 +1418,18 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 - For `get local --path`, recorded directory paths override current paths
   by label. Lookup and overlap protection expand both sets of paths with
   the selected version and the producer's checkout branch. Protection also
-  covers literal active paths because builds inventory them. Invalid recorded
-  path or layout fields stop the read before replacement.
+  covers literal active paths because builds inventory them. Without a recorded
+  override they can supply manifest-verified files. Invalid recorded path or
+  layout fields and unsupported `@git-tag` directory templates stop the read
+  before replacement. Ordinary get skips CAS and Xet during discovery and
+  refuses named reads of either layout. Restore and get expand `~/` in
+  projr archive paths, preserving literal projcli attempt destinations.
 - Restore uses the recorded GitHub layout even after registration changes or
   removal. Only an active registration can name a credential. Restore refuses
   unsupported transports and project prefixes in either the selected recorded
   definition or its resolved destination, even if only one exists. Explicit
-  `zenodo:<title>` archive requests also fail before contacting GitHub.
+  `zenodo:<title>` archive requests also fail before contacting GitHub or
+  installing an empty snapshot.
   Publication fields on a recorded Zenodo
   raw source do not affect which inputs restore fetches.
 - In development source, when `VERSION` is missing, restore checks the version

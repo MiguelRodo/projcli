@@ -290,6 +290,13 @@ pub struct RestoreOutcome {
 /// If VERSION is missing, restore creates it under its existing writer claim,
 /// honoring the active profiles' DESCRIPTION synchronization policy.
 pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<RestoreOutcome> {
+    anyhow::ensure!(
+        !request
+            .destination
+            .as_deref()
+            .is_some_and(|d| d.starts_with("zenodo:")),
+        "Unsupported recorded archive transport: zenodo"
+    );
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
     let raw = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
@@ -393,13 +400,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
     if needs_payload || (local && todo.contains(&true)) {
-        if !local {
-            let destination = request.destination.as_deref().unwrap_or("archive");
-            anyhow::ensure!(
-                !destination.starts_with("zenodo:"),
-                "Unsupported recorded archive transport: zenodo"
-            );
-        }
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
             .map(|i| labels[i].as_str())
@@ -663,8 +663,11 @@ pub(crate) fn archive_source(
             definition(&raw["remotes"]["local"][title])?;
         }
         let base = match record.local.get(title) {
-            Some(path) if Utf8Path::new(path).is_absolute() => Utf8PathBuf::from(path),
-            Some(path) => root.join(path),
+            Some(path) => record.local_path(root, path)?,
+            None if recorded.is_some() => {
+                let path = selected.path.as_deref().unwrap_or("_archive");
+                record.local_path(root, &templates.expand(path)?)?
+            }
             None => crate::publication::local_base(root, selected.path.as_deref(), templates)?.1,
         };
         return Ok(Some(crate::get::local_source(
