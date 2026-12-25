@@ -138,6 +138,17 @@ fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
 }
 
 #[test]
+fn refresh_refuses_bare_cr_gitignore_without_rewriting() {
+    let original = "# local rules\rscratch/\r";
+    let temp = project(Some(original));
+    assert!(!init(temp.path()).status.success());
+    assert_eq!(
+        fs::read(temp.path().join(".gitignore")).unwrap(),
+        original.as_bytes()
+    );
+}
+
+#[test]
 fn refresh_refuses_nul_bytes_before_rewriting() {
     let original = "private\0\n";
     let temp = project(Some(original));
