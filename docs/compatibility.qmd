@@ -385,6 +385,32 @@ claim one.
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.
 
+## Ordinary local archive retry (projr 0.27.0)
+
+- **Same.** Recheck the history saved before analysis under the destination
+  claim. Skip a verified completed publication and stop on conflicting history.
+  See the pinned [completion check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L307-L359)
+  and [conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846).
+- **Different.** Both ordinary local layouts now use the strict fingerprints
+  described below. An archive inventory covers the target version and its
+  empty variant. Earlier snapshots are outside this scan. Keeping the receipt
+  keys `latest` and `expected_latest` preserves latest-only receipts. A pending
+  archive without original evidence cannot be retried.
+- **Tests and review.** CI run 1055 on `7b61c476` reproduced all three
+  `retry_archive_` failures in `tests/test_real_git_publication.rs` with a
+  local bare upstream. The cases cover a completed archive followed by a
+  locked latest destination, a newer publication from another checkout and
+  missing original evidence. CI run 1067 on `85ece078` passed all three,
+  including refusal of a new empty variant before a successful retry.
+  Two Unix permission tests failed before the push. Their pre-created
+  `.projr` made an unversioned destination nonempty. The fixtures now
+  leave it empty for preflight, remove write permission during analysis
+  and restore the original mode after the build. The Git conversion fixture
+  likewise takes its competing claim during analysis. Archive validation
+  remains unchanged.
+- **Unverified.** The revised permission fixtures, comparative R execution and GitHub retry
+  remain separate. Completed sends rely on metadata, without rehashing data.
+
 ## Local latest publication retry (projr 0.27.0)
 
 - **Same.** A pushing build saves the destination history observed before
@@ -458,9 +484,8 @@ claim one.
   tests, 33 configured local tests, 48 doctests (four ignored) and strict
   rustdoc passed again.
 - **Unverified or pending.** No comparative R runtime or live provider test.
-  GitHub and local `archive` retries retain their previous behavior. A completed
-  archive in a mixed local group can stop retry on its duplicate build ID
-  before a pending latest destination is sent. Source change only.
+  GitHub retries retain their previous behavior. The archive extension above
+  addresses the mixed local group gap in this earlier slice. Source change only.
 
 ## Publication retry, slice 2 (projr 0.16.2)
 

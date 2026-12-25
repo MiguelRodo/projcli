@@ -802,10 +802,10 @@ pub fn build_project_with_policies(
             )?;
         }
         if publishing {
+            let push_version = (commit_before_send && config.git.commit && push_target.is_some())
+                .then(|| initial_version.to_string(true));
             for target in &mut ordinary {
-                target.capture_history(
-                    commit_before_send && config.git.commit && push_target.is_some(),
-                )?;
+                target.capture_history(push_version.as_deref())?;
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -2012,13 +2012,13 @@ pub fn build_project_with_policies(
                         ordinary: std::mem::take(&mut ordinary),
                         github: std::mem::take(&mut github),
                     };
-                    let latest = targets
+                    let local_history = targets
                         .ordinary
                         .iter()
-                        .filter_map(|target| target.latest_history())
+                        .map(|target| target.preflight_token())
                         .collect::<anyhow::Result<Vec<_>>>();
-                    let created = latest.and_then(|latest| {
-                        let plan_digest = targets.plan(&version, &latest)?;
+                    let created = local_history.and_then(|local_history| {
+                        let plan_digest = targets.plan(&version, &local_history)?;
                         crate::pending_publication::Pending::create(
                             project_root,
                             crate::pending_publication::Receipt {
@@ -2058,8 +2058,8 @@ pub fn build_project_with_policies(
                                     source_branch: source_branch.clone(),
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
-                                    latest,
-                                    expected_latest: Default::default(),
+                                    local_history,
+                                    expected_local_history: Default::default(),
                                     files: String::new(),
                                 }),
                             },
