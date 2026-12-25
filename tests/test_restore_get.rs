@@ -276,6 +276,49 @@ fn restore_undoes_clear_when_recovered_manifest_cannot_be_recorded() {
     assert!(no_staging_left(&root));
 }
 
+#[test]
+fn restore_refuses_a_native_alias_of_an_empty_directory_at_a_file_target() {
+    let (_temporary, root) = project("store");
+    build(&root);
+    fs::remove_file(root.join(".projr/manifests/FORMAT")).unwrap();
+    let input = root.join("input");
+    fs::remove_file(input.join("data.csv")).unwrap();
+    fs::create_dir(input.join("Data.csv")).unwrap();
+    fs::write(input.join("extra"), "user").unwrap();
+    let alias = input.join("data.csv").exists();
+    let before = files(&root);
+    let error = failure(proj(
+        &root,
+        &[
+            "restore",
+            "--destination",
+            "local:arch",
+            "--version",
+            "1.2.4",
+            "--clear",
+        ],
+    ));
+
+    // Path lookup alone cannot distinguish Data.csv from data.csv on a case-insensitive volume.
+    let mut names: Vec<_> = fs::read_dir(&input)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Data.csv", "extra", "sub"]);
+    assert!(input.join("Data.csv").is_dir());
+    assert_eq!(files(&root), before);
+    assert!(no_staging_left(&root));
+    if alias {
+        assert!(
+            error.contains("Ambiguous native filesystem alias"),
+            "{error}"
+        );
+    } else {
+        assert!(error.contains("existing index"), "{error}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
