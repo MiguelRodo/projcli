@@ -1091,6 +1091,10 @@ fn flat_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn study_release() -> BTreeMap<String, (u16, Vec<u8>)> {
+    study_release_with_payload("study-raw-data-v1.2.4.zip")
+}
+
+fn study_release_with_payload(asset: &str) -> BTreeMap<String, (u16, Vec<u8>)> {
     let project = |name: &str| {
         let manifest = manifest_zip(&[("data.csv", name)]);
         let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
@@ -1100,10 +1104,7 @@ fn study_release() -> BTreeMap<String, (u16, Vec<u8>)> {
         "archive",
         &[
             ("study-projr.zip", project("study")),
-            (
-                "study-raw-data-v1.2.4.zip",
-                flat_zip(&[("data.csv", b"study")]),
-            ),
+            (asset, flat_zip(&[("data.csv", b"study")])),
             ("pilot-projr.zip", project("pilot")),
             (
                 "pilot-raw-data-v1.2.4.zip",
@@ -1292,6 +1293,45 @@ fn github_bundle_restore_uses_recorded_prefix_even_after_registration_removal() 
         ));
         assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
         assert!(!server.finish().iter().any(|p| p.ends_with("/assets/3")));
+    }
+}
+
+#[test]
+fn github_bundle_restore_uses_recorded_latest_payload_after_registration_changes() {
+    for (removed, layout, payload) in [
+        (true, "structure: latest", "study-raw-data.zip"),
+        (
+            false,
+            "structure: latest, path: observations, path-append-label: false",
+            "study-observations.zip",
+        ),
+    ] {
+        let (_temp, root) = changed_registration();
+        if removed {
+            fs::write(
+                root.join("_projr.yml"),
+                "directories: {raw-data: {path: input}}\n",
+            )
+            .unwrap();
+        }
+        let log = root.join(".projr/BUILDLOG.md");
+        let history = fs::read_to_string(&log)
+            .unwrap()
+            .replace("prefix: study", &format!("prefix: study, {layout}"));
+        fs::write(log, history).unwrap();
+        let server = Server::start(study_release_with_payload(payload));
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports"],
+        ));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
+        assert!(
+            !server
+                .finish()
+                .iter()
+                .any(|path| path.ends_with("/assets/3"))
+        );
     }
 }
 
