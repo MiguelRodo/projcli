@@ -86,12 +86,6 @@ impl BuildState {
         Ok(state)
     }
 
-    /// Remove the private recovery copy, including read-only directories.
-    /// Only discard it after successful recovery or when rollback is no longer possible.
-    pub(crate) fn discard(self) -> anyhow::Result<()> {
-        crate::fs_utils::close_owned_staging(self.backup)
-    }
-
     /// Restore all entries even if one fails. Keep recovery bytes and both diagnostics.
     pub(crate) fn restore(self, primary: anyhow::Error) -> anyhow::Error {
         self.restore_result(Err(primary))
@@ -142,14 +136,7 @@ impl BuildState {
             }
         }
         if failures.is_empty() {
-            match (result, self.discard()) {
-                (Err(primary), Err(cleanup)) => {
-                    Err(primary
-                        .context(format!("Recovery backup cleanup also failed: {cleanup:#}")))
-                }
-                (Err(primary), _) => Err(primary),
-                (Ok(()), cleanup) => cleanup,
-            }
+            result
         } else {
             let diagnostic = if self.backup.path().is_dir() {
                 let retained = self.backup.keep();
