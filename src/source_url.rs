@@ -136,14 +136,9 @@ impl Definition {
         self.sha256.clone().unwrap_or_else(|| "latest".into())
     }
 
-    /// The same download path and checksum are used for reuse and transfer.
-    pub(crate) fn file(&self) -> RemoteFile {
-        RemoteFile {
-            url: self.url.clone(),
-            path: self.path.clone(),
-            checksum: self.sha256.clone().map(Checksum::Sha256),
-            bearer: None,
-        }
+    /// The relative file name the download is saved as.
+    pub(crate) fn path(&self) -> &Utf8Path {
+        &self.path
     }
 
     /// Whether a SHA-256 pin identifies the content.
@@ -152,14 +147,12 @@ impl Definition {
     }
 
     pub(crate) fn extracts(&self) -> bool {
-        self.extract && is_zip(&self.path)
+        self.extract
+            && self
+                .path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
     }
-}
-
-/// Whether a download's selected name triggers ZIP extraction when enabled.
-pub(crate) fn is_zip(path: &Utf8Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
 
 /// A downloaded (and possibly extracted) private tree.
@@ -350,7 +343,12 @@ pub(crate) fn fetch_files(
             }
         };
         anyhow::ensure!(matches, "{id}: checksum mismatch for {}", file.path);
-        if extract && is_zip(&file.path) {
+        if extract
+            && file
+                .path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+        {
             let extracted = crate::github_zip::extract_zip(&destination, u64::MAX)
                 .with_context(|| format!("{id}: cannot extract {}", file.path))?;
             fs::remove_file(&destination)?;
@@ -374,6 +372,22 @@ pub(crate) fn fetch_files(
         }
     }
     Ok(Download { directory })
+}
+
+/// Downloads a url `definition` (see [`fetch_files`]).
+pub(crate) fn fetch(id: &str, definition: &Definition, workspace: &Utf8Path) -> Result<Download> {
+    fetch_files(
+        id,
+        &[RemoteFile {
+            url: definition.url.clone(),
+            path: definition.path.clone(),
+            checksum: definition.sha256.clone().map(Checksum::Sha256),
+            bearer: None,
+        }],
+        definition.extracts(),
+        workspace,
+        "Set sha256 on the remote to verify it.",
+    )
 }
 
 #[cfg(test)]

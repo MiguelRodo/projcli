@@ -72,9 +72,7 @@ semantics below are unchanged; earlier releases wrote them to root manifest.csv.
 
 The root manifest.csv contains quoted string columns in this order:
 label,fn,version,hash. The filename is relative to its declared directory with
-slash separators and version includes v. New captures use the lowercase MD5
-of file bytes. In development source, [ordinary downloads](cli/get.qmd)
-also accept tagged file digests. The tags remain part of the snapshot CSV.
+slash separators, version includes v, and hash is the lowercase MD5 of file bytes.
 An empty or absent declared directory has one row with blank filename and hash.
 MD5 provides legacy comparison compatibility, not authenticity or security.
 
@@ -436,7 +434,7 @@ build:
       content: [raw, output]
 ~~~
 
-Omitted content selects eligible non-cache declared labels. Explicit null, false
+Omitted content selects eligible raw, output and docs labels. Explicit null, false
 or an empty list selects none; build subsets cannot enable excluded labels.
 auto means remote for this CAS writer. remote stores complete tree objects and
 snapshot metadata beside file objects; project stores that metadata under the
