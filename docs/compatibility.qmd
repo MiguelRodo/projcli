@@ -9,6 +9,27 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Local projr build records for restore and get (development source)
+
+- **Same, static comparison.** [projr 0.27.0 JSON writer and reader](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L46-L143),
+  [selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L211-L229)
+  and [legacy lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-project.R#L69-L85)
+  supply exact or numerically latest JSON before searching each Markdown
+  location for a match. Restore reads recorded destinations and raw origins.
+- **Different.** Completed projcli attempts retain priority. Implicit restore
+  still checks VERSION first. Download history reads reject links, nonregular
+  files and records over 16 MiB. Named credentials come from active registration.
+- **Ponytail review (full).** The shared producer reader also serves replay
+  and source. Restricting the new lookup to restore and local get preserves
+  those callers and GitHub branch reads. Restore reuses the selected record
+  so an origin cannot silently come from a conflicting Markdown entry.
+- **Unverified after implementation.** Before the fix, four selection and
+  damage tests in `tests/test_local_build_history.rs` failed remotely and the
+  attempt control passed. Added oversized and linked record cases and a
+  loopback origin and credential case in `tests/test_source_zenodo.rs`.
+  Formatting and diff checks only. Runtime CI and comparison against a
+  native producer remain pending. No live service was used.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
@@ -7293,64 +7314,6 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
-## Sequential YAML steps in development source (25 December 2026)
-
-This comparison uses SATVILab/projr 0.27.0
-at `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`.
-See [selection and hook order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188),
-[literal repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248),
-[project chapters](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/engines.R#L136-L156)
-and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-pipeline.R).
-
-- **Same.** `build.steps` and `dev.steps` select a complete sequence.
-  References expand where first used. A glob matches in pipeline declaration
-  order. Outer matches and exclusions span references. Each pipeline resolves
-  independently. Literal scripts may repeat. Inheriting production steps skips
-  pipeline hooks in a preview. An explicit selection adds those hooks after
-  the outer hooks, once per identical entry per phase. An empty list disables discovery.
-- **Different.** Existing scripts and pipeline keys still work as a separate
-  syntax for existing projects and their history. Mixing them or the legacy
-  selection flags with steps fails before hooks. Existing projcli glob,
-  discovery and empty-analysis protections apply. Pipeline
-  bodies consisting solely of exclusions require a plain project. Project
-  renderers need an explicit selection there to avoid combining independent
-  native discovery plans. Existing standalone output collision checks remain.
-- **New in projcli.** Production evidence binds the ordered list when present.
-  Attempts record selected pipeline names with `scripts_placement: steps`.
-  Same-commit replay checks startup evidence and evaluates the recorded
-  checkout's list. A projr BUILDLOG-only replay with steps stops before hooks
-  because pipeline names alone cannot reconstruct a one-off sequence.
-  [Projr 0.27.0 records steps even without a named pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
-  Replay checks both the checkout and the log. Any non-null recorded
-  `steps` value, including `[]`, prevents execution. A null or absent field
-  keeps the older name-based selection when the checkout has no steps.
-- **Ponytail review.** The startup inventory records unique paths, so the
-  production fingerprint also binds script repeats and their positions.
-  The existing pipeline hook merge combines selectors within each phase.
-  With steps, an exclusion in another phase could hide a running hook
-  from startup checks. Build and replay reject that mismatch. This does
-  not freeze matches against later changes to the filesystem or change
-  hook selection in legacy projects.
-- **Checks.** `test_pipelines` exercises inheritance, explicit selection,
-  valid same-phase exclusions and a conflicting cross-phase exclusion.
-  `test_real_git_publication` checks recorded positions, repeated scripts
-  and refusal to run unselected hooks or scripts from ordered BUILDLOGs.
-  `test_engine_order` checks repeated chapter rejection before rendering.
-- **Replay review.** In disposable Git projects, a post hook could read
-  tracked output after an empty build but replay removed it first. The
-  regression in `test_real_git_publication` covers empty `steps`, empty
-  `scripts` and discovery with no analysis. Replay now checks the engine
-  plan before both clearing managed outputs and copying staged results.
-- **Local checks before the replay correction.** The library and 20 focused
-  suites passed 309 tests with three ignored. Rustdoc passed 48 examples
-  with four ignored. All 16 paired native preview runs matched the pinned
-  plans and expected traces, including the deliberate failure and retry.
-- **Remaining scope.** One-off steps, adapters, parallel groups, stages,
-  post-output hooks and projr ordered history are separate. Native R checks
-  here exercised previews. Production and replay used Python in disposable
-  projects and local Git. Project ordering used simulated renderers. No
-  release, installed CLI update or live provider verification follows.
-
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
@@ -7399,167 +7362,3 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   stopped before any writes. Selecting the directory explicitly bypassed
   discovery and left a local failure record. The lifecycle diagram now
   limits the no-write guarantee to failed automatic discovery.
-
-## Sequential YAML review, round 1 (25 December 2026)
-
-- **Same.** The pinned [projr 0.27.0 selector](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L136-L202)
-  and [directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L155-L182)
-  support `@scripts` and suffixed directory references. The CLI now resolves
-  those labels for script and hook includes and exclusions. A missing label
-  fails before hooks. Only the suffix can contain glob syntax.
-- **Different.** The CLI keeps project-local directory roots, hook glob
-  support and legacy hook counts when the active mode has no steps.
-  A preview-only override used to merge production hook lists. With
-  `check.py` in both `pre` and `both`, production ran it twice in total
-  and replay ran it three times. Both now run it three times. Syntax
-  checks still cover the entire merged configuration.
-- **Replay.** [Recorded selections](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
-  can include an empty list. A fenced example split the release before
-  that list and allowed an early hook to run. Release and section readers
-  now share the fence rules. The streaming release lookup uses them too.
-- **Ponytail review.** All three failures reproduced on `bd738918` in
-  disposable Git projects. The raw hook existence check mistook labels
-  for literal paths. The shared hook matcher now checks the resolved
-  location, retaining the missing-file guard for bracketed filenames.
-  The label tests also cover brackets in a directory, undeclared labels
-  in exclusions and suffixes that could escape the group.
-- **Evidence boundary.** The saved Linux binary reproduced all three
-  cases before the fixes. The macOS checkout fixture passed a symlinked
-  temporary parent on that revision. It now resolves the parent first.
-  The focused Linux rerun, native comparison and macOS rerun are pending
-  at this commit. No released or installed binary changed.
-- **First integrated run.** Combined source `efff270` passed 971 tests on
-  Ubuntu (10 ignored), including all three review regressions. Pinned
-  acceptance also passed. On Windows, the script group fixture recorded
-  `nested/b` then `a` with CRLF. Its assertion expected LF. The test now
-  compares the ordered lines, as the adjacent group fixture does.
-  The Windows rerun is pending. This change affects only test evidence.
-
-## Sequential YAML review, round 2 (25 December 2026)
-
-- **Same.** [projr 0.27.0 sorts each script include by path bytes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L194-L227).
-  The shared resolver compares complete UTF-8 paths with `/` separators.
-  The common directory prefix leaves the relative order unchanged.
-  This puts `model-prep/run.py` before `model/run.py`. Explicit include
-  order and pipeline declaration order stay intact.
-- **CLI decisions.** Directory exclusions remove every descendant by path
-  prefix. Actual script globs retain the leading-dot rule. Hook globs
-  remain a CLI extension. Includes, exclusions and discovery escape
-  existing literal hook paths. A single star in a hook exclusion stays
-  within one directory, as it does for includes.
-- **Ponytail review.** Disposable plain-path fixtures on `bd73891` ran
-  hidden scratch code, selected `check1.py` for `check[1].py`, skipped
-  the nested hook and ran the model before preparation. The saved
-  label-aware ordering prototype reproduced the first three failures
-  with mapped paths. Its six paired native ordering traces matched.
-  Only the focused sort from `fce3968` carries over from that prototype.
-- **Pending.** The new `test_script_groups` cases exercise directory
-  exclusion, the two bracketed hook selections, discovery, shallow
-  exclusion and nested ordering. Formatting and diff checks are local.
-  This revision awaits integrated CI. No new native or release claim.
-
-## Sequential YAML review, round 3 (25 December 2026)
-
-- **Same selection contract.** An [ordered selection recorded by projr
-  0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260)
-  can be empty. A BUILDLOG-only replay must still stop before hooks.
-  A one-line backtick span no longer opens a fence. The release selector
-  checks attempt markers outside fenced examples using the heading scanner.
-- **CLI decisions.** Hook includes and exclusions normalize redundant
-  separators and current-directory components. Directory-only patterns
-  stay directory-only. Replay with no analysis retains the clone's tracked
-  stage and final outputs without promoting anything.
-- **Ponytail review.** Four disposable Linux probes on `ae7d776` reproduced
-  the excluded hook running, inline code allowing an early hook and analysis,
-  a quoted attempt hiding the real release, and a missing staged file in the
-  post hook after a successful production build. The Git probe verified the
-  staged file was committed before replay.
-- **Pending.** `test_script_groups` now checks mixed path spellings and
-  `test_real_git_publication` checks quoted and inline history, selection
-  refusal and preservation of tracked staged bytes. This revision has
-  formatting and diff checks only. Runtime and CI verification are pending.
-
-## Sequential YAML review, round 4 (25 December 2026)
-
-- **Same selection intent.** [projr 0.27.0 keeps literal script repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248).
-  **New in projcli.** Ordered production builds retain a fixed-size digest
-  of the resolved script paths in order, including repeats. Same-commit
-  replay checks it before hooks. Earlier records lack this check.
-- **CLI hook rules.** Direct and mapped paths retain directory-only endings.
-  An empty exclusion fails before any hook, whether supplied alone or in a list.
-- **Ponytail review.** On Linux at `e20dde2`, all five disposable marker
-  cases exited successfully despite wrong behavior. Losing an ignored preview
-  hook in a Git clone doubled analysis from one call to two. A mapped trailing
-  slash skipped a regular file on exclusion and ran it on inclusion. Both
-  scalar and list forms of `!` allowed the start hook to run.
-- **Pending.** Regressions in `test_real_git_publication`, `test_script_groups`
-  and `test_pipelines` cover these cases. Only formatting and diff checks
-  were run on this change locally. Runtime and CI verification remain pending.
-- **Windows follow-up.** Job `159867861865` on `e20dde2` passed 15 of 16
-  script group tests. The hook test saw a successful preview without
-  `cache/order`. The log omitted the selector. The direct directory-only
-  exclusion fits this failure. Joining its path to a canonical Windows
-  verbatim root can remove the final slash before the literal file check.
-  Since `d3dd53f` the matcher reads the ending from the original selector.
-  The test now covers a native Windows separator and reports the selection
-  and CLI output if the marker is missing. Windows confirmation is pending.
-
-## Sequential YAML review, round 5 (25 December 2026)
-
-- **Same selection intent.** [projr 0.27.0 records the step list](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
-  A fenced example opened by a bullet or numbered list item must leave
-  the following Pipeline section visible, including an empty selection.
-- **New in projcli.** Startup and replay resolve the same active hook
-  lists. Even when only the preview uses steps, an exclusion cannot hide
-  an active hook from startup protection. Ordered builds bind pre and post
-  hook sequences separately from analysis. Replay checks these when recorded.
-  This compares startup selections. Production still resolves hooks at
-  their execution points in this revision. Round 6 updates ordered production.
-- **Ponytail review.** Test commit `73dc33a` on combined source `37f094e`
-  reproduced all three failures in Actions job `159949588387`. A successful
-  build deleted the start hook. Losing a local literal exclusion in a clone
-  let replay run analysis without its pre hook. A list example hid recorded
-  empty steps and allowed an early hook. The same Windows file may have
-  an ordinary drive path from globbing and a verbatim project root. The
-  digest now accepts both root spellings to keep hook names checkout-relative.
-- **Pending.** The regressions in `test_pipelines` and
-  `test_real_git_publication` also cover separate `both` and `post` hooks and
-  a numbered list. Only formatting and diff checks ran locally. Runtime
-  confirmation of the corrections remains pending.
-
-## Sequential YAML review, round 6 (25 December 2026)
-
-- **Same intent.** [projr 0.27.0 identifies the scripts prefix](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L105-L107)
-  and [requires a declared label](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L169-L185).
-  The CLI rejects unsupported explicit spellings such as `@scripts_l1`
-  before treating an exclusion as a path. Existing label rules still apply.
-- **CLI decisions.** Production with `build.steps` now runs the same startup
-  hook lists it records and replay verifies. It checks each path again at
-  launch without adding new matches. This does not freeze file contents.
-  Legacy production and previews retain phase-time matching. The shared
-  BUILDLOG scanner retains list indentation across blank lines so a fence
-  on a continuation line can close before the generated Pipeline section.
-- **Ponytail review.** Tests from `8ed2f3a` failed on combined `6a8ca81`
-  in Actions job `159962875419`. The list example allowed an early hook,
-  the mistyped exclusion ran both Python files and production ran hooks
-  1 and 2 while replay ran only 1. Hook 2 was created during analysis.
-- **Pending.** The correction also tests a removed start hook and a legacy
-  post hook added during analysis in `test_pipelines`. Formatting and diff
-  checks ran locally. Runtime verification remains pending. The scanner
-  handles the tested Markdown forms without claiming full Markdown support.
-
-## Sequential YAML review, round 7 (25 December 2026)
-
-- **Same selection intent.** [projr 0.27.0 records steps even without a named pipeline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L249-L260).
-  After a nested list, the BUILDLOG scanner restores the outer item's
-  indentation so a fenced example closes before Metadata and Pipeline.
-  The streaming release lookup strips line endings before using the same
-  scanner. Missing and null steps keep the earlier replay behavior.
-- **Ponytail review.** Tests from `3a9ccb3` on combined `e5d6e8a` in Actions
-  job `159975204432` reproduced the early hook running despite empty steps
-  and the missed development version repair in `test_real_git_publication`.
-  The recursive exclusion test in `test_script_groups` passed. The guide
-  now shows why hooks need a file pattern to skip a directory's contents.
-- **Pending.** Local checks cover formatting and the diff only. Runtime
-  verification of both scanner fixes awaits CI. Full Markdown parsing
-  remains outside this change.
