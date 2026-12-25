@@ -1697,6 +1697,7 @@ fn a_previous_tagged_record_distinguishes_local_edits_after_a_digest_change() {
     let root = consumer(&base, &store, "  source: arch\n");
     success(proj(&root, &["source", "--version", "1.2.4"]));
     let mut previous = record(&root);
+    previous.as_object_mut().unwrap().remove("location");
     previous["files"]["data.csv"] =
         format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
     let path = root.join(".projr/source/raw-data.json");
@@ -1711,4 +1712,75 @@ fn a_previous_tagged_record_distinguishes_local_edits_after_a_digest_change() {
     fs::write(&local, "old").unwrap();
     success(proj(&root, &args));
     assert_eq!(fs::read(&local).unwrap(), b"new");
+}
+
+#[test]
+fn tagged_source_history_overrides_the_requested_hash_for_retained_files() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["old", "new"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let mut previous = record(&root);
+    previous["files"]["data.csv"] =
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
+    previous["history"] = serde_json::json!({"data.csv": {"unknown": true}});
+    let path = root.join(".projr/source/raw-data.json");
+    fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let local = root.join("input/data.csv");
+    let args = ["source", "--version", "1.2.5", "--conflict", "error"];
+    let error = failure(proj(&root, &args));
+    assert!(error.contains("local changes"), "{error}");
+    assert_eq!(fs::read(&local).unwrap(), b"old");
+    assert_eq!(record(&root), previous);
+
+    fs::write(&local, "prior").unwrap();
+    previous["history"]["data.csv"] = serde_json::json!({
+        "remote": "local:arch", "version": "1.2.3",
+        "hash": format!("sha256:{}", proj::manifest_store::sha256_hex(b"prior"))
+    });
+    fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    success(proj(&root, &args));
+    assert_eq!(fs::read(&local).unwrap(), b"new");
+}
+
+#[test]
+fn tagged_source_record_cannot_authorize_writes_in_another_profile_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["old", "new"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let mut previous = record(&root);
+    previous["files"]["data.csv"] =
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
+    // projr .stage_digest("input") hashes the R v2 serialized string without the header.
+    previous["location"] =
+        proj::manifest_store::sha256_hex(b"\0\0\0\x10\0\0\0\x01\0\x04\0\x09\0\0\0\x05input").into();
+    let path = root.join(".projr/source/raw-data.json");
+    fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    fs::write(
+        root.join("_projr-manual.yml"),
+        "directories:\n  raw-data: {path: manual}\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("manual")).unwrap();
+    let local = root.join("manual/data.csv");
+    fs::write(&local, "old").unwrap();
+    let error = failure(proj(
+        &root,
+        &[
+            "source",
+            "--profile",
+            "manual",
+            "--version",
+            "1.2.5",
+            "--conflict",
+            "error",
+        ],
+    ));
+    assert!(error.contains("local changes"), "{error}");
+    assert_eq!(fs::read(&local).unwrap(), b"old");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"old");
+    assert_eq!(record(&root), previous);
 }
