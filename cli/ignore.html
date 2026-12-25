@@ -612,14 +612,14 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="when-automatic-rules-are-updated" class="level2">
 <h2 class="anchored" data-anchor-id="when-automatic-rules-are-updated">When automatic rules are updated</h2>
-<p>Directory initialization and production builds update the managed ignore rules from <code>_projr.yml</code>. Reading configuration (<code>proj yml read</code>) and looking up paths leave ignore files unchanged. A preview does not refresh ignore rules, except that a build or preview writing the starter <code>_projr.yml</code> also seeds the starter lines and an empty managed block, as projr does.</p>
+<p>Directory initialization and production builds update the managed ignore rules from the active configuration. In development source, a directory’s <a href="../configuration.html#directory-ignore"><code>ignore</code> setting</a> also accepts booleans, <code>ignore</code>, <code>no-ignore</code> and <code>manual</code>. Reading configuration (<code>proj yml read</code>) and looking up paths leave ignore files unchanged. A preview does not refresh ignore rules, except that a build or preview writing the starter <code>_projr.yml</code> also seeds the starter lines and an empty managed block, as projr does.</p>
 <p>The project is selected by <code>--project</code>, an inherited build context, or the nearest parent folder with a projr configuration, else the current directory. See <a href="../cli/path.html#root-discovery">project discovery</a>.</p>
 </section>
 <section id="git-and-r-package-exclusions" class="level2">
 <h2 class="anchored" data-anchor-id="git-and-r-package-exclusions">Git and R package exclusions</h2>
 <ul>
 <li><code>.gitignore</code> controls which untracked files Git normally ignores.</li>
-<li><code>.Rbuildignore</code> excludes files when building an R source package. It is only updated when the project has a DESCRIPTION file; it does not prove CRAN compliance.</li>
+<li><code>.Rbuildignore</code> excludes files when building an R source package. It is only created automatically when DESCRIPTION exists. An existing file can still be refreshed.</li>
 </ul>
 <p>These files use different pattern languages: Git uses ignore patterns, while R uses regular expressions. projcli converts configured paths for each file. Check manual patterns carefully, especially when keeping a file that a parent folder rule excludes.</p>
 </section>
