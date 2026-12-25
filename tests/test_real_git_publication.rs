@@ -2066,6 +2066,43 @@ print('analysis replay witness')
 }
 
 #[test]
+fn push_first_latest_rejects_renv_overlap_before_claiming_the_profile() {
+    let f = Fixture::new(true);
+    let config = f.root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap().replace(
+        "  scripts:",
+        "  renv: false\n  dest: [delivery]\n  scripts:",
+    );
+    fs::write(
+        config,
+        yaml + "profile: {renv: paper}\nremotes:\n  local:\n    delivery: {path: renv/profiles/paper, structure: latest, content: [output]}\n",
+    ).unwrap();
+    let profile = f.root.join("renv/profiles/paper");
+    fs::create_dir_all(profile.join(".projr")).unwrap();
+    fs::write(profile.join("renv.lock"), "{}").unwrap();
+    // A foreign claim exposes even a transient lock attempt during history capture.
+    let claim = profile.join(".projr/build.lock");
+    fs::write(
+        f.root.join(".gitignore"),
+        "cache/\nrenv/profiles/paper/.projr/build.lock\n",
+    )
+    .unwrap();
+    fs::write(&claim, "other writer").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "select latest inside the renv profile"]);
+    f.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    assert_eq!(f.text(&["status", "--porcelain"]), "");
+
+    let result = f.build(false);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(fs::read(&claim).unwrap(), b"other writer");
+    assert!(
+        !result.status.success() && error.contains("overlaps selected renv state"),
+        "{error}"
+    );
+}
+
+#[test]
 fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
     let f = Fixture::new(false);
     let base = f.root.join("_projr.yml");
@@ -4688,6 +4725,21 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
             !reject,
             "{configured} {recorded}: {output:?}"
         );
+    }
+}
+
+#[test]
+fn replay_refuses_a_renv_profile_hidden_by_an_unfinished_description_fence() {
+    for (closing, expected) in [("~~~\n", "selected renv profile"), ("", "unfinished fence")] {
+        let body = format!(
+            "**Description**\n\n~~~text\nexample\n{closing}\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {{renv: paper}}\nbuild: {{renv: false}}\n```\n"
+        );
+        let f = replay_hook_fixture("renv: false, scripts: [], ", &body);
+        let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert!(!error.contains("reached early hook"), "{error}");
+        assert!(error.contains(expected), "{error}");
     }
 }
 
