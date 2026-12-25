@@ -250,6 +250,7 @@ pub fn build_project_with_clear_stage(
 }
 
 /// Applies explicit command overrides above merged runtime settings.
+/// An explicitly empty profile is invalid. Omit it to use the configured selection.
 pub fn build_project_with_policies(
     project_root: &camino::Utf8Path,
     mode: BuildMode,
@@ -282,8 +283,9 @@ pub fn build_project_with_policies(
         // STEP A: Resolve Per-Run Environment
         // ==========================================
         // Configuration errors preserve project inputs; owned production failures retain local diagnostics.
-        let profiles = crate::run_context::select_profiles(cli_profile, project_root)?;
-        let profile_text = profiles.join(",");
+        anyhow::ensure!(cli_profile != Some(""), "Build profile must not be empty");
+        let profiles = crate::run_context::build_profiles(cli_profile, project_root)?;
+        let profile_text = profiles.active.join(",");
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
@@ -301,10 +303,7 @@ pub fn build_project_with_policies(
 
         // 1. Config Audit
         let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
-        crate::yml::require_active_configuration_for_profiles(
-            project_root,
-            &crate::profile::parse_active_profiles(selected_profile),
-        )?;
+        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
         let (combined, layers) =
             crate::yml::get_combined_layers(Some(selected_profile), project_root)
                 .context("Failed to read project configuration")?;
@@ -914,7 +913,7 @@ pub fn build_project_with_policies(
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
-            profiles,
+            &profiles,
             quarto_profiles,
             staging_version,
             initial_version.clone(),
@@ -1872,7 +1871,7 @@ pub fn build_project_with_policies(
             crate::attempt_log::AttemptLog::prepare(
                 project_root,
                 &attempt,
-                crate::profile::parse_active_profiles(&profile_text),
+                profiles.active,
                 version_before.clone(),
                 initial_version.to_string(true),
                 match mode {
@@ -1891,7 +1890,8 @@ pub fn build_project_with_policies(
                 startup_provenance.clone(),
             )
             .map(|log| {
-                log.with_destinations(resolved_destinations.clone())
+                log.with_always_profiles(profiles.always)
+                    .with_destinations(resolved_destinations.clone())
                     .with_pipelines(&pipeline_plan)
             })
         };

@@ -33,28 +33,53 @@ Each selected configuration file must resolve to a regular file. The reader
 accepts a symbolic link to a regular file and rejects a named pipe without
 waiting for a writer.
 
+When you run a command from a subfolder, current source searches upward for
+the nearest base configuration. A missing base lets the search continue.
+A broken link, directory in place of a base file or permission error during
+inspection stops the search before a parent build can run or clear its
+outputs. Repair the reported path or use `--project` to select a specific
+directory. A managed child command keeps its inherited project root.
+
 ### Choosing profiles
 
-Profiles are chosen in this order:
-
-1. `--profile` on the command line;
-2. a nonempty `PROJR_PROFILE` environment variable;
-3. the `profile` key in the local file;
-4. the `profile` key in the base file.
-
-The `profile` key takes a name, a list of names, or a mapping with `projr` and
-`quarto` entries:
+In unreleased source, use `default` for the profiles to start with and
+`always` for layers that should stay active when you change profiles.
 
 ```yaml
 profile:
-  projr: [analysis]
+  projr:
+    default: fast
+    always: [remote, shared]
   quarto: print
 ```
 
-Each kind comes from the first of the local and base files that names it, so a
-local file that sets only `quarto` keeps the base file's projr profiles.
-`profile.renv` is an error ("not supported yet", as in projr), and named profile
-files cannot contain the key. `QUARTO_PROFILE` no longer selects projr profiles.
+The first occurrence of each name wins. The local YAML file still overrides
+all named profiles, which override the base.
+
+| Selection | Active projr profiles in priority order |
+|---|---|
+| No override or empty `PROJR_PROFILE` | `fast,remote,shared` |
+| `PROJR_PROFILE=batch` | `batch,remote,shared` |
+| `--profile shared,batch` | `shared,batch,remote` |
+| `--profile default`, `PROJR_PROFILE=default` or `PROJR_PROFILE=' '` | `remote,shared` |
+
+The command line takes priority over a nonempty `PROJR_PROFILE`. Both replace
+only the defaults. Whitespace counts as an override, then trimming removes
+the blank name. A profile named `required` loads `_projr-required.yml` but
+skips `_environment-required`.
+
+In YAML, `profile: fast`, `profile: [fast]` and
+`profile: {projr: fast}` all set the default list. You can also put `default`
+and `always` directly under `profile` if you omit `projr` in that file.
+Each accepts a name or a list of names. An empty string is invalid,
+including within a list.
+
+The local file overrides these two fields independently. For example,
+`profile: {always: []}` clears the always list and keeps `fast`. An omitted
+or null field inherits the base value.
+
+Projcli still rejects `profile.renv` and a `profile` key in a named profile
+file. `QUARTO_PROFILE` does not select projr profiles.
 It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,

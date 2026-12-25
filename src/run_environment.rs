@@ -56,10 +56,14 @@ impl RunEnvironment {
 
     pub(crate) fn resolve(explicit: Option<&str>, root: &Utf8Path) -> anyhow::Result<Self> {
         let mut environment = Self::inherited();
-        if let Some(profile) = explicit {
-            environment.set("PROJR_PROFILE", profile);
+        // A supplied list already includes all active layers, even when empty.
+        match explicit {
+            Some(profile) => environment.set("PROJR_PROFILE", profile),
+            None => environment.set(
+                "PROJR_PROFILE",
+                crate::run_context::configuration_profiles_from(root, None)?.join(","),
+            ),
         }
-        // The caller has selected one effective proj profile list before any file reads.
         // projr's environment profiles: Quarto (QUARTO_PROFILE, else profile.quarto)
         // then projr ones, without duplicates (R/env.R:70-86).
         let mut profiles: Vec<String> = match environment

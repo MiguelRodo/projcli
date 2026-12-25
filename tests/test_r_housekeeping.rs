@@ -499,6 +499,9 @@ printf 'complete\n' > "${10}"
             let temp = fixture();
             let root = temp.path();
             fs::remove_file(root.join("renv.lock")).unwrap();
+            fs::write(root.join("_projr-local.yml"), "profile: {always: shared}\n").unwrap();
+            fs::write(root.join("_environment.required"), "STUDY_MODE\n").unwrap();
+            fs::write(root.join("_environment-shared"), "STUDY_MODE=local\n").unwrap();
             fs::write(root.join(".gitignore"), "old git ignores").unwrap();
             fs::write(root.join(".Rbuildignore"), "old R ignores").unwrap();
             if fail {
@@ -510,6 +513,9 @@ printf 'complete\n' > "${10}"
                 .args(["init", "renv"])
                 .env_remove(proj::PROJECT_ROOT_ENV)
                 .env_remove(proj::RUN_CONTEXT_ENV)
+                .env_remove("STUDY_MODE")
+                .env_remove("PROJR_PROFILE")
+                .env_remove("QUARTO_PROFILE")
                 .output()
                 .unwrap();
             assert_eq!(

@@ -125,6 +125,7 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             proj::PROJECT_ROOT_ENV,
             proj::RUN_CONTEXT_ENV,
             "PROJR_PROFILE",
+            "STUDY_MODE",
             "QUARTO_PROFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
@@ -2087,11 +2088,17 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
         "  scripts: []\n  pipeline: other\n  hooks: {pre: [start.Py]}",
     );
     base.push_str(
-        "pipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
+        "profile: {always: [shared, plain]}\npipelines:\n  other: {scripts: [other.py]}\n  selected: {scripts: [selected.Py]}\n",
     );
     fs::write(&config, base).unwrap();
     fs::rename(f.root.join("analysis.py"), f.root.join("selected.Py")).unwrap();
-    fs::write(f.root.join("start.Py"), "print('replay start hook')\n").unwrap();
+    fs::write(f.root.join("_projr-shared.yml"), "parameters: {seed: 42}\n").unwrap();
+    fs::write(f.root.join("start.Py"), r#"import json, os, subprocess
+# The build selects plain first, but an explicit reset keeps shared first.
+config = json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], 'yml', 'get', '--profile', 'default']))
+assert config['parameters']['seed'] == 42, config
+print('replay start hook')
+"#).unwrap();
     fs::write(
         f.root.join("other.py"),
         "raise Exception('wrong pipeline')\n",
@@ -2102,7 +2109,7 @@ fn reproduce_resolves_housekeeping_and_recorded_profile_and_pipeline_before_hook
     let profile = f.root.join(".projr/config/plain.yml");
     fs::write(
         &profile,
-        "build:\n  r: {readme: false}\n  cite: {cff: true}\n",
+        "parameters: {seed: 7}\nbuild:\n  r: {readme: false}\n  cite: {cff: true}\n",
     )
     .unwrap();
     f.git(&["add", "-A"]);
@@ -2281,7 +2288,14 @@ fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
 #[test]
 fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
     let f = Fixture::new(false);
-    let config = r#"directories:
+    // The checkout's current always list cannot add to historical metadata.
+    fs::write(
+        f.root.join("_projr-late.yml"),
+        "directories: {output: {path: wrong}}\n",
+    )
+    .unwrap();
+    let config = r#"profile: {always: late}
+directories:
   output: {path: released}
 build: {scripts: [inline.py], pipeline: default}
 pipelines:
@@ -4171,4 +4185,31 @@ fn retry_conversion_preserves_a_latin1_attributes_comment() {
         String::from_utf8_lossy(&retried.stderr)
     );
     assert!(delivery.join("output/v1.2.4/results.csv").is_file());
+}
+
+#[test]
+fn retry_loads_required_environment_from_always_profile() {
+    let fixture = Fixture::new(true);
+    let root = &fixture.root;
+    fs::write(root.join("_projr-local.yml"), "profile: {always: shared}\n").unwrap();
+    fs::write(root.join("_environment.required"), "STUDY_MODE\n").unwrap();
+    fs::write(root.join("_environment-shared"), "STUDY_MODE=local\n").unwrap();
+    let (delivery, _) = pending_text_build(&fixture);
+    // The probe can see a new profile. The saved send must still use only shared.
+    fs::write(
+        root.join("_projr-local.yml"),
+        "profile: {always: [shared, late]}\n",
+    )
+    .unwrap();
+    fs::write(root.join("_projr-late.yml"), "build: {dest: []}\n").unwrap();
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
 }
