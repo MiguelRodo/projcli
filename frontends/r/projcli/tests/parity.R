@@ -135,6 +135,53 @@ stopifnot(inherits(bumped, "warning"))
 code(projr_build_dev(scripts = c("a.R", "")), "invalid_arguments")
 code(projr_build_dev(scripts = NA_character_), "invalid_arguments")
 
+# Keep the outer JSON array even for one path, and preserve empty overrides.
+projr_build_patch(steps = NULL)
+stopifnot(identical(last("build"), "--patch"))
+projr_build_dev(steps = character())
+stopifnot(identical(last("build-dev"), "--steps=[]"))
+projr_build_minor(steps = list())
+stopifnot(identical(last("build"), c("--minor", "--steps=[]")))
+projr_build_dev(steps = "one file.R")
+stopifnot(identical(last("build-dev"), '--steps=["one file.R"]'))
+projr_build("major", "message", steps = c("a.R", "a.R"))
+stopifnot(identical(
+  last("build"),
+  c("--major", "--description=message", '--steps=["a.R","a.R"]')
+))
+ordered <- list("*.R", list(exclude = "b.R"), list(pipeline = c("fit", "x*")))
+projr_build_patch(steps = ordered)
+stopifnot(identical(
+  last("build"),
+  c("--patch", '--steps=["*.R",{"exclude":"b.R"},{"pipeline":["fit","x*"]}]')
+))
+projr_build_dev(steps = list(list(pipeline = list("fit"))))
+stopifnot(identical(last("build-dev"), '--steps=[{"pipeline":["fit"]}]'))
+callback <- function(...) list(...)
+stopifnot(
+  identical(projr_build_dev(backend = callback), list()),
+  identical(
+    projr_build_dev(steps = ordered, backend = callback),
+    list(steps = ordered)
+  )
+)
+before <- length(recorder$calls)
+code(
+  projr_build_dev(steps = list(list(pipeline = list()))),
+  "invalid_arguments"
+)
+code(projr_build_dev(character(), steps = list()), "invalid_arguments")
+code(projr_build_patch(pipeline = FALSE, steps = "a.R"), "invalid_arguments")
+code(projr_build_dev(pipeline = "fit", steps = list()), "invalid_arguments")
+code(projr_build_patch(steps = quote(stop("evaluated"))), "invalid_arguments")
+code(projr_build_patch(steps = list(pipeline = "fit")), "invalid_arguments")
+code(projr_build_dev(steps = list(list(exclude = NA))), "invalid_arguments")
+code(
+  projr_build_dev(steps = list(list(pipeline = "fit", script = "a.R"))),
+  "invalid_arguments"
+)
+stopifnot(length(recorder$calls) == before)
+
 # Restore, get, source, restore-repo and history.
 stopifnot(isTRUE(projr_restore(
   label = c("raw-data", "raw-extra"),
@@ -303,6 +350,51 @@ if (!nzchar(binary)) {
     write_yaml <- function(path, value) {
       writeLines(jsonlite::toJSON(value, auto_unbox = TRUE), path)
     }
+    # Record outside the project so preview recovery leaves the trace intact.
+    project <- file.path(base, "ordered")
+    dir.create(project)
+    writeLines("v1.2.3", file.path(project, "VERSION"))
+    writeLines(
+      c(
+        "directories: {output: {path: results}}",
+        "pipelines:",
+        "  fit: {steps: [fit.R], hooks: {pre: [pre.R], post: [post.R]}}",
+        "build:",
+        "  git: false",
+        "  restrictions: {not_behind_remote: false}",
+        "  steps: [usual.R]"
+      ),
+      file.path(project, "_projr.yml")
+    )
+    trace <- file.path(base, "events")
+    for (name in c("pre", "post", "fit", "extra", "usual")) {
+      writeLines(
+        sprintf('write("%s", "../events", append = TRUE)', name),
+        file.path(project, paste0(name, ".R"))
+      )
+    }
+    for (build in list(projr_build_dev, projr_build_patch)) {
+      build(
+        steps = list("extra.R", list(pipeline = "fit"), "extra.R"),
+        execution_dir = "project",
+        project = project,
+        binary = binary
+      )
+      stopifnot(identical(
+        readLines(trace),
+        c("pre", "extra", "fit", "extra", "post")
+      ))
+      unlink(trace)
+      build(
+        steps = list(),
+        project = project,
+        binary = binary,
+        execution_dir = "project"
+      )
+      stopifnot(!file.exists(trace))
+    }
+    cat("PASS ordered steps and empty overrides in preview and production\n")
+
     producer <- file.path(base, "producer")
     store <- file.path(base, "store")
     dir.create(file.path(producer, "input", "sub"), recursive = TRUE)

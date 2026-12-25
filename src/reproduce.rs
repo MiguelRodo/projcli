@@ -35,9 +35,9 @@ pub struct DirectoryComparison {
 /// Number of files with each comparison status.
 #[derive(Default, Serialize)]
 pub struct FileCounts {
-    /// Same relative path and digest.
+    /// Same relative path and MD5.
     pub identical: usize,
-    /// Same path with a different digest.
+    /// Same path with a different MD5.
     pub changed: usize,
     /// Recorded path absent from the current checkout.
     pub missing: usize,
@@ -234,7 +234,7 @@ impl Baseline {
 /// Both paths identify existing project directories. The caller supplies a
 /// completed build's baseline checkout when its label declarations changed.
 ///
-/// Compares release-manifest digests and relative paths. A missing file list
+/// Compares release-manifest MD5s and relative paths. A missing file list
 /// produces an unrecorded label. Malformed records, unreadable files and
 /// unsafe directory mappings return an error. No analysis or transfer runs.
 pub fn compare(
@@ -300,7 +300,7 @@ pub(crate) fn compare_baseline(
             .transpose()?
             .unwrap_or(false);
         let actual = match path {
-            Some(path) if exists => get::hash_dir_like(path, label, expected)?,
+            Some(path) if exists => get::hash_dir(path, label)?,
             _ => Vec::new(),
         };
         let status = if !recorded.contains_key(label) {
