@@ -76,8 +76,18 @@ claim one.
   sibling test failed on the `/var` alias. Pass a canonical fixture root to
   the guarded manifest reader. All six include probes and 79 Linux tests
   passed after the fix. The macOS rerun is pending.
+- **Round 2.** A no-op script promoted private files from default staging.
+  Local CAS also stored a context from an unhashed raw input. Check the
+  physical promotion and CAS/Xet source plans before creating the private
+  files, including legacy CAS content. The CLI guide recommends temporary
+  storage outside the worktree and all build trees because the inventory
+  guard leaves Git staging unchanged. All 129 selected Linux tests passed,
+  including the unselected raw control. All six staging and CAS probes and
+  six include probes passed, along with 48 Rustdoc examples (four ignored).
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
-  This does not control temporary files created independently by user code.
+  The guard compares canonical paths. It cannot detect another mount of a
+  subdirectory under a different path or control temporary files created by
+  user code.
 
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 

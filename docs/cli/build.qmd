@@ -342,13 +342,16 @@ whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
 
-On the development branch, set the system temporary directory outside each
-directory the build inventories or copies through an output include. This
-also covers nested includes and included sources with `hash: false`. For example, if raw data lives in `input`,
-use `scratch` alongside it instead of `input/scratch`. An overlap stops an
-output-enabled production build before hooks so that private context and
-recovery files cannot enter the inventory. Existing cache and output
-safeguards still apply even when hashing is disabled.
+Choose a system temporary directory **outside the Git worktree and all
+input, staging and publication trees**. For example, use a private temporary
+directory under your home folder if it lies outside those trees.
+
+On the development branch, production builds stop before hooks if the
+temporary directory is inside a directory selected for inventory, an output
+include, staged output promotion or CAS/Xet publication. An included or
+published source can be copied even with `hash: false`. Keep other mounts of
+the same temporary directory outside those trees too. This check leaves
+Git staging rules unchanged. Existing cache and output safeguards still apply.
 
 See [configuration](../configuration.qmd#production-file-inventory)
 and [limits](../storage-design.qmd#compatible-csv-inventory).

@@ -250,7 +250,57 @@ build: {scripts: [], git: false, hooks: {pre: [start.py]}}
 }
 
 #[test]
-fn temporary_directory_check_only_applies_to_inventoried_roots() {
+fn private_storage_cannot_enter_promoted_staging_or_selected_cas_sources() {
+    for (location, content, blocked) in [
+        (".projr/v1.2.4/output", None, true),
+        (".projr/v1.2.4/output/nested", None, true),
+        ("input", Some("true"), true),
+        ("input/nested", Some("[raw]"), true),
+        ("input", Some("[raw-other]"), false),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap().join("project");
+        let scratch = root.join(location);
+        fs::create_dir_all(&scratch).unwrap();
+        fs::create_dir_all(root.join("input")).unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        fs::write(root.join("input/value.txt"), b"ordinary").unwrap();
+        fs::write(root.join("VERSION"), b"v1.2.3\n").unwrap();
+        fs::write(
+            root.join("analysis.py"),
+            "from pathlib import Path\nPath('ran').touch()\n",
+        )
+        .unwrap();
+        let mut config = String::from(
+            "directories:\n  raw: {path: input, hash: false}\n  raw-other: {path: other}\n  output: {path: results}\nbuild:\n  git: false\n  scripts: [analysis.py]\n",
+        );
+        if let Some(content) = content {
+            config.push_str(&format!("  dest: {{snapshots: {{}}}}\nremotes:\n  local:\n    snapshots: {{path: ../store, structure: cas, manifest: remote, content: {content}}}\n"));
+        }
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        let output = command(&root, "build")
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .output()
+            .unwrap();
+        if blocked {
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success());
+            assert!(error.contains("temporary directory overlaps"), "{error}");
+            assert!(!root.join("ran").exists());
+            assert!(!root.join("results").exists());
+            assert!(!root.join("../store").exists());
+            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+        } else {
+            success(output);
+            assert!(root.join("ran").exists());
+        }
+    }
+}
+
+#[test]
+fn temporary_directory_check_allows_unselected_inputs_and_siblings() {
     for mode in ["build-dev", "disabled", "unhashed", "sibling"] {
         let temporary = tempfile::tempdir().unwrap();
         let physical_root = temporary.path().canonicalize().unwrap();
