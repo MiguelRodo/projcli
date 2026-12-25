@@ -104,6 +104,8 @@ pub(crate) struct ConfigurationEvidence {
     policy: serde_json::Value,
     policy_blake3: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ordered_scripts_blake3: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     effective: Option<crate::config_evidence::Fingerprint>,
 }
 
@@ -114,8 +116,20 @@ impl ConfigurationEvidence {
         execution: crate::build::ExecutionDirectory,
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
+        ordered_scripts: Option<(&Utf8Path, &[Utf8PathBuf])>,
         analysis: Option<crate::config_evidence::Fingerprint>,
     ) -> Self {
+        // The source inventory observes each file once. Bind every occurrence
+        // separately, without storing paths or growing the record with repeats.
+        let ordered_scripts_blake3 = ordered_scripts.map(|(root, scripts)| {
+            let mut digest = blake3::Hasher::new();
+            for script in scripts {
+                let name = script.strip_prefix(root).unwrap_or(script).as_str();
+                digest.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
+                digest.update(&[0]);
+            }
+            digest.finalize().to_hex().to_string()
+        });
         let policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
@@ -136,6 +150,7 @@ impl ConfigurationEvidence {
             effective: analysis.map(|value| value.bind_policy(&policy_blake3)),
             policy,
             policy_blake3,
+            ordered_scripts_blake3,
         }
     }
 }
@@ -319,6 +334,8 @@ impl Snapshot {
         anyhow::ensure!(
             self.selected_sources == selected
                 && self.selected_sources_omitted == omitted
+                && (self.configuration.ordered_scripts_blake3.is_none()
+                    || self.configuration.ordered_scripts_blake3 == policy.ordered_scripts_blake3)
                 && !self.implicit_renderer_project,
             "Selected scripts or hooks differ from the recorded startup evidence"
         );

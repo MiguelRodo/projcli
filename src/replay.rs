@@ -421,6 +421,9 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
+            plan.step_pipelines
+                .as_ref()
+                .map(|_| (root.as_path(), scripts.as_slice())),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
         );
         recorded.verify_replay_plan(root, &sources, &policy, &raw)?;
@@ -461,7 +464,7 @@ fn analysis(
         if crate::version_get_from(root).as_ref() != Some(&version) {
             crate::version::version_set_at_with_sync(root, &version, false)?;
         }
-        if staged.try_exists()? {
+        if run_analysis && staged.try_exists()? {
             fs::remove_dir_all(checked_path(root, &staged)?)?;
         }
         hooks(&pre)?;

@@ -234,11 +234,7 @@ fn projr_build(
         let log = log_at(dir, revision)?;
         let entries: Vec<_> = crate::get::buildlog_entries(&log)
             .filter(|entry| {
-                version.is_none_or(|v| entry.version == v)
-                    && !entry
-                        .body
-                        .iter()
-                        .any(|line| line.starts_with("- Attempt: attempt-"))
+                version.is_none_or(|v| entry.version == v) && !entry.has_attempt_marker()
             })
             .collect();
         if entries.is_empty() {

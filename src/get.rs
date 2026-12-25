@@ -1333,7 +1333,9 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
             let length = text.chars().take_while(|c| *c == marker).count();
             if length >= 3 {
                 match fence {
-                    None => fence = Some((marker, length)),
+                    None if marker != '`' || !text[length..].contains('`') => {
+                        fence = Some((marker, length))
+                    }
                     Some((open, n))
                         if open == marker && length >= n && text[length..].trim().is_empty() =>
                     {
@@ -1379,6 +1381,14 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 }
 
 impl BuildlogEntry<'_> {
+    /// An attempt marker inside a fenced example belongs to the example.
+    pub(crate) fn has_attempt_marker(&self) -> bool {
+        let mut outside = outside_fences();
+        self.body
+            .iter()
+            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
+    }
+
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
         let mut outside = outside_fences();

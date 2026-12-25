@@ -197,7 +197,7 @@ flowchart TB
   E{"Output build, promotion enabled<br/>and clear stage post?"}
   F["Check include collisions and post-clear<br/>final outputs; development source preserves package data"]
   G["Continue to post-build"]
-  N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution"]
+  N["[R/T] No analysis: skip renderer<br/>setup, analysis cleanup and<br/>execution. Replay also keeps<br/>tracked staged results."]
   X["Failure branch: stop success-only<br/>work and use bounded recovery"]
   A -->|"Yes"| B
   A -->|"Source: no steps after discovery or selection"| N --> G
@@ -227,7 +227,8 @@ This also disables pipeline hooks. Inline hooks, configured includes and
 export of existing results can still run.
 
 In development source, replay also skips clearing and copying generated
-outputs when analysis is empty. End hooks can read tracked results.
+outputs when analysis is empty. Hooks can read tracked results in both the
+version cache and final directories.
 
 On preview.6, use `build.scripts: []` explicitly because empty discovery
 can still clear results or promote old staged files.

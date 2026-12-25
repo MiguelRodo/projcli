@@ -1053,6 +1053,10 @@ pub fn build_project_with_policies(
                     execution,
                     clear_stage,
                     selected_cache.is_some(),
+                    pipeline_plan
+                        .step_pipelines
+                        .as_ref()
+                        .map(|_| (project_root, resolved_files.as_slice())),
                     analysis_configuration,
                 ),
             ))
@@ -2551,14 +2555,15 @@ fn resolve_hook_patterns(
     let mut excludes = Vec::new();
 
     for script in scripts {
-        if script.starts_with('!') {
-            excludes.push(&script[1..]);
+        if let Some(exclude) = script.strip_prefix('!') {
+            anyhow::ensure!(!exclude.is_empty(), "Empty hook exclusion pattern");
+            excludes.push(exclude);
         } else {
             includes.push(script.clone());
         }
     }
 
-    let glob_pattern = |value: &str, include: bool| {
+    let glob_pattern = |value: &str, include: bool| -> anyhow::Result<String> {
         let reference =
             crate::script_selection::directory_reference(project_root, config, value, false)?;
         let (base, suffix) = match &reference {
@@ -2566,19 +2571,30 @@ fn resolve_hook_patterns(
             None => (project_root, value),
         };
         let target = base.join(suffix);
-        if target.is_file() {
-            return Ok(glob::Pattern::escape(&crate::path_safety::tool_path_text(
-                &target,
-            )?));
+        let pattern = if target.is_file() {
+            glob::Pattern::escape(&crate::path_safety::tool_path_text(&target)?)
+        } else {
+            // A bracket match alone cannot stand in for a missing literal hook.
+            if require_matches && include && !suffix.contains(['*', '?']) {
+                anyhow::ensure!(
+                    target.exists(),
+                    "Explicitly defined script or hook file '{value}' does not exist"
+                );
+            }
+            script_glob_pattern(base, suffix)?
+        };
+        // Read the directory-only ending from the original entry, before label expansion.
+        let mut normalized: camino::Utf8PathBuf =
+            camino::Utf8Path::new(&pattern).components().collect();
+        if matches!(
+            value
+                .rsplit(|c| std::path::is_separator(c) || (reference.is_some() && c == '\\'))
+                .next(),
+            Some("" | ".")
+        ) {
+            normalized.push("");
         }
-        // A bracket match alone cannot stand in for a missing literal hook.
-        if require_matches && include && !suffix.contains(['*', '?']) {
-            anyhow::ensure!(
-                target.exists(),
-                "Explicitly defined script or hook file '{value}' does not exist"
-            );
-        }
-        script_glob_pattern(base, suffix)
+        Ok(normalized.into_string())
     };
     // Validate every exclusion before enumeration, including exclusion-only lists.
     let excludes = excludes

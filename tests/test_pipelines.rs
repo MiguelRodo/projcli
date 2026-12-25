@@ -289,3 +289,19 @@ fn ordered_hook_exclusions_cannot_hide_an_active_hook_from_startup() {
         }
     }
 }
+
+#[test]
+fn empty_hook_exclusion_fails_before_the_first_hook() {
+    for post in ["'!'", "['!']"] {
+        let (_temp, root) = project(&format!(
+            "build: {{git: false, steps: [], hooks: {{pre: p-hook.py, post: {post}}}}}\n"
+        ));
+        let result = build(&root, &["build"]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Empty hook exclusion"),
+            "{result:?}"
+        );
+        assert!(order(&root).is_empty());
+    }
+}

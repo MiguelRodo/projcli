@@ -503,6 +503,9 @@ build:
   Hook selectors share exclusions within each combined phase. If an exclusion
   in one phase hides an active hook in the other from startup checks, the
   build stops before hooks. Use literal paths for predictable selection.
+  A bare `!` is invalid as a hook exclusion, even in a list. A trailing
+  slash matches directories only. For example, `!@scripts/check.py/`
+  cannot exclude a regular file named `check.py`.
 - If only `dev.steps` is set, production keeps the usual hook lists.
   For example, a file listed in both `pre` and `both` runs twice before
   analysis and once afterwards. Replay keeps the same counts even if a
@@ -1532,7 +1535,9 @@ Excluding an existing directory such as `'!@scripts-l1/draft'` removes
 all scripts below it, including hidden files. For actual script globs,
 a wildcard skips a leading dot. Hook lists treat an existing filename
 such as `'@scripts-l1/check[1].py'` literally in includes and exclusions.
-To keep only nested Python hooks, use
+Hook includes and exclusions ignore repeated separators and `./` path
+components. For example, `'!./lessons/l1/scratch.py'` excludes the same
+file as `'!@scripts-l1/scratch.py'`. To keep only nested Python hooks, use
 `pre: ['@scripts-l1/**/*.py', '!@scripts-l1/*.py']`.
 
 A source group can also be selected with lessons/l1 or lessons/l1/**/*.R.

@@ -4212,7 +4212,7 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         fs::write(
             f.root.join(".projr/BUILDLOG.md"),
-            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n```\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
+            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
         ).unwrap();
         fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
         f.git(&["add", "-A"]);
@@ -4292,20 +4292,69 @@ fn replay_without_analysis_keeps_tracked_outputs_for_post_hooks() {
             fs::remove_file(f.root.join("analysis.py")).unwrap();
         }
         let path = f.root.join("_projr.yml");
-        let config = fs::read_to_string(&path).unwrap().replace(
-            "scripts: [analysis.py]",
-            &format!("{configured}\n  hooks: {{post: [post.py]}}"),
-        );
+        let config = fs::read_to_string(&path)
+            .unwrap()
+            .replace(
+                "cache: {path: cache}",
+                "cache: {path: cache, projr: true, ignore: []}",
+            )
+            .replace(
+                "scripts: [analysis.py]",
+                &format!("{configured}\n  hooks: {{post: [post.py]}}"),
+            );
         fs::write(path, config).unwrap();
-        fs::write(f.root.join("post.py"), "from pathlib import Path\nassert Path('released/previous.csv').read_text() == 'previous\\n21\\n'\n").unwrap();
+        let staged = "cache/projr/v1.2.4/output/kept";
+        fs::create_dir_all(f.root.join(staged).parent().unwrap()).unwrap();
+        fs::write(f.root.join(staged), b"staged").unwrap();
+        f.git(&["add", "-f", staged]);
+        fs::write(f.root.join("post.py"), format!("from pathlib import Path\nassert Path('released/previous.csv').read_text() == 'previous\\n21\\n'\nassert Path('{staged}').read_bytes() == b'staged'\nassert not Path('released/kept').exists()\n")).unwrap();
         f.git(&["add", "-A"]);
         f.git(&["commit", "-m", "post hook needs previous results"]);
         let built = f.build(false);
         assert!(built.status.success(), "{configured} {built:?}");
         let replay = f.replay("empty", &["--version", "1.2.4"]);
         assert!(replay.status.success(), "{configured} {replay:?}");
-        let output = f.root.parent().unwrap().join("empty/released");
+        let clone = f.root.parent().unwrap().join("empty");
+        assert_eq!(fs::read(clone.join(staged)).unwrap(), b"staged");
+        let output = clone.join("released");
+        assert!(!output.join("kept").exists());
         assert!(output.join("previous.csv").is_file());
         assert!(!output.join("results.csv").exists());
     }
+}
+
+#[test]
+fn ignored_preview_hook_cannot_add_a_repeat_during_replay() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let mut config = fs::read_to_string(&path).unwrap().replace(
+        "scripts: [analysis.py]",
+        "steps: [analysis.py, {pipeline: rest}]",
+    );
+    config.push_str("pipelines: {rest: {steps: ['!unused.py']}}\n");
+    fs::write(path, config).unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    fs::write(
+        f.root.join("_projr-local.yml"),
+        "dev: {hooks: {pre: [analysis.py]}}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("analysis.py"),
+        "with open('../calls', 'a') as f: f.write('x')\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "exclude a preview hook from discovery"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let calls = f.root.parent().unwrap().join("calls");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "x");
+    let replay = f.replay("repeat", &["--version", "1.2.4"]);
+    assert!(!replay.status.success(), "{replay:?}");
+    assert!(
+        String::from_utf8_lossy(&replay.stderr).contains("Selected scripts or hooks differ"),
+        "{replay:?}"
+    );
+    assert_eq!(fs::read_to_string(calls).unwrap(), "x");
 }
