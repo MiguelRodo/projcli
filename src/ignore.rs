@@ -127,47 +127,43 @@ pub(crate) fn update_ignores_for_generated(
             None => false,
         };
 
-        if should_git || should_rbuild {
-            let path_str_opt = if path.is_absolute() {
-                // Only process if it is within the project root
-                if let Ok(rel_path) = path.strip_prefix(project_root) {
-                    Some(rel_path.as_str().to_string())
-                } else {
-                    None
-                }
-            } else {
-                Some(path.as_str().to_string())
+        if !should_git && !should_rbuild {
+            continue;
+        }
+        let relative = if path.is_absolute() {
+            let Ok(relative) = path.strip_prefix(project_root) else {
+                continue;
             };
-
-            if let Some(path_str) = path_str_opt {
-                let path_str = if cfg!(windows) {
-                    path_str.replace('\\', "/")
-                } else {
-                    path_str
-                };
-                if should_git {
-                    let literal = path_str
-                        .chars()
-                        .flat_map(|character| {
-                            if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                                vec!['\\', character]
-                            } else {
-                                vec![character]
-                            }
-                        })
-                        .collect::<String>();
-                    let git_pattern = format!("{}/**", literal.trim_end_matches('/'));
-                    git_dirs.push(git_pattern);
-                }
-                if should_rbuild {
-                    let rbuild_pattern =
-                        format!("^{}/$", regex::escape(path_str.trim_end_matches('/')));
-                    rbuild_dirs.push(rbuild_pattern);
-                    let rbuild_pattern_2 =
-                        format!("^{}$", regex::escape(path_str.trim_end_matches('/')));
-                    rbuild_dirs.push(rbuild_pattern_2);
-                }
-            }
+            relative
+        } else {
+            path.as_path()
+        };
+        let path_str = relative
+            .iter()
+            .filter(|part| *part != ".")
+            .collect::<Vec<_>>()
+            .join("/");
+        // A root-only mapping must never produce a catch-all Git rule.
+        if path_str.is_empty() {
+            continue;
+        }
+        if should_git {
+            let literal = path_str
+                .chars()
+                .flat_map(|character| {
+                    if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
+                        vec!['\\', character]
+                    } else {
+                        vec![character]
+                    }
+                })
+                .collect::<String>();
+            git_dirs.push(format!("{literal}/**"));
+        }
+        if should_rbuild {
+            let literal = regex::escape(&path_str);
+            rbuild_dirs.push(format!("^{literal}/$"));
+            rbuild_dirs.push(format!("^{literal}$"));
         }
     }
 

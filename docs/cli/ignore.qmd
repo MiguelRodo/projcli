@@ -48,6 +48,9 @@ parent folder with a projr configuration, else the current directory. See [proje
 
 These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
+Automatic directory rules skip `.` components, so `./inputs` matches `inputs`
+and `nested/./files` matches `nested/files`. Checked configuration queries keep
+the original spelling.
 Check manual patterns carefully, especially when keeping a file that a parent
 folder rule excludes.
 

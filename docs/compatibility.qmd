@@ -31,6 +31,13 @@ claim one.
   `false` would suppress generated script output rules when only R settings
   change. Both writers now use the same target resolution and preserve omission.
   No lifecycle ordering or synchronization conditions changed.
+- **Review round 1, new regression coverage.** At `195f7f4`, the remote
+  `targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild`
+  test failed because Git did not match `./inputs/**`. Both writers now omit
+  current-directory components before escaping directory names. The test checks
+  real Git matches and generated R patterns, including nested paths. Literal
+  brackets and checked query spelling have separate assertions. Post-fix CI
+  and direct R execution remain unverified.
 
 ## Active directory ignore scalars (development source)
 

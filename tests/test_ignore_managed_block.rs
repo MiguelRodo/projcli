@@ -153,12 +153,18 @@ fn targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild() 
         "directories:
   raw-data: {path: ./inputs, ignore-git: true, ignore-rbuild: true}
   raw-extra: {path: nested/./files, ignore-git: ignore, ignore-rbuild: ignore}
+  raw-literal: {path: './.inputs[1]', ignore-git: true, ignore-rbuild: true}
 ",
     )
     .unwrap();
     let git = refresh(root);
     assert_git_ignores(root, &["inputs/sample.csv", "nested/files/sample.csv"]);
     let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    assert!(git.lines().any(|line| line == r".inputs\[1\]/**"), "{git}");
+    assert!(
+        rbuild.lines().any(|line| line == r"^\.inputs\[1\]$"),
+        "{rbuild}"
+    );
     for path in ["inputs", "nested/files"] {
         assert!(
             git.lines().any(|rule| rule == format!("{path}/**")),

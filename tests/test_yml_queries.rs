@@ -238,7 +238,7 @@ fn targeted_ignore_checked_query_preserves_authored_values_across_layers() {
     let root = temp.path();
     fs::write(
         root.join("_projr.yml"),
-        "directories:\n  output: {path: results, ignore-git: false}\n",
+        "directories:\n  output: {path: ./results, ignore-git: false}\n",
     )
     .unwrap();
     fs::write(
@@ -249,7 +249,7 @@ fn targeted_ignore_checked_query_preserves_authored_values_across_layers() {
     let response = query(root, &["yml", "get", "--profile", "team", "--check"], true);
     assert_eq!(
         response["result"]["configuration"]["directories"]["output"],
-        json!({"path":"results", "ignore-git":false, "ignore-rbuild":"ignore"})
+        json!({"path":"./results", "ignore-git":false, "ignore-rbuild":"ignore"})
     );
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
