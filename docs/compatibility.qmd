@@ -347,6 +347,23 @@ claim one.
   `github_bundle_restore_rejects_zenodo_in_either_recorded_location` await
   execution. No live provider or native R comparison.
 
+### Active GitHub titles after round seven (development source)
+
+- **Same default, explicit validation.** As in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dest.R#L175-L180),
+  a null registration selects defaults. Projcli checks the selected active
+  and Markdown title before inferring a project. Restore accepts an explicit
+  GitHub or null transport in its read configuration. Publication is unchanged.
+- **Ponytail review (full).** Only historical lookup checked title shape.
+  Both paths now check it during conversion. Restore decoded the same title
+  twice with different field sets. Both validation passes now share one
+  projection that checks transport and project prefix.
+- **Verification.** At `7ffe6881`, `github_bundle_named_get_rejects_malformed_active_registration_before_inference`
+  overwrote study bytes with pilot data. In
+  `github_metadata_uses_one_listing_and_the_selected_projects_assets`,
+  restore failed configuration validation for `transport: github`.
+  The fixes and the subsequent null transport case await execution.
+  These are loopback fixtures, with no native R or live GitHub comparison.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

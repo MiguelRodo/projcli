@@ -1475,8 +1475,11 @@ pub(crate) struct RemoteView {
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
-pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<RemoteView> {
-    yml["remotes"][provider].get(title).map(remote_definition)
+pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Result<Option<RemoteView>> {
+    yml["remotes"][provider]
+        .get(title)
+        .map(|value| remote_definition(value, provider, "active"))
+        .transpose()
 }
 
 // Older build logs stored some GitHub titles inline. Never consult live build settings.
@@ -1496,17 +1499,11 @@ pub(crate) fn recorded_view(
     provider: &str,
     title: &str,
 ) -> Result<Option<RemoteView>> {
-    let Some(value) = recorded_registries(record, provider)
+    recorded_registries(record, provider)
         .into_iter()
         .find_map(|registry| registry.get(title))
-    else {
-        return Ok(None);
-    };
-    anyhow::ensure!(
-        provider != "github" || value.is_null() || value.is_object(),
-        "Invalid recorded GitHub definition"
-    );
-    Ok(Some(remote_definition(value)))
+        .map(|value| remote_definition(value, provider, "recorded"))
+        .transpose()
 }
 
 /// Never echo arbitrary transport values from producer metadata.
@@ -1533,9 +1530,13 @@ pub(crate) fn check_github_transport(
     Ok(())
 }
 
-fn remote_definition(value: &Value) -> RemoteView {
+fn remote_definition(value: &Value, provider: &str, origin: &str) -> Result<RemoteView> {
+    anyhow::ensure!(
+        provider != "github" || value.is_null() || value.is_object(),
+        "Invalid {origin} GitHub definition"
+    );
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    RemoteView {
+    Ok(RemoteView {
         path: text("path"),
         project_prefix: value.get("prefix").cloned(),
         unsupported_transport: unsupported_transport(value),
@@ -1549,7 +1550,7 @@ fn remote_definition(value: &Value) -> RemoteView {
             .unwrap_or(true),
         ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
-    }
+    })
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
@@ -2397,8 +2398,11 @@ pub(crate) fn replay_local_archives(
     producer.head = Some(format!("ref: refs/heads/{branch}"));
     let mut sources = Vec::new();
     for title in remote_titles(&producer.record, &producer.yml, "local") {
-        let view = recorded_view(&producer.record, "local", &title)?
-            .or_else(|| remote_view(&producer.yml, "local", &title));
+        let view = recorded_view(&producer.record, "local", &title)?.or(remote_view(
+            &producer.yml,
+            "local",
+            &title,
+        )?);
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
         }
@@ -2584,11 +2588,12 @@ pub(crate) fn resolve(
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
-        } else if active_github {
-            remote_view(&producer.yml, provider_key, &title)
+        } else if !active_github
+            && let Some(recorded) = recorded_view(&producer.record, provider_key, &title)?
+        {
+            Some(recorded)
         } else {
-            recorded_view(&producer.record, provider_key, &title)?
-                .or_else(|| remote_view(&producer.yml, provider_key, &title))
+            remote_view(&producer.yml, provider_key, &title)?
         };
         anyhow::ensure!(
             view.is_some() || request.remote.is_none(),

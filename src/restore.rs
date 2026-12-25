@@ -167,6 +167,22 @@ pub(crate) fn projected_config(
     validate_projection(raw.clone(), root)
 }
 
+// Project ordinary read settings onto the stricter publication schema.
+fn project_github_read(value: &mut Value) -> anyhow::Result<()> {
+    if value.is_null() {
+        *value = serde_json::json!({});
+    }
+    if let Some(transport) = crate::get::unsupported_transport(value) {
+        anyhow::bail!("Unsupported archive transport: {transport}");
+    }
+    let fields = value
+        .as_object_mut()
+        .context("Invalid active GitHub definition")?;
+    crate::get::github_prefix(fields.remove("prefix").as_ref())?;
+    fields.remove("transport");
+    Ok(())
+}
+
 fn validate_projection(raw: Value, root: &Utf8Path) -> anyhow::Result<crate::yml::ValidatedConfig> {
     let mut config: crate::yml::ProjConfig =
         serde_json::from_value(raw).context("Invalid restore project configuration")?;
@@ -324,10 +340,8 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .and_then(Value::as_object_mut)
     {
         for remote in remotes.values_mut() {
-            if !matches!(remote["structure"].as_str(), Some("cas" | "xet"))
-                && let Some(fields) = remote.as_object_mut()
-            {
-                crate::get::github_prefix(fields.remove("prefix").as_ref())?;
+            if !matches!(remote["structure"].as_str(), Some("cas" | "xet")) {
+                project_github_read(remote)?;
             }
         }
     }
@@ -690,7 +704,7 @@ pub(crate) fn archive_source(
     let origin = || repository_in(root, None, crate::get::github_api(environment), environment);
     // A title the build recorded is still its Release, even if the current
     // configuration no longer registers it (projr R/restore-build.R:101-103).
-    let active = crate::get::remote_view(raw, "github", title);
+    let active = crate::get::remote_view(raw, "github", title)?;
     let recorded = crate::get::recorded_view(record, "github", title)?;
     for view in [recorded.as_ref(), active.as_ref()].into_iter().flatten() {
         anyhow::ensure!(
@@ -709,13 +723,7 @@ pub(crate) fn archive_source(
     crate::get::check_github_transport(&view, Some((record, title)))?;
     let token = if let Some(mut value) = registered("github", title) {
         // Validate only the active registration against the local publication schema.
-        let github = crate::get::unsupported_transport(&value).is_none();
-        if let Some(fields) = value.as_object_mut() {
-            fields.remove("prefix");
-            if github {
-                fields.remove("transport");
-            }
-        }
+        project_github_read(&mut value)?;
         let definition = definition(&value)?;
         match credentials {
             crate::get::ReadCredentials::Registered(_) => definition.token,
