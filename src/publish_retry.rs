@@ -25,7 +25,7 @@ pub(crate) struct Targets {
 }
 
 impl Targets {
-    /// BLAKE3 of the version, ordered send settings and original local histories.
+    /// BLAKE3 of the version, ordered send settings, local histories and GitHub latest catalogs.
     pub(crate) fn plan(
         &self,
         version: &str,
@@ -643,6 +643,14 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
             "Missing or unexpected original local publication history"
         );
     }
+    let mut generations = saved.github_latest.iter();
+    for target in &mut targets.github {
+        target.restore_generation(&mut generations)?;
+    }
+    anyhow::ensure!(
+        generations.len() == 0,
+        "Unexpected GitHub latest publication history"
+    );
     anyhow::ensure!(
         targets.plan(&receipt.version, &saved.local_history)? == saved.plan
             && !targets.ordinary.iter().any(|t| t.writes_project_metadata())
@@ -699,11 +707,16 @@ pub fn retry(project_root: &Utf8Path, version: Option<&str>) -> Result<String> {
             }
         }
     }
-    crate::github_publication::prepare_releases(
-        &mut targets.github,
-        &receipt.version,
-        &mut Vec::new(),
-    )?;
+    if receipt.destinations.iter().any(|destination| {
+        destination.provider == "github_release" && destination.state != State::Done
+    }) {
+        crate::github_publication::prepare_releases(
+            &mut targets.github,
+            &receipt.version,
+            &mut Vec::new(),
+            false,
+        )?;
+    }
     for destination in &receipt.destinations {
         if destination.state == State::Done {
             continue;

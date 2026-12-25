@@ -13,15 +13,20 @@ use std::{
     thread,
     time::Duration,
 };
+type Assets = BTreeMap<String, (u64, Vec<u8>)>;
+
 #[derive(Default)]
 struct State {
     exists: bool,
+    appear_after_lookup: bool,
     next: u64,
-    assets: BTreeMap<String, (u64, Vec<u8>)>,
+    assets: Assets,
+    publish_after_version: Option<Assets>,
     uploads: Vec<String>,
     deleted: Vec<String>,
     fail_version: bool,
     fail_data: bool,
+    replace_on_claim: Option<String>,
     locks: Vec<&'static str>,
     /// Release notes in the order they were set (creation body, then updates).
     notes: Vec<String>,
@@ -96,6 +101,7 @@ impl Server {
                     if data.exists {
                         json!({"id":1,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
                     } else {
+                        data.exists = data.appear_after_lookup;
                         status = 404;
                         b"{}".to_vec()
                     }
@@ -130,6 +136,12 @@ impl Server {
                         let id = data.next;
                         // projr's manifest writer claim is recorded apart from data/metadata uploads.
                         if name == "projr-manifest.lock" {
+                            // Another writer finished between retry preflight and our claim.
+                            if let Some(replaced) = data.replace_on_claim.take() {
+                                data.next += 1;
+                                let replacement = data.next;
+                                data.assets.get_mut(&replaced).unwrap().0 = replacement;
+                            }
                             data.locks.push("claim")
                         } else {
                             data.uploads.push(name.clone())
@@ -159,7 +171,13 @@ impl Server {
                         status = 204;
                         Vec::new()
                     } else {
-                        data.assets[&name].1.clone()
+                        let bytes = data.assets[&name].1.clone();
+                        if name == "VERSION.zip"
+                            && let Some(newer) = data.publish_after_version.take()
+                        {
+                            data.assets = newer;
+                        }
+                        bytes
                     }
                 } else {
                     panic!("Unexpected fixture route {method} {path}")
@@ -207,6 +225,7 @@ fn command(root: &Path, program: &str) -> Command {
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home"))
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", root.join("home/gitconfig"))
         .env("GIT_TERMINAL_PROMPT", "0");
@@ -1918,10 +1937,7 @@ fn committing_builds_commit_before_uploading_github_archives() {
     server.finish();
 }
 
-#[test]
-fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
-    let server = Server::start();
-    let (_temporary, root) = setup(&server);
+fn push_fixture(root: &Path) -> tempfile::TempDir {
     let remote = tempfile::tempdir().unwrap();
     fs::write(root.join(".gitignore"), "home/\n").unwrap();
     let config = fs::read_to_string(root.join("_projr.yml")).unwrap();
@@ -1930,17 +1946,9 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
         config.replace("  git: false\n", "  git: {commit: true, push: true}\n"),
     )
     .unwrap();
-    let git = |args: &[&str]| {
-        let output = command(&root, "git").args(args).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
+    let git = |args: &[&str]| success(command(root, "git").args(args).output().unwrap());
     let upstream = remote.path().join("upstream.git");
-    let init = command(&root, "git")
+    let init = command(root, "git")
         .args(["init", "--bare", "-q"])
         .arg(&upstream)
         .output()
@@ -1958,34 +1966,224 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
     git(&["add", "-A"]);
     git(&["commit", "-m", "fixture"]);
     git(&["push", "-q", "-u", "fixture-upstream", "HEAD"]);
+    remote
+}
+
+fn fail_first_upload(server: &Server, root: &Path) -> String {
     server.state.lock().unwrap().fail_data = true;
-    let failed = invoke(&server, &root, &["build", "--non-interactive"]);
+    let failed = invoke(server, root, &["build", "--non-interactive"]);
+    server.state.lock().unwrap().fail_data = false;
     assert!(!failed.status.success());
     let diagnostic = String::from_utf8_lossy(&failed.stderr);
     assert!(
         diagnostic.contains("publication is pending"),
         "{diagnostic}"
     );
-    let build = git(&["rev-parse", "HEAD"]);
-    assert_eq!(git(&["rev-parse", "@{upstream}"]), build);
+    let build = revision(root, "HEAD");
+    assert_eq!(revision(root, "@{upstream}"), build);
     assert!(root.join(".projr/pending-publications").is_dir());
+    build
+}
 
-    server.state.lock().unwrap().fail_data = false;
-    success(invoke(
-        &server,
-        &root,
-        &["publish", "retry", "--version", "1.2.4"],
-    ));
+fn revision(root: &Path, reference: &str) -> String {
+    let output = command(root, "git")
+        .args(["rev-parse", reference])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
+    for asset in ["output-v1.2.4.zip", "output.zip"] {
+        let server = Server::start();
+        let (_temporary, root) = setup(&server);
+        if asset == "output.zip" {
+            latest(&root);
+        }
+        let _remote = push_fixture(&root);
+        let build = fail_first_upload(&server, &root);
+        success(invoke(
+            &server,
+            &root,
+            &["publish", "retry", "--version", "1.2.4"],
+        ));
+        assert_eq!(
+            members(&server.state.lock().unwrap().assets[asset].1)["result.csv"],
+            b"actual fixture bytes\n"
+        );
+        assert!(!root.join(".projr/pending-publications").exists());
+        assert_eq!(revision(&root, "HEAD"), build);
+        server.finish();
+    }
+}
+
+#[test]
+fn github_latest_does_not_adopt_a_release_created_after_preflight() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    let _remote = push_fixture(&root);
+    let original = revision(&root, "HEAD");
+    server.state.lock().unwrap().appear_after_lookup = true;
+    let output = invoke(&server, &root, &["build", "--non-interactive"]);
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(
-        server
-            .state
-            .lock()
-            .unwrap()
-            .uploads
-            .contains(&"output-v1.2.4.zip".to_owned())
+        diagnostic.contains("appeared after preflight"),
+        "{diagnostic}"
     );
-    assert!(!root.join(".projr/pending-publications").exists());
-    assert_eq!(git(&["rev-parse", "HEAD"]), build);
+    assert_eq!(revision(&root, "HEAD"), original);
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.exists && state.assets.is_empty());
+        assert!(state.notes.is_empty() && state.locks.is_empty());
+    }
+    server.finish();
+}
+
+#[test]
+fn github_latest_first_send_preserves_a_publication_after_the_version_check() {
+    let server = Server::start();
+    seed(
+        &server,
+        "VERSION.zip",
+        fixture_zip(&[("VERSION", b"Project: v1.2.3\n")]),
+    );
+    let original = server.state.lock().unwrap().assets.clone();
+    let checkout = |version: &str, bytes: &str| {
+        let (temporary, root) = setup(&server);
+        latest(&root);
+        let config = root.join("_projr.yml");
+        let yaml = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            yaml.replace("  restrictions: {not_behind_remote: false}\n", ""),
+        )
+        .unwrap();
+        fs::write(root.join("VERSION"), version).unwrap();
+        fs::write(root.join("results/result.csv"), bytes).unwrap();
+        let remote = push_fixture(&root);
+        (temporary, root, remote)
+    };
+    let (_second, second, _second_remote) = checkout("v1.2.4\n", "newer bytes\n");
+    success(invoke(&server, &second, &["build", "--non-interactive"]));
+    let newer = server.state.lock().unwrap().assets.clone();
+    assert_eq!(
+        members(&newer["output.zip"].1)["result.csv"],
+        b"newer bytes\n"
+    );
+    assert_eq!(
+        members(&newer["VERSION.zip"].1)["VERSION"],
+        b"Project: v1.2.5\noutput: v1.2.5\n"
+    );
+
+    // Replay the completed publication immediately after the stale checkout reads v1.2.3.
+    {
+        let mut state = server.state.lock().unwrap();
+        state.assets = original;
+        state.publish_after_version = Some(newer.clone());
+        state.uploads.clear();
+        state.deleted.clear();
+    }
+    let (_first, first, _first_remote) = checkout("v1.2.3\n", "stale bytes\n");
+    let stale = invoke(&server, &first, &["build", "--non-interactive"]);
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.publish_after_version.is_none());
+        assert_eq!(
+            members(&state.assets["output.zip"].1)["result.csv"],
+            b"newer bytes\n",
+            "stale first send replaced the latest data"
+        );
+        assert_eq!(state.assets, newer);
+        assert!(state.uploads.is_empty() && state.deleted.is_empty());
+    }
+    assert!(!stale.status.success());
+    let diagnostic = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest history changed"),
+        "{diagnostic}"
+    );
+    server.finish();
+}
+
+#[test]
+fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
+    let server = Server::start();
+    let (_first, first) = setup(&server);
+    latest(&first);
+    let _first_remote = push_fixture(&first);
+    fail_first_upload(&server, &first);
+    let receipt = fs::read_dir(first.join(".projr/pending-publications"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("publication.json");
+    let pending = fs::read(&receipt).unwrap();
+
+    let (_second, second) = setup(&server);
+    latest(&second);
+    fs::write(second.join("VERSION"), "v1.2.4\n").unwrap();
+    fs::write(second.join("results/result.csv"), "newer bytes\n").unwrap();
+    let _second_remote = push_fixture(&second);
+    success(invoke(&server, &second, &["build", "--non-interactive"]));
+    let newer = server.state.lock().unwrap().assets.clone();
+    assert_eq!(
+        members(&newer["output.zip"].1)["result.csv"],
+        b"newer bytes\n"
+    );
+    // The failed first upload left no output asset, so v1.2.5 is a fresh upload.
+    assert_eq!(
+        members(&newer["VERSION.zip"].1)["VERSION"],
+        b"Project: v1.2.5\noutput: v1.2.5\n"
+    );
+    assert_manifest_zip(&newer["manifest.zip"].1, &second);
+    assert!(newer.contains_key("CHANGELOG.zip"));
+
+    let retry = invoke(&server, &first, &["publish", "retry", "--version", "1.2.4"]);
+    {
+        let state = server.state.lock().unwrap();
+        assert_eq!(
+            members(&state.assets["output.zip"].1)["result.csv"],
+            b"newer bytes\n",
+            "stale retry replaced the latest data"
+        );
+        assert_eq!(state.assets, newer);
+    }
+    assert!(!retry.status.success());
+    assert_eq!(fs::read(receipt).unwrap(), pending);
+    server.finish();
+}
+
+#[test]
+fn retry_github_latest_rechecks_asset_identity_under_the_writer_claim() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    seed(&server, "extra.zip", b"same bytes".to_vec());
+    let _remote = push_fixture(&root);
+    fail_first_upload(&server, &root);
+    server.state.lock().unwrap().replace_on_claim = Some("extra.zip".into());
+    let retry = invoke(&server, &root, &["publish", "retry"]);
+    assert!(!retry.status.success());
+    let diagnostic = String::from_utf8_lossy(&retry.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest history changed"),
+        "{diagnostic}"
+    );
+    {
+        let state = server.state.lock().unwrap();
+        assert!(state.replace_on_claim.is_none());
+        assert_eq!(state.locks, ["claim", "release", "claim", "release"]);
+        assert!(state.uploads.is_empty() && state.deleted.is_empty());
+        assert_eq!(state.assets.len(), 1);
+        assert_eq!(state.assets["extra.zip"].1, b"same bytes");
+    }
+    assert!(root.join(".projr/pending-publications").is_dir());
     server.finish();
 }
 
