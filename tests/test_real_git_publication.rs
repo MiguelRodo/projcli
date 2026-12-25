@@ -4275,13 +4275,18 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
 
 #[test]
 fn replay_refuses_a_pipeline_hidden_by_an_unfinished_description_fence() {
-    for (section, reject) in [
-        ("", false),
-        ("**Pipeline**\n\n```yaml\nname: []\nsteps: []\n```\n", true),
+    let pipeline = "**Pipeline**\n\n```yaml\nname: []\nsteps: []\n```\n";
+    for (open, section, close, reject) in [
+        ("~~~", "", "", false),
+        ("~~~", "**Pipeline**\nplain text", "", false),
+        ("~~~", pipeline, "~~~", false),
+        ("````", pipeline, "````", false),
+        ("~~~", pipeline, "", true),
+        ("```", pipeline, "", true),
     ] {
         let f = replay_hook_fixture(
             "",
-            &format!("**Description**\n\n~~~text\nunfinished\n\n**Metadata**\n\n{section}"),
+            &format!("**Description**\n\n{open}text\nexample\n\n**Metadata**\n\n{section}{close}"),
         );
         let output = f.replay("unfinished", &["--version", "2.0.1"]);
         assert!(!output.status.success());
