@@ -37,61 +37,6 @@ impl Actions {
     }
 }
 
-/// Resolve the first non-null layer after loading environment files. An inherited
-/// profile alone does not turn a project without renv markers into a renv project.
-pub(crate) fn selected_profile(
-    root: &Utf8Path,
-    layers: &[serde_json::Value],
-    environment: &RunEnvironment,
-) -> anyhow::Result<Option<String>> {
-    let configured = layers
-        .iter()
-        .find_map(|layer| layer.pointer("/profile/renv")?.as_str());
-    let inherited = environment.value("RENV_PROFILE").filter(|v| !v.is_empty());
-    let Some(value) = inherited
-        .map(|v| v.to_str().context("Invalid RENV_PROFILE encoding"))
-        .transpose()?
-        .or(configured)
-    else {
-        return Ok(None);
-    };
-    let name = crate::profile::renv_name(value)?;
-    if configured.is_none() && !renv_detected(root)? && !root.join("renv/profiles").try_exists()? {
-        return Ok(None);
-    }
-    for key in ["RENV_PATHS_RENV", "RENV_PATHS_LOCKFILE"] {
-        anyhow::ensure!(
-            environment.value(key).is_none_or(|v| v.is_empty()),
-            "profile.renv does not support {key}"
-        );
-    }
-    let directory = if name == "default" {
-        root.to_owned()
-    } else {
-        root.join("renv/profiles").join(name)
-    };
-    let lock = directory.join("renv.lock");
-    let regular = |path: &Utf8Path| -> anyhow::Result<bool> {
-        crate::path_safety::resolve_path(path.as_std_path(), true)?;
-        match fs::metadata(path) {
-            Ok(meta) => {
-                anyhow::ensure!(meta.is_file(), "Expected a regular renv marker at {path}");
-                Ok(true)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e).with_context(|| format!("Cannot inspect renv marker at {path}")),
-        }
-    };
-    anyhow::ensure!(
-        regular(&lock)? || (directory.try_exists()? && regular(&root.join("renv/activate.R"))?),
-        "renv profile '{name}' has no lockfile ({lock}) or activation in this project"
-    );
-    if name != "default" {
-        crate::path_safety::validate_native_names(&root.join("renv/profiles"), name, false)?;
-    }
-    Ok(Some(name.to_owned()))
-}
-
 /// Freeze production README and snapshot selection before any hook or managed write.
 pub(crate) fn production_actions(
     root: &Utf8Path,
