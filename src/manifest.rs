@@ -264,19 +264,24 @@ fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&
     })
 }
 
-/// Keep private context and recovery files out of both production inventory passes.
+/// Keep private context and recovery files out of inventories and included trees.
 pub(crate) fn validate_temporary_directory(
     root: &Utf8Path,
     config: &crate::yml::ValidatedConfig,
+    include_order: &[(String, Vec<String>)],
 ) -> anyhow::Result<()> {
     let temporary = fs::canonicalize(std::env::temp_dir())
         .context("Cannot resolve system temporary directory")?;
-    for (label, _) in build_labels(config) {
+    // Includes copy entire source trees even when both labels disable hashing.
+    let included = include_order
+        .iter()
+        .flat_map(|(_, sources)| sources.iter().map(String::as_str));
+    for label in build_labels(config).map(|(label, _)| label).chain(included) {
         let path = config.get_path(root, label)?;
         let directory = crate::path_safety::resolve_path(path.as_std_path(), true)?;
         anyhow::ensure!(
             !temporary.starts_with(directory),
-            "System temporary directory is inside inventoried directory '{label}'. Choose a temporary directory outside it"
+            "System temporary directory is inside inventoried or included directory '{label}'. Choose a temporary directory outside it"
         );
     }
     Ok(())

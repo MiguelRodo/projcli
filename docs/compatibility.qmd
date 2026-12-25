@@ -70,6 +70,12 @@ claim one.
   archive rejected both raw overlaps. Both sibling controls recorded only
   `ordinary.txt` for raw data. Rustdoc passed 48 examples with four ignored
   and generated API docs with warnings denied.
+- **Round 1.** Four of six local probes showed private files copied through
+  unhashed includes. Check every source in the resolved include order, including
+  intermediate outputs. Keep the unhashed, unincluded control. The macOS
+  sibling test failed on the `/var` alias. Pass a canonical fixture root to
+  the guarded manifest reader. All six include probes and 79 Linux tests
+  passed after the fix. The macOS rerun is pending.
 - **Unverified.** Cross-platform CI and native renderer checks remain pending.
   This does not control temporary files created independently by user code.
 

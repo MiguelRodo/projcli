@@ -897,7 +897,7 @@ pub fn build_project_with_policies(
         )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
         if output_build {
-            crate::manifest::validate_temporary_directory(project_root, &config)?;
+            crate::manifest::validate_temporary_directory(project_root, &config, &include_order)?;
         }
         let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())

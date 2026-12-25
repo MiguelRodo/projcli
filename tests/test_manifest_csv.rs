@@ -196,14 +196,29 @@ fn configured_hash_flags_and_cache_framework_exclusion_match_projr() {
 
 #[test]
 fn private_build_files_cannot_enter_an_inventory() {
-    for (location, label) in [
-        ("input", "raw"),
-        ("input/scratch", "raw"),
-        ("released/scratch", "output"),
+    for (location, label, include) in [
+        ("input", "raw", false),
+        ("input/scratch", "raw", false),
+        ("released/scratch", "output", false),
+        ("input", "raw", true),
+        ("input/scratch", "raw", true),
     ] {
         let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path();
+        let physical_root = temporary.path().canonicalize().unwrap();
+        let root = physical_root.as_path();
         fixture(root, "  hooks: {pre: [start.py]}\n");
+        if include {
+            fs::write(
+                root.join("_projr.yml"),
+                r#"directories:
+  raw: {path: input, hash: false}
+  output: {path: released, hash: false, include: raw}
+  output-next: {path: downstream, include: output}
+build: {scripts: [], git: false, hooks: {pre: [start.py]}}
+"#,
+            )
+            .unwrap();
+        }
         fs::write(
             root.join("start.py"),
             "from pathlib import Path\nPath('ran').touch()\n",
@@ -220,7 +235,7 @@ fn private_build_files_cannot_enter_an_inventory() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
         assert!(
-            error.contains(&format!("inventoried directory '{label}'")),
+            error.contains(&format!("inventoried or included directory '{label}'")),
             "{error}"
         );
         assert!(!root.join("ran").exists());
@@ -238,7 +253,8 @@ fn private_build_files_cannot_enter_an_inventory() {
 fn temporary_directory_check_only_applies_to_inventoried_roots() {
     for mode in ["build-dev", "disabled", "unhashed", "sibling"] {
         let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path();
+        let physical_root = temporary.path().canonicalize().unwrap();
+        let root = physical_root.as_path();
         fixture(
             root,
             if mode == "disabled" {
