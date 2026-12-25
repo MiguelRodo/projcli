@@ -288,6 +288,15 @@ pub(crate) fn validate_temporary_directory<'a>(
     if is_dev {
         return Ok(());
     }
+    // Git can stage the live run context even though script groups have no inventory.
+    if config.git.commit {
+        for label in config.directories.keys() {
+            if crate::script_selection::is_scripts(label) {
+                check(&config.get_path(root, label)?)
+                    .with_context(|| format!("Cannot use script directory '{label}'"))?;
+            }
+        }
+    }
     if config.output_run.unwrap_or(true) {
         for (label, _) in build_labels(config) {
             check(&config.get_path(root, label)?)

@@ -87,6 +87,14 @@ claim one.
   explains why files under a published raw directory still appear there.
   **Unverified** pending the corrected regressions, paired R execution and
   live provider testing.
+- **Ponytail review round 2.** Excluding scripts from inventory also removed
+  the temporary storage check that kept the private run context out of Git
+  in those directories. The real-Git regression from `c29e150` failed in
+  combined CI at `6f4ea79` because the build succeeded. Committing builds now
+  check all declared script directories separately before hooks. Self-review
+  confirmed that Git can still commit with output disabled, so this check
+  also runs in that case. Verification of the refusal, unchanged HEAD and
+  index, and successful sibling control is pending.
 - **Ponytail review (full).** A separate startup count used the old cache-only
   exception. It now uses the inventory selector. Review also found separate
   legacy CAS selection, which now checks the effective publication list.

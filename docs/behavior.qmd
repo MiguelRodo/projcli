@@ -579,7 +579,10 @@ below any of these paths. The shared source planner also checks every selected
 fetch destination before creating its download workspace, even for unhashed
 inputs. This keeps private downloads out of local file checks such as `if-empty`.
 Previews and builds with output disabled use staged managed outputs and docs
-and configured raw inputs. Production also checks sources selected for
+and configured raw inputs. Committing builds check every declared script
+directory even when output is disabled. Git can stage the private run context
+from those directories although they have no inventory rows of their own.
+Production also checks sources selected for
 inventory, staged output promotion or CAS/Xet publication. Output-enabled
 production builds check active ordinary local destination roots too, since a
 catalogue can record existing files even when no payload changes. Include and publication sources can participate even
