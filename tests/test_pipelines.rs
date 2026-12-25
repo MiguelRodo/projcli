@@ -166,6 +166,50 @@ build:
 }
 
 #[test]
+fn canonical_hook_paths_keep_the_project_root_literal() {
+    for name in ["plain", "project [1]"] {
+        let (_temporary, original) = project("");
+        let root = original.with_file_name(name);
+        fs::rename(original, &root).unwrap();
+        let hook = root.join("own.py").canonicalize().unwrap();
+        let glob = hook.with_file_name("o?n.py");
+        let invalid = hook.with_file_name("[[");
+        #[cfg(windows)]
+        let slashes = hook
+            .to_str()
+            .unwrap()
+            .replace(r"\\?\UNC\", r"\\")
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/");
+        for (include, exclude, valid) in [
+            (Path::new("own.py"), hook.as_path(), true),
+            (Path::new("own.py"), glob.as_path(), true),
+            (&hook, Path::new("own.py"), true),
+            (&glob, Path::new("o?n.py"), true),
+            #[cfg(windows)]
+            (Path::new("own.py"), Path::new(&slashes), true),
+            (Path::new("own.py"), &invalid, false),
+        ] {
+            let pre = format!("'{}', '!{}'", include.display(), exclude.display());
+            fs::write(
+                root.join("_projr.yml"),
+                format!("build:\n  git: false\n  scripts: []\n  hooks: {{pre: [{pre}]}}\n"),
+            )
+            .unwrap();
+            let output = build(&root, &["build", "--patch"]);
+            assert_eq!(output.status.success(), valid, "{pre}: {output:?}");
+            if !valid {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("Invalid script/hook exclusion")
+                );
+            }
+            assert!(!root.join("order.txt").exists(), "{pre}");
+        }
+    }
+}
+
+#[test]
 fn hook_exclusions_apply_to_every_spelling_of_the_same_file_in_one_list() {
     for (pre, expected) in [
         (

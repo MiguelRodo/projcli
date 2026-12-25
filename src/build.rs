@@ -2621,22 +2621,32 @@ fn resolve_hook_patterns(
         return Ok(Vec::new()); // The Explicit Empty Exception ("Don't Run Anything")
     }
 
+    let root = camino::Utf8PathBuf::from(crate::path_safety::tool_path_text(project_root)?);
     let mut includes = Vec::new();
     let mut excludes = Vec::new();
 
     for script in scripts {
-        if script.starts_with('!') {
-            excludes.push(&script[1..]);
-        } else {
-            includes.push(script.clone());
-        }
+        let (patterns, raw) = match script.strip_prefix('!') {
+            Some(exclude) => (&mut excludes, exclude),
+            None => (&mut includes, script.as_str()),
+        };
+        // Keep Windows namespace syntax and the literal project root out of the glob.
+        let pattern = crate::path_safety::tool_path_text(camino::Utf8Path::new(raw))?;
+        #[cfg(windows)]
+        let pattern = pattern.replace('/', "\\");
+        let suffix = pattern
+            .strip_prefix(root.as_str())
+            .filter(|s| s.starts_with(std::path::is_separator));
+        patterns.push(match suffix {
+            Some(s) => s.trim_start_matches(std::path::is_separator).to_owned(),
+            None => pattern,
+        });
     }
 
     // Validate every exclusion before enumeration, including exclusion-only lists.
     let mut patterns = Vec::new();
     let mut excluded = std::collections::HashSet::new();
-    let root = camino::Utf8PathBuf::from(crate::path_safety::tool_path_text(project_root)?);
-    for exclude in excludes {
+    for exclude in &excludes {
         glob::Pattern::new(exclude)
             .with_context(|| format!("Invalid script/hook exclusion pattern '!{exclude}'"))?;
         let mut prefix = root.clone();

@@ -7112,6 +7112,22 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   and `test_source` (three ignored), 48 doctests (four ignored) and
   warnings-as-errors rustdoc. Lifecycle order is unchanged. Windows,
   case-insensitive volumes and native projr remain unverified.
+- **Round 9 review (projcli extension).** On `869f213`, the Windows
+  `\\?\` prefix met the wildcard test before the first directory. A Linux
+  CLI reproduction in a directory named `project [1]` also ran `own.py`
+  despite a literal absolute exclusion. Ponytail review found the same
+  risk for absolute includes in a bracketed root. Both now normalize
+  Windows drive and UNC paths and separate the literal project root
+  before glob parsing. The `test_pipelines` CLI regression uses
+  `canonicalize()` in plain and bracketed roots, swaps literal and glob
+  paths between absolute and relative forms, and checks that a malformed
+  absolute exclusion fails without a marker. The Windows fixture also
+  covers ordinary forward slashes. Linux passed 114 tests across the six
+  round 8 suites (three ignored), both `test_script_exclusions` tests,
+  48 doctests (four ignored), warnings-as-errors rustdoc and help checks
+  for build, build-dev and reproduce. Lifecycle order is unchanged.
+  Windows execution, case-insensitive volumes and native projr remain
+  unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from
