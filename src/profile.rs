@@ -161,22 +161,38 @@ pub fn config_file_profile(file: &str) -> String {
     }
 }
 
-/// Whether a directory holds a projr base configuration (projr's root criterion).
-///
-/// `_projr.yml` counts unless the directory is itself a configuration directory;
-/// `.projr/config/` or `_projr/config/` holding `_projr.yml` or `default.yml` also counts.
-pub(crate) fn has_base_config(path: &Utf8Path) -> bool {
-    let is_config_dir = path.file_name() == Some("config")
-        && path
-            .parent()
-            .and_then(Utf8Path::file_name)
-            .is_some_and(|name| name == ".projr" || name == "_projr");
-    (!is_config_dir && path.join("_projr.yml").is_file())
-        || CONFIG_DIRS.iter().any(|dir| {
-            ["_projr.yml", "default.yml"]
-                .iter()
-                .any(|name| path.join(dir).join(name).is_file())
-        })
+/// Tests the base configuration in reader precedence order. Only absence permits ascent.
+pub(crate) fn has_base_config(path: &Utf8Path) -> anyhow::Result<bool> {
+    if CONFIG_DIRS.iter().any(|dir| path.ends_with(dir)) {
+        return Ok(false);
+    }
+    if let Some(base) = existing_config(path, "default")? {
+        anyhow::ensure!(
+            fs::metadata(&base)
+                .with_context(|| format!("Cannot inspect configuration {base}"))?
+                .is_file(),
+            "Configuration must resolve to a regular file: {base}"
+        );
+        return Ok(true);
+    }
+
+    // A dangling directory link also makes every file beneath it look absent.
+    for dir in CONFIG_DIRS {
+        let mut prefix = path.to_owned();
+        for part in dir.split('/') {
+            prefix.push(part);
+            if !crate::yml::configuration_entry_exists(&prefix)? {
+                break;
+            }
+            anyhow::ensure!(
+                fs::metadata(&prefix)
+                    .with_context(|| format!("Cannot inspect configuration directory {prefix}"))?
+                    .is_dir(),
+                "Expected a configuration directory: {prefix}"
+            );
+        }
+    }
+    Ok(false)
 }
 
 /// Profiles named by the `profile` key, split by kind.

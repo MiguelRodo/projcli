@@ -33,6 +33,13 @@ Each selected configuration file must resolve to a regular file. The reader
 accepts a symbolic link to a regular file and rejects a named pipe without
 waiting for a writer.
 
+When you run a command from a subfolder, current source searches upward for
+the nearest base configuration. A missing base lets the search continue.
+A broken link, directory in place of a base file or permission error during
+inspection stops the search before a parent build can run or clear its
+outputs. Repair the reported path or use `--project` to select a specific
+directory. A managed child command keeps its inherited project root.
+
 ### Choosing profiles
 
 In unreleased source, use `default` for the profiles to start with and
@@ -231,6 +238,11 @@ The `_projr.yml` file supports a top-level `config` block for project-wide setti
 The `_projr.yml` file supports a top-level `parameters` block for arbitrary nested parameter evaluation. Use it for analysis inputs such as a model name, random seed or reporting date.
 
 The configuration engine also supports several aliases for this block: `parameter`, `params`, and `param`. However, **multiple alias conflicts within the same configuration file are structurally rejected during validation** to prevent mapping confusion.
+
+In development source, [`proj yml parameter`](cli/yml.qmd) returns JSON
+`null` when no selected layer defines the block. If the merged value is an empty
+mapping or sequence, the query returns `{}` or `[]`, respectively.
+Setting `parameters: {}` in a local override preserves inherited mapping keys.
 
 ## Remotes Configuration
 

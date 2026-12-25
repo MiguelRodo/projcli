@@ -9,6 +9,23 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Checkout ownership during a nested build (development source)
+
+- **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
+  and `src/attempt.rs` require a fresh claim for each build and leave a rewritten
+  claim in place on exit. The [upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-lock.R#L1-L135)
+  cover both replacement and a script handling a nested build refusal.
+- **Different.** projr includes process and host details. projcli stores only
+  the opaque attempt ID and compares the exact claim bytes at release.
+- **Ponytail review (full).** The existing competing process test clears the
+  run context. The new preview script in `tests/test_attempt_writer.rs` inherits
+  it, catches the refusal, checks unchanged ownership and reads the preview
+  version. Separate scripts prevent recursion and both child calls have timeouts.
+  A second test checks the exact replacement bytes after exit. The existing
+  stale claim test remains separate.
+- **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
+  checkout and do not exercise R parallel workers or cross-tool contention.
+
 ## Private child context during Git publication (development source)
 
 - **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
@@ -4475,6 +4492,24 @@ representation, including native verbatim prefixes. Root/profile prefix and exac
 captured-version/restoration checks remain intact; production guards are unchanged.
 
 
+## Omitted analysis parameters in development source
+
+- **Same as projr 0.27.0 for omission.** The pinned
+  [`projr_par_get()`](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/param.R)
+  probe returned R `NULL` for an omitted block. The CLI previously returned
+  `{}` without selectors. It now returns JSON `null`.
+- **Ponytail review.** Decoding into the build configuration loses the
+  distinction between omission and an explicit empty mapping. The query
+  checks presence after alias normalization and merging, then validates
+  before returning. Build defaults and fingerprints are unchanged.
+- **Evidence and limits.** `test_yml_queries` checks omission, explicit
+  `{}`, aliased `[]`, `false`, missing selectors and invalid configurations.
+  `test_strict_build_config` checks all four parameter aliases across layers
+  and rejects conflicting spellings in one file. A CLI probe confirmed that
+  an empty local mapping preserves a base `seed` of 42. Differences in short
+  aliases, profile selection and YAML scalar interpretation remain separate.
+  This change does not verify other platforms or frontend integrations.
+
 ## M4.2 typed configuration getter candidate (25 October 2026)
 
 New: explicit yml get/parameter commands and four thin R config/parameter helpers.
@@ -6250,6 +6285,81 @@ main on 28 November, checked with the commits API), static source:
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
 
+## Restore rollback through metadata writes
+
+- **Same write order.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569)
+  installs the selected files, records recovered manifest rows and writes
+  a missing VERSION. The Rust CLI also honors DESCRIPTION synchronization.
+- **New Rust safeguard in development source.** A missing
+  FORMAT beside an existing index or a denied VERSION write left edited
+  inputs replaced and extra files deleted despite the error. Restore now
+  keeps the original inputs until metadata writes succeed. Only restores
+  recording recovered rows back up manifest entries. Rollback errors
+  retain their own diagnostics and recovery paths.
+- **Ponytail review of the recovery scope.** Removing the
+  entire store to roll back a failed VERSION write could delete unrelated
+  history before encountering a read-only directory. Restore now uses
+  the writer's label grouping and CSV encoding to identify new file lists
+  and saves the affected indexes, FORMAT and .gitattributes. An interrupted
+  import can discard provisional indexes for other labels, so those are
+  included too. Existing directories and immutable lists stay in place.
+  The normal build writer and store format are unchanged.
+- **Ponytail review (full).** Retaining only the input files would still
+  leave a newly created manifest after a denied VERSION write. The installer
+  now runs the metadata writes before releasing its originals. Recovery
+  also skips unchanged DESCRIPTION bytes and permissions so a read-only
+  parent cannot cause a second, misleading write failure. Build lifecycle
+  order is unchanged.
+- **Directory permissions.** Clearing a directory to replace its last
+  file could recreate a private 0700 parent as 0755 on Unix. Keep the
+  parent if an incoming file needs it. Otherwise move emptied directories
+  aside and restore them before their children. Private staging and ZIP
+  extraction folders request 0700 on Unix.
+- **Shared installer review.** Cleanup happens after installation. Turning a
+  cleanup warning into an error would stop `source` before it records the
+  inputs it already installed. Keep the warning and report the retained
+  folder. The restore transaction does not cover source records.
+- **Ponytail review, round 1.** The initial recovery copy allowed Unix
+  mode 0755. A failed rollback now retains a private recovery root (0700).
+  An unreadable provisional index and a truncated unindexed file list both
+  produced false success. Only a missing index counts as absent and the
+  writer compares exact encoded bytes before reusing a list, including
+  after a competing create. The projr CSV encoding is unchanged. Tests
+  preserve the damaged evidence, verify reuse of a valid list and deny
+  VERSION creation after a successful DESCRIPTION update. A second injected
+  failure checks the retained backup mode and original CRLF bytes on Linux.
+- **Ponytail review, round 2.** With one obsolete input and 32 sample
+  directories, the original Linux fixture counted three input directory
+  scans when the samples contained files and 35 when they were empty.
+  The installer now checks exact native spellings of existing parents
+  absent from the file inventory in one pass per containing directory.
+  `known_parents_do_not_each_rescan_all_siblings` exercises both layouts.
+  The revised scan counts await CI verification.
+- **Ponytail review, round 3.** Fresh downloads and source staging can
+  install files without deleting any. The shared installer now skips
+  collecting parents in that case. A path-count model for 32 writes to
+  `sample-N/data` found 33 distinct parents including the relative root.
+  The revised rule collects zero without deletions and the same 33 with
+  one obsolete file. This model measures no runtime performance.
+- **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
+  missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
+  absent and unfinished stores, read-only sibling and nested directories,
+  a legacy import, exact prior bytes, original file identity and successful
+  retry. The local run passed 110 tests across `test_restore_get`,
+  `test_source`, `test_local_remote_download`, `test_attempt_writer`,
+  `test_manifest_store`, `test_description_sync`, `test_github_zip` and
+  `test_path_safety`. Eight manifest recovery probes, four installation
+  probes and two directory permission probes passed. Rustdoc passed with
+  warnings denied and 48 doctests passed with four ignored.
+- **Integrated CI evidence.** The named Ubuntu CI results for `efff270`
+  confirmed 113 passing tests across those eight suites, including the three
+  review regressions. Pinned acceptance passed and the documentation built
+  without warnings. Clippy required octal notation for the test directory
+  permissions. It passed on the `41f70fb` integration after that correction.
+- **Limits.** Native projr failure behavior and other operating systems
+  remain unverified.
+  Process interruption and concurrent edits remain outside rollback guarantees.
+
 ## Per-file installation and build.source fingerprint (29 November 2026)
 
 Follow-up to slice 6 (MiguelRodo/issues#910; user decisions of 28 November).
@@ -7173,3 +7283,31 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   build modes now set it alongside the private run context, using the CLI's
   dotted version text. The cache key would give a different preview spelling.
   Project files already exclude `PROJR_BUILD_*`. No lifecycle order changed.
+
+## Nested project discovery with broken configuration paths
+
+- **Same layout.** The nearest configured ancestor owns the build. Configuration
+  directories belong to the surrounding project. See
+  [projr root detection](https://github.com/SATVILab/projr/blob/5f915ef/R/path.R#L260-L288)
+  and [file precedence](https://github.com/SATVILab/projr/blob/5f915ef/R/yml.R#L308-L338).
+- **New safeguard in development source.** Only a missing base allows ascent.
+  Failed inspection and invalid marker types stop automatic selection before
+  an enclosing project's analysis or cleanup. Explicit and inherited roots
+  bypass discovery. The public optional lookups return `None` on inspection
+  errors. Native projr failure behavior and Windows links remain unverified.
+- **Local verification.** An unprivileged Linux build probe passed 24 of 24
+  cases across three base locations, up from 15. A separate five-case probe
+  confirmed that an inaccessible configuration directory also preserves parent
+  output. The library and nine integration suites passed 208 tests, including
+  `test_root_markers` checks for unchanged parent output and VERSION, no script
+  execution and no starter creation. Rustdoc passed 48 examples with four
+  ignored and generated the API reference with warnings denied.
+- **Ponytail review (full).** Checking only the final entry misses a dangling
+  link to a configuration directory because the OS reports the child file as
+  absent. Discovery checks directory components before ascending and reuses
+  the profile reader's precedence. The regression covers both directory
+  levels. Concurrent replacement during inspection remains outside this check.
+- **Review verification.** With a dangling base file, automatic discovery
+  stopped before any writes. Selecting the directory explicitly bypassed
+  discovery and left a local failure record. The lifecycle diagram now
+  limits the no-write guarantee to failed automatic discovery.

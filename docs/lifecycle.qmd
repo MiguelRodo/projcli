@@ -32,6 +32,14 @@ An **output build** means the production `proj build` path. A **preview** means
 `proj build-dev`. Clearing here means final-output clearing, not arbitrary
 deletion of project files or preparation of a fresh cache.
 
+In development source, [`proj restore`](cli/get.qmd) runs separately from
+these build stages. It keeps displaced inputs until it finishes recording
+recovered snapshots and writing any missing `VERSION` and synchronized
+`DESCRIPTION`. A failure during those writes rolls back the inputs and
+affected metadata while leaving unrelated manifest entries in place.
+This includes errors inspecting provisional indexes or verifying existing
+snapshot lists. Only a successful metadata write releases the originals.
+
 ## The three stages
 
 ```{mermaid}
@@ -83,6 +91,7 @@ flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
   linkStyle default stroke:#26343f,color:#26343f
   A["[R] Select explicit or discovered<br/>project root"]
+  A -->|"Automatic discovery fails"| STOP["Current source: stop before writes"]
   B["[R] Resolve profiles and<br/>environment; merge config;<br/>settings HOW / build WHAT"]
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]

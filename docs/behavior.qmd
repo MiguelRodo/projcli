@@ -23,6 +23,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   (VERSION, README, VCS, R-package/RStudio/renv/Quarto, Python/Julia metadata)
   no longer identify roots, so a configured ancestor beats them (user decision,
   27 November 2026). Discovery does not search downward for projects.
+  In development source, automatic discovery stops if it cannot inspect a
+  candidate base path or the selected marker fails to resolve to a regular
+  file. Only a missing base permits continuing to an enclosing project.
 - `_projr.yml` is the only base configuration name (approved 26 November 2026,
   issues#910; projcli's earlier `_proj.yml` is no longer read). Each layer is read
   from the root, else `.projr/config/`, else `_projr/config/`, where the short
@@ -1175,6 +1178,10 @@ New yml get/parameter operations explicitly return selected data; existing yml r
 and unrelated machine replies remain secret-free validation/query responses. Errors
 never echo configuration/selector values. Reuse core per-layer aliases, merging,
 runtime validation and literal selectors; no R eval(parse) or separate YAML engine.
+In development source, a whole-parameter query returns JSON `null` when
+all selected layers omit parameters. Empty mappings and sequences retain
+their types after merging. An empty mapping in a higher-priority layer
+preserves inherited mapping keys. Build defaults and fingerprints stay unchanged.
 Default query profiles preserve managed context, while configuration contents remain
 current observations. R configuration helpers support merged active views; legacy
 isolated-layer semantics require explicit existing-function callbacks. Callback
@@ -1412,6 +1419,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   be moved back is kept and its path reported. A destination that changes during
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
+- In development source, restore retains displaced files until it records
+  recovered snapshots and finishes any required VERSION and DESCRIPTION
+  writes. A metadata error triggers rollback of the metadata and all changed
+  labels. Manifest rollback targets the affected indexes, newly created
+  file lists and any changes to FORMAT or .gitattributes. Existing directories
+  and unrelated files stay in place, including during legacy import.
+  Index inspection errors stop import. The writer reuses an existing
+  immutable list only when its bytes match the encoded snapshot.
+  Recovery folders request mode 0700 on Unix.
+  Cleanup runs separately after installation. A cleanup failure leaves
+  the completed install in place and warns about the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
