@@ -725,8 +725,18 @@ saving their expected fingerprints in the receipt and writing the files.
 Once the fingerprints are saved, retry can only skip a completed send, and only
 when this build is still latest and all three files match those fingerprints.
 A conflict or missing evidence keeps the receipt. Completed sends are checked
-by their publication records only. Local `archive` and GitHub retries still
-lack this check.
+by their publication records only.
+
+For ordinary GitHub `latest`, a push-first build records the Release ID and a
+fingerprint of the asset list, or the Release's absence, before checking archive
+versions. After recovery capture it verifies that state before creating any
+missing Releases. Each new Release supplies its own ID and an empty asset
+list for the send. Retry checks the same evidence
+before sending. Both sends verify it under the manifest writer claim before
+changing data or metadata. A changed or missing Release, changed asset list
+or missing evidence stops retry and preserves the receipt. A partial send
+can change its own evidence. An unfinished GitHub group cannot infer a
+completed destination from the catalog. Archive retries remain separate.
 
 With `build.git.tag`
 (projr 0.16.1), the push also carries `refs/tags/v<version>` at the build

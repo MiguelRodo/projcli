@@ -86,7 +86,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, record GitHub latest catalogs or absence for push-first builds, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -97,7 +97,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>renv conflicts with CAS stores<br/>and standalone render paths,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>renv conflicts with CAS stores<br/>and standalone render paths,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, record GitHub latest<br/>catalogs or absence for push-first,<br/>then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
@@ -163,7 +163,9 @@ flowchart TB
   For push-first builds, preflight reads history and selected files under
   one writer claim per existing local `latest` destination. It releases the
   claim before hooks. A busy claim stops preflight, and absent destinations
-  stay absent. After preflight and recovery capture, just before hooks,
+  stay absent. Before the version check, push-first builds also record each
+  GitHub `latest` Release's catalog or absence. After recovery capture, they
+  verify these observations before creating any Releases. Just before hooks,
   missing GitHub Releases are created with a
   pending note (projr 0.9 order); a later failure keeps them, possibly empty, and
   successful publication replaces the note. This is not in any published preview.
