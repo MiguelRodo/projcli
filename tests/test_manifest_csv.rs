@@ -962,18 +962,32 @@ fn script_groups_cannot_set_hash_even_when_false() {
     for label in ["scripts", "scripts-extra"] {
         for hash in [false, true] {
             let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
             fs::write(
-                temp.path().join("_projr.yml"),
+                root.join("_projr.yml"),
                 format!("directories:\n  {label}: {{path: analysis, hash: {hash}}}\n"),
             )
             .unwrap();
-            let output = command(temp.path(), "yml")
+            let error = proj::yml::merged_configuration_from(path(&root), Some(""), true)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(label) && error.contains("hash"), "{error}");
+
+            let output = command(&root, "yml")
                 .args(["get", "--check"])
                 .output()
                 .unwrap();
             assert!(!output.status.success(), "accepted {label}.hash = {hash}");
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert!(error.contains(label) && error.contains("hash"), "{error}");
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                message.contains("private details were withheld"),
+                "{message}"
+            );
+            assert!(
+                !message.contains(label) && !message.contains("hash"),
+                "{message}"
+            );
+            assert!(output.stdout.is_empty());
         }
     }
 }

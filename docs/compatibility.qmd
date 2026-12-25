@@ -43,7 +43,11 @@ claim one.
   `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
   raw and output bytes, startup evidence, one-off archives and store refusals.
   `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
-  stored snapshot. **Unverified** pending corrected CI, paired R execution
+  stored snapshot. Combined CI at `db45875` passed the publication and
+  snapshot checks. The CLI rejected `hash: false` but the test expected
+  private details in its redacted error. It now checks the directory and
+  field through `merged_configuration_from` and verifies CLI redaction
+  separately. **Unverified** pending the corrected test run, paired R execution
   and live provider testing.
 - **Ponytail review (full).** A separate startup count used the old cache-only
   exception. It now uses the inventory selector. Review also found separate
