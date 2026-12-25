@@ -6660,6 +6660,15 @@ main on 28 November, checked with the commits API), static source:
   and `restore_refuses_a_native_alias_of_an_empty_parent_without_deletions`
   failed on macOS and Windows. The Linux case-sensitive controls passed.
   Verification of the fix awaits CI.
+- **PR 320 Ponytail review, round 11.** Rollback could rename an empty
+  `Data.csv` directory to the incoming file's spelling, `data.csv`. The
+  shared installer now checks directory targets alongside their parents
+  before moving originals. This extends the Rust safeguard above.
+  At `8c4ec286`, `restore_refuses_a_native_alias_of_an_empty_directory_at_a_file_target`
+  failed on macOS and Windows and passed on case-sensitive Linux. It lists
+  the actual names after failure. The same-spelling replacement control is
+  `restore_replaces_a_local_directory_where_the_build_has_a_file`.
+  Verification of the correction awaits CI.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,

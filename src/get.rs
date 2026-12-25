@@ -986,17 +986,23 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
             .iter()
             .flat_map(|(name, _)| Utf8Path::new(name).ancestors().skip(1))
             .collect();
-        // Every ancestor is already in parents. Check each unknown existing
-        // component against one listing shared by all its siblings.
+        // An empty directory at a file target also needs its exact name
+        // for rollback. Share one listing across all unknown siblings.
+        let targets = stage.write.iter().map(Utf8Path::new);
         let mut siblings = HashMap::<_, HashSet<_>>::new();
-        for parent in parents.difference(&known) {
-            let Some(name) = parent.file_name() else {
+        for component in parents.iter().copied().chain(targets) {
+            if known.contains(component) {
+                continue;
+            }
+            let Some(name) = component.file_name() else {
                 continue;
             };
-            let mut target = path.join(parent);
+            let mut target = path.join(component);
             // A missing parent cannot alias a native entry. Mirror writes
             // may also replace a file blocking this path.
             match fs::symlink_metadata(&target) {
+                // Regular file targets are checked against the inventory at replacement.
+                Ok(meta) if !meta.is_dir() && !parents.contains(component) => continue,
                 Ok(_) => {
                     target.pop();
                     siblings.entry(target).or_default().insert(name);

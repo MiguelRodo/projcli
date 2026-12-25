@@ -198,8 +198,9 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   needed for incoming files keeps its permissions. The CLI checks existing
   parent names even if the folder is empty and no files will be deleted.
   It refuses to write through another spelling of an existing parent or
-  replace a file under another spelling, such as `Data.csv` and `data.csv`
-  on a case-insensitive volume. Other folders emptied by deletions move aside so rollback
+  replace a file or folder under another spelling. For example, an incoming
+  `data.csv` cannot replace an empty folder named `Data.csv` on a
+  case-insensitive volume. Other folders emptied by deletions move aside so rollback
   restores the originals. If a folder cannot be restored, its files stay
   in the reported staging folder. Restore the folder with its original
   permissions before moving those files back.
