@@ -620,7 +620,7 @@ fn restore_uses_native_json_origin_with_only_the_active_named_credential() {
     let record = serde_json::json!({
         "version":"v1.2.3", "destinations":[],
         "raw_sources":{"raw-data":{"remote":"zenodo:study","version":"11"}},
-        "yml":{"remotes":{"zenodo":{"study":{"record":11,"files":"data.csv","token":"historic"}}}}
+        "yml":{"remotes":{"zenodo":{"study":{"record":11,"files":"data.csv","token":"historic","prefix":"demo"}}}}
     });
     fs::write(root.join(".projr/builds/v1.2.3.json"), record.to_string()).unwrap();
     let api_url = format!("{}/api", api.base);

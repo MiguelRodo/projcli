@@ -2292,6 +2292,7 @@ fn restore_refuses_recorded_zenodo_transport_without_contacting_github_or_blocki
     for args in [
         &["restore"][..],
         &["restore", "--destination", "github:archive"],
+        &["restore", "--destination", "zenodo:archive"],
     ] {
         let error = failure(github(&server, root.as_std_path(), args)).to_lowercase();
         assert!(
@@ -2308,4 +2309,37 @@ fn restore_refuses_recorded_zenodo_transport_without_contacting_github_or_blocki
     assert_eq!(fs::read(root.join("input/file.txt")).unwrap(), b"abc");
     let requests = server.finish();
     assert!(requests.is_empty(), "{requests:?}");
+}
+
+#[test]
+fn restore_uses_recorded_latest_github_layout_after_registration_removal() {
+    let wanted = [("file.txt", "abc")];
+    let (_temp, root) = github_project(&wanted);
+    fs::create_dir_all(root.join(".projr/builds")).unwrap();
+    let build = serde_json::json!({
+        "version":"v1.2.4",
+        "yml":{"remotes":{"github":{"archive":{"structure":"latest"}}}},
+        "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive"}}}
+    });
+    fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+    let payload = tempfile::tempdir().unwrap();
+    fs::write(payload.path().join("file.txt"), "abc").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("manifest.zip", manifest_zip(&wanted)),
+            (
+                "raw-data.zip",
+                zip_of(&payload.path().canonicalize().unwrap()),
+            ),
+        ],
+    ));
+    success(github(&server, root.as_std_path(), &["restore"]));
+    assert_eq!(fs::read(root.join("input/file.txt")).unwrap(), b"abc");
+    assert!(
+        server
+            .finish()
+            .iter()
+            .any(|path| path == "/repos/owner/repo/releases/assets/2")
+    );
 }

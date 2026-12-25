@@ -345,16 +345,16 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
     let consumer = tempfile::tempdir().unwrap();
     let base = consumer.path().canonicalize().unwrap();
     // Outside the producer root so both mappings need their own overlap guard.
-    let recorded = base.join("inputs");
-    let active = base.join("reconfigured-inputs");
+    let recorded = base.join("v1.10.0/inputs");
+    let active = base.join("v1.10.0/reconfigured-inputs");
     for (dir, bytes) in [(&recorded, "v1.10.0"), (&active, "edited")] {
-        fs::create_dir(dir).unwrap();
+        fs::create_dir_all(dir).unwrap();
         fs::write(dir.join("file.txt"), bytes).unwrap();
     }
     fs::write(
         root.join("_projr.yml"),
         json!({
-            "directories":{"raw-data":{"path":active}}
+            "directories":{"raw-data":{"path":base.join("@version/reconfigured-inputs")}}
         })
         .to_string(),
     )
@@ -362,7 +362,7 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
     fs::write(
         root.join(".projr/builds/v1.10.0.json"),
         json!({
-            "version":"v1.10.0","yml":{"directories":{"raw-data":{"path":recorded}}}
+            "version":"v1.10.0","yml":{"directories":{"raw-data":{"path":base.join("@version/inputs")}}}
         })
         .to_string(),
     )
@@ -384,7 +384,7 @@ fn local_get_reads_recorded_inputs_and_protects_both_directory_mappings() {
         )
     };
     installed(get("out"), &base.join("out/raw-data/file.txt"), "v1.10.0");
-    for out in ["inputs", "reconfigured-inputs"] {
+    for out in ["v1.10.0/inputs", "v1.10.0/reconfigured-inputs"] {
         let result = get(out);
         assert!(!result.status.success());
         let error = String::from_utf8_lossy(&result.stderr);
@@ -444,4 +444,76 @@ fn restore_accepts_a_recorded_local_title_removed_from_current_configuration() {
     assert!(!root.join("VERSION").exists());
 
     installed(restore(root, &[]), &root.join("input/file.txt"), "v1.10.0");
+}
+
+#[test]
+fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
+    let producer = project();
+    let root = producer.path();
+    let consumer = tempfile::tempdir().unwrap();
+    let base = consumer.path().canonicalize().unwrap();
+    fs::write(
+        root.join("manifest.csv"),
+        "label,fn,version,hash\nraw-data,,v1.10.0,\n",
+    )
+    .unwrap();
+    let build = json!({
+        "version":"v1.10.0",
+        "yml":{"directories":{"raw-data":{"path":base.join("@version/raw-data")}}}
+    });
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    let file = base.join("v1.10.0/raw-data/new.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "new input").unwrap();
+    let result = run(
+        &base,
+        &[
+            "get",
+            "local",
+            "--path",
+            root.to_str().unwrap(),
+            "--label",
+            "raw-data",
+            "--out",
+            "v1.10.0",
+            "--overwrite",
+        ],
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"new input");
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("overlaps the source"), "{error}");
+}
+
+#[test]
+fn invalid_recorded_local_path_cannot_select_the_default_archive() {
+    let temp = project();
+    let root = temp.path();
+    fs::rename(root.join("archives/v1.10.0"), root.join("_archive")).unwrap();
+    let build = json!({
+        "version":"v1.10.0","destinations":[],
+        "yml":{"remotes":{"local":{"arch":{"path":["broken"]}}}}
+    });
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    let file = root.join("out/raw-data/file.txt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "edited").unwrap();
+    let result = run(
+        root,
+        &[
+            "get",
+            "local",
+            "--remote",
+            "arch",
+            "--version",
+            "1.10.0",
+            "--out",
+            "out",
+            "--label",
+            "raw-data",
+            "--overwrite",
+        ],
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"edited");
+    assert!(!result.status.success());
 }
