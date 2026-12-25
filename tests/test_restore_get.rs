@@ -2343,3 +2343,89 @@ fn restore_uses_recorded_latest_github_layout_after_registration_removal() {
             .any(|path| path == "/repos/owner/repo/releases/assets/2")
     );
 }
+
+#[test]
+fn restore_refuses_zenodo_in_a_definition_with_no_resolved_upload() {
+    let (_temp, root) = github_project(&[("file.txt", "abc")]);
+    fs::create_dir_all(root.join(".projr/builds")).unwrap();
+    let build = serde_json::json!({
+        "version":"v1.2.4",
+        "yml":{"remotes":{"github":{"archive":{"transport":"zenodo","repo":"zenodo/archive","tag":"draft-9"}}}},
+        "destinations":[]
+    });
+    fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+    let server = Server::start(BTreeMap::new());
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["restore", "--destination", "github:archive"],
+    ));
+    let requests = server.finish();
+    assert!(requests.is_empty(), "{requests:?}");
+    assert!(error.to_lowercase().contains("zenodo"), "{error}");
+    assert!(!root.join("input").exists());
+}
+
+#[test]
+fn restore_does_not_substitute_bare_release_assets_for_a_recorded_project() {
+    let (_temp, root) = github_project(&[("file.txt", "team")]);
+    fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
+    fs::create_dir_all(root.join(".projr/builds")).unwrap();
+    let build = serde_json::json!({
+        "version":"v1.2.4",
+        "yml":{"remotes":{"github":{"archive":{"prefix":"team-a"}}}},
+        "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive","prefix":"team-a"}}}
+    });
+    fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+    let bytes = |content| {
+        let payload = tempfile::tempdir().unwrap();
+        fs::write(payload.path().join("file.txt"), content).unwrap();
+        zip_of(&payload.path().canonicalize().unwrap())
+    };
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("manifest.zip", manifest_zip(&[("file.txt", "wrong")])),
+            ("raw-data-v1.2.4.zip", bytes("wrong")),
+            ("team-a-manifest.zip", manifest_zip(&[("file.txt", "team")])),
+            ("team-a-raw-data-v1.2.4.zip", bytes("team")),
+        ],
+    ));
+    let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
+    server.finish();
+    let error = failure(result);
+    assert!(error.to_lowercase().contains("prefix"), "{error}");
+    assert!(!root.join("input").exists());
+    assert!(!root.join(".projr/manifests").exists());
+}
+
+#[test]
+fn restore_accepts_default_github_registrations_in_json_history() {
+    for definition in [serde_json::Value::Null, serde_json::json!([])] {
+        let wanted = [("file.txt", "abc")];
+        let (_temp, root) = github_project(&wanted);
+        fs::create_dir_all(root.join(".projr/builds")).unwrap();
+        let build = serde_json::json!({
+            "version":"v1.2.4",
+            "yml":{"remotes":{"github":{"archive":definition}}},
+            "destinations":{"github":{"archive":{"repo":"owner/repo","destination":"archive"}}}
+        });
+        fs::write(root.join(".projr/builds/v1.2.4.json"), build.to_string()).unwrap();
+        let payload = tempfile::tempdir().unwrap();
+        fs::write(payload.path().join("file.txt"), "abc").unwrap();
+        let server = Server::start(release(
+            "archive",
+            &[
+                ("manifest.zip", manifest_zip(&wanted)),
+                (
+                    "raw-data-v1.2.4.zip",
+                    zip_of(&payload.path().canonicalize().unwrap()),
+                ),
+            ],
+        ));
+        let result = github(&server, root.as_std_path(), &["restore"]);
+        server.finish();
+        success(result);
+        assert_eq!(fs::read(root.join("input/file.txt")).unwrap(), b"abc");
+    }
+}

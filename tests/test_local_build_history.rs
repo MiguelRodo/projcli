@@ -425,6 +425,82 @@ fn exact_restore_uses_recorded_local_layout_and_label_setting() {
     }
 }
 
+#[track_caller]
+fn check_exact_reads_without_active_registration(root: &Path) {
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  raw-data: {path: input}\n",
+    )
+    .unwrap();
+    installed(
+        run(
+            root,
+            &[
+                "get",
+                "local",
+                "--remote",
+                "arch",
+                "--version",
+                "1.10.0",
+                "--label",
+                "raw-data",
+                "--out",
+                "out",
+            ],
+        ),
+        &root.join("out/raw-data/file.txt"),
+        "v1.10.0",
+    );
+    installed(
+        restore(root, &["--version", "1.10.0"]),
+        &root.join("input/file.txt"),
+        "v1.10.0",
+    );
+}
+
+#[test]
+fn exact_reads_fall_back_per_title_to_legacy_inline_local_layout() {
+    let temp = project();
+    let root = temp.path();
+    fs::create_dir(root.join("store")).unwrap();
+    fs::rename(
+        root.join("archives/v1.10.0/raw-data/v1.10.0"),
+        root.join("store/raw-data"),
+    )
+    .unwrap();
+    fs::copy(
+        root.join("archives/v1.10.0/manifest.csv"),
+        root.join("store/manifest.csv"),
+    )
+    .unwrap();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    fs::write(
+        root.join(".projr/legacy/BUILDLOG.md"),
+        markdown("v1.10.0", "store")
+            + "**`projr` config**\n```yaml\n\
+               remotes: {local: {other: {path: elsewhere}}}\n\
+               build: {local: {arch: {path: store, structure: latest}}}\n```\n",
+    )
+    .unwrap();
+    check_exact_reads_without_active_registration(root);
+}
+
+#[test]
+fn exact_reads_use_null_registration_defaults_ahead_of_legacy_inline_layout() {
+    let temp = project();
+    let root = temp.path();
+    let build = json!({
+        "version":"v1.10.0",
+        "yml":{
+            "remotes":{"local":{"arch":null}},
+            "build":{"local":{"arch":{"path":"elsewhere","structure":"latest"}}}
+        },
+        "destinations":{"local":{"arch":{"destination":"archives/v1.10.0"}}}
+    });
+    fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
+    check_exact_reads_without_active_registration(root);
+}
+
 #[test]
 fn restore_accepts_a_recorded_local_title_removed_from_current_configuration() {
     let temp = project();
@@ -464,27 +540,34 @@ fn empty_snapshot_overwrite_protects_versioned_producer_inputs() {
         "yml":{"directories":{"raw-data":{"path":base.join("@version/raw-data")}}}
     });
     fs::write(root.join(".projr/builds/v1.10.0.json"), build.to_string()).unwrap();
-    let file = base.join("v1.10.0/raw-data/new.txt");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "new input").unwrap();
-    let result = run(
-        &base,
-        &[
-            "get",
-            "local",
-            "--path",
-            root.to_str().unwrap(),
-            "--label",
-            "raw-data",
-            "--out",
-            "v1.10.0",
-            "--overwrite",
-        ],
-    );
-    assert_eq!(fs::read(&file).unwrap(), b"new input");
-    assert!(!result.status.success());
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(error.contains("overlaps the source"), "{error}");
+    fs::write(
+        root.join("_projr.yml"),
+        serde_json::to_string(&build["yml"]).unwrap(),
+    )
+    .unwrap();
+    for directory in ["v1.10.0", "@version"] {
+        let file = base.join(directory).join("raw-data/new.txt");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "new input").unwrap();
+        let result = run(
+            &base,
+            &[
+                "get",
+                "local",
+                "--path",
+                root.to_str().unwrap(),
+                "--label",
+                "raw-data",
+                "--out",
+                directory,
+                "--overwrite",
+            ],
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"new input");
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("overlaps the source"), "{error}");
+    }
 }
 
 #[test]
