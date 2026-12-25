@@ -699,7 +699,8 @@ With `build.git.tag`
 commit in one atomic push, and a retry requires that tag upstream too. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
 selected local destination inside the project is Git-ignored, so no send
-leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
+leaves untracked files. Build and retry skip CAS and Xet destinations whose
+effective content selects no labels. Builds with active CAS or Xet sends, or with ordinary
 remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
 

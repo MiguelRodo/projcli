@@ -3220,38 +3220,33 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
 
     // Changed send settings or a changed frozen copy are refused.
     let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
-    fs::write(
-        fixture.root.join("_projr.yml"),
+    for changed in [
         config.replace(
             "content: [output]",
             "content: [output]\n      structure: latest",
         ),
-    )
-    .unwrap();
-    let refused = fixture.retry();
-    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
-    let diagnostic = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        diagnostic.contains("Restore the original destination settings"),
-        "{diagnostic}"
-    );
-    // Opting into projcli manifests would write project references after the
-    // commit, so it is a changed setting too.
-    fs::write(
-        fixture.root.join("_projr.yml"),
+        // A selected snapshot label requires a send before the commit.
+        config.replace("dest: [delivery]", "dest: [delivery, store]")
+            + "    store: {path: ../store, structure: xet, content: [output]}\n",
+        config.replace("dest: [delivery]", "dest: [delivery, store]")
+            + "  github:\n    store: {structure: cas, manifest-style: tree}\n",
+        // Opting into projcli manifests would write project references after the commit.
         config.replace(
             "content: [output]",
             "content: [output]\n      manifest: auto",
         ),
-    )
-    .unwrap();
-    let refused = fixture.retry();
-    fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
-    let diagnostic = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        diagnostic.contains("Restore the original destination settings"),
-        "{diagnostic}"
-    );
+    ] {
+        fs::write(fixture.root.join("_projr.yml"), changed).unwrap();
+        let refused = fixture.retry();
+        fs::write(fixture.root.join("_projr.yml"), &config).unwrap();
+        assert!(!refused.status.success());
+        let diagnostic = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            diagnostic.contains("Restore the original destination settings"),
+            "{diagnostic}"
+        );
+        assert_eq!(fs::read_dir(&delivery).unwrap().count(), 0);
+    }
     assert!(!fixture.root.join(".projr/remotes").exists());
     let receipt = fs::read_dir(fixture.root.join(".projr/pending-publications"))
         .unwrap()
