@@ -4587,6 +4587,51 @@ fn ignored_preview_steps_do_not_change_production_hook_counts() {
 }
 
 #[test]
+fn replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints() {
+    let f = Fixture::new(false);
+    let path = f.root.join("_projr.yml");
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "scripts: [analysis.py]",
+        "hooks: {pre: [check.py], both: [check.py]}",
+    );
+    fs::write(path, config).unwrap();
+    for (file, event) in [("check.py", "x"), ("analysis.py", "a")] {
+        fs::write(
+            f.root.join(file),
+            format!("with open('../calls', 'a') as f: f.write('{event}')\n"),
+        )
+        .unwrap();
+    }
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "overlapping legacy hooks"]);
+    let built = f.build(false);
+    assert!(built.status.success(), "{built:?}");
+    let calls = f.root.parent().unwrap().join("calls");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "xax");
+    fs::remove_file(&calls).unwrap();
+
+    // 56fbced1 recorded each source once and neither sequence for this selection.
+    let (name, receipt) = f.pending_receipt();
+    let id = receipt["attempt_id"].as_str().unwrap();
+    let snapshot = format!(".projr/attempts/{id}.json");
+    let path = f.root.join(&snapshot);
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let config = record["startup_provenance"]["configuration"]
+        .as_object_mut()
+        .unwrap();
+    assert!(config.remove("ordered_hooks_blake3").is_some());
+    config.remove("ordered_scripts_blake3");
+    fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+    fs::remove_file(f.root.join(".projr/attempts").join(name)).unwrap();
+    f.git(&["add", "--", &snapshot]);
+    f.git(&["commit", "--amend", "--no-edit"]);
+
+    let replay = f.replay("legacy-hooks", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert_eq!(fs::read_to_string(calls).unwrap(), "xxax");
+}
+
+#[test]
 fn replay_excludes_scratch_through_a_declared_script_label() {
     let f = Fixture::new(false);
     let path = f.root.join("_projr.yml");
@@ -4941,6 +4986,14 @@ fn replay_checks_hooks_even_when_the_same_file_runs_as_analysis() {
 fn replay_rejects_a_missing_legacy_pre_hook_still_selected_for_post() {
     assert_ignored_literal_stops_replay(
         "scripts: [analysis.py]\n  hooks: {pre: [check1.py, '!check[1].py'], post: [check1.py]}",
+        "xax",
+    );
+}
+
+#[test]
+fn replay_rejects_a_missing_legacy_analysis_script_still_selected_as_a_hook() {
+    assert_ignored_literal_stops_replay(
+        "scripts: [analysis.py, check1.py, '!check[1].py']\n  hooks: {pre: [check1.py]}",
         "xax",
     );
 }
