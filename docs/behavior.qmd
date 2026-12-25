@@ -605,7 +605,10 @@ below any of these paths. The shared source planner also checks every selected
 fetch destination before creating its download workspace, even for unhashed
 inputs. This keeps private downloads out of local file checks such as `if-empty`.
 Previews and builds with output disabled use staged managed outputs and docs
-and configured raw inputs. Production also checks sources selected for
+and configured raw inputs. Committing builds check every declared script
+directory even when output is disabled. Git can stage the private run context
+from those directories although they have no inventory rows of their own.
+Production also checks sources selected for
 inventory, staged output promotion or CAS/Xet publication. Output-enabled
 production builds check active ordinary local destination roots too, since a
 catalogue can record existing files even when no payload changes. Include and publication sources can participate even
@@ -712,7 +715,8 @@ With `build.git.tag`
 commit in one atomic push, and a retry requires that tag upstream too. Without pushing there is no receipt, as in projr: a failed send
 is reported, and the next build goes ahead without resending it. Every
 selected local destination inside the project is Git-ignored, so no send
-leaves untracked files. Builds with CAS or Xet destinations, or with ordinary
+leaves untracked files. Build and retry skip CAS and Xet destinations whose
+effective content selects no labels. Builds with active CAS or Xet sends, or with ordinary
 remotes that opt into projcli manifests (a `manifest` field), keep the order
 below.
 
@@ -1323,7 +1327,12 @@ selected Rscript. Package installation is outside project rollback.
 ## Script source groups (candidate)
 
 A configured scripts or scripts-<name> resource is a source, never an output or
-cache. build.scripts may select its name, a project-relative directory, source
+cache. Development source excludes these labels from production inventory,
+automatic publication and new local `VERSION-history.csv` rows. Files nested
+inside a published raw directory still travel under the raw label. An explicit
+hash setting or a request to publish a script label fails before hooks.
+Selected source evidence remains separate.
+build.scripts may select its name, a project-relative directory, source
 files, or globs. Directories recurse; patterns expand lexically in include order,
 duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;
 **/*.R includes current and nested files. Data and assets are not executed.
@@ -1421,12 +1430,16 @@ repository and tag in the local failure diagnostic. projcli
 metadata (`.projcli-manifests`) is written only when a remote opts in with a
 manifest field.
 
+Production builds keep selected local destinations inside the project in the
+managed Git and applicable R build ignore blocks. This includes one-off archives
+and stores whose automatic content selection yields no labels. An empty selection
+creates no send. A local destination cannot ignore the project root.
+
 Known gaps (the `profile` key, short `.projr/config/` names, pipelines, restore
 from recorded destinations and `build.source` fetching are implemented):
 directory paths and CAS/Xet store paths are not template-expanded; the build UUID
-is not exported to scripts; a local remote `ignore` field is not supported (and
-only the one-off local archive, not other `build.dest` local folders inside the
-project, is Git-ignored automatically); GitHub upload confirmation
+is not exported to scripts; a local remote `ignore` field is not supported.
+GitHub upload confirmation
 (a later slice; readback acceptance of a byte-identical asset, never a retry)
 after a server error (projr deletes and retries once) is not ported.
 

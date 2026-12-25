@@ -488,7 +488,8 @@ retain their status. Production with output_run enabled adds these points withou
 changing clear/analysis adjacency. Previews and builds with output disabled
 skip CSV capture but still check the temporary directory against their include
 sources and reserved destinations before hooks. These modes copy raw inputs
-and staged managed sources into staged results.
+and staged managed sources into staged results. Builds that commit to Git
+also check declared script directories regardless of output selection.
 
 ```{mermaid}
 %%| label: fig-lifecycle-local-csv
@@ -496,7 +497,7 @@ and staged managed sources into staged results.
 %%| fig-alt: "Check temporary storage and validate history before hooks, capture inputs after preparation, execute existing analysis and promotion, then record outputs and Markdown histories before publication and end hooks."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  T["Check system temporary directory<br/>against include sources and destinations,<br/>fetch destinations, inventory, promotion, CAS/Xet<br/>and active local stores"] --> A["Validate existing CSV history"]
+  T["Check system temporary directory<br/>against include sources and destinations,<br/>fetch destinations, inventory, promotion, CAS/Xet,<br/>active local stores and, for Git commits,<br/>declared script directories"] --> A["Validate existing CSV history"]
   A --> B["Start hooks and preparation"]
   B --> C["Capture raw / opted-in cache<br/>Save pre snapshot in selected cache when present"]
   C --> D["Existing pre-clear / analysis / post-clear"]
