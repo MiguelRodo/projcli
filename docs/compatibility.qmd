@@ -36,10 +36,13 @@ claim one.
   joins and normalizes the last part. Its [directory join](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/path.R#L76-L90)
   uses `file.path`. projcli accepts a configured absolute external root and
   rejects absolute and parent fragments to keep each lookup under its label.
-- **New fixture, remote run pending.** `tests/acceptance/path_contract.py`
+- **Verified on pinned Linux.** `tests/acceptance/path_contract.py`
   adds `external-lookup` to the pinned Linux evidence. A preview child changes
   cwd and checks both absolute targets and both refusals through the CLI and
-  the checked-out Python and R subprocess adapters. Static review only.
+  the checked-out Python and R subprocess adapters.
+  The [acceptance evidence](https://github.com/MiguelRodo/projcli/actions/runs/51743585019)
+  records all three callers agreeing on the staged and external final paths.
+  All 18 queries preserved the fixture entries and the external sentinel.
 - **Ponytail review (full).** Preview recovery could hide a modified sentinel.
   Check its bytes and the fixture entries immediately after every query.
   Record the two matching paths relative to the disposable fixture.
