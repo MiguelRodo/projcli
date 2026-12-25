@@ -106,6 +106,8 @@ pub(crate) struct ConfigurationEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ordered_scripts_blake3: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ordered_hooks_blake3: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     effective: Option<crate::config_evidence::Fingerprint>,
 }
 
@@ -116,20 +118,31 @@ impl ConfigurationEvidence {
         execution: crate::build::ExecutionDirectory,
         clear: crate::yml::OutputClearStage,
         cache_selected: bool,
-        ordered_scripts: Option<(&Utf8Path, &[Utf8PathBuf])>,
+        ordered: Option<(&Utf8Path, &[Utf8PathBuf], &crate::build::StartupHooks)>,
         analysis: Option<crate::config_evidence::Fingerprint>,
     ) -> Self {
         // The source inventory observes each file once. Bind every occurrence
         // separately, without storing paths or growing the record with repeats.
-        let ordered_scripts_blake3 = ordered_scripts.map(|(root, scripts)| {
+        let sequence = |root: &Utf8Path, scripts: &[Utf8PathBuf]| {
+            // Windows glob returns ordinary drive paths even when the root is verbatim.
+            let tool_root = crate::path_safety::tool_path_text(root)
+                .map(Utf8PathBuf::from)
+                .unwrap_or_else(|_| root.to_owned());
             let mut digest = blake3::Hasher::new();
             for script in scripts {
-                let name = script.strip_prefix(root).unwrap_or(script).as_str();
+                let name = script
+                    .strip_prefix(root)
+                    .or_else(|_| script.strip_prefix(&tool_root))
+                    .unwrap_or(script)
+                    .as_str();
                 digest.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
                 digest.update(&[0]);
             }
             digest.finalize().to_hex().to_string()
-        });
+        };
+        let ordered_scripts_blake3 = ordered.map(|(root, scripts, _)| sequence(root, scripts));
+        let ordered_hooks_blake3 = ordered
+            .map(|(root, _, hooks)| [sequence(root, &hooks.pre), sequence(root, &hooks.post)]);
         let policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
@@ -151,6 +164,7 @@ impl ConfigurationEvidence {
             policy,
             policy_blake3,
             ordered_scripts_blake3,
+            ordered_hooks_blake3,
         }
     }
 }
@@ -336,6 +350,8 @@ impl Snapshot {
                 && self.selected_sources_omitted == omitted
                 && (self.configuration.ordered_scripts_blake3.is_none()
                     || self.configuration.ordered_scripts_blake3 == policy.ordered_scripts_blake3)
+                && (self.configuration.ordered_hooks_blake3.is_none()
+                    || self.configuration.ordered_hooks_blake3 == policy.ordered_hooks_blake3)
                 && !self.implicit_renderer_project,
             "Selected scripts or hooks differ from the recorded startup evidence"
         );

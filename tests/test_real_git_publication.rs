@@ -4212,6 +4212,8 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         fs::create_dir_all(f.root.join(".projr")).unwrap();
         let list_example = if configured.is_empty() && recorded == "steps: []" {
             "- ```text\n  example\n  ```\n\n"
+        } else if recorded == "steps: [other.py]" {
+            "12. ~~~text\n    example\n    ~~~\n\n"
         } else {
             ""
         };

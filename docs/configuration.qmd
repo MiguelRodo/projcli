@@ -510,6 +510,8 @@ build:
   For example, a file listed in both `pre` and `both` runs twice before
   analysis and once afterwards. Replay keeps the same counts even if a
   local preview override is absent from Git.
+  Startup checks also cover these separate lists. An exclusion in one list
+  cannot hide a hook that another list runs from output protection.
 - A pipeline entry accepts a name, a glob or a list such as
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
