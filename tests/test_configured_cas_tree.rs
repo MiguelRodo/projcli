@@ -376,11 +376,7 @@ fn preview_claim_removes_only_directories_it_created_when_store_was_absent() {
 #[test]
 fn actual_build_places_full_metadata_as_selected_and_keeps_a_small_project_reference() {
     for placement in ["auto", "project", "remote", "both"] {
-        let (_temp, root, mut config) = setup(placement);
-        config["directories"]["scripts-extra"] = json!({"path":"analysis"});
-        save(&root, &config);
-        fs::create_dir(root.join("analysis")).unwrap();
-        fs::write(root.join("analysis/private.txt"), "source only").unwrap();
+        let (_temp, root, _config) = setup(placement);
         let store = root.parent().unwrap().join("store");
         let project = metadata(&root);
         success(command(&root).arg("build").output().unwrap());

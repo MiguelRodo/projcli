@@ -651,7 +651,7 @@ pub struct DirConfig {
         deserialize_with = "deserialize_explicit_bool"
     )]
     pub safe: Option<bool>,
-    /// Include this label in the projr-compatible inventory (off by default for cache, forbidden for script groups).
+    /// Include this label in the projr-compatible inventory (default: all except cache).
     #[serde(default, deserialize_with = "deserialize_explicit_bool")]
     pub hash: Option<bool>,
     #[serde(default = "default_ignore")]
@@ -780,7 +780,7 @@ pub struct ResolvedDir {
     pub path: Utf8PathBuf,
     /// Validated optional safe-cache selection marker.
     pub safe: Option<bool>,
-    /// Explicit inventory override; script groups are excluded and cache defaults to false.
+    /// Explicit inventory override; unspecified defaults to false for cache, true otherwise.
     pub hash: Option<bool>,
     pub ignore: IgnoreConfig,
 }
@@ -828,11 +828,6 @@ impl ProjConfig {
         for (label, config) in &self.directories {
             validate_ignore(&config.ignore)?;
             let lower_label = label.to_lowercase();
-
-            anyhow::ensure!(
-                config.hash.is_none() || !crate::script_selection::is_scripts(label),
-                "Script directory '{label}' cannot set hash"
-            );
 
             // Validate prefix rules
             if !lower_label.starts_with("cache")

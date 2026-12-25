@@ -250,7 +250,7 @@ Restore is described in [restore and get](get.qmd).
 Ordinary latest/archive restore moved to `proj restore`, with `proj get local` and
 `proj get github` for copying another build's directories; see
 [restore and get](get.qmd). They follow projr 0.9: the checkout's exact build
-version, MD5 verification against `.projr/manifests`, an identical-snapshot
+version, file digest verification against `.projr/manifests`, an identical-snapshot
 fallback and several labels per call. `proj remote restore` now restores only an
 explicit CAS or Xet snapshot (`--title` and `--snapshot` are required); its
 `--position` and `--repository` options were removed with `directories.<label>.source`.
@@ -283,9 +283,8 @@ build:
   dest: [delivery]
 ~~~
 
-Content false/null selects nothing, true selects declared raw, output and docs
-labels, and a list selects explicitly named labels. Script groups cannot be
-published as directory content. Selected labels require CSV hash
+Content false/null selects nothing, true selects declared non-cache labels, and
+a list selects exactly those declared labels. Selected labels require CSV hash
 capture. Explicit label lists retain order; true uses sorted declared labels.
 There is no implicit role/destination and no registry706 change. Previews and
 output_run:false skip publication.

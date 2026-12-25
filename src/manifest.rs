@@ -10,7 +10,7 @@ use std::{
 };
 
 /// One historical projr inventory row. Empty labels use blank fn/hash strings;
-/// versions include a leading v, and nonempty files use lowercase MD5 bytes.
+/// versions include a leading v, and file rows carry a lowercase content digest.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManifestRow {
     /// Explicit directory label.
@@ -19,7 +19,7 @@ pub struct ManifestRow {
     pub r#fn: String,
     /// Build release version, including leading v.
     pub version: String,
-    /// MD5 file-content digest; blank only with an empty filename.
+    /// Bare MD5 or tagged md5, blake3 or sha256 file digest; blank only with an empty filename.
     pub hash: String,
 }
 
@@ -46,17 +46,104 @@ impl ManifestRow {
                         .all(|part| !part.is_empty() && part != "." && part != ".."),
                 "Unsafe manifest filename"
             );
-            anyhow::ensure!(
-                self.hash.len() == 32
-                    && self
-                        .hash
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "Invalid manifest MD5"
-            );
+            digest_format(&self.hash)?;
         }
         Ok(())
     }
+}
+
+/// The format of one ordinary file digest. Tags are part of the snapshot bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DigestFormat {
+    Md5,
+    TaggedMd5,
+    Blake3,
+    Sha256,
+}
+
+pub(crate) fn digest_format(hash: &str) -> anyhow::Result<DigestFormat> {
+    let (format, hex, length) = match hash.split_once(':') {
+        None => (DigestFormat::Md5, hash, 32),
+        Some(("md5", hex)) => (DigestFormat::TaggedMd5, hex, 32),
+        Some(("blake3", hex)) => (DigestFormat::Blake3, hex, 64),
+        Some(("sha256", hex)) => (DigestFormat::Sha256, hex, 64),
+        _ => anyhow::bail!("Unknown manifest file digest"),
+    };
+    anyhow::ensure!(
+        hex.len() == length
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "Invalid manifest file digest"
+    );
+    Ok(format)
+}
+
+/// Compare an inventoried local file with its previous source record. Only
+/// a change of algorithm requires reading the file again.
+pub(crate) fn matches_record(
+    path: &Utf8Path,
+    observed: &str,
+    previous: &str,
+) -> anyhow::Result<bool> {
+    fn bare(hash: &str) -> &str {
+        hash.strip_prefix("md5:").unwrap_or(hash)
+    }
+    let previous = bare(previous);
+    let observed = bare(observed);
+    let format = digest_format(previous)?;
+    if format == digest_format(observed)? {
+        return Ok(previous == observed);
+    }
+    crate::path_safety::resolve_path(path.as_std_path(), true)?;
+    anyhow::ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "Expected regular file: {path}"
+    );
+    Ok(hash_file(path, format, &mut vec![0; 65536])? == previous)
+}
+
+fn hash_file(path: &Utf8Path, format: DigestFormat, buffer: &mut [u8]) -> anyhow::Result<String> {
+    let mut file =
+        fs::File::open(path).with_context(|| format!("Cannot open manifest source {path}"))?;
+    let mut stream = |consume: &mut dyn FnMut(&[u8])| -> anyhow::Result<()> {
+        loop {
+            let n = file
+                .read(buffer)
+                .with_context(|| format!("Cannot hash manifest source {path}"))?;
+            if n == 0 {
+                return Ok(());
+            }
+            consume(&buffer[..n]);
+        }
+    };
+    Ok(match format {
+        DigestFormat::Md5 | DigestFormat::TaggedMd5 => {
+            let mut digest = md5::Context::new();
+            stream(&mut |bytes| digest.consume(bytes))?;
+            let tag = if format == DigestFormat::Md5 {
+                ""
+            } else {
+                "md5:"
+            };
+            format!("{tag}{:x}", digest.finalize())
+        }
+        DigestFormat::Blake3 => {
+            let mut digest = blake3::Hasher::new();
+            stream(&mut |bytes| {
+                digest.update(bytes);
+            })?;
+            format!("blake3:{}", digest.finalize())
+        }
+        DigestFormat::Sha256 => {
+            let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+            stream(&mut |bytes| digest.update(bytes))?;
+            format!(
+                "sha256:{}",
+                crate::manifest_store::hex(digest.finish().as_ref())
+            )
+        }
+    })
 }
 
 /// Reads existing history, returning no rows only for an absent file.
@@ -130,7 +217,7 @@ pub(crate) fn inventory_directory(
     directory: &Utf8Path,
     cache: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    inventory(directory, cache, true)
+    inventory(directory, cache, true, &[])
 }
 
 /// Read an existing directory. Absence, including disappearance before enumeration, is an error.
@@ -138,19 +225,23 @@ pub(crate) fn inventory_required(
     directory: &Utf8Path,
     cache: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    inventory(directory, cache, false)
+    inventory(directory, cache, false, &[])
 }
 
-fn inventory(
+// For verification, select the digest by path in the sorted snapshot.
+// Additional files and new captures keep the legacy bare MD5 default.
+pub(crate) fn inventory(
     directory: &Utf8Path,
     cache: bool,
     allow_missing: bool,
+    expected: &[(String, String)],
 ) -> anyhow::Result<Vec<(String, String)>> {
     fn visit(
         root: &Utf8Path,
         path: &Utf8Path,
         cache: bool,
         allow_missing: bool,
+        expected: &[(String, String)],
         files: &mut Vec<(String, String)>,
         buffer: &mut [u8],
     ) -> anyhow::Result<()> {
@@ -186,26 +277,18 @@ fn inventory(
                 .file_type()
                 .with_context(|| format!("Cannot inspect manifest source type {child}"))?;
             if ty.is_dir() {
-                visit(root, &child, cache, false, files, buffer)?;
+                visit(root, &child, cache, false, expected, files, buffer)?;
             } else {
                 anyhow::ensure!(
                     ty.is_file(),
                     "Manifest source must contain only real files/directories: {child}"
                 );
                 crate::path_safety::resolve_path(child.as_std_path(), true)?;
-                let mut file = fs::File::open(&child)
-                    .with_context(|| format!("Cannot open manifest source {child}"))?;
-                let mut digest = md5::Context::new();
-                loop {
-                    let n = file
-                        .read(buffer)
-                        .with_context(|| format!("Cannot hash manifest source {child}"))?;
-                    if n == 0 {
-                        break;
-                    }
-                    digest.consume(&buffer[..n]);
-                }
-                files.push((relative, format!("{:x}", digest.finalize())));
+                let format = match expected.binary_search_by(|(name, _)| name.cmp(&relative)) {
+                    Ok(index) => digest_format(&expected[index].1)?,
+                    Err(_) => DigestFormat::Md5,
+                };
+                files.push((relative, hash_file(&child, format, buffer)?));
             }
         }
         Ok(())
@@ -218,6 +301,7 @@ fn inventory(
         directory,
         cache,
         allow_missing,
+        expected,
         &mut files,
         &mut buffer,
     )?;
@@ -254,14 +338,8 @@ pub fn capture_directory(
         .collect()
 }
 
-/// Inventory selection shared by capture, temporary-directory checks and startup evidence.
-pub(crate) fn build_labels(
-    config: &crate::yml::ValidatedConfig,
-) -> impl Iterator<Item = (&str, bool)> {
+fn build_labels(config: &crate::yml::ValidatedConfig) -> impl Iterator<Item = (&str, bool)> {
     config.directories.iter().filter_map(|(label, directory)| {
-        if crate::script_selection::is_scripts(label) {
-            return None;
-        }
         let cache = label.to_ascii_lowercase().starts_with("cache");
         directory
             .hash
@@ -332,4 +410,28 @@ pub(crate) fn capture_build(
         )?);
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_digests_require_an_exact_tag_length_and_lowercase_hex() {
+        for (tag, length) in [("", 32), ("md5:", 32), ("sha256:", 64), ("blake3:", 64)] {
+            let hex = "a".repeat(length);
+            assert!(digest_format(&format!("{tag}{hex}")).is_ok());
+            for invalid in [
+                &hex[1..],
+                &format!("{hex}a"),
+                &hex.to_uppercase(),
+                &format!("g{}", &hex[1..]),
+            ] {
+                assert!(digest_format(&format!("{tag}{invalid}")).is_err());
+            }
+        }
+        for tag in ["SHA256:", "sha-256:", "unknown:", "", "blake3::"] {
+            assert!(digest_format(&format!("{tag}{}", "0".repeat(64))).is_err());
+        }
+    }
 }
