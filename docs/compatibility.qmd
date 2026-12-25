@@ -8108,6 +8108,70 @@ retry must complete in that same project.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
 
+## Production steps and local archive reads {#native-archive-steps}
+
+- **Same ordered analysis and recovered bytes.** The fixture combines
+  [projr 0.27.0 pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188),
+  [patch builds](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L232-L259)
+  and [versioned local downloads](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L91-L111).
+  Both producers use the same YAML and R scripts. Each uses its own output
+  path helper. Git is disabled and each local archive uses file inspection.
+- **New acceptance fixture.** In a network-disabled Linux environment with
+  Python 3.8+, Rscript on PATH, usethis and the pinned projr package with
+  its RemoteSha on the default R library path, choose a new JSON file and run
+  from the repository root.
+
+~~~bash
+python3 -B tests/acceptance/native_archive_steps.py /path/to/proj --evidence archive.json
+~~~
+
+Each producer runs `before.R`, the `analysis` pipeline's `fit.R`, then
+`after.R`. An unselected R file stops execution if discovered. Version
+`1.2.4` doubles 21 to 42 and `1.2.5` doubles 22 to 44. After both builds,
+each reader fetches both versions from each archive using fresh projects.
+The JSON records exits, logs and expected and observed files for four builds
+and eight downloads. A nonzero exit or any byte mismatch fails the comparison.
+
+- **Restore from copied checkout metadata.** After publication of both
+  versions, each reader also restores each producer’s raw input at each
+  explicit version from `local:arch`. The eight fresh projects start with
+  the same YAML, the producer’s final `VERSION`, and byte copies of
+  `.projr/manifests` and either `.projr/builds` (projr) or `.projr/attempts`
+  (proj). [Projr accepts a local title and version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L25-L86)
+  and [looks up the checkout snapshot](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L180-L205).
+  Each run must recover only `n.csv` in `input`, leave `results/result.csv`
+  absent and preserve the copied history and version bytes. The JSON includes
+  these checks. This tests copied metadata with a fixed archive path.
+  It does not establish Git checkout behavior or that either reader can
+  interpret the other tool’s build records independently of YAML.
+
+- **Different checkout versions.** After a Git-disabled patch build,
+  [projr keeps the release until a development build](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-build-defaults.R#L463-L488).
+  [It writes the v prefix and newline](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/version.R#L96-L115).
+  CLI finalization writes the development successor immediately, as checked
+  in `tests/test_configured_local_publication.rs`. The first checkout must
+  contain `v1.2.4` for projr and `v1.2.4-1` for proj. Both readers still
+  request release `1.2.4`. The same distinction applies to `1.2.5`.
+- **Ponytail review.** A shared download folder could hide a missing file.
+  Use a new folder per read and compare each payload against fixed bytes,
+  including the final LF. Read the older version after publication of the
+  newer one to detect replacement. A restore beside an earlier download
+  could reuse the wrong files. Give each restore a separate project with
+  no input, output or download tree and compare history after the command.
+- **Observed on Linux, 25 December 2026.** With pinned projr and
+  CLI source `34443137`, all four builds and six of eight reads passed.
+  The CLI rejected both projr snapshots at manifest parsing. With the
+  [tagged digest reader](https://github.com/MiguelRodo/projcli/pull/320)
+  at `67a98f53`, all four builds and all eight reads passed offline.
+  The source tree merged as `693b7755` passed all 20 cases offline,
+  including all eight restores. Either tool recovered both versions after
+  the second build. Each restore preserved the copied checkout metadata.
+- **Limits.** Offline pak
+  [snapshot failures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/packages-snapshot.R#L152-L215)
+  can produce warnings in successful builds. The fixture retains those logs.
+  It does not test package restoration, hosted remotes or
+  identical manifest encoding.
+
 ## One-off sequential CLI steps in development source (25 December 2026)
 
 - **Same as projr 0.27.0.** A one-off sequence takes precedence over the

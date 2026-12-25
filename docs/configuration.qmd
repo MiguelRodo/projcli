@@ -636,6 +636,9 @@ takes precedence over the configured sequence. For the example above,
 Parallel groups and stages remain unsupported. Published preview.6 uses
 the older syntax below.
 
+See the [production archive comparison](compatibility.qmd#native-archive-steps)
+for a two-version check of ordered steps and local downloads in both tools.
+
 ### Legacy scripts and pipeline selection
 
 Top-level `pipelines` names ordered groups of scripts and hooks, as in projr 0.9
