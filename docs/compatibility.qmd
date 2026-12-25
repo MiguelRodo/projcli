@@ -9,6 +9,45 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Active directory ignore scalars (development source)
+
+- **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)
+  and [policy resolution](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L44-L83)
+  treat `true` and `ignore` as enabled and `false`, `manual` and `no-ignore`
+  as disabled. See the [upstream cases](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-ignore.R#L23-L56).
+- **Different.** projcli keeps legacy target names and lists. Explicit opt-outs
+  suppress selected generated script rules like `[]`. Only active declarations
+  apply. Separate Git and R-build keys and [inactive profile rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir-ignore.R#L131-L177)
+  remain pending.
+- **Evidence and gaps.** Before implementation, the new CLI regressions in
+  `tests/test_ignore_managed_block.rs` and `tests/test_yml_queries.rs` failed
+  on boolean input. Invalid controls in `tests/test_root_renderer_contract.rs`
+  passed. Post-change execution and direct projr comparison remain unverified.
+- **Ponytail review (full).** Rewriting merged values would change checked query
+  results. Decode scalar aliases only in the typed configuration, so both
+  existing rule consumers share the policy and queries retain authored types.
+  Positive cases use scripts to detect accidental fallback to Git-visible defaults.
+
+## Manual ignore exceptions (development source)
+
+- **Same for simple Git filenames, different for R patterns (static).**
+  [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-unignore.R#L109-L173)
+  and `src/ignore.rs` both write `!notes.txt` for Git. For R, projr writes
+  `!^notes\.txt$` and projcli writes `^!notes\.txt$`.
+  [R combines exclusions](https://github.com/wch/r-source/blob/trunk/src/library/tools/R/build.R#L67-L81)
+  so neither cancels a match. The latter can exclude `!notes.txt`.
+- **Ponytail review (full).** The guide, help and Rust docs promised forced
+  tracking. They now explain Git exceptions and how to narrow R exclusions.
+  The success message also claimed removal for R. The CLI now explains
+  literal `!` for `rbuild` and `all`, preserving Git-only output and all writes.
+- **Evidence.** Before the message fix, CI snapshot 47 passed the help test
+  `remove_help_distinguishes_r_exclusions_from_git_exceptions` and failed
+  `remove_reports_literal_r_exclusions_and_preserves_git_response` in
+  `tests/test_ignore_managed_block.rs` because `rbuild` reported successful
+  removal while both exclusions remained. Rustfmt and `git diff --check`
+  passed locally. The corrected response and R package contents remain
+  unverified.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)
@@ -25,6 +64,103 @@ claim one.
   stale claim test remains separate.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
+
+## External output lookup from a preview child
+
+- **Same intent, static comparison.** [projr 0.27.0 directory lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L49-L83)
+  distinguishes staged and final paths. Compare with `create = FALSE` and
+  `format = "absolute"`. projcli spells the staged target `safe` and always
+  performs a read-only lookup.
+- **Different.** [projr file lookup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/dir.R#L145-L175)
+  joins and normalizes the last part. Its [directory join](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/path.R#L76-L90)
+  uses `file.path`. projcli accepts a configured absolute external root and
+  rejects absolute and parent fragments to keep each lookup under its label.
+- **Verified on pinned Linux.** `tests/acceptance/path_contract.py`
+  adds `external-lookup` to the pinned Linux evidence. A preview child changes
+  cwd and checks both absolute targets and both refusals through the CLI and
+  the checked-out Python and R subprocess adapters.
+  The [acceptance evidence](https://github.com/MiguelRodo/projcli/actions/runs/51743585019)
+  records all three callers agreeing on the staged and external final paths.
+  All 18 queries preserved the fixture entries and the external sentinel.
+- **Ponytail review (full).** Preview recovery could hide a modified sentinel.
+  Check its bytes and the fixture entries immediately after every query.
+  Record the two matching paths relative to the disposable fixture.
+  Round 1 found that adapter-only pull requests skipped this comparison.
+  The path workflow now includes both adapter source trees. Static review
+  confirmed the filters cover `R/project.R` and `projcli/_api.py`.
+- **Unverified.** Native projr joins by platform, `projr_path_get_staging()`,
+  `projr_path_get_staging_dir()`, `projr_path_get_files()`, shared caches
+  across checkouts or branches and producer previews remain separate comparisons.
+  This fixture makes no change to managed write approvals or cleanup.
+
+## Private child context during Git publication (development source)
+
+- **New.** [projr 0.27.0 Git staging](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/git.R#L111-L122)
+  provides the staging comparison. The temporary JSON file carrying absolute
+  paths and profiles to child processes is specific to projcli.
+- **Ponytail review (full).** The context must survive the commit for end hooks.
+  Exclude its exact repository-relative path literally. Ignoring the temporary
+  directory or matching by filename alone would miss ordinary changes.
+- **Tests.** `tests/test_real_git_publication.rs` checks a temporary directory
+  inside the project and a sibling of a nested project, adjacent changes, a
+  same-named file elsewhere, end-hook access, context cleanup and refusal
+  to commit a context already staged by analysis. On Linux the real Git,
+  run-context and run-environment suites passed 76 tests with three ignored.
+  All three separate temporary-directory probes passed, including the
+  outside-repository control. Rustdoc passed 48 examples with four ignored
+  and generated API documentation with warnings denied.
+- **Round 1.** Inherited Git settings routed a build outside the selected
+  worktree into a second local repository and changed its HEAD. Check
+  worktree membership during clean preflight and again before staging.
+  The regression compares the other repository's HEAD and index.
+  All 91 selected Linux tests passed with three ignored, including the
+  previously failing two-repository case. All three context probes passed.
+- **Round 2.** Git could see a temporary file through another path even when
+  the system temporary directory was outside the worktree. The existing
+  Git listing now also checks candidates with the generated filename. Unix
+  compares the device and inode, while other platforms compare canonical
+  paths. The real Git regression uses a same-name hard link in a sibling
+  directory and keeps an independent file with the same name.
+- **Round 3.** An output include can copy temporary files into new files
+  that Git cannot identify by inode. The include preflight in #322 rejects
+  this overlap even for an empty raw directory with `hash: false`. A local
+  probe committed three files before the guard and none with it, for both
+  direct and nested temporary paths. An unrelated path still allowed a
+  commit. The new real Git regression checks HEAD, index and existing output
+  bytes and requires the combined source with #322.
+- **Round 4.** CI on `e8dac5e` reproduced two private copies of an ignored
+  URL input in the Git commit. The fetch plan kept the download directory
+  alive through staging. The shared installer now consumes the plan and
+  removes the downloads before start hooks. Cleanup errors stop the build
+  and leave installed inputs in place. The loopback regression in
+  `tests/test_source_url.rs` checks installed bytes and requires the hook's
+  edit to be the only file committed under the temporary and input directories.
+  The regression passed on combined CI source `15234b7`.
+- **Round 5.** The unprivileged Unix regression in
+  `tests/test_real_git_publication.rs` reproduced a committed copy of ignored
+  `.projr/config/local.yml` on combined CI source `94fc696` (run `159962801203`).
+  The recovery copy inherited directory mode `0555`. Ponytail review found
+  that implicit deletion could silently leave the copy beside a tracked edit.
+  All Git and provider entry paths now use the same checked cleanup of the
+  disposable backup. Successful restoration checks cleanup too. A rollback
+  failure still retains available originals. The test verifies config bytes
+  and mode, the adjacent edit and the committed paths. It passed on `15234b7`.
+- **Round 6.** On `15234b7`, moving the recovery directory during analysis
+  made history reject a duplicate attempt identity after local completion.
+  The Git control passed. Cleanup failure left HEAD and the index unchanged,
+  preserved the local release and recorded one failed attempt without a commit.
+  Ponytail review traced the duplicate to the local failure handler. A successful
+  local record now suppresses a second diagnostic for the same attempt. The
+  cleanup error still fails the command. Verification of this fix is pending.
+- **Round 7.** Ponytail review found that the URL regression covered only
+  successful removal. A new unprivileged Unix test in `tests/test_source_url.rs`
+  makes the populated download workspace read-only during the Python version
+  probe. It expects a cleanup error naming that workspace, installed input
+  bytes and a fetch record, a skipped start hook and unchanged Git HEAD and
+  index. Runtime verification is pending. Production behavior is unchanged.
+- **Unverified.** No privileged bind mount was used. Renamed links, non-Unix
+  hard links, other Git writers, copies made by scripts and historical
+  commits are outside this guard. Cross-platform CI remains pending.
 
 ## Publication retry with Git line endings (audit 8, development source)
 

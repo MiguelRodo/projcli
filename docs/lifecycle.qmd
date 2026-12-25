@@ -85,7 +85,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -100,7 +100,7 @@ flowchart TB
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
-  I["Source: install fetched raw inputs<br/>(kept if the build later fails)"]
+  I["Source: install fetched raw inputs<br/>(kept if the build later fails)<br/>Remove private downloads"]
   F["Source: repair preview VERSION<br/>if it matches the last BUILDLOG release;<br/>[R] enumerate and capture managed<br/>recovery state before controlled<br/>writes"]
   G["[R] Run configured start hooks"]
   T["Source: check post-only renv<br/>dependencies under recovery"]
@@ -170,8 +170,9 @@ flowchart TB
   Remote metadata is read and needed files are downloaded
   and MD5-verified into private staging, and local edits since the last fetch
   stop the build there. The fetched inputs are installed after the optional R
-  snapshot and immediately before start hooks (projr `R/build.R:597`); raw
-  directories are not managed state, so a later failure keeps them, as in projr.
+  snapshot (projr `R/build.R:597`). The build removes the private downloads
+  before start hooks. Cleanup failure stops the build. Installed raw inputs
+  survive this and later failures because recovery excludes raw directories.
   Development builds fetch only with `dev.source: true` (decision D3). Not in any
   published preview.
 - Start/end refer to the existing pre/both and post/both hook sets, not new
@@ -668,15 +669,22 @@ not move hooks, output clearing, promotion, publication or version transitions.
 ```{mermaid}
 %%| label: fig-lifecycle-local-diagnostics
 %%| fig-cap: "Development source: production failure evidence follows the existing distribution boundary."
-%%| fig-alt: "After an owned production failure, possible distribution keeps ordinary Git evidence. Earlier failures retain a local-only diagnostic after recovery."
+%%| fig-alt: "At publication, failures keep ordinary attempt evidence. A cleanup error after local completion keeps the single completed record. Earlier failures retain a local diagnostic after recovery."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
-  A["Owned production attempt fails"] --> B{"Distribution may have started?"}
-  B -->|"Yes"| C["Preserve ordinary attempt / Git receipt evidence"]
-  B -->|"No"| D["Restore captured managed state before action entry"]
+  A["Owned production attempt fails"] --> B{"Publication boundary reached?"}
+  B -->|"Yes"| C["Preserve local release and attempt evidence<br/>even if backup cleanup failed before staging or sending"]
+  B -->|"No"| L{"Local completion already recorded?"}
+  L -->|"Yes"| K["Report cleanup error and keep one completed local record"]
+  L -->|"No"| D["Restore captured managed state before action entry"]
   D --> E["Retain local-only diagnostic; no successful release claim"]
   E --> F["History: failed, local_only; Git excludes only diagnostics"]
 ```
+
+At the publication boundary, the build removes its private recovery
+copy before staging or sending. Cleanup may remove only part of the backup.
+If it fails, the build stops there and preserves the local release. This branch
+does not prove that a commit or transfer took place.
 
 Diagnostics use opaque IDs and coarse stages, never copied exception text or
 credentials. Rejected ownership creates no competing log. Previews are unchanged.
