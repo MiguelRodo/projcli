@@ -259,7 +259,7 @@ fn broken_child_configuration_stops_before_parent_analysis_or_cleanup() {
                 fs::create_dir(&marker).unwrap();
                 fs::write(marker.join("default.yml"), "build: {}").unwrap();
                 original = Some(fs::metadata(&marker).unwrap().permissions());
-                fs::set_permissions(&marker, fs::Permissions::from_mode(0)).unwrap();
+                fs::set_permissions(&marker, fs::Permissions::from_mode(0o000)).unwrap();
             }
             _ => unreachable!(),
         }
