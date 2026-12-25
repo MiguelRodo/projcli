@@ -291,11 +291,7 @@ pub fn build_project_with_policies(
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
         // A first build writes projr's starter configuration (user decision, 25 November).
         crate::profile::write_starter(project_root, &environment)?;
-        let quarto_profiles = crate::run_context::select_quarto_profiles(
-            environment.text("QUARTO_PROFILE"),
-            project_root,
-        )?;
-        environment.set_quarto_profiles(&quarto_profiles);
+        let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution

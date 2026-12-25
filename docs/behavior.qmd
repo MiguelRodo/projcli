@@ -318,7 +318,11 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named profile files cannot set `profile`. QUARTO_PROFILE no longer selects
+Named layers can set only `quarto` under `profile`. They cannot select
+projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+the first non-null field in local, active profiles (including always layers)
+and base order. An empty list clears it. Replay uses the recorded active
+order for the checkout. QUARTO_PROFILE takes precedence and never selects
 projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
 files before the projr profiles, as in projr. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API

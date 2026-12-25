@@ -110,7 +110,12 @@ environment.
 - **Standalone Quarto HTML.** Set `settings.self-contained-html: false` to use
   Quarto’s native resource handling when the document has no embedding option.
   Explicit document options take precedence, including `embed-resources: true`.
-- **Quarto profiles:** When `QUARTO_PROFILE` is unset, the `quarto` entry of the configuration `profile` key (`profile: {quarto: [print]}`) is passed to every Quarto command the build runs, as projr does. Scripts and hooks do not receive it. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
+- **Quarto profiles.** A named file such as `_projr-report.yml` may set
+  `profile: {quarto: [print]}`. When `QUARTO_PROFILE` is unset, local settings
+  win, then active profiles in priority order, then the base. The build uses
+  these names for environment file selection and passes the captured setting
+  to Quarto commands. Scripts and hooks inherit the selected environment
+  values without a new `QUARTO_PROFILE` variable. Whenever a Quarto profile applies, project renders also receive `--output-dir` so a profile's `project.output-dir` cannot move output out of the build's staging directory (a profile activated only by `_quarto.yml`'s own `profile: default:` group is not covered).
 - **Hooks:** Production builds run `build.hooks`; development builds run only `dev.hooks`. Selected [pipelines](../configuration.qmd#pipelines) add their scripts and hooks; a development build that inherits `build.pipeline` runs its scripts but not its hooks.
 
 ## Isolation

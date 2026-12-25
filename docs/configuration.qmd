@@ -78,9 +78,17 @@ The local file overrides these two fields independently. For example,
 `profile: {always: []}` clears the always list and keeps `fast`. An omitted
 or null field inherits the base value.
 
-Projcli still rejects `profile.renv` and a `profile` key in a named profile
-file. `QUARTO_PROFILE` does not select projr profiles.
-It or `profile.quarto` still selects `_environment-<profile>` files, as in projr.
+A named file can set `profile: {quarto: [print, web]}`. Only the base and
+local files can select projr profiles. Projcli still rejects `profile.renv`.
+
+When `QUARTO_PROFILE` is unset, the first non-null `profile.quarto` wins.
+The search order is local, selected profiles in the order listed, remaining
+always profiles, then base. An empty list clears lower settings. For example,
+if `_projr-fast.yml` sets `profile: {quarto: draft}`, the example above
+selects `draft` instead of `print` when `fast` is first and local has no
+override. Quarto names select `_environment-<profile>` files before the
+projr names. They never select projr layers.
+
 Projcli ignores API destinations such as `GITHUB_API_URL`,
 `PROJR_ZENODO_API` or `HF_ENDPOINT`, and `PROJR_BUILD_*` keys, in `_environment`,
 `_environment-<profile>` and `_environment.local`. Builds set
