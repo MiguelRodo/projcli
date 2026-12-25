@@ -89,6 +89,11 @@ starting with an ASCII letter or digit. Subsequent characters can also
 include dots, underscores and hyphens. Use a portable directory name
 without a trailing dot or reserved device name.
 
+List `RENV_PROFILE` in `_environment.required` only if you expect the
+shell or an environment file to provide it. The CLI checks required keys
+before applying `profile.renv` to the child processes. A YAML profile
+alone cannot satisfy that check.
+
 For `paper`, provide `renv/profiles/paper/renv.lock` or the profile
 directory and `renv/activate.R`. For `default`, provide `renv.lock` or
 `renv/activate.R`. An inherited name by itself leaves a project without
