@@ -31,6 +31,8 @@ pub(crate) fn user_only(key: &str) -> bool {
 #[derive(Clone)]
 pub(crate) struct RunEnvironment {
     values: BTreeMap<OsString, OsString>,
+    /// Owned by this build. Inherited variables cannot select Git exclusions.
+    pub(crate) build_context: Option<std::path::PathBuf>,
     working_directory: Option<std::path::PathBuf>,
     rscript: Option<std::path::PathBuf>,
     runner_logs_to_stderr: bool,
@@ -46,6 +48,7 @@ impl RunEnvironment {
             values: std::env::vars_os()
                 .map(|(key, value)| (normalize_key(&key), value))
                 .collect(),
+            build_context: None,
             working_directory: None,
             rscript: None,
             runner_logs_to_stderr: false,
