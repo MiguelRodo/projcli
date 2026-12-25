@@ -1480,11 +1480,62 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
 `R/restore-build.R`, `R/get.R`, `R/get-install.R`, `R/get-project.R`):
 
 - `proj restore` restores the checkout's exact build version: the completed
-  `VERSION`, else the newest completed production attempt in `.projr/attempts`
-  (projr reads `.projr/BUILDLOG.md`; projcli reads a projr BUILDLOG as a fallback).
+  `VERSION`, else the newest completed production attempt in `.projr/attempts`,
+  then local projr history.
   A missing or development VERSION allows that fallback. In development
   source, an invalid or unreadable VERSION stops implicit restore before
   installation. `--version` selects another build. Labels default to every declared raw label.
+- In development source, `restore` and `get local` prefer completed attempt
+  destinations. Otherwise they read the exact local projr 0.27 record in
+  `.projr/builds/v<version>.json`, or the numerically newest JSON when history
+  selects the version. Only absence permits searching for a matching entry in
+  `.projr/legacy/BUILDLOG.md`, `.projr/BUILDLOG.md`, then `BUILDLOG.md`.
+  An unreadable or malformed selected record stops the operation.
+- In development source, an unversioned `get local --remote` uses the active
+  definition. An exact named read and `restore --destination local:<title>`
+  prefer the selected build's local definition, including layout and label
+  placement. A recorded concrete destination takes priority over templates.
+  A named local restore can use a recorded definition removed from the current
+  configuration. Unknown titles still fail when a source must be resolved.
+- Historical lookup checks each local or GitHub title in recorded `remotes`
+  first, then in the recorded `build` section. A registered `null` uses defaults
+  and takes precedence over an older inline definition. Native R JSON also
+  accepts `[]` for an empty registration. Markdown YAML requires a mapping or null.
+  A malformed provider map stops lookup before falling back to another
+  definition. Live configuration still requires the registry.
+- Named local get and local restore protect active archive paths and the
+  selected record's concrete destinations. When replacement is allowed,
+  they also protect the latest completed build's concrete destinations and
+  resolvable active archive paths for that build. This check supplies no files.
+- For `get local --path`, recorded directory paths override current paths
+  by label. Lookup and overlap protection expand both sets of paths with
+  the selected version and the producer's checkout branch. Protection also
+  covers literal active paths because builds inventory them. Without a recorded
+  override they can supply manifest-verified files, including a literal
+  `@branch` folder outside Git or `@uuid` without an attempt. Exact reads also
+  protect active input paths expanded for the latest completed build.
+  Resolvable active local archives remain
+  protected even when an older build used another location. Exact reads also
+  protect the concrete local destinations of the completed build that an
+  unversioned get would select. They do not use that build as a fallback
+  source. Invalid recorded path or
+  layout fields and unsupported `@git-tag` directory templates stop the read
+  before replacement. Ordinary get skips CAS and Xet during discovery and
+  refuses named reads of either layout. Restore and get expand `~/` in
+  projr archive paths, preserving literal projcli attempt destinations.
+- Restore uses the recorded GitHub layout even after registration changes or
+  removal. Only an active registration can name a credential. Restore refuses
+  unsupported transports and project prefixes in either the selected recorded
+  definition or its resolved destination, even if only one exists. Explicit
+  `zenodo:<title>` archive requests also fail before contacting GitHub or
+  installing an empty snapshot. Before changing an input, restore checks
+  the selected recorded transport and Release selectors offline, even for an
+  empty snapshot. An explicit `github:<title>` requires a registration or
+  concrete recorded destination. An unresolved `@git-tag` in a Release
+  template stops lookup. A selected CAS or Xet layout requires explicit snapshot
+  restore and cannot fall back to a Zenodo raw source.
+  Publication fields on a recorded Zenodo
+  raw source do not affect which inputs restore fetches.
 - In development source, when `VERSION` is missing, restore checks the version
   and any DESCRIPTION it must synchronize before installing files. It uses
   `settings.sync-description-version` from the selected restore profiles.

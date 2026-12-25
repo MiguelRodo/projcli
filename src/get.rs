@@ -314,8 +314,7 @@ pub(crate) enum Kind {
     Metadata,
     /// A producing project's own directories (`get local --path`).
     Project {
-        root: Utf8PathBuf,
-        dirs: BTreeMap<String, Utf8PathBuf>,
+        dirs: BTreeMap<String, Vec<Utf8PathBuf>>,
     },
     /// A local remote's `<base>/<label>/<version>` hierarchy.
     Local {
@@ -605,14 +604,17 @@ fn fetch(
             );
             Ok(true)
         }
-        Kind::Project { dirs, .. } => {
-            let Some(path) = dirs.get(label) else {
+        Kind::Project { dirs } => {
+            let Some(paths) = dirs.get(label) else {
                 return Ok(false);
             };
-            if expected.is_empty() && missing(path)? {
+            if expected.is_empty()
+                && let Some(primary) = paths.first()
+                && missing(primary)?
+            {
                 return Ok(true);
             }
-            fetch_directories(std::slice::from_ref(path), dest, label, expected)
+            fetch_directories(paths, dest, label, expected)
         }
         Kind::Local {
             base,
@@ -1347,14 +1349,39 @@ pub(crate) struct RemoteView {
     pub(crate) archive: bool,
     pub(crate) append: bool,
     pub(crate) disabled: bool,
-    ordinary: bool,
+    pub(crate) ordinary: bool,
+}
+
+impl RemoteView {
+    /// A concrete destination bypasses this template, including custom Git tags.
+    pub(crate) fn release_template<'a>(&'a self, title: &'a str) -> Result<&'a str> {
+        let template = self
+            .tag
+            .as_deref()
+            .or(self.title.as_deref())
+            .unwrap_or(title);
+        anyhow::ensure!(
+            !crate::template::needs_git_tag(template),
+            "Unsupported GitHub Release placeholder: @git-tag"
+        );
+        Ok(template)
+    }
 }
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
 pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<RemoteView> {
-    let value = yml.get("remotes")?.get(provider)?.get(title)?;
+    yml["remotes"][provider].get(title).map(remote_definition)
+}
+
+// Inline definitions are historical only. A registered title wins even when null.
+fn recorded_registries<'a>(record: &'a Record, provider: &str) -> [&'a Value; 2] {
+    let yml = record.yml.as_ref().unwrap_or(&Value::Null);
+    [&yml["remotes"][provider], &yml["build"][provider]]
+}
+
+fn remote_definition(value: &Value) -> RemoteView {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    Some(RemoteView {
+    RemoteView {
         path: text("path"),
         tag: text("tag"),
         title: text("title"),
@@ -1366,21 +1393,115 @@ pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Option<Re
             .unwrap_or(true),
         ordinary: !matches!(text("structure").as_deref(), Some("cas" | "xet")),
         disabled: value.get("source") == Some(&Value::Bool(false)),
-    })
+    }
+}
+
+/// Never echo arbitrary transport values from producer metadata.
+pub(crate) fn unsupported_transport(entry: &Value) -> Option<&'static str> {
+    match entry.get("transport") {
+        None | Some(Value::Null) => None,
+        Some(value) if value == "github" => None,
+        Some(value) if value == "zenodo" => Some("zenodo"),
+        Some(_) => Some("unknown"),
+    }
+}
+
+fn unsupported_github(entry: &Value) -> Option<&'static str> {
+    if let Some(transport) = unsupported_transport(entry) {
+        return Some(match transport {
+            "zenodo" => "Unsupported recorded archive transport: zenodo",
+            _ => "Unsupported recorded archive transport: unknown",
+        });
+    }
+    if !entry["prefix"].is_null() {
+        Some("Unsupported recorded GitHub project prefix")
+    } else {
+        None
+    }
+}
+
+/// Check the selected historical layout before applying any missing-field defaults.
+pub(crate) fn recorded_view(
+    record: &Record,
+    provider: &str,
+    title: &str,
+) -> Result<Option<RemoteView>> {
+    let mut definition = None;
+    for registry in recorded_registries(record, provider) {
+        if !record.native_json && registry.is_array() {
+            anyhow::bail!("Invalid recorded {provider} layout");
+        }
+        definition = recorded_map(registry)?.and_then(|map| map.get(title));
+        if definition.is_some() {
+            break;
+        }
+    }
+    if provider == "local"
+        && !record.local.contains_key(title)
+        && let Some(path) = definition.and_then(|v| v["path"].as_str())
+    {
+        anyhow::ensure!(
+            !crate::template::needs_git_tag(path),
+            "Unsupported local archive placeholder: @git-tag"
+        );
+    }
+    if provider == "github"
+        && let Some(reason) = record
+            .unsupported_github
+            .get(title)
+            .copied()
+            .or_else(|| definition.and_then(unsupported_github))
+    {
+        anyhow::bail!("{reason}");
+    }
+    let Some(value) = definition else {
+        return Ok(None);
+    };
+    let printable = |field: &Value| {
+        field
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+    };
+    if provider == "github" {
+        anyhow::ensure!(
+            value
+                .get("repo")
+                .is_none_or(|repo| repo.as_str().is_some_and(repository_name))
+                && value.get("tag").is_none_or(printable)
+                && value.get("title").is_none_or(printable),
+            "Invalid recorded GitHub Release selector"
+        );
+    }
+    anyhow::ensure!(
+        (value.is_null()
+            || value.is_object()
+            || (record.native_json && value.as_array().is_some_and(Vec::is_empty)))
+            && value.get("path").is_none_or(printable)
+            && value.get("structure").is_none_or(|layout| {
+                matches!(layout.as_str(), Some("archive" | "latest" | "cas" | "xet"))
+            })
+            && value.get("path-append-label").is_none_or(Value::is_boolean),
+        "Invalid recorded {provider} layout"
+    );
+    Ok(Some(remote_definition(value)))
 }
 
 /// A build's recorded identity: its version and the destinations it resolved.
 #[derive(Default)]
 pub(crate) struct Record {
     pub(crate) version: Option<String>,
+    // Only native R JSON encodes an empty registration as an empty array.
+    native_json: bool,
     pub(crate) uuid: Option<String>,
     /// GitHub title -> (repository, tag).
     pub(crate) github: BTreeMap<String, (Option<String>, String)>,
+    /// Selected destinations that cannot safely use the ordinary Release reader.
+    unsupported_github: BTreeMap<String, &'static str>,
     /// Local title -> recorded path (relative to the project, or projr's absolute).
     pub(crate) local: BTreeMap<String, String>,
-    /// The build's merged configuration (projr BUILDLOG only).
+    /// The build's merged configuration (projr history only).
     pub(crate) yml: Option<Value>,
-    /// Each raw label's recorded source: `remote`, `version` (BUILDLOG only).
+    /// Each raw label's recorded source: `remote`, `version` (projr history only).
     pub(crate) raw_sources: Option<Value>,
 }
 
@@ -1625,6 +1746,10 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
                 .collect()
         };
         for (title, tag) in recorded("github") {
+            if let Some(reason) = unsupported_github(&destinations["github"][&title]) {
+                record.unsupported_github.insert(title, reason);
+                continue;
+            }
             let repository = destinations["github"][&title]
                 .get("repo")
                 .map(|value| {
@@ -1695,9 +1820,143 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// The newest completed production build's record in a project, or `version`'s:
-/// projcli attempt records first, then a projr `.projr/BUILDLOG.md`.
+/// jsonlite writes empty unnamed lists as [] and named lists as objects.
+fn recorded_map(value: &Value) -> Result<Option<&serde_json::Map<String, Value>>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Array(values) if values.is_empty() => Ok(None),
+        Value::Object(values) => Ok(Some(values)),
+        _ => anyhow::bail!("Expected recorded mapping"),
+    }
+}
+
+/// Read only the fields needed by local downloads. Do not echo configuration in errors.
+fn native_record(bytes: &[u8], version: &str) -> Result<Record> {
+    let mut json: Value = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(
+        json["version"].as_str() == Some(version),
+        "Version mismatch"
+    );
+    let mut record = Record {
+        version: Some(version.to_owned()),
+        native_json: true,
+        ..Default::default()
+    };
+    if recorded_map(&json["yml"])?.is_some() {
+        record.yml = Some(json["yml"].take());
+    }
+    if recorded_map(&json["raw_sources"])?.is_some() {
+        record.raw_sources = Some(json["raw_sources"].take());
+    }
+    let Some(providers) = recorded_map(&json["destinations"])? else {
+        return Ok(record);
+    };
+    for provider in ["local", "github"] {
+        let Some(entries) = providers.get(provider) else {
+            continue;
+        };
+        for (title, entry) in recorded_map(entries)?.into_iter().flatten() {
+            let target = entry["destination"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+                .context("Missing destination")?
+                .to_owned();
+            if provider == "local" {
+                record.local.insert(title.clone(), target);
+            } else {
+                if let Some(reason) = unsupported_github(entry) {
+                    record.unsupported_github.insert(title.clone(), reason);
+                    continue;
+                }
+                let repo = match &entry["repo"] {
+                    Value::Null => None,
+                    Value::String(repo) if repository_name(repo) => Some(repo.clone()),
+                    _ => anyhow::bail!("Invalid repository"),
+                };
+                record.github.insert(title.clone(), (repo, target));
+            }
+        }
+    }
+    Ok(record)
+}
+
+/// Select the highest numeric version without reading unrelated records into memory.
+fn newest_record_version(dir: &Utf8Path) -> Result<Option<String>> {
+    let mut newest = None;
+    for entry in fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        let Some(version) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        if version.starts_with('v') && check_version(version).is_ok() {
+            newest = newest.max(Some((version_key(version), version.to_owned())));
+        }
+    }
+    Ok(newest.map(|(_, version)| version))
+}
+
+/// projr 0.27 reads the selected JSON first, then searches each legacy log for a match.
+fn local_history(root: &Utf8Path, version: Option<&str>) -> Result<Option<Record>> {
+    let dir = root.join(".projr/builds");
+    crate::path_safety::resolve_path(dir.as_std_path(), true)?;
+    if !missing(&dir)? {
+        let selected = match version {
+            Some(v) => Some(check_version(v)?),
+            None => newest_record_version(&dir)?,
+        };
+        if let Some(selected) = selected {
+            let path = dir.join(format!("{selected}.json"));
+            if version.is_none() || !missing(&path)? {
+                let bytes = crate::fs_utils::read_managed_bounded(&path, METADATA_LIMIT)
+                    .with_context(|| format!("Cannot read build record for {selected}"))?;
+                return native_record(&bytes, &selected)
+                    .map(Some)
+                    .map_err(|_| anyhow::anyhow!("Invalid build record for {selected}"));
+            }
+        }
+    }
+    for name in [
+        ".projr/legacy/BUILDLOG.md",
+        ".projr/BUILDLOG.md",
+        "BUILDLOG.md",
+    ] {
+        let path = root.join(name);
+        crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        if !missing(&path)?
+            && let Some(record) = bounded_buildlog(&path, version)?
+        {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
+fn bounded_buildlog(path: &Utf8Path, version: Option<&str>) -> Result<Option<Record>> {
+    let bytes = crate::fs_utils::read_managed_bounded(path, METADATA_LIMIT)?;
+    buildlog_record(std::str::from_utf8(&bytes)?, version)
+}
+
+/// Completed projcli attempts keep origins in their own companion Markdown log.
+pub(crate) fn attempt_origins(root: &Utf8Path, version: &str) -> Result<Option<Record>> {
+    let Some(path) = local_buildlog_path(root)? else {
+        return Ok(None);
+    };
+    bounded_buildlog(&path, Some(version))
+}
+
+/// Replay and source still use the original Markdown lookup after attempts.
 pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
+    record_with_history(root, version, local_buildlog_record)
+}
+
+/// The fallback applies only when attempts did not supply destinations.
+type HistoryReader = fn(&Utf8Path, Option<&str>) -> Result<Option<Record>>;
+
+fn record_with_history(
+    root: &Utf8Path,
+    version: Option<&str>,
+    history: HistoryReader,
+) -> Result<Record> {
     let version = match version {
         Some(version) => Some(version.to_owned()),
         None => crate::history::last_completed(root)?,
@@ -1723,13 +1982,18 @@ pub(crate) fn project_record(root: &Utf8Path, version: Option<&str>) -> Result<R
         }
         return Ok(record);
     }
-    if let Some(record) = local_buildlog_record(root, version.as_deref())? {
+    if let Some(record) = history(root, version.as_deref())? {
         return Ok(record);
     }
     Ok(Record {
         version,
         ..Default::default()
     })
+}
+
+/// Read the selected local build, giving completed attempt destinations priority.
+pub(crate) fn download_record(root: &Utf8Path, version: Option<&str>) -> Result<Record> {
+    record_with_history(root, version, local_history)
 }
 
 /// The checkout's VERSION when it names a completed (non-development) build.
@@ -1925,8 +2189,9 @@ fn local_producer(
     root: &Utf8Path,
     profile: Option<&str>,
     version: Option<&str>,
+    history: HistoryReader,
 ) -> Result<Producer> {
-    let record = project_record(root, version)?;
+    let record = record_with_history(root, version, history)?;
     let version = version.or(record.version.as_deref()).map(str::to_owned);
     Ok(Producer {
         root: Some(root.to_owned()),
@@ -2050,10 +2315,23 @@ fn physical(path: &Utf8Path) -> Result<Utf8PathBuf> {
     Ok(result)
 }
 
-fn expand_home(path: &str) -> Utf8PathBuf {
-    match (path.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => Utf8PathBuf::from(home).join(rest),
-        _ => Utf8PathBuf::from(path),
+fn expand_home(path: &str) -> Result<Utf8PathBuf> {
+    if path == "~" || path.starts_with("~/") {
+        let home = std::env::var("HOME").context("Cannot resolve home-relative producer path")?;
+        anyhow::ensure!(Utf8Path::new(&home).is_absolute(), "HOME must be absolute");
+        return Ok(Utf8PathBuf::from(format!("{home}{}", &path[1..])));
+    }
+    Ok(Utf8PathBuf::from(path))
+}
+
+impl Record {
+    /// Anchor a read at the producer. A projcli attempt stores literal paths.
+    pub(crate) fn local_path(&self, root: &Utf8Path, target: &str) -> Result<Utf8PathBuf> {
+        if self.uuid.is_some() {
+            Ok(root.join(target))
+        } else {
+            Ok(root.join(expand_home(target)?))
+        }
     }
 }
 
@@ -2086,9 +2364,10 @@ fn remote_target(
         Provider::Local => view
             .and_then(|view| view.path.clone())
             .unwrap_or_else(|| "_archive".into()),
-        Provider::Github => view
-            .and_then(|view| view.tag.clone().or(view.title.clone()))
-            .unwrap_or_else(|| title.to_owned()),
+        Provider::Github => match view {
+            Some(view) => view.release_template(title)?.to_owned(),
+            None => title.to_owned(),
+        },
     };
     let version = match (version, producer.root.as_deref()) {
         (None, Some(root)) if !optional && crate::template::needs_version(&template) => {
@@ -2141,28 +2420,38 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
         workspace: &workspace,
     };
     let Resolved {
+        mut protected,
         sources,
         version,
         labels,
-    } = resolve(
+    } = resolve_with_history(
         root,
         provider,
         request,
         &transfer,
         ReadCredentials::Registered(&RunEnvironment::inherited()),
+        match provider {
+            Provider::Local if request.remote.is_some() && request.version.is_none() => {
+                // Use the current registration but keep any concrete destination.
+                |root, version| {
+                    Ok(local_history(root, version)?.map(|record| Record {
+                        yml: None,
+                        ..record
+                    }))
+                }
+            }
+            Provider::Local => local_history,
+            Provider::Github => local_buildlog_record,
+        },
     )?
     .context("No published manifest found for the selected source.")?;
     anyhow::ensure!(!labels.is_empty(), "No published labels for {version}.");
     let out = physical(&request.out)?;
     let paths: Vec<Utf8PathBuf> = labels.iter().map(|label| out.join(label)).collect();
-    let mut protected = Vec::new();
     for source in &sources {
         match &source.kind {
             Kind::Local { base, .. } => protected.push(base.clone()),
-            Kind::Project { root, dirs } => {
-                protected.push(root.clone());
-                protected.extend(dirs.values().cloned());
-            }
+            Kind::Project { dirs } => protected.extend(dirs.values().flatten().cloned()),
             _ => {}
         }
     }
@@ -2187,6 +2476,8 @@ pub fn get(root: &Utf8Path, provider: Provider, request: &GetRequest) -> Result<
 /// metadata downloaded into the workspace (projr `.get_resolve`,
 /// SATVILab/projr@5f915ef `R/get.R:95-340`).
 pub(crate) struct Resolved {
+    /// Local paths protected against replacement, independent of payload selection.
+    protected: Vec<Utf8PathBuf>,
     /// Manifest sources in priority order.
     pub(crate) sources: Vec<Source>,
     /// The requested version, else the producer's completed build, else the
@@ -2196,16 +2487,11 @@ pub(crate) struct Resolved {
     pub(crate) labels: Vec<String>,
 }
 
-fn remote_titles(yml: &Value, current: &Value, provider_key: &str) -> Vec<String> {
+fn remote_titles(record: &Record, current: &Value, provider_key: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
-    for value in [yml, current] {
-        for title in value
-            .get("remotes")
-            .and_then(|v| v.get(provider_key))
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|map| map.keys())
-        {
+    let [registered, inline] = recorded_registries(record, provider_key);
+    for value in [registered, inline, &current["remotes"][provider_key]] {
+        for title in value.as_object().into_iter().flat_map(|map| map.keys()) {
             if !titles.contains(title) {
                 titles.push(title.clone());
             }
@@ -2227,12 +2513,16 @@ pub(crate) fn replay_local_archives(
     branch: &str,
     profile: &str,
 ) -> Result<Vec<Source>> {
-    let mut producer = local_producer(baseline, Some(profile), Some(version))?;
+    let mut producer = local_producer(
+        baseline,
+        Some(profile),
+        Some(version),
+        local_buildlog_record,
+    )?;
     producer.head = Some(format!("ref: refs/heads/{branch}"));
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let mut sources = Vec::new();
-    for title in remote_titles(yml, &producer.yml, "local") {
-        let view = remote_view(yml, "local", &title)
+    for title in remote_titles(&producer.record, &producer.yml, "local") {
+        let view = recorded_view(&producer.record, "local", &title)?
             .or_else(|| remote_view(&producer.yml, "local", &title));
         if view.as_ref().is_some_and(|v| v.disabled || !v.ordinary) {
             continue;
@@ -2248,12 +2538,7 @@ pub(crate) fn replay_local_archives(
         else {
             continue;
         };
-        // Build-time locations are concrete, including a literal leading "~".
-        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
-            producer_root.join(target)
-        } else {
-            producer_root.join(expand_home(&target))
-        };
+        let path = producer.record.local_path(producer_root, &target)?;
         sources.push(local_source(
             format!("local:{title}"),
             path,
@@ -2295,6 +2580,61 @@ pub(crate) fn resolve(
     transfer: &Transfer<'_>,
     credentials: ReadCredentials<'_>,
 ) -> Result<Option<Resolved>> {
+    resolve_with_history(
+        root,
+        provider,
+        request,
+        transfer,
+        credentials,
+        local_buildlog_record,
+    )
+}
+
+/// Protect concrete destinations and resolvable active paths for one build.
+/// These paths never become additional sources for a historical read.
+pub(crate) fn protect_local_archives(
+    protected: &mut Vec<Utf8PathBuf>,
+    root: &Utf8Path,
+    raw: &Value,
+    record: &Record,
+    head: Option<&str>,
+    version: Option<&str>,
+) -> Result<crate::template::Templates> {
+    let templates = crate::template::Templates::for_record(
+        version.or(record.version.as_deref()).map(str::to_owned),
+        head.map(str::to_owned),
+        record.uuid.clone(),
+    );
+    for target in record.local.values() {
+        protected.push(record.local_path(root, target)?);
+    }
+    if let Some(active) = raw["remotes"]["local"].as_object() {
+        for entry in active.values() {
+            let path = entry["path"].as_str().unwrap_or("_archive");
+            if !path.trim().is_empty()
+                && let Ok(target) = templates.expand(path)
+            {
+                protected.push(root.join(&target));
+                if target.starts_with('~')
+                    && let Ok(expanded) = expand_home(&target)
+                    && expanded.is_absolute()
+                {
+                    protected.push(expanded);
+                }
+            }
+        }
+    }
+    Ok(templates)
+}
+
+fn resolve_with_history(
+    root: &Utf8Path,
+    provider: Provider,
+    request: &GetRequest,
+    transfer: &Transfer<'_>,
+    credentials: ReadCredentials<'_>,
+    history: HistoryReader,
+) -> Result<Option<Resolved>> {
     let direct_flag = if provider == Provider::Local {
         "--path"
     } else {
@@ -2313,7 +2653,7 @@ pub(crate) fn resolve(
     let workspace = transfer.workspace;
     let mut producer = if request.remote.is_some() {
         let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
-        local_producer(root, Some(&profiles.join(",")), version.as_deref())?
+        local_producer(root, Some(&profiles.join(",")), version.as_deref(), history)?
     } else if provider == Provider::Local {
         let direct = request.direct.as_deref().unwrap_or_default();
         let path = Utf8PathBuf::try_from(
@@ -2324,7 +2664,7 @@ pub(crate) fn resolve(
             crate::ignore::root_from(&path).as_deref() == Some(path.as_path()),
             "--path must be the root of the producing projr analysis."
         );
-        let mut producer = local_producer(&path, None, version.as_deref())?;
+        let mut producer = local_producer(&path, None, version.as_deref(), history)?;
         if producer.version.is_none() {
             producer.version = completed_version_file(&path)?;
         }
@@ -2367,24 +2707,92 @@ pub(crate) fn resolve(
         version
     };
     let mut sources = Vec::new();
+    let mut protected = Vec::new();
     if provider == Provider::Local
-        && request.remote.is_none()
         && let Some(producer_root) = &producer.root
     {
-        let config = crate::restore::projected_config(&producer.yml, producer_root)?;
-        let mut dirs = BTreeMap::new();
-        for label in config.directories.keys() {
-            dirs.insert(label.clone(), config.get_path(producer_root, label)?);
+        let head = producer.head.as_deref();
+        let templates = protect_local_archives(
+            &mut protected,
+            producer_root,
+            &producer.yml,
+            &producer.record,
+            head,
+            version.as_deref(),
+        )?;
+        let current =
+            if request.version.is_some() && (request.remote.is_none() || request.overwrite) {
+                let latest = record_with_history(producer_root, None, history)?;
+                Some(protect_local_archives(
+                    &mut protected,
+                    producer_root,
+                    &producer.yml,
+                    &latest,
+                    head,
+                    None,
+                )?)
+            } else {
+                None
+            };
+        if request.remote.is_none() {
+            protected.push(producer_root.clone());
+            let config = crate::restore::projected_config(&producer.yml, producer_root)?;
+            let producer_path = |path: &Utf8Path| -> Result<Utf8PathBuf> {
+                anyhow::ensure!(
+                    !crate::template::needs_git_tag(path.as_str()),
+                    "Unsupported producer directory placeholder: @git-tag"
+                );
+                Ok(producer_root.join(expand_home(&templates.expand(path.as_str())?)?))
+            };
+            let mut dirs = BTreeMap::new();
+            for (label, directory) in &config.directories {
+                // The build inventories the active path literally, even with placeholders.
+                let literal = config.get_path(producer_root, label)?;
+                let path = directory.path.as_str();
+                if let Some(current) = &current
+                    && let Ok(expanded) = current.expand(path)
+                {
+                    protected.push(producer_root.join(expand_home(&expanded)?));
+                }
+                let mut candidates =
+                    if templates.missing_context(path) && !crate::template::needs_git_tag(path) {
+                        Vec::new()
+                    } else {
+                        vec![producer_path(&directory.path)?]
+                    };
+                if !candidates.contains(&literal) {
+                    candidates.push(literal);
+                }
+                dirs.insert(label.clone(), candidates);
+            }
+            if let Some(yml) = &producer.record.yml
+                && let Some(recorded) = recorded_map(&yml["directories"])?
+            {
+                // Validate just the paths. A native record may include unrelated R settings.
+                let mut paths = serde_json::Map::new();
+                for (label, directory) in recorded {
+                    if let Some(path) = directory.get("path").filter(|path| !path.is_null()) {
+                        paths.insert(label.clone(), serde_json::json!({"path": path}));
+                    }
+                }
+                let original = crate::restore::projected_config(
+                    &serde_json::json!({"directories": paths}),
+                    producer_root,
+                )?;
+                for (label, directory) in original.directories {
+                    let path = producer_path(&directory.path)?;
+                    if let Some(current) = dirs.insert(label, vec![path]) {
+                        protected.extend(current);
+                    }
+                }
+            }
+            sources.push(Source {
+                name: "project".into(),
+                store: manifest_store::project_store(producer_root),
+                csv: producer_root.join("manifest.csv"),
+                kind: Kind::Project { dirs },
+            });
         }
-        sources.push(Source {
-            name: "project".into(),
-            store: manifest_store::project_store(producer_root),
-            csv: producer_root.join("manifest.csv"),
-            kind: Kind::Project {
-                root: producer_root.clone(),
-                dirs,
-            },
-        });
     }
     let has_metadata = producer.metadata.is_some();
     if let Some(metadata) = producer.metadata.take() {
@@ -2395,7 +2803,6 @@ pub(crate) fn resolve(
     } else {
         "github"
     };
-    let yml = producer.record.yml.as_ref().unwrap_or(&producer.yml);
     let titles: Vec<String> = if let Some(remote) = &request.remote {
         let bare = match remote.split_once(':') {
             Some((kind, rest)) if kind == provider_key && !rest.is_empty() => rest,
@@ -2405,22 +2812,28 @@ pub(crate) fn resolve(
     } else if let Some(tag) = &request.tag {
         vec![tag.clone()]
     } else {
-        remote_titles(yml, &producer.yml, provider_key)
+        remote_titles(&producer.record, &producer.yml, provider_key)
     };
     let environment = credentials.environment();
     for title in titles {
         let view = if request.tag.is_some() && request.remote.is_none() {
             None
         } else {
-            remote_view(yml, provider_key, &title)
+            recorded_view(&producer.record, provider_key, &title)?
                 .or_else(|| remote_view(&producer.yml, provider_key, &title))
         };
         anyhow::ensure!(
             view.is_some() || request.remote.is_none(),
             "Unknown {provider_key} remote: {title}"
         );
-        if direct_source && view.as_ref().is_some_and(|view| view.disabled) {
-            continue;
+        if let Some(view) = &view {
+            if direct_source && (view.disabled || !view.ordinary) {
+                continue;
+            }
+            anyhow::ensure!(
+                view.ordinary,
+                "CAS/Xet remotes require an explicit snapshot"
+            );
         }
         let target = match &request.tag {
             Some(tag) => Some((tag.clone(), None)),
@@ -2443,16 +2856,15 @@ pub(crate) fn resolve(
         });
         match provider {
             Provider::Local => {
-                let path = expand_home(&target);
-                let base = if path.is_absolute() {
-                    path
-                } else {
-                    producer.root.as_deref().unwrap_or(root).join(path)
-                };
+                let base = producer
+                    .record
+                    .local_path(producer.root.as_deref().unwrap_or(root), &target)?;
                 let source =
                     local_source(format!("local:{title}"), base, view.archive, view.append);
                 if manifest_store::ready(&source.store)? || !missing(&source.csv)? || has_metadata {
                     sources.push(source);
+                } else if let Kind::Local { base, .. } = source.kind {
+                    protected.push(base);
                 }
             }
             Provider::Github => {
@@ -2549,6 +2961,7 @@ pub(crate) fn resolve(
     }
     check_labels(&labels)?;
     Ok(Some(Resolved {
+        protected,
         sources,
         version,
         labels,
