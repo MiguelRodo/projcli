@@ -18,7 +18,7 @@ repeats, and each hook phase when the build recorded them. For example,
 an ignored preview hook
 can change which files a pipeline discovers in the clone. Replay stops before
 hooks if the sequence differs. Earlier records retain their existing checks.
-Ordered production and replay use their startup hook lists. Files created
+Production and replay use their startup hook lists. Files created
 during analysis cannot join a post hook glob for that run. Each selected
 hook path is checked again before launch.
 

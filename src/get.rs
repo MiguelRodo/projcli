@@ -289,7 +289,13 @@ pub(crate) fn hash_dir_like(
     if missing(path)? {
         return Ok(Vec::new());
     }
-    crate::manifest::inventory(path, is_cache(label), true, expected)
+    crate::manifest::inventory(
+        path,
+        is_cache(label),
+        true,
+        crate::path_safety::SnapshotScope::Explicit,
+        expected,
+    )
 }
 
 /// projr's label class tests strip `-` and `_` and ignore case (`R/dir.R:162-165`).

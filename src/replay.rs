@@ -377,7 +377,7 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let resolved_hooks = build::startup_hooks(root, &plan.hooks, &cfg)?;
+    let resolved_hooks = build::startup_hooks(root, &plan, &cfg)?;
     ensure!(
         resolved_hooks
             .pre

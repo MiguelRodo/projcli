@@ -68,6 +68,11 @@ parent folder with a projr configuration, else the current directory. See [proje
 - `.Rbuildignore` excludes files when building an R source package. It is only
   created automatically when DESCRIPTION exists. An existing file can still be refreshed.
 
+In development source, the managed R rules exclude retained attempts in
+`<cache>/projr/v<version>/.previous-attempt-<id>/` even with `ignore: git`.
+This applies across versions and cache changes. Other files in the cache
+still follow your ignore rules.
+
 These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
 Check manual patterns carefully, especially when keeping a file that a parent

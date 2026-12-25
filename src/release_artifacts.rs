@@ -191,7 +191,8 @@ fn package(
             "--no-manual",
             "--no-resave-data",
         ])
-        .arg(source.as_str())
+        // R appends /DESCRIPTION, which fails under Windows verbatim path rules.
+        .arg(crate::path_safety::tool_path_text(&source)?)
         .stdout(std::process::Stdio::from(std::io::stderr()))
         .status()
         .context("Cannot run R CMD build")?;

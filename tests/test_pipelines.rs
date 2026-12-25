@@ -415,7 +415,7 @@ fn ordered_production_rechecks_each_hook_before_launch() {
 }
 
 #[test]
-fn legacy_production_still_resolves_post_hooks_after_analysis() {
+fn legacy_production_keeps_the_startup_post_hook_selection() {
     let (_temp, root) = project(
         "directories: {output: {path: released}}\nbuild: {git: false, scripts: [own.py], hooks: {post: ['p-*.py']}}\n",
     );
@@ -426,5 +426,6 @@ fn legacy_production_still_resolves_post_hooks_after_analysis() {
     .unwrap();
     let result = build(&root, &["build"]);
     assert!(result.status.success(), "{result:?}");
-    assert_eq!(order(&root), ["p-hook", "q-hook"]);
+    assert!(root.join("p-late.py").is_file());
+    assert_eq!(order(&root), ["p-hook"]);
 }

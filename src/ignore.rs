@@ -258,6 +258,8 @@ pub(crate) fn update_ignores_for_generated(
             [
                 r"^\.git$",
                 r"^\.projr$",
+                // A formerly selected cache can still hold failed outputs after a config change.
+                r"(^|/)projr/v[0-9]+\.[0-9]+\.[0-9]+/\.previous-attempt-[a-zA-Z0-9]{24}(/|$)",
                 r"^_projr$",
                 r"^_projr(-[^/]+)?\.yml$",
                 r"^VERSION$",
@@ -357,7 +359,6 @@ pub(crate) fn mark_internal_stage(
     root: &camino::Utf8Path,
     stage: &camino::Utf8Path,
 ) -> anyhow::Result<()> {
-    use std::io::Write;
     if stage.parent() != Some(root.join(".projr").as_path()) {
         return Ok(());
     }
@@ -365,6 +366,12 @@ pub(crate) fn mark_internal_stage(
     if !stage.try_exists()? {
         return Ok(());
     }
+    ignore_stage_contents(stage)
+}
+
+/// Keep internal scratch and retained attempts out of ordinary Git staging.
+pub(crate) fn ignore_stage_contents(stage: &camino::Utf8Path) -> anyhow::Result<()> {
+    use std::io::Write;
     let path = stage.join(".gitignore");
     crate::path_safety::resolve_path(path.as_std_path(), true)?;
     if path.try_exists()? {
