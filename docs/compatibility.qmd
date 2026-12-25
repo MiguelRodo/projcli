@@ -7917,3 +7917,68 @@ retry must complete in that same project.
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
+- **Integration with `6c01e7a`.** Ponytail review found that the YAML
+  regression did not exercise a production CLI override of legacy scripts.
+  Extended the real Git test to require both production and replay to
+  ignore a new post hook created by analysis with `--steps`. The existing
+  legacy control still expects the new hook to run without the override.
+  Both paths use the shared production hook runner. Rustfmt and diff checks
+  passed. Runtime confirmation remains pending.
+- **PR #339, Ponytail review round 1.** Short repeats left the 256 occurrence
+  limit untested. `one_off_replay_limit_counts_repeated_script_occurrences`
+  uses one observed file. It requires all 256 runs to replay and the 257th
+  to leave the entire `step_order` absent from JSON. Replay must then refuse
+  the selection at the same pre-hook check exercised by the real Git
+  redacted-source test. The new in-memory test awaits runtime verification.
+- **Integration with `56fbced1`.** Ponytail review found adjacent startup
+  methods in conflict. Keep both the renv profile fingerprint check and
+  one-off order reconstruction. Replay still refuses selected renv profiles
+  before hooks. The lifecycle diagram includes both preflight checks.
+  Rustfmt and diff checks passed. Combined runtime checks remain pending.
