@@ -7223,3 +7223,20 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   `test_real_git_publication` checks quoted and inline history, selection
   refusal and preservation of tracked staged bytes. This revision has
   formatting and diff checks only. Runtime and CI verification are pending.
+
+## Sequential YAML review, round 4 (25 December 2026)
+
+- **Same selection intent.** [projr 0.27.0 keeps literal script repeats](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/scripts.R#L224-L248).
+  **New in projcli.** Ordered production builds retain a fixed-size digest
+  of the resolved script paths in order, including repeats. Same-commit
+  replay checks it before hooks. Earlier records lack this check.
+- **CLI hook rules.** Direct and mapped paths retain directory-only endings.
+  An empty exclusion fails before any hook, whether supplied alone or in a list.
+- **Ponytail review.** On Linux at `e20dde2`, all five disposable marker
+  cases exited successfully despite wrong behavior. Losing an ignored preview
+  hook in a Git clone doubled analysis from one call to two. A mapped trailing
+  slash skipped a regular file on exclusion and ran it on inclusion. Both
+  scalar and list forms of `!` allowed the start hook to run.
+- **Pending.** Regressions in `test_real_git_publication`, `test_script_groups`
+  and `test_pipelines` cover these cases. Only formatting and diff checks
+  were run on this change locally. Runtime and CI verification remain pending.

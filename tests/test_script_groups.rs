@@ -474,6 +474,7 @@ fn hook_patterns_keep_existing_brackets_literal_and_single_stars_shallow() {
         ("['@scripts/*.py', '!./source with spaces/check1.py']", "a"),
         ("['source with spaces//./*.py', '!@scripts/check1.py']", "a"),
         ("['@scripts/*.py', '!./source with spaces//check1*']", "a"),
+        ("['@scripts/check1.py', '!@scripts/check1.py/']", "skip"),
         (
             "['@scripts/check1.py', '!./source with spaces/check1.py/']",
             "skip",
@@ -507,4 +508,26 @@ fn discovery_skips_the_literal_hook_and_runs_its_neighbour_as_analysis() {
     )
     .unwrap();
     preview_order(root, "dev:\n  hooks: {pre: 'check[1].py'}", &["a", "skip"]);
+}
+
+#[test]
+fn directory_only_hook_includes_cannot_run_regular_files() {
+    for path in [
+        "source with spaces/a.py/",
+        "@scripts/a.py/",
+        "@scripts/a.py/.",
+    ] {
+        let temp = fixture("[]");
+        let root = temp.path();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories: {{scripts: {{path: 'source with spaces'}}, cache: {{path: cache}}}}\nbuild: {{git: false, steps: [], hooks: {{pre: ['@scripts/skip.py', '{path}']}}}}\n"
+        )).unwrap();
+        let result = run(root, &["build"]);
+        assert!(!result.status.success(), "{path}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(path),
+            "{result:?}"
+        );
+        assert!(!root.join("cache/order").exists());
+    }
 }
