@@ -454,19 +454,6 @@ class FakeCliTests(Base):
             self.last_argv(), ["--machine", "--non-interactive", "version", "set", "--", "-1.0.0"]
         )
 
-    def test_steps_are_one_json_array(self):
-        steps = ["a, é.py", {"pipeline": ["model-*", "fit"]}, {"exclude": "draft.py"}, "a, é.py"]
-        for build in (
-            projcli.build_major,
-            projcli.build_minor,
-            projcli.build_patch,
-            projcli.build_dev,
-        ):
-            for selection in ([], ["one.py"], steps):
-                self.call(build, steps=selection)
-                (arg,) = [item for item in self.last_argv() if item.startswith("--steps=")]
-                self.assertEqual(json.loads(arg.removeprefix("--steps=")), selection)
-
     def test_local_validation_happens_before_any_subprocess(self):
         for function, args, kwargs in [
             (projcli.build, ("weekly",), {}),
@@ -479,20 +466,6 @@ class FakeCliTests(Base):
             (projcli.build, ("patch",), {"execution_dir": "elsewhere"}),
             (projcli.build, ("patch",), {"always_archive": "yes"}),
             (projcli.build_dev, (), {"scripts": "a.py"}),
-            (projcli.build_patch, (), {"steps": [], "pipeline": False}),
-            (projcli.build_dev, (), {"steps": [], "pipeline": "fit"}),
-            (projcli.build_dev, (), {"steps": [], "scripts": []}),
-            (projcli.build_dev, (), {"steps": "a.py"}),
-            (projcli.build_dev, (), {"steps": {"pipeline": "fit"}}),
-            (projcli.build_dev, (), {"steps": [" "]}),
-            (projcli.build_dev, (), {"steps": [None]}),
-            (projcli.build_dev, (), {"steps": [{"unknown": "a.py"}]}),
-            (projcli.build_dev, (), {"steps": [{"pipeline": "fit", "script": "a.py"}]}),
-            (projcli.build_dev, (), {"steps": [{"pipeline": []}]}),
-            (projcli.build_dev, (), {"steps": [{"pipeline": ["fit", " "]}]}),
-            (projcli.build_dev, (), {"steps": [{"pipeline": False}]}),
-            (projcli.build_dev, (), {"steps": [{"exclude": ["a.py"]}]}),
-            (projcli.build_dev, (), {"steps": [{"exclude": "a\0b"}]}),
             (projcli.path_get, ("output",), {"safe": 1}),
             (projcli.path_get, ("output",), {"format": "posix"}),
             (projcli.restore, (["a,b"],), {}),

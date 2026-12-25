@@ -7114,62 +7114,6 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   projects and local Git. Project ordering used simulated renderers. No
   release, installed CLI update or live provider verification follows.
 
-## Sequential development steps in projr 0.27.0 {#native-steps-comparison}
-
-The [native development selection rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L280-L290)
-let a preview inherit a production sequence. For example, put the following
-in `_projr.yml` alongside the five named R files.
-
-```yaml
-directories: {output: {path: _output}, cache: {path: cache}}
-pipelines:
-  analysis: {steps: [fit.R], hooks: {pre: [pre.R], post: [post.R]}}
-build:
-  git: false
-  steps: [before.R, {pipeline: analysis}, after.R]
-```
-
-With `projr_build_dev()`, expect `before.R → fit.R → after.R`. Add
-`dev: {steps: [{pipeline: analysis}]}` to run `pre.R → fit.R → post.R`
-instead. The [pipeline selection code](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179)
-adds pipeline hooks only on explicit selection. Use `dev: {steps: []}` to
-skip analysis. Separate development hooks still run.
-
-**New acceptance check.** With Python 3.8+, `Rscript` on PATH and the pinned
-projr package installed with its `RemoteSha` in the default R library search
-path, run the following from the repository root. Choose a new evidence file.
-
-```bash
-python3 tests/acceptance/native_steps.py /path/to/proj --evidence steps.json
-```
-
-The driver copies each disposable project before either tool runs. It compares
-the native plan and both actual traces, including development hooks. It checks
-alphabetical discovery, exclusions, two calls to a repeated script and one
-call to a repeated pipeline. A script that would fail guards against accidental
-discovery outside the automatic case. Each tool reuses its own project and
-cache for the second run. A failed pre-hook must stop before analysis and a
-retry must complete in that same project.
-
-- **Different at baseline.** In a local, offline Linux container, pinned
-  projr matched all 16 expected outcomes. CLI source `b913a3f` lacked
-  `steps` support and exited with code 1 before any marker in all 16 runs.
-  Even the discovery fixture defines an unselected pipeline with `steps`.
-- **Ponytail review.** A nonzero exit alone would count a configuration
-  rejection as the injected failure. Require the deliberate error and exactly
-  the first hook marker. Check fixed expected orders alongside the native plan
-  so a missing selection cannot pass through agreement on empty traces.
-- **Same in the integrated preview.** With CLI source `0d27b43` in the
-  offline Linux container, all 16 comparisons passed. Both tools exited
-  with status 1 after only `devpre` on the deliberate failure. Both retries
-  ran `devpre → pre → fit → devpost → post` and exited successfully.
-- **Fixture review.** Pre-creating an empty trace let preview recovery
-  restore its empty contents after each run. The driver now removes the
-  previous trace before invoking either tool. A missing trace counts as
-  zero markers, which fails every expected sequence in this check.
-- **Unverified here.** Production builds, two-way archive retrieval, parallel
-  groups and adapters are outside this development check.
-
 ## Active version in build scripts and hooks (projr 0.27.0)
 
 - **Same.** [projr sets the build version](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L468-L476)
@@ -7337,65 +7281,27 @@ retry must complete in that same project.
   need rerunning on this branch. Frontend adapters, live providers and
   installed versions remain outside this change.
 
-## One-off sequential steps from R in development source (25 December 2026)
+## Offline build selection in development source (25 December 2026)
 
-- **Same as projr 0.27.0.** Preview and production accept a character
-  vector or a list of sequential entries. Omitting `steps` or passing
-  `NULL` leaves the configured selection in place. An empty selection
-  skips analysis. A pipeline selection and a steps override conflict.
-  See [the public arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L37-L45),
-  [the conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
-  and [pipeline selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L50-L110).
-- **Different.** The adapter keeps the older positional arguments,
-  including preview `scripts`, which also conflicts with `steps`. It sends
-  one JSON array to the development CLI. The CLI owns expansion and
-  execution. Parallel groups and stages remain unsupported.
-- **Ponytail review.** Automatic JSON unboxing would turn one script
-  into a scalar. Convert character vectors to lists before serialization.
-  Quote already supplied production values in `do.call` so a language
-  object cannot execute during option matching. Recorder tests check
-  exact arguments, callbacks and rejection before any CLI query.
-- **Earlier local evidence.** Before integration with the current CLI,
-  a Linux R subprocess probe passed 20 of 20 preview and patch cases, up from 8 of 20. It covered
-  configured defaults, empty selections, repeated scripts and pipelines,
-  exclusions, shorthand, conflicts and malformed mappings.
-  `frontends/r/projcli/tests/parity.R` also checked actual R script and
-  hook order and empty overrides in both modes. Rustdoc passed with warnings
-  denied and 48 examples passed with four ignored.
-- **Integration review.** The adapter preserves mapped exclusions such as
-  `list(exclude = "@scripts/scratch.R")` in the array. Both CLI commands
-  pass them to the shared script resolver. Static review confirmed that
-  `NULL` omits the flag and `list()` sends `--steps=[]`. Runtime checks
-  against the current CLI are pending. Windows, published binaries and
-  live providers were outside the earlier check.
-
-## One-off steps from Python in development source (25 December 2026)
-
-- **Same as projr 0.27.0.** A supplied sequence replaces the configured
-  selection, including when empty. Explicit pipelines contribute hooks in
-  previews and production. See the pinned [build arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
-  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
-- **New Python API.** `build`, the three bump helpers and `build_dev` accept
-  `steps` as a list or tuple. Python validates the shape and sends one JSON
-  array so the CLI owns glob matching, pipeline expansion and execution.
-  Omitting `steps` or passing `None` preserves existing arguments.
-- **Ponytail review (local).** Truth-value checks would miss combinations
-  with `pipeline=False` or `scripts=[]`. Explicit presence checks reject
-  both before the capabilities query. The fake CLI checks that empty,
-  singleton and mixed selections each produce exactly one array argument.
-- **Earlier Linux evidence.** The same YAML probe improved from 8/20 to 20/20
-  across previews and patch builds. Traces cover inheritance, empty and
-  singleton overrides, repeats, pipeline hooks, exclusions and pipeline
-  shorthand. Conflicting selectors and malformed mappings ran no scripts.
-  The Python suite passed 31 tests, including real CLI preview and patch
-  runs with a failing configured script replaced by empty or interleaved
-  selections. One Windows launcher test was skipped. Ruff 0.8.4 passed
-  lint and format checks across the frontend. Rustdoc passed 48 examples
-  with four ignored and API docs built with warnings denied.
-- **Integration review.** The current CLI parses the array in both modes,
-  normalizes mapped exclusions and preserves repeated literal scripts.
-  The adapter omits the flag for `None` and retains CLI error handling.
-- **Unverified.** The earlier checks used the source package and an earlier
-  development CLI. Runtime checks on the combined branch, Windows, packaged
-  installation and independent review remain pending. No release or live
-  publication was exercised.
+- **Same intent.** [projr 0.27.0 build-plan.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L36-L108)
+  selects profiles, uses starter settings in memory and resolves local
+  steps without starting a build. The CLI uses its existing ordered and
+  legacy build selectors in both modes.
+- **Different.** The [upstream report](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-plan.R#L203-L280)
+  includes versions, paths, packages and publication details. This first
+  CLI query lists selected files before native rendering and reports
+  deferred checks. It skips Git inspection even when no base exists.
+- **New.** Ordinary JSON and machine `result.plan` report ordered files and
+  phase hooks. Redacted paths occupy a null slot so repeated selections
+  keep their positions.
+- **Ponytail review.** Full configuration preflight can inspect a configured
+  R executable and read publication stores. The selection query stops short
+  of those checks. Combined startup hooks also lose phase counts, so the
+  query shares replay's phase matcher and retains the build's separate
+  startup validation.
+- **Unverified.** The baseline CLI rejected all four configured and starter
+  queries across both modes. New cases in `test_readonly_queries` compare
+  file snapshots, test selection, overrides and redaction, and compare a
+  plan with a separate Python preview. `test_machine_interface` covers
+  capabilities, the query result and static errors. Runtime tests, paired
+  native comparisons and CI remain pending. No release or installation changed.

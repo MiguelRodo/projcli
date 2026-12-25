@@ -224,6 +224,23 @@ fn observe(
     evidence
 }
 
+/// Return the project-relative source name when safe to report, and whether it is external.
+pub(crate) fn source_name(root: &Utf8Path, path: &Utf8Path) -> (Option<String>, bool) {
+    let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
+    let relative = identity
+        .as_ref()
+        .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
+        .and_then(|path| path.to_str())
+        .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+    let outside = relative.is_none();
+    let safe_name = relative.filter(|name| {
+        name.len() <= 256
+            && !name.contains([':', '@', '?', '#'])
+            && !name.chars().any(char::is_control)
+    });
+    (safe_name, outside)
+}
+
 fn observe_sources(
     root: &Utf8Path,
     sources: &[Utf8PathBuf],
@@ -240,18 +257,7 @@ fn observe_sources(
             omitted += 1;
             continue;
         }
-        let identity = crate::path_safety::resolve_path(path.as_std_path(), true).ok();
-        let relative = identity
-            .as_ref()
-            .and_then(|path| path.strip_prefix(root.as_std_path()).ok())
-            .and_then(|path| path.to_str())
-            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
-        let outside = relative.is_none();
-        let safe_name = relative.filter(|name| {
-            name.len() <= 256
-                && !name.contains([':', '@', '?', '#'])
-                && !name.chars().any(char::is_control)
-        });
+        let (safe_name, outside) = source_name(root, path);
         let name_redacted = safe_name.is_none();
         let name = safe_name.unwrap_or_else(|| format!("source-{}", selected_sources.len() + 1));
         selected_sources.push(observe(path, name, outside, name_redacted, budget));

@@ -311,6 +311,17 @@ See [machine interface](machine.qmd) for supported shapes and limits. This is a
 transport boundary over existing anyhow errors, not a second domain-error overhaul.
 
 
+## Offline build selection (development source)
+
+[`proj build-plan`](cli/build.qmd#offline-build-plan) reports production
+selection by default and preview selection with `--dev`. It uses the build
+profile and layer precedence, an in-memory starter when necessary, and
+the same pipeline, script and hook matchers. The list is a snapshot of
+local files before native project inspection. Project renders, execution
+preflight, versioning and distribution decisions remain deferred. Inspection
+takes no claim, grants no approval, writes nothing and starts no external
+tools or user code. The query does not change the build lifecycle.
+
 ## Captured run inputs (first path-contract slice)
 
 Current source selects projr profiles before loading named layers or environment
