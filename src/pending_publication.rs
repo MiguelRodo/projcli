@@ -39,6 +39,13 @@ pub(crate) enum State {
     Done,
 }
 
+/// Nonempty provider groups in the order used to record and retry sends.
+pub(crate) fn groups(local: usize, github: usize) -> impl Iterator<Item = (&'static str, usize)> {
+    [("ordinary_local", local), ("github_release", github)]
+        .into_iter()
+        .filter(|(_, targets)| *targets > 0)
+}
+
 /// One provider operation of the build's publication plan.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,14 +99,19 @@ pub(crate) struct Retry {
     pub(crate) source_branch: String,
     /// The build's one-off archive request.
     pub(crate) archive: crate::one_off_archive::OneOffArchives,
-    /// BLAKE3 of the destinations' send settings and local latest histories.
+    /// BLAKE3 of the destinations' send settings and local histories.
     pub(crate) plan: String,
-    /// Local latest histories in plan order. Older receipts lack this evidence.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) latest: Vec<crate::publication_history::Token>,
+    /// Local histories in plan order. Keep the wire keys and plan digest
+    /// compatible with receipts containing only latest destinations.
+    #[serde(rename = "latest", default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) local_history: Vec<crate::publication_history::Token>,
     /// Expected directory history, build history and VERSION hashes by local base digest.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) expected_latest: BTreeMap<String, [String; 3]>,
+    #[serde(
+        rename = "expected_latest",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub(crate) expected_local_history: BTreeMap<String, [String; 3]>,
     /// BLAKE3 of the frozen payload.
     pub(crate) files: String,
 }
@@ -111,7 +123,7 @@ fn local_key(base: &Utf8Path) -> String {
 impl Retry {
     /// The writer's intended metadata for this destination, absent before sending.
     pub(crate) fn expected_history(&self, base: &Utf8Path) -> Option<&[String; 3]> {
-        self.expected_latest.get(&local_key(base))
+        self.expected_local_history.get(&local_key(base))
     }
 }
 
@@ -148,14 +160,14 @@ fn receipt_bytes(receipt: &Receipt) -> Result<Vec<u8>> {
 fn check_send_capacity(receipt: &Receipt) -> Result<()> {
     let mut full = receipt.clone();
     if let Some(retry) = &mut full.retry
-        && !retry.latest.is_empty()
+        && !retry.local_history.is_empty()
     {
         // Pending and started are equally long. Only the fixed-width BLAKE3 entries grow.
         let hashes = std::array::from_fn(|_| "0".repeat(64));
-        retry.expected_latest = (0..retry.latest.len())
+        retry.expected_local_history = (0..retry.local_history.len())
             .map(|i| (format!("{i:064x}"), hashes.clone()))
             .collect();
-        receipt_bytes(&full).context("Cannot fit all local latest history hashes before push")?;
+        receipt_bytes(&full).context("Cannot fit all local history hashes before push")?;
     }
     Ok(())
 }
@@ -248,13 +260,13 @@ impl Pending {
 
     /// Save the exact metadata the claimed writer is about to install. This
     /// alone is not proof that any of the three writes actually completed.
-    pub(crate) fn expect_latest(&mut self, base: &Utf8Path, files: [&[u8]; 3]) -> Result<()> {
+    pub(crate) fn expect_history(&mut self, base: &Utf8Path, files: [&[u8]; 3]) -> Result<()> {
         let retry = self
             .receipt
             .retry
             .as_mut()
             .context("Missing retry context")?;
-        retry.expected_latest.insert(
+        retry.expected_local_history.insert(
             local_key(base),
             files.map(|bytes| blake3::hash(bytes).to_hex().to_string()),
         );
@@ -348,7 +360,9 @@ fn read(path: &Utf8Path) -> Result<Receipt> {
     let receipt: Receipt = serde_json::from_slice(&bytes)
         .with_context(|| format!("Invalid pending receipt {file}"))?;
     anyhow::ensure!(
-        receipt.format == 1 && path.file_name() == Some(receipt.id.as_str()),
+        receipt.format == 1
+            && path.file_name() == Some(receipt.id.as_str())
+            && !receipt.destinations.is_empty(),
         "Invalid pending receipt {file}"
     );
     Ok(receipt)
@@ -440,7 +454,7 @@ mod tests {
         let mut full = receipt.clone();
         full.destinations[0].state = State::Started;
         for base in ["first", "second"] {
-            full.retry.as_mut().unwrap().expected_latest.insert(
+            full.retry.as_mut().unwrap().expected_local_history.insert(
                 local_key(Utf8Path::new(base)),
                 std::array::from_fn(|_| hash.clone()),
             );

@@ -25,7 +25,7 @@ frozen copy of what the build publishes:
 
 The 1 MiB limit on `publication.json` excludes the frozen files. Before pushing,
 the build checks that the receipt can hold the expected history hashes for
-every local `latest` destination. If it cannot, the local commit remains,
+every ordinary local destination. If it cannot, the local commit remains,
 the build installs no receipt and there is no push or send to retry.
 
 The build's own sends read from this copy. If the push or a send fails, the
@@ -44,14 +44,15 @@ it:
 4. rebuilds the ordinary local and GitHub destinations from the current
    configuration, with the build's profile, one-off archive request and
    `@version`, `@branch` and `@uuid` values, and requires the same send
-   settings;
+   settings, provider order and number of targets per provider, including
+   completed groups;
 5. compares the manifests and changelog with the build commit and checks
    that the commit's subject names the build version;
 6. checks that the current branch has the build's upstream and remote, then
    fetches that branch and requires it to contain the build commit (and, when
    the build pushed a `build.git.tag` version tag, requires the upstream tag
    to name that commit);
-7. checks each local `latest` destination in an unfinished group under its
+7. checks each ordinary local destination in an unfinished group under its
    writer claim, using the history and file inventory observed before analysis;
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
@@ -68,8 +69,9 @@ missing from the working tree, restore it before retrying. CSV files always
 require exact bytes. The comparison skips
 `.projr/manifests/.versions.lock` only when absent from the build commit.
 
-A failed retry preflight sends nothing. A later failure can leave earlier
-sends complete. A retry runs no scripts or hooks, never pushes and leaves
+An empty destination list makes the receipt invalid and blocks both retry
+and the next production build. A failed retry preflight sends nothing.
+A later failure can leave earlier sends complete. A retry runs no scripts or hooks, never pushes and leaves
 the checkout's version and tracked files unchanged (a local
 destination inside the project is Git-ignored). The settings compared include
 each GitHub destination's API origin and Release branch, and a destination
@@ -82,10 +84,10 @@ The result is `{"published": "v1.2.4"}`, and with `--machine` the same value
 inside the protocol envelope. The R adapter's `projr_publish_retry(project,
 version)` and Python's `publish_retry(version=...)` call this command.
 
-## Shared local latest destinations
+## Shared local destinations
 
 Suppose one checkout pushed `v1.2.4` but failed to send it. Another checkout
-then published `v1.2.5` to the same local `structure: latest` directory.
+then published `v1.2.5` to the same local `latest` or `archive` destination.
 Retrying the first checkout stops and keeps the receipt. The second checkout's
 data, advertised version and history stay intact. Inspect both releases before
 deciding whether to abandon the older send.
@@ -93,13 +95,14 @@ deciding whether to abandon the older send.
 The receipt records fingerprints of `VERSION`, `VERSION-history.csv` and
 `BUILD-history.csv`, including missing files, as observed before analysis.
 The build reads history and files together under one writer claim on each
-existing local `latest` destination and releases it before hooks. A busy
+existing ordinary local destination and releases it before hooks. A busy
 claim at that point stops the build before it creates a receipt. If a writer
 takes the claim during analysis and still holds it after the push, the send
 fails and the receipt remains available for retry.
-For each pending local `latest` destination it also records a fingerprint
+For each pending ordinary local destination it also records a fingerprint
 covering selected file names and MD5 hashes, including destination-only
 files, and the presence of each label directory and its `-empty` marker.
+For archives the inventory covers the requested version, excluding earlier snapshots.
 Retry checks both history and inventory, even with `inspect: none`. The writer
 checks them again under its claim before installation. This catches a writer
 that changed data and stopped before updating history.
@@ -116,17 +119,18 @@ marked done, retry skips it only when the build is still latest, earlier builds
 match and all three files match the saved result. This preserves intentional
 reuse of older versions and catches changes even when two edited records agree.
 If the history conflicts or the receipt lacks the evidence needed to send or
-skip, retry stops and keeps the receipt.
+skip, retry stops and keeps the receipt. This includes older receipts without
+archive history. If an archive succeeded before a busy `latest` destination
+stopped the group, retry checks the archive completion and sends only the
+pending destination.
 
 The completion check uses publication records. It does not rehash completed destinations
 or detect later damage to their data or manifest files.
 
 ## Other limits
 
-- GitHub and local `archive` retries lack this check. A GitHub `latest` retry
-  can still replace a newer publication. In a mixed local group, retrying an
-  already completed `archive` can fail on its duplicate build ID before a
-  pending `latest` send.
+- GitHub retries lack this check. A GitHub `latest` retry can still replace a
+  newer publication.
 - The receipt's own attempt evidence (`.projr/attempts/<id>.git.json`) is not
   updated; `proj history` still shows the build's failed send.
 - A retry cannot push for you. Push the build commit first, for example after
