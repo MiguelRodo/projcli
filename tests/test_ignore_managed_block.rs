@@ -487,3 +487,42 @@ fn remove_reports_literal_r_exclusions_and_preserves_git_response() {
         }
     }
 }
+
+#[test]
+fn manual_add_survives_refresh_when_the_same_rule_was_managed() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    let rule = r"^notes\.txt$";
+    fs::write(&path, format!("{START}\r{rule}\r{END}\r")).unwrap();
+    for _ in 0..2 {
+        let output = run(root, &["ignore", "add", "--type", "rbuild", "notes.txt"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    refresh(root);
+    let updated = fs::read_to_string(path).unwrap();
+    let (manual, managed) = updated.split_once(START).unwrap();
+    assert_eq!(manual.matches(rule).count(), 1, "{updated}");
+    assert!(!managed.contains(rule), "{updated}");
+}
+
+#[test]
+fn manual_edits_refuse_incomplete_and_duplicate_rbuild_markers() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    let path = root.join(".Rbuildignore");
+    for original in [
+        format!("{START}\r^custom$\r"),
+        format!("{END}\n"),
+        format!("{START}\n{END}\n{START}\n{END}\n"),
+    ] {
+        for action in ["remove", "add"] {
+            fs::write(&path, &original).unwrap();
+            let output = run(root, &["ignore", action, "--type", "rbuild", "notes.txt"]);
+            assert!(!output.status.success(), "{action} accepted {original:?}");
+            assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+        }
+    }
+}
