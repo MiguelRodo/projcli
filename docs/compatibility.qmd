@@ -1322,6 +1322,212 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Production retries at the same version (projr 0.27.0)
+
+- **Same intent.** A production analysis starts with fresh output paths.
+  [Upstream staging cleanup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-pre-clear.R#L92-L131)
+  clears the staging directory with an exception for `old`.
+- **Different.** Before start hooks, projcli moves each declared `output*`
+  tree aside under `.previous-attempt-*` in the same version directory.
+  This keeps failed results inspectable and avoids moving unrelated cache
+  files. Final clearing remains a separate policy. Renderer scratch already
+  uses a private directory per run.
+- **Evidence.** The compiled CLI in `tests/test_output_lifecycle.rs` failed
+  analysis after writing `failed-only.csv` and retried the same version with
+  `clear-output: post`. With both internal and custom staging, the start hook
+  saw no failed file and only `good.csv` reached the final output, manifest
+  and local archive. The previous bytes and an unrelated file survived.
+- **Ponytail review.** A prior owned directory include moves with its staged
+  parent. Reset only the staged collision expectations after that move.
+  `tests/test_directory_includes.rs` covers reuse at the same version and
+  still rejects unowned collisions before hooks.
+- **Independent review.** Validate all staged directory types and protect
+  the invocation directory, scripts and each phase's hooks before moving
+  anything. An exclusion in one phase cannot cancel another phase's path
+  protection. The CLI regression also runs through a linked temporary root
+  using a physical path for the manifest read. A real Git replay caught a
+  mismatch when a post exclusion hid a pre hook from the recorded source
+  list. Both commands now share the per-phase input check. Old records
+  missing a selected hook can fail strict verification on replay.
+- **Retry review.** Re-expanding a hook glob after moving outputs executed
+  an excluded Python file from the retained tree. A post hook with a
+  parent component could disappear on the same move. Build and replay now
+  resolve all three hook groups at startup and exclude retained trees. The
+  shared resolver also validates bracket patterns and missing files. The lifecycle tests cover two consecutive retries,
+  both staging roots, a generated post-hook candidate, a relative path
+  through a moved tree, `hook[12].py` and a genuinely missing hook.
+  [Upstream phase order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
+  also puts `both` last. The additional upstream `post-output` phase and
+  exact pattern semantics remain separate work.
+- **Ponytail review, round 3.** A move could strand the recovery backup
+  or make a mapped directory or interpreter disappear even when its final
+  resolved path lay elsewhere. The path resolver now checks each prefix,
+  including symlink targets, against the planned moves. CLI lifecycle
+  regressions cover child-only temporary storage, raw and final mappings
+  through `..`, configured Rscript, explicit Python and a linked virtual
+  environment. Build and replay share the dispatch check. Replacing a
+  selected start or end hook with a Python directory fails before its
+  `__main__.py` can run. These checks leave bare PATH lookup unchanged.
+  Eleven focused suites passed 117 tests, including real Git replay.
+  Three entries were ignored by the harness, two subprocess helpers
+  and one replay fixture requiring an older binary.
+- **Ponytail review, round 4.** Applying the selected-hook link check
+  during discovery blocked previews with an inactive linked production hook.
+  Discovery now resolves its target for exclusion. A Unix lifecycle test
+  checks that preview runs only `analysis.py` and production refuses the
+  same link before analysis. Windows CI also exposed a raw mapping through
+  the staged directory that reached analysis. Joining a relative mapping
+  onto an ordinary drive or UNC root preserves `..` for the existing prefix
+  check. This conversion applies only to preflight validation. The original
+  raw, output and temporary directory cases remain enabled on Windows.
+  Eleven Linux suites passed 118 tests with three ignored. Native Windows
+  verification of the fix remains pending.
+- **Ponytail review, round 5.** Moving failed results in a custom cache
+  could take them outside the original Git ignore rules. Use the internal
+  staging ignore writer inside each new retention directory before moving
+  files. In `tests/test_real_git_publication.rs` the retry keeps the failed
+  CSV locally while the commit contains the new result and a sibling cache
+  file. The Unix lifecycle test now also links an inactive production hook
+  to a retained result. Discovery excludes that target without blocking
+  preview, and production still rejects the symlink.
+  Four Linux suites passed 82 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Exact-head platform CI remains pending.
+- **Ponytail review, round 6.** At [200364c](https://github.com/MiguelRodo/projcli/blob/200364cdeab99aed01d4cb0cfcb30c1ddc444eaf/src/release_artifacts.rs#L151-L191),
+  `R CMD build` from the working tree included a failed CSV after the move
+  took it outside a manual output exclusion. The managed R rule matches
+  the production staging path and generated attempt ID across versions
+  and caches. A rule limited to the active cache would miss old results.
+  The real Git suite now inspects the R source tarball with `build.git: false`
+  and `ignore: git`. Both retained trees stayed local, the sibling cache file
+  shipped and HEAD stayed unchanged. Three Linux suites passed 77 tests
+  with three ignored. Rustdoc passed 48 examples with four ignored.
+- **Ponytail review, round 7.** At [88eec18](https://github.com/MiguelRodo/projcli/blob/88eec18d3540e043c7706333b8d9bdd98509ab68/src/script_selection.rs#L67-L98),
+  recursive analysis ran a retained Python output after a cache change.
+  The lifecycle test reproduced the marker write after a failed build,
+  a retry and a preview with another cache. Build and replay now share
+  the generated-path check for scripts and hooks. A directory called
+  `.previous-attempt-notes` still runs its ordinary script. The test also
+  checks direct relative and absolute files, directory and glob selections.
+  Six Linux suites passed 95 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Native Windows case handling awaits CI.
+- **Ponytail review, Windows package build.** At
+  [454fbec](https://github.com/MiguelRodo/projcli/blob/454fbec7bf58810580b898ae85aa297c515ec6a6/src/release_artifacts.rs#L176-L192)
+  the Windows working-tree tarball test failed during R's `DESCRIPTION`
+  check. The commit extraction used an ordinary temporary path and passed.
+  Both sources now go through the existing drive and UNC conversion at the
+  R command boundary. Rust keeps the canonical paths for filesystem checks.
+  The test lists the tarball relative to the delivery directory to keep the
+  same Windows prefix out of R's archive reader. Eight Linux suites passed
+  116 tests with three ignored, including passes for both package sources.
+  Separate tarball probes kept the failed CSV local with both `ignore: git`
+  and `ignore: all`. Rustdoc passed 48 examples with four ignored, and
+  strict documentation generation passed.
+  [Windows tests](https://github.com/MiguelRodo/projcli/actions/runs/51674443944/job/159734515019)
+  passed on `5a0dac0`. Native engine and mixed render retry probes on that
+  revision also passed. Individual documents and a Quarto project both
+  preserved previous results on failure and excluded failed artifacts
+  from the smaller retry commit.
+- **Ponytail review, round 8.** At
+  [5a0dac0](https://github.com/MiguelRodo/projcli/blob/5a0dac030e9da3ac1de1d09751bdd66bb55e157f/src/build.rs#L2613-L2627)
+  an unreadable retained directory stopped `**/hook*.py` before a valid
+  root hook could run. The hook resolver now ignores glob read errors only
+  for retained paths. The Unix lifecycle test covers both internal and
+  former custom caches, an unrelated unreadable directory and a missing
+  match. The glob walker can still visit retained directories.
+  Six Linux suites passed 104 tests with three ignored. The unprivileged
+  probe confirmed all five cases, including a readable control. A local
+  Git and archive probe kept the first result through an analysis failure,
+  then restored v1.2.4 and v1.2.5 in separate fresh clones with only each
+  version's expected output. Rustdoc passed 48 examples with four ignored.
+- **Merge review with #313 at `d6ab9cb`.** The Git test additions shared
+  the same insertion point. Kept both the working-tree package check and
+  the retry conversion cases. Nine Linux suites passed 127 tests with
+  three ignored. Rustdoc passed 48 examples with four ignored and API
+  documentation built with warnings denied. Fresh clones restored both
+  releases after an intervening failure. Native engine order passed.
+  Individual documents and a Quarto project preserved the previous release
+  on failure, then committed only the smaller retry's report with identical
+  final and cached bytes. Windows verification of this merge remains pending.
+- **Ponytail review, round 9.** At [a977d41](https://github.com/MiguelRodo/projcli/blob/a977d41bad7cd7bc9c74c883605a448f781f4e56/src/cas_tree.rs#L278-L310)
+  a configured cache snapshot stored both the failed and successful bytes
+  of the same file. Configured CAS and Xet scans now skip retained attempts
+  during preparation and ingestion. Build CSV inventories use the same
+  rule for nested former caches. Ordinary publication still selects CSV
+  rows. Explicit Rust snapshots and verification keep their full scans.
+  A real failed analysis and retry in `tests/test_configured_cas_tree.rs`
+  checked local tree, flat and legacy CAS objects. Each store contained
+  the clean and unrelated files. Only the local cache and deliberately
+  requested explicit snapshots retained the failed bytes. A loopback GitHub
+  CAS restore and a CSV fixture covered former caches. With main through
+  `b913a3f`, 25 Linux suites reported 337 passes and three ignored. The
+  Xet engine fixture returns early locally and still needs native CI.
+  Rustdoc passed 48 examples with four ignored. API documentation built
+  with warnings denied. The two fresh clones restored both releases after
+  an intervening failure. No live provider or historical store rewrite.
+- **Ponytail review, round 10.** At [c9b2ad3](https://github.com/MiguelRodo/projcli/blob/c9b2ad31f0d5de096e1d2e434077aacd414ea9b2/src/manifest.rs#L192-L225)
+  a dotted raw path bypassed the retained directory check and an include
+  copied a retained tree outside its original version directory. Build
+  inventories and includes now resolve the original root with link checks.
+  The include installer skips retained directories when collecting modes,
+  validating and copying. The CSV regression covers direct, `./` and
+  `other/../` spellings. Include tests verify a clean sibling in preview,
+  final output, CSV and local archive, the untouched original failed file,
+  and refusal of a retained root even with hashing disabled. Explicit scans
+  and copies still include that file. The linked source guard also passed.
+  On Linux 31 suites reported 404 passes and three ignored. Rustdoc passed
+  48 examples with four ignored and API documentation built with warnings
+  denied. Fresh clones restored both releases after an intervening failure.
+  Native Xet and Windows checks remain for CI.
+- **Integration with [ordered YAML steps](https://github.com/MiguelRodo/projcli/commit/34443137d686f854e622a93536e9d616c78a0041).**
+  The [projr 0.27.0 hook order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
+  remains the comparison point. Freezing hook paths for every build mode is
+  a projcli safeguard. Legacy production previously picked up new post hooks
+  during analysis. It now shares replay's startup selection. Ordered steps
+  still reject exclusions that hide an active hook across phases. Legacy
+  groups contribute their distinct protected files independently.
+- **Ponytail review (full).** Reused the shared startup hook lists and kept
+  the ordered sequence checks. The staging move list also feeds temporary
+  storage checks before context capture. With no analysis, production and
+  replay leave prior outputs in place. The integrated fixtures extend
+  `production_retry_promotes_only_the_current_attempt` to ordered steps,
+  check literal bracket handling and update the legacy generated-hook case.
+  `replay_without_analysis_keeps_tracked_outputs_for_post_hooks` covers
+  explicit empty lists and empty discovery. Formatting and diff checks
+  passed locally. Runtime checks and independent review of this merge
+  remain pending. Earlier results above apply to their original sources.
+- **Integration follow-up.** In Actions job `160039808861`, the earlier
+  staging move check rejected a temporary directory inside the prior output
+  before the inventory check ran. Its message omitted the temporary directory
+  diagnostic. The error now identifies temporary storage and keeps the
+  original staging path and cause. The preflight order is unchanged.
+  `private_storage_cannot_enter_promoted_staging_or_selected_cas_sources`
+  also checks that no start hook ran, no inventory appeared and the scratch
+  directory survived. Remote verification of the correction is pending.
+- **Ponytail review, round 11.** At [e7384291](https://github.com/MiguelRodo/projcli/blob/e738429120a5c98af3647b6ed7b608273709a7fc/src/build.rs#L2221-L2246)
+  the legacy local CAS path discarded recovery before rejecting a retained
+  source with `hash: false`. The new test
+  `legacy_cas_rejects_retained_sources_before_hooks_and_output_clearing`
+  reproduced an empty final directory on `b3b84724`. Production now checks
+  resolved snapshot sources during preflight for legacy CAS and planned CAS
+  and Xet transfers. This projcli safeguard keeps the ingestion check.
+  The legacy and tree CAS regressions also check the start hook, VERSION
+  and store contents.
+  The configuration guide now distinguishes missing bracketed hook includes
+  from exclusions, as exercised by
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis`.
+  Runtime verification of the correction is pending.
+- **Ponytail review, round 12.** Selected legacy CAS stores are separate
+  from directory mappings. The same preflight now checks their resolved
+  paths before moving staged outputs. This is a projcli safeguard.
+  In a fresh local build at `358d2382`,
+  `legacy_cas_store_inside_staged_output_is_rejected_before_hooks`
+  failed because production reported success with a v1.2.3 store inside
+  `cache/projr/v1.2.4/output/`. The fixture requires refusal before the
+  start hook and compares all store bytes at the original location.
+  Runtime verification of the fix is pending.
+- **Unverified.** This comparison uses upstream source. It does not establish
+  parity for preview cleanup, shared external caches or crash recovery.
+
 ## Build staging (projr 0.15.0)
 
 - **Same.** Builds and safe output queries default to `.projr/v<version>/`.

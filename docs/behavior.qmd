@@ -65,10 +65,9 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
   startup evidence binds `build.steps` and the resolved script order, including
   repeats, and both resolved hook sequences. Same-commit replay checks these
   sequences before hooks when the record includes them.
-  Production with `build.steps` and its replay use the startup hook paths.
+  Builds, previews and replay use the startup hook paths.
   Each must still be a regular project file without symbolic links at launch.
-  New matches are ignored. File contents can still change. Legacy production
-  and previews continue resolving hook patterns at each phase.
+  New matches are ignored. File contents can still change.
   Only steps active in
   the selected mode trigger this hook merge. Legacy selectors cannot
   be mixed with steps. Parallel groups and stages remain unsupported.
@@ -424,7 +423,37 @@ an override, named cache directories keep their own configured roles. A
 production build stages under its planned release version, including when
 output promotion is disabled. Run context freezes
 the base and version before hooks and scripts, including an unversioned preview.
-Private version staging is disposable. Control state such as manifest history,
+Before production analysis, move any prior staged trees for the declared
+`output*` labels into a fresh `.previous-attempt-*` directory at the same
+version. Before moving the first tree, write a local `.gitignore` containing
+`*` in that directory so ordinary Git staging skips the retained files
+even in a custom cache. In R packages the managed `.Rbuildignore` also
+excludes retained attempts under versioned `projr/` paths, including
+previously selected caches. Build inventories and configured CAS and Xet
+snapshots skip generated retention directories under any selected label.
+Build inventories and directory includes check the resolved source path
+before traversal. A configured snapshot or include rooted inside a retained
+attempt fails. Production checks selected snapshot roots before start hooks
+and output clearing, even for a label with `hash: false`. Includes skip those
+directories before copying files beneath the receiving label, including
+during preview. Explicit Rust directory
+snapshots and restore verification still inspect the complete tree.
+Start hooks and analysis then see clean output
+paths on retries at the same version. Resolve hook paths by phase at preflight.
+Build and replay skip retained attempt trees when selecting scripts and
+hooks, even after changing caches. Recursive analysis skips these trees
+before reading their contents. Explicit files, directories or glob bases
+inside a retained attempt fail preflight.
+Automatic discovery excludes the resolved targets of inactive hooks,
+including links to retained outputs in unselected pipelines or the other
+build mode.
+Build and replay check that each selected hook remains a regular file
+without symlinks at dispatch. Its contents can change. Preflight rejects
+moves that would break access to the working directory, temporary storage,
+selected inputs, directory mappings, selected legacy CAS stores, configured
+Rscript or a selected Python executable specified by path. This includes
+paths through a moved directory followed by `..`. Preserve other cache contents, including
+renderer scratch. Previews keep their existing staging policy. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.
 
 ## Explicit path representation
@@ -466,7 +495,7 @@ settings. Next comes a nonempty `PROJR_CLEAR_OUTPUT`, then `build.clear-output`
 The older spelling `build.clear_output` selects the same policy. A layer can
 supply only one spelling. Invalid values fail before active layers merge.
 
-After read-only validation/recovery setup, start hooks run first. Other preparation
+After validation and recovery setup, isolate prior staged outputs before start hooks. Other preparation
 (ignore metadata, renderer staging and fresh native artifact isolation) follows.
 Pre-clear is immediately before analysis; post-clear is immediately after successful
 analysis, before restoration/staging/promotion/hooks. These clear configured final

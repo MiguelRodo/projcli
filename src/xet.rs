@@ -1,6 +1,7 @@
 //! Verified local Xet snapshots; existing file-CAS formats and IDs remain unchanged.
 //! Uses the existing flat inventory and directory-tree codecs, plus backend addresses.
 //! Whole-file BLAKE3 and length are checked independently of upstream's download result.
+use crate::path_safety::SnapshotScope;
 use crate::snapshot_format::{DirectoryRoot, FlatSnapshot, MAX_METADATA_BYTES, TreeSnapshot};
 pub use crate::xet_engine::{BACKEND, Engine, Pointer, UPSTREAM};
 use anyhow::{Context, Result};
@@ -266,6 +267,25 @@ pub fn publish(
     version: &str,
     engine: &Engine,
 ) -> Result<String> {
+    publish_scoped(
+        SnapshotScope::Explicit,
+        project,
+        store,
+        sources,
+        version,
+        engine,
+    )
+}
+
+/// Select source files before handing any bytes to the Xet engine.
+pub(crate) fn publish_scoped(
+    scope: SnapshotScope,
+    project: &Utf8Path,
+    store: &Utf8Path,
+    sources: &[(String, Utf8PathBuf)],
+    version: &str,
+    engine: &Engine,
+) -> Result<String> {
     let store = storage(project, store)?;
     let mut directories = Vec::new();
     for (label, source) in sources {
@@ -276,7 +296,7 @@ pub fn publish(
             "Xet source/store overlap"
         );
         crate::cas_tree::preflight_storage(project, &store, &store, std::slice::from_ref(&source))?;
-        directories.push(crate::cas_tree::observe_directory(&source, label)?);
+        directories.push(crate::cas_tree::observe_directory(scope, &source, label)?);
     }
     let inventory = FlatSnapshot::new(version.into(), None, directories)?;
     anyhow::ensure!(
@@ -452,7 +472,7 @@ pub fn restore(
         &destination,
         clear,
         |stage| {
-            let actual = crate::cas_tree::observe_directory(stage, label)?;
+            let actual = crate::cas_tree::observe_directory(SnapshotScope::Explicit, stage, label)?;
             if clear {
                 anyhow::ensure!(&actual == inventory, "Xet installed inventory mismatch");
             } else {
