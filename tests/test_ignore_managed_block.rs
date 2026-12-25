@@ -141,7 +141,47 @@ fn package_rbuildignore_gets_projr_starter_regexes_once() {
 fn git_ignores_projr_local_configuration() {
     let temp = project(None);
     refresh(temp.path());
-    let empty = temp.path().join("empty-git-config");
+    assert_git_ignores(
+        temp.path(),
+        &["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"],
+    );
+}
+
+#[test]
+fn targeted_ignore_normalizes_current_directory_components_for_git_and_rbuild() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join(".Rbuildignore"), "").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  raw-data: {path: ./inputs, ignore-git: true, ignore-rbuild: true}
+  raw-extra: {path: nested/./files, ignore-git: ignore, ignore-rbuild: ignore}
+  raw-literal: {path: './.inputs[1]', ignore-git: true, ignore-rbuild: true}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    assert_git_ignores(root, &["inputs/sample.csv", "nested/files/sample.csv"]);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    assert!(git.lines().any(|line| line == r".inputs\[1\]/**"), "{git}");
+    assert!(
+        rbuild.lines().any(|line| line == r"^\.inputs\[1\]$"),
+        "{rbuild}"
+    );
+    for path in ["inputs", "nested/files"] {
+        assert!(
+            git.lines().any(|rule| rule == format!("{path}/**")),
+            "{git}"
+        );
+        for rule in [format!("^{path}$"), format!("^{path}/$")] {
+            assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
+        }
+    }
+}
+
+fn assert_git_ignores(root: &Path, paths: &[&str]) {
+    let empty = root.join("empty-git-config");
     fs::write(&empty, "").unwrap();
     let git = |args: &[&str]| {
         let mut command = Command::new("git");
@@ -156,7 +196,7 @@ fn git_ignores_projr_local_configuration() {
         }
         command
             .args(args)
-            .current_dir(temp.path())
+            .current_dir(root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", &empty)
             .status()
@@ -165,7 +205,7 @@ fn git_ignores_projr_local_configuration() {
         return; // Git is optional for this check.
     };
     assert!(status.success());
-    for ignored in ["_projr-local.yml", "nested/.vdoc.session", "_tmp/x"] {
+    for ignored in paths {
         let status = git(&["check-ignore", "--quiet", ignored]).unwrap();
         assert!(status.success(), "{ignored}");
     }
