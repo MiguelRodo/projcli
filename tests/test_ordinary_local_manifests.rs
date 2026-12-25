@@ -258,59 +258,6 @@ fn assert_bytes(history: &Catalogue, version: &str, expected: &BTreeMap<String, 
         .collect();
     assert_eq!(hashes, expected);
 }
-
-#[test]
-fn unchanged_local_publication_rejects_temporary_storage_before_hooks() {
-    for (layout, subdir) in [("latest", "raw"), ("archive", "raw/v1.2.4")] {
-        let (_temp, root, mut config) = setup("csv", "remote", layout, "upload-missing");
-        build(&root);
-        let store = root.parent().unwrap().join("store");
-        let scratch = store.join(subdir);
-        assert!(scratch.is_dir());
-        let before = snapshot(&store);
-        let version = fs::read(root.join("VERSION")).unwrap();
-        fs::write(
-            root.join("mark.py"),
-            "from pathlib import Path\nPath('ran').touch()\n",
-        )
-        .unwrap();
-        config["build"]["hooks"] = json!({"pre":["mark.py"]});
-        save(&root, &config);
-        let run = |temp: &Path| {
-            command(&root)
-                .arg("build")
-                .env("TMPDIR", temp)
-                .env("TMP", temp)
-                .env("TEMP", temp)
-                .output()
-                .unwrap()
-        };
-        let reject = |temp: &Path| {
-            let result = run(temp);
-            assert!(
-                String::from_utf8_lossy(&result.stderr).contains("temporary directory overlaps")
-            );
-            failed(result, "command_failed");
-            assert!(!root.join("ran").exists());
-            assert_eq!(fs::read(root.join("VERSION")).unwrap(), version);
-            assert_eq!(snapshot(&store), before);
-        };
-        reject(&scratch);
-        #[cfg(unix)]
-        {
-            let alias = root.parent().unwrap().join("alias");
-            std::os::unix::fs::symlink(&scratch, &alias).unwrap();
-            reject(&alias);
-        }
-        // A registered but unselected destination is not inventoried.
-        config["build"]["dest"] = json!([]);
-        save(&root, &config);
-        success(run(&scratch));
-        assert!(root.join("ran").is_file());
-        assert_eq!(snapshot(&store), before);
-    }
-}
-
 #[test]
 fn four_formats_and_placements_record_actual_latest_bytes_and_direct_version_references() {
     for mode in ["csv", "json", "csv-dedupe-file", "json-dedupe-file"] {

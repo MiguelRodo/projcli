@@ -46,21 +46,6 @@ pub(crate) fn tool_path_text(path: &camino::Utf8Path) -> anyhow::Result<String> 
     Ok(path.to_string())
 }
 
-/// Resolve the system temporary directory once and reject it inside any checked tree.
-pub(crate) fn temporary_directory_check() -> anyhow::Result<impl Fn(&Utf8Path) -> anyhow::Result<()>>
-{
-    let temporary = fs::canonicalize(std::env::temp_dir())
-        .context("Cannot resolve system temporary directory")?;
-    Ok(move |path: &Utf8Path| {
-        let directory = resolve_path(path.as_std_path(), true)?;
-        anyhow::ensure!(
-            !temporary.starts_with(directory),
-            "System temporary directory overlaps a managed directory. Choose a temporary directory outside it"
-        );
-        Ok(())
-    })
-}
-
 /// Resolves existing prefixes, optionally rejecting symlinks, without creating paths.
 /// Missing suffixes are retained; filesystem errors other than absence propagate.
 pub(crate) fn resolve_path(path: &Path, reject_symlinks: bool) -> anyhow::Result<PathBuf> {

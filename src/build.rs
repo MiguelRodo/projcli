@@ -885,6 +885,16 @@ pub fn build_project_with_policies(
                 },
             )?;
         }
+        // Plan raw-input fetches before any project or remote change, as projr does:
+        // verified downloads go to private staging only, and local edits since the
+        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
+        let source_plan = crate::source::plan(
+            project_root,
+            &config,
+            Some(&profile_text),
+            &source_targets,
+            crate::get::ReadCredentials::Registered(&environment),
+        )?;
         let output_build = !is_dev && config.output_run.unwrap_or(true);
         let staging_version = if !is_dev || checkout_version.is_some() {
             Some(initial_version.clone())
@@ -900,57 +910,6 @@ pub fn build_project_with_policies(
             !version_stage.try_exists()? || version_stage.is_dir(),
             "Build staging path is not a directory: {version_stage}"
         );
-        let mut staged_outputs = Vec::new();
-        if output_build && run_analysis {
-            for label in config
-                .directories
-                .keys()
-                .filter(|label| crate::paths::is_generated_output(label))
-            {
-                let staged = version_stage.join(label);
-                staged_outputs.push((staged, config.get_path(project_root, label)?));
-            }
-        }
-        let includes = crate::directory_include::Includes::capture(
-            project_root,
-            &config,
-            include_order,
-            &version_stage,
-            output_build,
-        )?;
-        let publication_sources = cas_trees
-            .iter()
-            .flat_map(|target| &target.labels)
-            .chain(github_cas.iter().flat_map(|target| &target.sources))
-            .chain(xet.iter().flat_map(|target| &target.sources))
-            .chain(github_xet.iter().flat_map(|target| &target.sources));
-        crate::manifest::validate_temporary_directory(
-            project_root,
-            &config,
-            &includes,
-            is_dev,
-            staged_outputs
-                .iter()
-                .map(|(staged, _)| staged)
-                .chain(publication_sources.map(|(_, source)| source))
-                // Even a no-op send can inventory the existing local destination.
-                .chain(
-                    ordinary
-                        .iter()
-                        .filter(|_| output_build)
-                        .map(|target| &target.base),
-                ),
-        )?;
-        // Plan raw-input fetches before any project or remote change, as projr does:
-        // verified downloads go to private staging only, and local edits since the
-        // last fetch stop the build here (SATVILab/projr@5f915ef `R/build.R:563-566`).
-        let source_plan = crate::source::plan(
-            project_root,
-            &config,
-            Some(&profile_text),
-            &source_targets,
-            crate::get::ReadCredentials::Registered(&environment),
-        )?;
         let run_context = crate::run_context::ContextFile::capture(
             project_root,
             &config,
@@ -961,7 +920,6 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
-        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -973,6 +931,18 @@ pub fn build_project_with_policies(
             &initial_version.to_string(false),
             &environment,
         )?;
+        let mut staged_outputs = Vec::new();
+        if output_build && run_analysis {
+            for label in config
+                .directories
+                .keys()
+                .filter(|label| crate::paths::is_generated_output(label))
+            {
+                let staged = version_stage.join(label);
+                crate::path_safety::resolve_path(staged.as_std_path(), true)?;
+                staged_outputs.push((staged, config.get_path(project_root, label)?));
+            }
+        }
         // Recovery removes/replaces managed destinations too, so preview needs the
         // same root/overlap/link guards even though it never performs release cleanup.
         let mut selected_sources = validation_files.clone();
@@ -1037,6 +1007,13 @@ pub fn build_project_with_policies(
             ]);
         }
         crate::path_safety::validate_build_paths(project_root, &config, &protected_inputs)?;
+        let includes = crate::directory_include::Includes::capture(
+            project_root,
+            &config,
+            include_order,
+            &version_stage,
+            output_build,
+        )?;
         if run_analysis {
             {
                 if quarto_exists || bookdown_exists {
@@ -3551,7 +3528,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
+rev-parse) exit 0 ;;
 config)
  for key do :; done
  case "$key" in

@@ -240,14 +240,6 @@ impl Includes {
         Ok(())
     }
 
-    /// Include sources and all destinations reserved for ownership checks.
-    pub(crate) fn paths(&self) -> impl Iterator<Item = &Utf8Path> {
-        self.reserved
-            .iter()
-            .flat_map(|entry| entry.source.iter().chain([&entry.path]))
-            .map(Utf8PathBuf::as_path)
-    }
-
     /// Restrict rollback to production ownership records; safe results survive previews and failures.
     pub(crate) fn manages_final(&self) -> bool {
         self.reserved

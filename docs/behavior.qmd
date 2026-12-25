@@ -249,8 +249,7 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits. The project must
-be inside the selected Git worktree at preflight and staging. No-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -561,19 +560,7 @@ The production inventory uses projr 0.6+'s directory manifest store
 the earlier projcli root manifest.csv; a projr-written root manifest.csv is
 imported once and left unchanged. It is independent of CAS. Preserve the
 four-column row semantics (label, fn, version, MD5 hash) and production
-pre/post/history semantics. Before staging source downloads or creating the
-private run context or recovery backup, every build checks its include sources
-and reserved destinations. The system temporary directory cannot be at or
-below any of these paths. The shared source planner also checks every selected
-fetch destination before creating its download workspace, even for unhashed
-inputs. This keeps private downloads out of local file checks such as `if-empty`.
-Previews and builds with output disabled use staged managed outputs and docs
-and configured raw inputs. Production also checks sources selected for
-inventory, staged output promotion or CAS/Xet publication. Output-enabled
-production builds check active ordinary local destination roots too, since a
-catalogue can record existing files even when no payload changes. Include and publication sources can participate even
-when hashing is disabled. Temporary files from
-other sources still count as ordinary data. This does not decide attempt identity, sealing, retention,
+pre/post/history semantics. This does not decide attempt identity, sealing, retention,
 remote-only discovery or Git policy. The local candidate and bounded deviations
 are in [storage design](storage-design.qmd#compatible-csv-inventory).
 CAS is an additional remote structure alongside latest and ordinary archive,
@@ -607,13 +594,9 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging.
-The build also excludes its exact temporary child context from whole-repository
-staging, including when the temporary directory is beside a nested project.
-Unix builds also exclude paths with the same generated filename, device and
-inode, including a second mount of the temporary directory. Other platforms
-compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes only reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
+existing whole-repository staging scope. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -697,10 +680,7 @@ manifest rows go only to that copy and the destination, never to the project's
 selected remotes that declare none. Only ordinary local destinations accept
 these items so far; GitHub, CAS, Xet and `manifest`-field destinations refuse
 them before hooks, as do committing builds that send before their commit and
-builds without the commit `code` needs. When commits are disabled, generated
-`package` uses the live project as its source. Before hooks, projcli rejects a
-system temporary directory at or under that root to keep recovery files out
-of the package source. A retry checks the
+builds without the commit `code` needs. A retry checks the
 frozen artifacts against the copied manifest rows instead of the commit.
 
 With Git enabled, the normal build commit includes the pre-Git snapshot. Final
@@ -1398,7 +1378,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   including nested links. Links whose entire paths stay clear of the
   destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
-  projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
+  projr legacy `manifest.csv`) with its recorded digest. Development source
+  accepts lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` per
+  file for restore, get, source and reproduction. New captures keep writing bare MD5.
+  A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
@@ -1406,7 +1389,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   unregistered name is a concrete tag in the checkout's repository. An archive of
   an earlier version with the identical snapshot is used when the exact one is
   missing. A remote whose own manifest records a different snapshot fails
-  ("Sources disagree").
+  ("Sources disagree"). When the checkout retains only the snapshot ID,
+  restore saves the matching list under that ID for offline verification.
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
 - Every label is downloaded in full, staged beside its destination and verified
@@ -1420,9 +1404,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
 - In development source, restore retains displaced files until it records
-  recovered snapshots and finishes any required VERSION and DESCRIPTION
-  writes. A metadata error triggers rollback of the metadata and all changed
-  labels. Manifest rollback targets the affected indexes, newly created
+  recovered snapshots, repairs missing indexed file lists and finishes any
+  required VERSION and DESCRIPTION writes. A metadata error triggers rollback
+  of the metadata and all changed labels. Manifest rollback targets the
+  affected indexes, newly created
   file lists and any changes to FORMAT or .gitattributes. Existing directories
   and unrelated files stay in place, including during legacy import.
   Index inspection errors stop import. The writer reuses an existing
@@ -1474,14 +1459,14 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
-  private staging, MD5-verified against the remote's snapshot. Under `cue:
+  private staging, verified against the remote's snapshot. Under `cue:
   if-empty`, folders with files are left alone without network access; a pinned
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
-  MD5s): a file the fetch would overwrite or delete that differs from the last
+  digests). A file the fetch would overwrite or delete that differs from the last
   fetch is a conflict. `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
@@ -1533,6 +1518,13 @@ base comes only from the process environment. `proj restore` without
 `--destination` falls back from the archive to each raw label's recorded
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
+
+For pinned URL and published Zenodo downloads, a selection without ZIP
+extraction must match the saved filenames exactly. Direct downloads must
+also match the URL pin or published Zenodo checksum. A tagged record without
+a published checksum requires a fresh download. Extracted member names
+cannot establish ZIP identity. Tagged records therefore require a fresh ZIP
+download. Legacy bare MD5 records retain the [name check](cli/source.qmd).
 
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
@@ -1590,7 +1582,8 @@ commit-first builds never leave it untracked.)
 
 `proj reproduce compare --baseline PATH --version V` compares configured final
 output and documentation directories to the release's recorded file paths and
-MD5s. A missing directory differs from an existing empty directory. A missing
+digests. Replay also checks each raw input with its recorded digest before
+analysis, including after start hooks. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling

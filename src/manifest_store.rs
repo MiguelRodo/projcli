@@ -5,7 +5,7 @@
 //! has a `versions.csv` index (label, version, directory_version, snapshot) and
 //! immutable `files-<sha256>.csv` lists whose identifier is the SHA-256 of their
 //! exact bytes. The byte format follows SATVILab/projr@ab3ce8a
-//! (R/manifest-store.R and src/manifest.cpp). File rows keep the existing MD5
+//! (R/manifest-store.R and src/manifest.cpp). File rows follow the digest
 //! semantics of [`crate::manifest::ManifestRow`]. SHA-256 identifies CSV bytes.
 use crate::manifest::ManifestRow;
 use anyhow::Context;
@@ -80,11 +80,11 @@ pub fn encode_component(label: &str) -> String {
 /// );
 /// ```
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn push_record(out: &mut Vec<u8>, fields: &[&str]) {
@@ -449,11 +449,12 @@ pub fn read_index(store: &Utf8Path, label: Option<&str>) -> anyhow::Result<Vec<I
 /// Pass entries from [`read_index`] or [`decode_index`]. [`expand`] accepts
 /// directly constructed entries and validates them before it opens files.
 pub fn snapshot_path(entry: &IndexEntry) -> String {
-    format!(
-        "{}/files-{}.csv",
-        encode_component(&entry.label),
-        entry.snapshot
-    )
+    snapshot_path_for(&entry.label, &entry.snapshot)
+}
+
+/// Relative path of an indexed snapshot with a validated identity.
+fn snapshot_path_for(label: &str, id: &str) -> String {
+    format!("{}/files-{id}.csv", encode_component(label))
 }
 
 /// Reads and checksum-verifies the snapshot of each entry, expanding them to
@@ -554,14 +555,21 @@ pub fn write_project(root: &Utf8Path, rows: &[ManifestRow]) -> anyhow::Result<()
     )
 }
 
-/// Capture only files that recording recovered rows can change under the project claim.
+/// Capture only files that recovered rows or missing list repairs can change under the project claim.
 /// BuildState expands missing targets to their first absent parent.
-pub(crate) fn capture_project_write(
+pub(crate) fn capture_project_write<'a>(
     root: &Utf8Path,
     rows: &[ManifestRow],
+    repairs: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> anyhow::Result<crate::build_state::BuildState> {
     let store = project_store(root);
-    let mut paths = vec![store.join(".gitattributes").into_std_path_buf()];
+    let mut paths: Vec<_> = repairs
+        .map(|(label, id)| store.join(snapshot_path_for(label, id)).into_std_path_buf())
+        .collect();
+    if rows.is_empty() {
+        return crate::build_state::BuildState::capture(&[], &paths);
+    }
+    paths.push(store.join(".gitattributes").into_std_path_buf());
     let legacy = if ready(&store)? {
         Vec::new()
     } else {
@@ -703,6 +711,68 @@ pub fn write(
     Ok(())
 }
 
+/// Encode a legacy inventory for comparison with a project snapshot ID.
+pub(crate) fn encode_list(files: &[(String, String)]) -> Vec<u8> {
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    encode_files(&pairs)
+}
+
+/// Repair an indexed but missing project list without changing version history.
+/// Preserve the original CSV spelling. Only legacy rows lack a snapshot file.
+pub(crate) fn repair_snapshot(
+    store: &Utf8Path,
+    archive: &Utf8Path,
+    label: &str,
+    id: &str,
+    files: &[(String, String)],
+) -> anyhow::Result<()> {
+    // As in write_project, the caller owns the project's build claim.
+    let directory = encode_component(label);
+    anyhow::ensure!(
+        read_index(store, Some(label))?
+            .iter()
+            .any(|entry| entry.snapshot == id),
+        "Missing project snapshot identity for {label}"
+    );
+    let bytes = if ready(archive)? {
+        let path = archive.join(snapshot_path_for(label, id));
+        regular_bytes(&path)?.with_context(|| format!("Missing manifest snapshot {path}"))?
+    } else {
+        encode_list(files)
+    };
+    anyhow::ensure!(
+        sha256_hex(&bytes) == id,
+        "Manifest snapshot checksum mismatch for {label}"
+    );
+    save_snapshot(&store.join(directory), id, &bytes)
+}
+
+fn save_snapshot(directory: &Utf8Path, snapshot: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let target = directory.join(format!("files-{snapshot}.csv"));
+    let mut existing = regular_bytes(&target)?;
+    if existing.is_none() {
+        let staged = stage(directory, bytes)?;
+        match staged.persist_noclobber(&target) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                existing = regular_bytes(&target)?;
+            }
+            Err(error) => {
+                return Err(error.error)
+                    .with_context(|| format!("Cannot write manifest snapshot {target}"));
+            }
+        }
+    }
+    anyhow::ensure!(
+        existing.as_deref() == Some(bytes),
+        "Manifest snapshot checksum mismatch in {target}"
+    );
+    Ok(())
+}
+
 fn by_label(batch: &[ManifestRow]) -> anyhow::Result<BTreeMap<&str, Vec<&ManifestRow>>> {
     let mut labels: BTreeMap<&str, Vec<&ManifestRow>> = BTreeMap::new();
     for row in batch {
@@ -751,27 +821,7 @@ fn write_label(directory: &Utf8Path, label: &str, rows: &[&ManifestRow]) -> anyh
     };
     let mut incoming = Vec::new();
     for (version, snapshot, bytes) in snapshots(rows) {
-        let target = directory.join(format!("files-{snapshot}.csv"));
-        let existing = match regular_bytes(&target)? {
-            Some(existing) => Some(existing),
-            None => match stage(directory, &bytes)?.persist_noclobber(&target) {
-                Ok(_) => None,
-                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Some(
-                    regular_bytes(&target)?
-                        .with_context(|| format!("Missing manifest snapshot {target}"))?,
-                ),
-                Err(error) => {
-                    return Err(error.error)
-                        .with_context(|| format!("Cannot write manifest snapshot {target}"));
-                }
-            },
-        };
-        if let Some(existing) = existing {
-            anyhow::ensure!(
-                existing == bytes,
-                "Manifest snapshot checksum mismatch in {target}"
-            );
-        }
+        save_snapshot(directory, &snapshot, &bytes)?;
         incoming.push(IndexEntry {
             label: label.to_owned(),
             version: version.to_owned(),
