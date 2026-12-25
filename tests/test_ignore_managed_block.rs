@@ -211,6 +211,8 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
     fs::create_dir_all(&root).unwrap();
     let alias = temp.path().join("linked");
     std::os::unix::fs::symlink(&real, &alias).unwrap();
+    fs::create_dir(root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("linked")).unwrap();
     fs::write(root.join(".Rbuildignore"), "").unwrap();
     fs::write(
         root.join("_projr.yml"),
@@ -218,6 +220,7 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
             "directories:
   raw-data: {{path: {}, ignore-git: true, ignore-rbuild: true}}
   raw-extra: {{path: {}, ignore-git: true, ignore-rbuild: true}}
+  raw-linked: {{path: linked/inputs, ignore-git: true, ignore-rbuild: true}}
 ",
             serde_json::to_string(&alias.join("study/inputs")).unwrap(),
             serde_json::to_string(&alias.join("external")).unwrap(),
@@ -228,10 +231,12 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
     let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
     assert!(!git.contains("external") && !rbuild.contains("external"));
     assert!(git.lines().any(|rule| rule == "inputs/**"), "{git}");
-    for rule in ["^inputs$", "^inputs/$"] {
+    fs::write(root.join("real/inputs/sample.csv"), "sample").unwrap();
+    assert_git_ignores(&root, &["inputs/sample.csv", "real/inputs/sample.csv"]);
+    assert!(git.lines().any(|rule| rule == "real/inputs/**"), "{git}");
+    for rule in ["^inputs$", "^inputs/$", "^real/inputs$", "^real/inputs/$"] {
         assert!(rbuild.lines().any(|line| line == rule), "{rbuild}");
     }
-    assert_git_ignores(&root, &["inputs/sample.csv"]);
 }
 
 #[cfg(unix)]
