@@ -315,7 +315,7 @@ fn failed_download_cleanup_keeps_inputs_but_stops_hooks_and_git() {
         r#"#!/bin/sh
 set -eu
 if [ "$1" = --version ]; then
-    set -- scratch/projr-get-*
+    set -- scratch/.projr-get-*
     test "$#" = 1
     test -f "$1/files/raw-data/data.csv"
     chmod 0500 "$1"
@@ -343,7 +343,7 @@ fi
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("projr-get-")
+                .starts_with(".projr-get-")
         })
         .map(|entry| entry.path());
     if let Some(path) = &workspace {

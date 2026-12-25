@@ -14,6 +14,7 @@ pub fn rename_fault(physical: &Path) -> std::path::PathBuf {
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <stdarg.h>
 int open64(const char *path, int flags, ...) {
@@ -45,9 +46,28 @@ DIR *opendir(const char *path) {
         fprintf(stderr, "opened watched directory\n");
     return real_opendir(path);
 }
+int mkdir(const char *path, mode_t mode) {
+    int (*real_mkdir)(const char *, mode_t) = dlsym(RTLD_NEXT, "mkdir");
+    int result = real_mkdir(path, mode);
+    const char *name = strrchr(path, '/');
+    struct stat st;
+    if (!result && getenv("PROJ_TEST_FAIL_RECORD") && name && strstr(name, "/.projr-get-") &&
+        !stat(path, &st))
+        fprintf(stderr, "created stage mode %o (requested %o)\n", st.st_mode & 0777, mode & 0777);
+    return result;
+}
 static int ends(const char *text, const char *suffix) {
     size_t n = strlen(text), m = strlen(suffix);
     return n >= m && strcmp(text + n - m, suffix) == 0;
+}
+int unlinkat(int dir, const char *name, int flags) {
+    if (getenv("PROJ_TEST_FAIL_CLEANUP") && !strcmp(name, "raw-data.json")) {
+        fprintf(stderr, "failed old record removal\n");
+        errno = EIO;
+        return -1;
+    }
+    int (*real_unlinkat)(int, const char *, int) = dlsym(RTLD_NEXT, "unlinkat");
+    return real_unlinkat(dir, name, flags);
 }
 int rename(const char *from, const char *to) {
     const char *root = getenv("PROJ_TEST_RENAME_ROOT");
@@ -73,6 +93,18 @@ int rename(const char *from, const char *to) {
         return -1;
     }
     int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
+    if (getenv("PROJ_TEST_FAIL_RECORD") && root && !strncmp(from, root, strlen(root)) &&
+        from[strlen(root)] == '/' && strstr(from, "/.projr/.projr-get-")) {
+        if (ends(from, "/new/raw-data.json")) {
+            fprintf(stderr, "failing raw-data install\n");
+            errno = EIO;
+            return -1;
+        }
+        int result = real_rename(from, to);
+        if (!result && ends(from, "/new/raw-copy.json"))
+            fprintf(stderr, "installed raw-copy\n");
+        return result;
+    }
     if (root && getenv("PROJ_TEST_FAIL_VERSION") && getenv("PROJ_TEST_FAIL_ROLLBACK") &&
         !strncmp(to, root, strlen(root)) && !strcmp(to + strlen(root), "/DESCRIPTION") &&
         ends(from, "/entry")) {

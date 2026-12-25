@@ -1322,6 +1322,203 @@ fixtures prove those failures happen before scripts, VERSION or ignore writes.
 Amended exact-head CI and independent re-review remain required.
 
 
+## Production retries at the same version (projr 0.27.0)
+
+- **Same intent.** A production analysis starts with fresh output paths.
+  [Upstream staging cleanup](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-pre-clear.R#L92-L131)
+  clears the staging directory with an exception for `old`.
+- **Different.** Before start hooks, projcli moves each declared `output*`
+  tree aside under `.previous-attempt-*` in the same version directory.
+  This keeps failed results inspectable and avoids moving unrelated cache
+  files. Final clearing remains a separate policy. Renderer scratch already
+  uses a private directory per run.
+- **Evidence.** The compiled CLI in `tests/test_output_lifecycle.rs` failed
+  analysis after writing `failed-only.csv` and retried the same version with
+  `clear-output: post`. With both internal and custom staging, the start hook
+  saw no failed file and only `good.csv` reached the final output, manifest
+  and local archive. The previous bytes and an unrelated file survived.
+- **Ponytail review.** A prior owned directory include moves with its staged
+  parent. Reset only the staged collision expectations after that move.
+  `tests/test_directory_includes.rs` covers reuse at the same version and
+  still rejects unowned collisions before hooks.
+- **Independent review.** Validate all staged directory types and protect
+  the invocation directory, scripts and each phase's hooks before moving
+  anything. An exclusion in one phase cannot cancel another phase's path
+  protection. The CLI regression also runs through a linked temporary root
+  using a physical path for the manifest read. A real Git replay caught a
+  mismatch when a post exclusion hid a pre hook from the recorded source
+  list. Both commands now share the per-phase input check. Old records
+  missing a selected hook can fail strict verification on replay.
+- **Retry review.** Re-expanding a hook glob after moving outputs executed
+  an excluded Python file from the retained tree. A post hook with a
+  parent component could disappear on the same move. Build and replay now
+  resolve all three hook groups at startup and exclude retained trees. The
+  shared resolver also validates bracket patterns and missing files. The lifecycle tests cover two consecutive retries,
+  both staging roots, a generated post-hook candidate, a relative path
+  through a moved tree, `hook[12].py` and a genuinely missing hook.
+  [Upstream phase order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
+  also puts `both` last. The additional upstream `post-output` phase and
+  exact pattern semantics remain separate work.
+- **Ponytail review, round 3.** A move could strand the recovery backup
+  or make a mapped directory or interpreter disappear even when its final
+  resolved path lay elsewhere. The path resolver now checks each prefix,
+  including symlink targets, against the planned moves. CLI lifecycle
+  regressions cover child-only temporary storage, raw and final mappings
+  through `..`, configured Rscript, explicit Python and a linked virtual
+  environment. Build and replay share the dispatch check. Replacing a
+  selected start or end hook with a Python directory fails before its
+  `__main__.py` can run. These checks leave bare PATH lookup unchanged.
+  Eleven focused suites passed 117 tests, including real Git replay.
+  Three entries were ignored by the harness, two subprocess helpers
+  and one replay fixture requiring an older binary.
+- **Ponytail review, round 4.** Applying the selected-hook link check
+  during discovery blocked previews with an inactive linked production hook.
+  Discovery now resolves its target for exclusion. A Unix lifecycle test
+  checks that preview runs only `analysis.py` and production refuses the
+  same link before analysis. Windows CI also exposed a raw mapping through
+  the staged directory that reached analysis. Joining a relative mapping
+  onto an ordinary drive or UNC root preserves `..` for the existing prefix
+  check. This conversion applies only to preflight validation. The original
+  raw, output and temporary directory cases remain enabled on Windows.
+  Eleven Linux suites passed 118 tests with three ignored. Native Windows
+  verification of the fix remains pending.
+- **Ponytail review, round 5.** Moving failed results in a custom cache
+  could take them outside the original Git ignore rules. Use the internal
+  staging ignore writer inside each new retention directory before moving
+  files. In `tests/test_real_git_publication.rs` the retry keeps the failed
+  CSV locally while the commit contains the new result and a sibling cache
+  file. The Unix lifecycle test now also links an inactive production hook
+  to a retained result. Discovery excludes that target without blocking
+  preview, and production still rejects the symlink.
+  Four Linux suites passed 82 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Exact-head platform CI remains pending.
+- **Ponytail review, round 6.** At [200364c](https://github.com/MiguelRodo/projcli/blob/200364cdeab99aed01d4cb0cfcb30c1ddc444eaf/src/release_artifacts.rs#L151-L191),
+  `R CMD build` from the working tree included a failed CSV after the move
+  took it outside a manual output exclusion. The managed R rule matches
+  the production staging path and generated attempt ID across versions
+  and caches. A rule limited to the active cache would miss old results.
+  The real Git suite now inspects the R source tarball with `build.git: false`
+  and `ignore: git`. Both retained trees stayed local, the sibling cache file
+  shipped and HEAD stayed unchanged. Three Linux suites passed 77 tests
+  with three ignored. Rustdoc passed 48 examples with four ignored.
+- **Ponytail review, round 7.** At [88eec18](https://github.com/MiguelRodo/projcli/blob/88eec18d3540e043c7706333b8d9bdd98509ab68/src/script_selection.rs#L67-L98),
+  recursive analysis ran a retained Python output after a cache change.
+  The lifecycle test reproduced the marker write after a failed build,
+  a retry and a preview with another cache. Build and replay now share
+  the generated-path check for scripts and hooks. A directory called
+  `.previous-attempt-notes` still runs its ordinary script. The test also
+  checks direct relative and absolute files, directory and glob selections.
+  Six Linux suites passed 95 tests with three ignored. Rustdoc passed
+  48 examples with four ignored. Native Windows case handling awaits CI.
+- **Ponytail review, Windows package build.** At
+  [454fbec](https://github.com/MiguelRodo/projcli/blob/454fbec7bf58810580b898ae85aa297c515ec6a6/src/release_artifacts.rs#L176-L192)
+  the Windows working-tree tarball test failed during R's `DESCRIPTION`
+  check. The commit extraction used an ordinary temporary path and passed.
+  Both sources now go through the existing drive and UNC conversion at the
+  R command boundary. Rust keeps the canonical paths for filesystem checks.
+  The test lists the tarball relative to the delivery directory to keep the
+  same Windows prefix out of R's archive reader. Eight Linux suites passed
+  116 tests with three ignored, including passes for both package sources.
+  Separate tarball probes kept the failed CSV local with both `ignore: git`
+  and `ignore: all`. Rustdoc passed 48 examples with four ignored, and
+  strict documentation generation passed.
+  [Windows tests](https://github.com/MiguelRodo/projcli/actions/runs/51674443944/job/159734515019)
+  passed on `5a0dac0`. Native engine and mixed render retry probes on that
+  revision also passed. Individual documents and a Quarto project both
+  preserved previous results on failure and excluded failed artifacts
+  from the smaller retry commit.
+- **Ponytail review, round 8.** At
+  [5a0dac0](https://github.com/MiguelRodo/projcli/blob/5a0dac030e9da3ac1de1d09751bdd66bb55e157f/src/build.rs#L2613-L2627)
+  an unreadable retained directory stopped `**/hook*.py` before a valid
+  root hook could run. The hook resolver now ignores glob read errors only
+  for retained paths. The Unix lifecycle test covers both internal and
+  former custom caches, an unrelated unreadable directory and a missing
+  match. The glob walker can still visit retained directories.
+  Six Linux suites passed 104 tests with three ignored. The unprivileged
+  probe confirmed all five cases, including a readable control. A local
+  Git and archive probe kept the first result through an analysis failure,
+  then restored v1.2.4 and v1.2.5 in separate fresh clones with only each
+  version's expected output. Rustdoc passed 48 examples with four ignored.
+- **Merge review with #313 at `d6ab9cb`.** The Git test additions shared
+  the same insertion point. Kept both the working-tree package check and
+  the retry conversion cases. Nine Linux suites passed 127 tests with
+  three ignored. Rustdoc passed 48 examples with four ignored and API
+  documentation built with warnings denied. Fresh clones restored both
+  releases after an intervening failure. Native engine order passed.
+  Individual documents and a Quarto project preserved the previous release
+  on failure, then committed only the smaller retry's report with identical
+  final and cached bytes. Windows verification of this merge remains pending.
+- **Ponytail review, round 9.** At [a977d41](https://github.com/MiguelRodo/projcli/blob/a977d41bad7cd7bc9c74c883605a448f781f4e56/src/cas_tree.rs#L278-L310)
+  a configured cache snapshot stored both the failed and successful bytes
+  of the same file. Configured CAS and Xet scans now skip retained attempts
+  during preparation and ingestion. Build CSV inventories use the same
+  rule for nested former caches. Ordinary publication still selects CSV
+  rows. Explicit Rust snapshots and verification keep their full scans.
+  A real failed analysis and retry in `tests/test_configured_cas_tree.rs`
+  checked local tree, flat and legacy CAS objects. Each store contained
+  the clean and unrelated files. Only the local cache and deliberately
+  requested explicit snapshots retained the failed bytes. A loopback GitHub
+  CAS restore and a CSV fixture covered former caches. With main through
+  `b913a3f`, 25 Linux suites reported 337 passes and three ignored. The
+  Xet engine fixture returns early locally and still needs native CI.
+  Rustdoc passed 48 examples with four ignored. API documentation built
+  with warnings denied. The two fresh clones restored both releases after
+  an intervening failure. No live provider or historical store rewrite.
+- **Ponytail review, round 10.** At [c9b2ad3](https://github.com/MiguelRodo/projcli/blob/c9b2ad31f0d5de096e1d2e434077aacd414ea9b2/src/manifest.rs#L192-L225)
+  a dotted raw path bypassed the retained directory check and an include
+  copied a retained tree outside its original version directory. Build
+  inventories and includes now resolve the original root with link checks.
+  The include installer skips retained directories when collecting modes,
+  validating and copying. The CSV regression covers direct, `./` and
+  `other/../` spellings. Include tests verify a clean sibling in preview,
+  final output, CSV and local archive, the untouched original failed file,
+  and refusal of a retained root even with hashing disabled. Explicit scans
+  and copies still include that file. The linked source guard also passed.
+  On Linux 31 suites reported 404 passes and three ignored. Rustdoc passed
+  48 examples with four ignored and API documentation built with warnings
+  denied. Fresh clones restored both releases after an intervening failure.
+  Native Xet and Windows checks remain for CI.
+- **Integration with [ordered YAML steps](https://github.com/MiguelRodo/projcli/commit/34443137d686f854e622a93536e9d616c78a0041).**
+  The [projr 0.27.0 hook order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L1-L36)
+  remains the comparison point. Freezing hook paths for every build mode is
+  a projcli safeguard. Legacy production previously picked up new post hooks
+  during analysis. It now shares replay's startup selection. Ordered steps
+  still reject exclusions that hide an active hook across phases. Legacy
+  groups contribute their distinct protected files independently.
+- **Ponytail review (full).** Reused the shared startup hook lists and kept
+  the ordered sequence checks. The staging move list also feeds temporary
+  storage checks before context capture. With no analysis, production and
+  replay leave prior outputs in place. The integrated fixtures extend
+  `production_retry_promotes_only_the_current_attempt` to ordered steps,
+  check literal bracket handling and update the legacy generated-hook case.
+  `replay_without_analysis_keeps_tracked_outputs_for_post_hooks` covers
+  explicit empty lists and empty discovery. Formatting and diff checks
+  passed locally. Runtime checks and independent review of this merge
+  remain pending. Earlier results above apply to their original sources.
+- **Integration follow-up.** In Actions job `160039808861`, the earlier
+  staging move check rejected a temporary directory inside the prior output
+  before the inventory check ran. Its message omitted the temporary directory
+  diagnostic. The error now identifies temporary storage and keeps the
+  original staging path and cause. The preflight order is unchanged.
+  `private_storage_cannot_enter_promoted_staging_or_selected_cas_sources`
+  also checks that no start hook ran, no inventory appeared and the scratch
+  directory survived. Remote verification of the correction is pending.
+- **Ponytail review, round 11.** At [e7384291](https://github.com/MiguelRodo/projcli/blob/e738429120a5c98af3647b6ed7b608273709a7fc/src/build.rs#L2221-L2246)
+  the legacy local CAS path discarded recovery before rejecting a retained
+  source with `hash: false`. The new test
+  `legacy_cas_rejects_retained_sources_before_hooks_and_output_clearing`
+  reproduced an empty final directory on `b3b84724`. Production now checks
+  resolved snapshot sources during preflight for legacy CAS and planned CAS
+  and Xet transfers. This projcli safeguard keeps the ingestion check.
+  The legacy and tree CAS regressions also check the start hook, VERSION
+  and store contents.
+  The configuration guide now distinguishes missing bracketed hook includes
+  from exclusions, as exercised by
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis`.
+  Runtime verification of the correction is pending.
+- **Unverified.** This comparison uses upstream source. It does not establish
+  parity for preview cleanup, shared external caches or crash recovery.
+
 ## Build staging (projr 0.15.0)
 
 - **Same.** Builds and safe output queries default to `.projr/v<version>/`.
@@ -5802,6 +5999,77 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named renv selection (development source)
+
+- **Same intent.** Follow projr 0.27.0
+  [tool selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421),
+  [marker checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/misc.R#L374-L393)
+  and [child selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-renv-library.R#L1-L57).
+  Build children receive the resolved name. Null inherits across ordered layers.
+- **Different.** The CLI checks `_environment.required` before adding
+  the YAML-selected `RENV_PROFILE` to the child environment. A missing key
+  stops the build. [projr warns at this point](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L208-L230).
+  This comparison follows the call order in the two implementations.
+- **Different.** Require portable names, regular project-local markers and
+  no renv state or lockfile redirection. The root recovery set cannot restore a
+  named lockfile. Refuse non-default production snapshots before starter writes.
+  Library placement, package restoration and named snapshots from
+  [the upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile-renv.R#L50-L263)
+  remain outside this change. Dependency evidence still covers root declarations.
+- **Ponytail review (full).** An ignored local selector can disappear on
+  checkout. Bind the effective name by digest in startup policy and refuse
+  replay on recorded or current selection. An environment-only choice absent
+  from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
+  cannot be inferred. Keep managed destinations away from selected renv state.
+- **Different.** [projr validates an inherited name](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L391-L410)
+  before checking project markers. Projcli deliberately skips this validation
+  in unrelated projects so a shell setting such as `RENV_PROFILE=_work`
+  cannot prevent a Python preview. As in projr, only a directory counts
+  for the `renv/profiles` marker.
+- **Ponytail review, round 1.** At `3a8907c`, five new `test_config_layout`
+  cases failed. Check marker applicability before inherited names, distinguish
+  plain files from profile directories, validate activation even with a lock,
+  protect every local CAS store captured by preview recovery and deserialize
+  directory mappings after starter inheritance. The required-key order control
+  passed for missing and file-supplied `RENV_PROFILE`. Verification of the
+  corrections is pending.
+- **Ponytail review, round 2.** The combined CI run failed
+  two `test_config_layout` cases from `e35193c`. Production reached a hook
+  with a selected legacy CAS store inside the profile and `output_run: false`.
+  Preview reached the Quarto probe with the profile as its asset directory.
+  Both path override refusals passed. Check every preview store and each
+  selected production store before probing tools. Reuse one document plan
+  for temporary targets, assets, notebook intermediates and final collisions.
+  Static review confirmed the legacy CAS send runs outside the output gate.
+  Post-fix CI is pending.
+- **Ponytail review, round 3.** The `test_config_layout` regression from
+  `ffc35cc` failed in CI. An empty `RENV_PROFILE` could block selection
+  and skip the overlap checks. Follow [projr’s environment loading](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L149-L205)
+  by sharing the Quarto rule. Ignore empty file assignments and let files
+  fill an empty inherited value. Static review traced both cases through
+  profile selection and confirmed that nonempty overrides still win.
+  Post-fix CI is pending.
+- **Ponytail review, round 4.** CI run `51764308833` reached `early.py`
+  in the `test_real_git_publication` Markdown fixture despite a recorded
+  `profile.renv`. Read [projr’s merged configuration](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L557-L563)
+  from the selected entry. Apply the same replay refusal as for native
+  startup evidence when the field is present and non-null. Static review
+  confirmed that absent and null selections leave checkout checks active.
+  Post-fix CI is pending.
+- **Ponytail review, round 5.** Remote run 1051 at `033ad5c6` failed both
+  new `test_real_git_publication` cases. A foreign claim inside the selected
+  profile exposed an early lock attempt. Check all ordinary local bases
+  before history capture. An unfinished description example hid the recorded
+  configuration and replay reached the early hook. Apply the Pipeline fence
+  check to the configuration too, retaining a closed example as a control.
+  These are local safeguards for the same pinned profile selection above.
+  Static review traced both paths. Post-fix CI is pending.
+- **Evidence.** At `8837d30` a disposable Python preview rejected both valid
+  and missing profiles during parsing. Added `test_config_layout` cases for
+  selection, missing markers, activation, snapshot policy and output overlap.
+  `test_real_git_publication` covers replay without a local override.
+  Post-change runtime and platform verification pending.
+
 ## Named Quarto settings (development source)
 
 - **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
@@ -5810,7 +6078,7 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   The first non-null setting wins. This supersedes the older restriction
   on named files described in the 0.9 comparison.
 - **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
+  also permits renv in projr. See the separate renv selection comparison above.
 - **Ponytail review (full).** Resolving only the merged `profile` key could
   lose a lower Quarto setting when a higher layer contains projr shorthand.
   Inspect the ordered layers and freeze the selection once for the environment
@@ -6423,6 +6691,133 @@ main on 28 November, checked with the commits API), static source:
   validation moved to `source::check_fetch`. No trait, no new persistence format
   beyond projr's record.
 
+## Source installation with fetch records (projr 0.27.0)
+
+- **Same rollback boundary in development source.** Like
+  [projr's installer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1742-L1775)
+  and its [record writes](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source.R#L1929-L1939),
+  `proj source` and `build.source` retain original inputs and records
+  until installation completes. A later analysis failure keeps both.
+- **Different mechanism.** The CLI stages records as the final destination
+  of its per-file installer. It checks existing records for write access
+  and preserves file permissions and the old bytes of hard-linked aliases.
+  Empty parents needed for incoming files stay in place. Other directories
+  emptied by deletions move aside with the files so rollback restores
+  private directory permissions too. This also affects restore and get.
+- **Evidence.** In `tests/test_source.rs`, an unprivileged two-label update
+  from v1.2.4 to v1.2.5 previously left the new bytes and a stale record.
+  Tests cover read-only records, failure during record installation, retry,
+  permissions, aliases and a later analysis failure. In
+  `tests/test_restore_get.rs`, rollback and a successful replacement each
+  changed a private directory from 0700 to 0755 before the fix.
+- **Different safeguards in development source.** Round 1 review found
+  that the staging folders could expose private records and that a native
+  alias could bypass the check for a parent needed by incoming files.
+  The shared installer now requests mode 0700 when creating Unix stages and
+  the download workspace. It checks incoming parent spellings against native
+  names before deleting files in that destination.
+- **Round 1 evidence.** Under Linux umask 022 the rename fixture in
+  `tests/test_source.rs` observed stages created as 0755 before the fix.
+  It checks both requested and actual mode 0700, observes the successful
+  `raw-copy.json` install, then fails the `raw-data.json` rename and checks
+  both original records and data files before retrying. The restore test
+  distinguishes `Sub` from `sub` on Linux. **Unverified locally** on a
+  case-insensitive Unix volume, where the test requires refusal and the
+  original private folder and bytes.
+- **Round 2 review and evidence.** Three Linux regressions in
+  `tests/test_restore_get.rs` failed before the fixes under umask 022.
+  A failed parent rename let rollback recreate a private folder. Direct
+  renames now leave the child in the reported 0700 stage when that happens.
+  ZIP extraction used a separate 0755 folder and now shares the private
+  directory builder. Updating 32 existing sample folders with one obsolete
+  file opened their common root 35 times. Reusing exact parent names from
+  the rechecked inventory avoids one scan per known folder. Unfamiliar names
+  still undergo native alias checks. The separate file-prefix search in
+  `commit` is unchanged.
+- **Round 3 review and evidence.** In development source, cleanup failures
+  after installation leave the completed fetch in place and report all failed
+  staging paths. The Linux `test_source` fault fixture denied removal of the
+  previous record. The build formerly succeeded. It now stops before the pre
+  hook with unchanged Git index and HEAD. A subsequent build commits without
+  the retained original. This extra Git guard reserves `.projr-get-` plus six
+  ASCII letters or digits, matching tempfile 3.27.0. `test_real_git_publication`
+  checks tracked private files and similarly named ordinary folders.
+  Replacing `old/data` with `new/data` under 32 existing samples previously
+  caused 35 root scans. `test_restore_get` now verifies fewer than 32. Missing
+  parents and paths blocked by files skip enumeration. Existing unfamiliar
+  parents still require the native spelling check. The separate inventory
+  prefix search in `commit` remains unchanged.
+- **Package exclusion (different, development source).** Review found
+  that a working-tree R package could include private originals despite
+  the Git guard. The CLI extends [projr's managed rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-auto.R#L59-L160)
+  with the installer's prefix and suffix length. A local synthetic
+  `R CMD build` probe with Git disabled previously packaged
+  `.projr-get-Ab1234/aside/data.csv`. After the change, only the
+  `.projr-get-notes` control remained of those two folders.
+  `tests/test_ignore_managed_block.rs` checks nested and root paths,
+  suffix lengths and unrelated names. This requires a refreshed managed
+  block and does not remove leftover files from disk.
+- **Round 4 review and evidence (development source).** The Linux
+  `test_source` Git fixture placed the child process's temporary directory
+  in an unignored `scratch/`. Git committed two copies from the download
+  workspace despite ignoring `input/`. Downloads now share the installation
+  prefix and the existing Git and managed R package exclusions. The Git
+  test verifies a fresh download and checks the commit. **Remaining gap.**
+  The same synthetic commit contained a separate run-context file with
+  project paths and profiles. Other temporary files remain outside this rule.
+  Keep temporary storage outside the checkout.
+  A first fetch under `work/input` also disappeared when a failed build
+  recovered the previously absent `work/results` by removing `work`.
+  Recovery now stops expanding missing paths at a parent shared with a
+  planned input. The regression checks the failed output is gone and both
+  the input bytes and their record remain. The managed and native artifact
+  captures use the same overlap check, including after acquiring claims.
+- **Round 5 review (different safeguard, development source).** The
+  `test_source` two-version regression reproduced a failed build restoring
+  the v1.2.4 selected script while leaving a v1.2.5 fetch record. Recovery
+  planning checks each affected directory's actual writes and deletions
+  against its recovery targets before installation. It uses the same
+  overlap check as missing-parent protection. The test checks rejection
+  of script replacement and hook deletion with unchanged files and record.
+  Controls cover a skipped `if-empty` fetch and a successful sibling
+  update with an unchanged selected script. Standalone `proj source` has
+  no build recovery targets and keeps its existing behavior.
+- **Round 6 review (different safeguard, development source).**
+  The recovery comparison accepted two existing Unicode spellings.
+  `test_source` reproduced a successful `download-all` write to `δ.py`
+  beside selected `Δ.py` on case-sensitive Linux. Build fetches now check
+  portable case and NFC aliases before the existing recovery checks. The
+  `download-missing` test creates only `Δ.py` and requests `δ.py`. With
+  the second spelling absent Linux previously rejected this as ambiguous.
+  **Unverified locally** on a case-insensitive volume where both names open
+  the same file. The same regression runs there.
+  Before the hook selection fix in #319, a post exclusion hid a pre hook
+  from protection and a new glob match ran after fetching. The combined
+  two-version fixture checks that a replacement fails before installation,
+  while adding a new match succeeds and runs only the original hook.
+- **Ponytail review.** The existing installer already retains originals.
+  Using it for the records avoids a second rollback mechanism. This covers
+  ordinary errors. Crash recovery and changes by uncoordinated writers
+  remain outside the guarantee. The comparison uses pinned upstream source.
+- **Integration review against main `34443137`.** The shared installer
+  keeps the restore metadata callback and checks sibling directories once
+  per parent. A source operation stages its records before cleanup, so a
+  cleanup error can now stop hooks without leaving stale records. The build
+  uses the same startup hook paths for recovery and execution. Private
+  download exclusions and the exact child context exclusion both apply.
+  The `test_source_url` cleanup fixture still looked for `projr-get-*`.
+  It now locates the hidden `.projr-get-*` workspace before denying removal
+  and again when restoring its permissions.
+  Static review only. The combined source and restore regressions still
+  need to run on this tree.
+- **Verification merge with `8b9a2599`.** Static Ponytail review found
+  overlapping hook selection and recovery changes. The combined tree
+  checks planned source writes against both managed paths and native
+  artifacts, retains the hook selections used for replay, and keeps
+  restore metadata inside the rollback window. The lifecycle diagram
+  includes the renv checks and prior output move before input installation.
+  This rehearsal adds no runtime evidence.
+
 ## Restore rollback through metadata writes
 
 - **Same write order.** [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569)
@@ -6453,10 +6848,10 @@ main on 28 November, checked with the commits API), static source:
   parent if an incoming file needs it. Otherwise move emptied directories
   aside and restore them before their children. Private staging and ZIP
   extraction folders request 0700 on Unix.
-- **Shared installer review.** Cleanup happens after installation. Turning a
-  cleanup warning into an error would stop `source` before it records the
-  inputs it already installed. Keep the warning and report the retained
-  folder. The restore transaction does not cover source records.
+- **Shared installer review at #324.** Cleanup failures originally warned
+  because source records were written after installation. The source
+  transaction above now installs records before cleanup. A cleanup failure
+  reports an error and retains the completed installation for all callers.
 - **Ponytail review, round 1.** The initial recovery copy allowed Unix
   mode 0755. A failed rollback now retains a private recovery root (0700).
   An unreadable provisional index and a truncated unindexed file list both
@@ -7401,6 +7796,152 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
+## Hook selection at preflight
+
+- **Same.** Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1329-L1338),
+  projcli rejects missing literal hooks before execution.
+- **Different.** [projr resolves hook paths by phase](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L23-L36).
+  Projcli also supports hook globs. The extra literal check in Rust
+  `df10681` rejected `hook[12].py` after the glob had matched both files.
+  Current source keeps one selection per group for validation and execution.
+  Startup evidence preserves distinct paths in pre, post, both order for
+  inline hooks alone and combined start then end order with pipeline hooks.
+- **Round 1 review.** Reproduced the loss of protection on `83f180d` with an
+  empty selected pipeline and `both: ['!released/start.py']`. The Rust
+  `pipeline::Plan.hooks` field now holds ordered hook blocks instead of a
+  single merged block. Each list applies its exclusions independently.
+  First-match deduplication by resolved path within each phase agrees with
+  [projr's phase selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179)
+  for repeated literals. Glob exclusions remain a projcli extension.
+  The existing script placement and development inheritance rules still apply.
+- **Round 2 review.** On `b5e55be`, adding `hooks/../b-hook.py` to
+  `both` ran `b-hook.py` twice at the start and twice at the end.
+  After list-local exclusions, build and replay now compare guarded native
+  paths for each phase and the startup record, keeping the first spelling.
+  The ordering regression covers inline and named pipelines. A second
+  assertion checks that three scripts and three hooks yield six startup
+  entries. Linux CLI probes with `Prepare.py` and `prepare.py` at the root
+  and under `hooks/` reached recovery validation with both paths and failed
+  before execution as required by the existing case-alias guard.
+  Replay still requires an exact match, so older records containing
+  duplicate aliases can fail verification. Native projr alias behavior is
+  unverified.
+- **Round 3 review (new Rust guard).** On `45485f1`, the first hook
+  replaced the second with a symlink to itself and wrote its marker twice.
+  The shared subprocess launcher now repeats the preflight symlink check
+  before testing for a regular file. Replay keeps its checkout boundary check.
+  The Unix regression in `test_output_lifecycle` checks both a linked file
+  and a linked parent directory. Each must stop the build after one marker.
+  Native projr behavior for replacement links remains unverified.
+- **Round 4 review (projcli extension).** On `b69f770`, excluding `hook1.py`
+  still ran it after `hook2.py` through `hooks/../hook1.py`. An exclusion
+  through that alias or `./hook1.py` also missed the direct include.
+  Build and replay now use the same resolved path for list exclusions and
+  phase deduplication. The CLI regression in `test_pipelines` checks both
+  directions and glob patterns. Ponytail review found that dropping a trailing
+  slash made a directory pattern match a regular file. The regression checks
+  that both directory-only exclusions and paths through a missing directory
+  leave both hooks selected. Native alias parity is unverified.
+- **Round 5 review (projcli extension).** On `7e0de12`, preflight rejected
+  `hooks/old.py` even when the list excluded that link. It also skipped
+  native lookup of literal exclusions without `..`. The resolver now keeps
+  a link separate from its target, looks up existing literals and checks
+  each surviving spelling for links before phase deduplication. Dispatch
+  repeats the check. The Unix `test_pipelines` fixture covers excluded
+  external and internal links, a linked parent and selected links alongside
+  their targets. Ponytail review found that automatic discovery still needs
+  the actual target of an inactive hook link to avoid running it as analysis.
+  A production build with a linked development hook checks that distinction.
+  The portable case test compares the two canonical paths before asserting
+  which hook runs. Linux exercised the distinct-file case.
+  Round 5 reran the six suites below with `test_script_groups` in place
+  of `test_path_safety` (102 passed, three ignored), 48 doctests (four ignored)
+  and warnings-as-errors rustdoc. Case-insensitive volumes and native projr
+  remain unverified.
+- **Round 6 review (projcli extension).** On `eb50259`, the Unix
+  `test_pipelines` fixture rejected `hooks/alias/nested/../run.py` after
+  `!hooks/alias/run.py` had excluded that route. The resolver now compares
+  the canonical file and the sequence of links used to reach it. The direct
+  hook runs once. The fixture also checks the reverse spelling, two links
+  in either order, missing parents and directory-only patterns. Ponytail
+  review found that comparing globs with the canonical file alone could
+  hide a selected link. Glob matching now removes ordinary directory and
+  parent pairs from selected paths while retaining links. Automatic
+  discovery reuses the canonical file. Lifecycle order is unchanged.
+  The round 5 suites passed again on Linux (102 passed, three ignored),
+  along with 48 doctests (four ignored) and warnings-as-errors rustdoc.
+  Windows, case-insensitive volumes and native projr remain unverified.
+- **Round 7 review (projcli extension).** On `f7dd99f`, two links back to
+  `hooks/` made `!hooks/nested/../**/skip.py` exceed a one-second limit
+  even without a matching file. Hook exclusions now check literal paths
+  directly and match glob suffixes against the selected paths. Parent
+  steps after a wildcard fail preflight because resolving them would
+  require enumerating additional directories. The bounded Unix
+  `test_pipelines` regression checks the cycle and a selected `skip.py`.
+  Ponytail review retained the canonical spelling for ordinary files and
+  the separate link routes, missing-parent and directory-only checks.
+  On non-Unix hosts, an existing link uses the spelling in its parent
+  directory, preferring exact matches. The case test covers `!hooks/OLD.py`
+  on case-insensitive volumes with permission to create links.
+  Windows, case-insensitive volumes and native projr remain unverified.
+  Recursive include expansion and lifecycle order are unchanged.
+  Linux passed the six round 5 suites (104 passed, three ignored),
+  48 doctests (four ignored) and warnings-as-errors rustdoc.
+- **Round 8 review (projcli extension).** On `ff064bc` with `hooks/alias`
+  pointing to `.`, the Unix `test_pipelines` fixture rejected
+  `hooks/alias/run.py` despite `!hooks/alias/../hooks/[r]un.py`.
+  The resolver now compares the wildcard suffix with the canonical file
+  relative to the resolved directory prefix when both traverse the same
+  sequence of links. It checks only selected paths. Ponytail review retained
+  the selected spellings because a wildcard can itself match a link, as in
+  `!hooks/a*py` for `hooks/alias/run.py`. The fixture checks both directions,
+  different and repeated links, a missing prefix and a bounded recursive
+  exclusion with two cyclic links. The direct hook must still run once.
+  Linux passed 113 tests across `test_pipelines`, `test_real_git_publication`,
+  `test_reproduce_compare`, `test_run_environment`, `test_attempt_writer`
+  and `test_source` (three ignored), 48 doctests (four ignored) and
+  warnings-as-errors rustdoc. Lifecycle order is unchanged. Windows,
+  case-insensitive volumes and native projr remain unverified.
+- **Round 9 review (projcli extension).** On `869f213`, the Windows
+  `\\?\` prefix met the wildcard test before the first directory. A Linux
+  CLI reproduction in a directory named `project [1]` also ran `own.py`
+  despite a literal absolute exclusion. Ponytail review found the same
+  risk for absolute includes in a bracketed root. Both now normalize
+  Windows drive and UNC paths and separate the literal project root
+  before glob parsing. The `test_pipelines` CLI regression uses
+  `canonicalize()` in plain and bracketed roots, swaps literal and glob
+  paths between absolute and relative forms, and checks that a malformed
+  absolute exclusion fails without a marker. The Windows fixture also
+  covers ordinary forward slashes. Linux passed 114 tests across the six
+  round 8 suites (three ignored), both `test_script_exclusions` tests,
+  48 doctests (four ignored), warnings-as-errors rustdoc and help checks
+  for build, build-dev and reproduce. Lifecycle order is unchanged.
+  Windows execution, case-insensitive volumes and native projr remain
+  unverified.
+- **Round 10 review (projcli extension).** On `97b45d8`, the Linux CLI
+  regression `canonical_hook_paths_keep_the_project_root_literal` ran
+  `own.py` despite an absolute exclusion containing `/./project [1]/`.
+  Hook includes and exclusions now compare project root components before
+  parsing globs. Ponytail review found that stripping the prefix also drops
+  trailing directory markers. The resolver preserves their meaning, and the
+  regression checks both `/` and `/.` alongside repeated separators and
+  `./` in plain and bracketed roots. Windows and native projr remain unverified.
+- **Ponytail review (full).** Combining exclusions across groups could hide
+  a start hook inside a directory subject to clearing. Build and replay now
+  use the same ordered union. A file check at dispatch prevents Python from
+  running a replacement directory's `__main__.py`. The plan fixes paths only.
+  It provides no content immutability or concurrent writer guarantee.
+- **Local verification.** Linux passed 103 tests across `test_pipelines`,
+  `test_output_lifecycle`, `test_path_safety`,
+  `test_real_git_publication`, `test_script_exclusions` and `test_empty_scripts`
+  (three ignored), plus 48 doctests (four ignored), warnings-as-errors rustdoc
+  and the original CLI help checks for build, build-dev and reproduce.
+  The regressions cover the empty selected pipeline, overlapping literal
+  and glob matches with and without pipelines, cross-pipeline exclusions,
+  script order and real-Git replay of a pipeline override. A local archive probe fetched a
+  second matching Python file. The first hook saw it on disk and only the first
+  hook ran. Windows and a native projr hook comparison remain unverified.
+
 ## Sequential YAML steps in development source (25 December 2026)
 
 This comparison uses SATVILab/projr 0.27.0
@@ -7712,3 +8253,48 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## Hook selection with ordered steps and legacy selectors
+
+- **Same and different.** [projr 0.27.0 combines phase entries in order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179).
+  Projcli also deduplicates resolved paths across literal names, labels
+  and globs. Production, preview and replay all use the preflight selection.
+  This supersedes the earlier phase-time matching and legacy duplicate counts.
+  A single star stays within one directory. Use `!hooks/a*/run.py` to
+  match `hooks/alias/run.py`. The earlier `!hooks/a*py` example cannot
+  cross that separator. Only unlabelled legacy hook includes accept a
+  bracket class alone when the literal file is missing.
+- **Ponytail review during integration.** Main `34443137` used ordered
+  startup lists for production and a second lookup for legacy and preview
+  hooks. Keeping that second lookup could run an unrecorded post hook.
+  The shared selector now preserves each hook block and applies each list's
+  exclusions before phase deduplication. Ordered steps still reject an
+  exclusion matching another list's active hook. Legacy lists remain
+  independent. The existing launch check covers file and parent links and
+  directory replacement in both build and replay.
+- **Verification.** Local checks covered Rust formatting and whitespace.
+  Runtime checks of this merge remain pending, including `test_pipelines`
+  (labelled hooks in a bracketed directory, cross-list conflict, linked
+  routes and shallow stars), `test_script_groups`, `test_output_lifecycle`
+  and `test_real_git_publication` (one call per phase even with ignored
+  preview settings). Earlier results above apply to their recorded trees.
+
+### Replay of hook phases and Windows paths
+
+- **New in projcli.** Both legacy and ordered selections record the pre and
+  post sequences separately. Same-commit replay checks each available phase
+  fingerprint. Earlier records without these fields retain their existing checks.
+  Inline steps preserve the combined phase inventory order of
+  [main at 34443137](https://github.com/MiguelRodo/projcli/blob/34443137d686f854e622a93536e9d616c78a0041/src/pipeline.rs#L508).
+- **Ponytail review round 11.** Both real Git regressions failed on
+  `c04b1f89`. Losing an ignored bracketed file let replay drop a legacy
+  pre hook while retaining the post hook. Inline steps listed a post hook
+  before a shared hook, reversing the earlier startup inventory. The fix
+  keeps legacy script selection separate from ordered script fingerprints.
+- **Windows.** Job `160048482394` on `f409e577` failed two
+  `test_pipelines` cases. The literal check now inspects the route before
+  Windows can collapse `missing/..` or `*/..`. Existing bracketed directory
+  names still work literally. The wildcard rejection and same-file exclusion
+  tests retain their original assertions.
+- **Pending.** Runtime verification of both corrections, including the added
+  bracketed directory case and Windows execution, remains pending.

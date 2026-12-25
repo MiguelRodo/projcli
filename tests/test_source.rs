@@ -764,7 +764,7 @@ fn version_current_restores_the_recorded_inputs() {
 }
 
 /// Fixture Git with no inherited GIT_* overrides or global configuration.
-fn git(directory: &Path, args: &[&str]) {
+fn git(directory: &Path, args: &[&str]) -> Vec<u8> {
     let mut git = Command::new("git");
     git.current_dir(directory);
     for (key, _) in std::env::vars_os() {
@@ -776,13 +776,14 @@ fn git(directory: &Path, args: &[&str]) {
             git.env_remove(key);
         }
     }
-    let status = git
+    let output = git
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", directory.join(".no-global-gitconfig"))
         .args(args)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "git {args:?}");
+    assert!(output.status.success(), "git {args:?}");
+    output.stdout
 }
 
 #[test]
@@ -1208,6 +1209,14 @@ fn source_updates_change_only_the_changed_files() {
         "  source:\n    arch: {version: \"1.2.4\", cue: if-change}\n",
     );
     success(proj(&root, &["build"]));
+    let fetch_record = root.join(".projr/source/raw-data.json");
+    let baseline = fs::read(&fetch_record).unwrap();
+    fs::hard_link(&fetch_record, base.join("record-link")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fetch_record, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let notes = root.join("input/sub/notes.txt");
     let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     fs::File::options()
@@ -1223,6 +1232,16 @@ fn source_updates_change_only_the_changed_files() {
 
     success(proj(&root, &["source", "--version", "1"]));
     assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"xyz");
+    assert_eq!(fs::read(base.join("record-link")).unwrap(), baseline);
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(fetch_record).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     // The replaced file's other link keeps the earlier bytes.
     assert_eq!(fs::read(base.join("data-link")).unwrap(), b"abc");
     // The unchanged file is the same file, untouched.
@@ -1444,4 +1463,405 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join("seen.txt").exists());
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_record_update_preserves_every_label_and_its_previous_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for directory_failure in [false, true] {
+        check_record_failure(|_, root, records| {
+            let denied = if directory_failure {
+                records.to_owned()
+            } else {
+                records.join("raw-data.json")
+            };
+            let mode = fs::metadata(&denied).unwrap().permissions();
+            fs::set_permissions(
+                &denied,
+                fs::Permissions::from_mode(if directory_failure { 0o555 } else { 0o444 }),
+            )
+            .unwrap();
+            let privileged = if directory_failure {
+                tempfile::tempfile_in(&denied).is_ok()
+            } else {
+                fs::File::options().write(true).open(&denied).is_ok()
+            };
+            let result = proj(root, &["source", "--version", "1.2.5"]);
+            fs::set_permissions(&denied, mode).unwrap();
+            if privileged {
+                return None;
+            }
+            let error = failure(result);
+            assert!(error.contains("Permission denied"), "{error}");
+            if directory_failure {
+                assert!(error.contains("Every local change was undone"), "{error}");
+            }
+            Some(error)
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[path = "common/rename_fault.rs"]
+mod rename_fault;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_stages_restore_both_labels_after_the_first_record_was_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    check_record_failure(|base, root, records| {
+        fs::set_permissions(records, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = command(root)
+            .args(["--non-interactive", "source", "--version", "1.2.5"])
+            .env("LD_PRELOAD", rename_fault::rename_fault(base))
+            .env("PROJ_TEST_RENAME_ROOT", root)
+            .env("PROJ_TEST_FAIL_RECORD", "1")
+            .output()
+            .unwrap();
+        let error = failure(result);
+        assert!(
+            error.contains("installed raw-copy\nfailing raw-data install"),
+            "{error}"
+        );
+        assert!(error.contains("Every local change was undone"), "{error}");
+        let stages: Vec<_> = error
+            .lines()
+            .filter(|line| line.starts_with("created stage mode"))
+            .collect();
+        assert!(stages.len() >= 4, "{error}");
+        assert!(
+            stages
+                .iter()
+                .all(|line| *line == "created stage mode 700 (requested 700)"),
+            "{error}"
+        );
+        Some(error)
+    });
+}
+
+#[cfg(unix)]
+fn check_record_failure(fail: impl FnOnce(&Path, &Path, &Path) -> Option<String>) {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {content: [raw-copy, raw-data], cue: if-change}}\n",
+    );
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config)
+        .unwrap()
+        .replace("  output:", "  raw-copy: {path: copy}\n  output:")
+        .replace(
+            "content: [raw-copy, raw-data]",
+            "content: [{raw-copy: raw-data}, raw-data]",
+        );
+    fs::write(&config, yaml).unwrap();
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let records = root.join(".projr/source");
+    let original = files(&records);
+    assert_eq!(original.len(), 2);
+    let Some(error) = fail(&base, &root, &records) else {
+        return;
+    };
+    for label in ["input", "copy"] {
+        assert_eq!(
+            fs::read(root.join(label).join("data.csv")).unwrap(),
+            b"first",
+            "{error}"
+        );
+    }
+    assert_eq!(files(&records), original);
+    success(proj(&root, &["source", "--version", "1.2.5"]));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(fs::read(root.join("copy/data.csv")).unwrap(), b"second");
+    let copy: serde_json::Value =
+        serde_json::from_slice(&fs::read(records.join("raw-copy.json")).unwrap()).unwrap();
+    assert_eq!(copy["version"], "v1.2.5");
+}
+
+#[test]
+fn a_completed_fetch_survives_a_later_analysis_failure() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(&base, &store, "  source: {arch: {cue: if-change}}\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("scripts: []", "scripts: [fail.py]"),
+    )
+    .unwrap();
+    fs::write(root.join("fail.py"), "from pathlib import Path\nassert Path('input/data.csv').read_bytes() == b'second'\nraise SystemExit(17)\n").unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("fail.py"), "{error}");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert_eq!(record(&root)["version"], "v1.2.5");
+}
+
+#[test]
+fn download_missing_cannot_write_a_unicode_alias_of_a_selected_script() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (publisher, store) = producer(&base, &[]);
+    fs::remove_file(publisher.join("input/sub/notes.txt")).unwrap();
+    fs::write(publisher.join("input/δ.py"), "raise SystemExit(17)\n").unwrap();
+    success(proj(&publisher, &["build"]));
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {cue: if-change, strategy: download-missing}}\n",
+    );
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("scripts: []", "scripts: [input/Δ.py]"),
+    )
+    .unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    let selected = root.join("input/Δ.py");
+    fs::write(&selected, "pass\n").unwrap();
+    let alias = root.join("input/δ.py").exists();
+    if !alias {
+        // Exercise the two-existing-spellings branch on case-sensitive storage too.
+        fs::write(root.join("input/δ.py"), "pass\n").unwrap();
+        let yaml = fs::read_to_string(&config).unwrap();
+        fs::write(
+            &config,
+            yaml.replace("download-missing", "download-all, conflict: remote"),
+        )
+        .unwrap();
+        let error = failure(proj(&root, &["build"]));
+        assert!(error.contains("source change"), "{error}");
+        fs::remove_file(root.join("input/δ.py")).unwrap();
+        fs::write(&config, yaml).unwrap();
+    }
+    let error = failure(proj(&root, &["build"]));
+    assert!(
+        error.contains("source change") && error.contains("δ.py"),
+        "native alias: {alias}, {error}"
+    );
+    assert_eq!(fs::read_to_string(selected).unwrap(), "pass\n");
+    assert!(!root.join("seen.txt").exists());
+    assert!(!root.join(".projr/source/raw-data.json").exists());
+}
+
+#[test]
+fn source_changes_cannot_replace_a_recovered_script_or_delete_a_hook() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (publisher, store) = producer(&base, &[]);
+    let original = "from pathlib import Path\nPath('ran').touch()\n";
+    for name in ["check.py", "hook.py", "stable.py"] {
+        fs::write(publisher.join("input").join(name), original).unwrap();
+    }
+    fs::write(
+        publisher.join("input/pre-old.py"),
+        "from pathlib import Path\nPath('pre-ran').touch()\n",
+    )
+    .unwrap();
+    success(proj(&publisher, &["build"]));
+    fs::write(publisher.join("input/check.py"), "raise SystemExit(17)\n").unwrap();
+    fs::remove_file(publisher.join("input/hook.py")).unwrap();
+    fs::write(publisher.join("input/pre-new.py"), "raise SystemExit(18)\n").unwrap();
+    success(proj(&publisher, &["build"]));
+
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {cue: if-change, strategy: sync-diff}}\n",
+    );
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let old = record(&root);
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap();
+    for (selection, name) in [
+        (
+            yaml.replace("scripts: []", "scripts: [input/check.py]"),
+            "check.py",
+        ),
+        (yaml.replace("[hook.py]", "[input/hook.py]"), "hook.py"),
+        (
+            yaml.replace(
+                "pre: [hook.py]",
+                "pre: [input/check.py], post: ['!input/check.py']",
+            ),
+            "check.py",
+        ),
+    ] {
+        fs::write(&config, selection).unwrap();
+        let error = failure(proj(&root, &["build"]));
+        assert_eq!(
+            fs::read_to_string(root.join("input/check.py")).unwrap(),
+            original
+        );
+        assert_eq!(record(&root), old);
+        assert_eq!(
+            fs::read_to_string(root.join("input/hook.py")).unwrap(),
+            original
+        );
+        assert!(!root.join("seen.txt").exists() && !root.join("ran").exists());
+        assert!(
+            error.contains("source change") && error.contains(name),
+            "{error}"
+        );
+    }
+    fs::write(
+        &config,
+        yaml.replace("if-change", "if-empty")
+            .replace("scripts: []", "scripts: [input/check.py]"),
+    )
+    .unwrap();
+    success(proj(&root, &["build"]));
+    assert_eq!(record(&root), old);
+    fs::remove_file(root.join("ran")).unwrap();
+    fs::write(
+        &config,
+        yaml.replace("scripts: []", "scripts: [input/stable.py]")
+            .replace("[hook.py]", "['input/pre-*.py']"),
+    )
+    .unwrap();
+    success(proj(&root, &["build"]));
+    assert!(root.join("ran").exists());
+    assert!(root.join("pre-ran").exists());
+    assert!(root.join("input/pre-new.py").exists());
+    assert!(!root.join("input/hook.py").exists());
+    assert_eq!(record(&root)["version"], "v1.2.5");
+}
+
+#[test]
+fn first_fetch_survives_recovery_of_a_missing_sibling_output() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first"]);
+    let root = consumer(&base, &store, "  source: {arch: {cue: if-change}}\n");
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("path: input", "path: work/input")
+            .replace("path: results", "path: work/results")
+            .replace("scripts: []", "scripts: [fail.py]"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("fail.py"),
+        r#"from pathlib import Path
+assert Path('work/input/data.csv').read_bytes() == b'first'
+Path('work/results').mkdir(exist_ok=True)
+Path('work/results/failed').touch()
+Path('analysis-ran').touch()
+raise SystemExit(17)
+"#,
+    )
+    .unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("fail.py"), "{error}");
+    assert!(root.join("analysis-ran").exists(), "{error}");
+    assert_eq!(record(&root)["version"], "v1.2.4");
+    assert!(!root.join("work/results").exists());
+    assert_eq!(
+        fs::read(root.join("work/input/data.csv")).unwrap(),
+        b"first"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_record_cleanup_stops_build_and_keeps_original_out_of_git() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["first", "second"]);
+    let root = consumer(
+        &base,
+        &store,
+        "  source: {arch: {content: [raw-data], cue: always}}\n",
+    );
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let original = fs::read(root.join(".projr/source/raw-data.json")).unwrap();
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("git: false", "git: {commit: true, push: false}"),
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "input/\n.projr/source/\n").unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["config", "user.name", "Fixture"]);
+    git(&root, &["config", "user.email", "fixture@example.invalid"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "fixture"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let index = git(&root, &["ls-files", "--stage"]);
+    let result = command(&root)
+        .args(["--non-interactive", "build"])
+        .env("LD_PRELOAD", rename_fault::rename_fault(&base))
+        .env("PROJ_TEST_FAIL_CLEANUP", "1")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("failed old record removal"), "{error}");
+    assert!(
+        !result.status.success() && error.contains("Installation completed"),
+        "{error}"
+    );
+    assert_eq!(record(&root)["version"], "v1.2.5");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&root, &["ls-files", "--stage"]), index);
+    let stage = fs::read_dir(root.join(".projr"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.join("aside/raw-data.json").exists())
+        .unwrap();
+    assert!(error.contains(stage.to_str().unwrap()), "{error}");
+    assert_eq!(
+        fs::read(stage.join("aside/raw-data.json")).unwrap(),
+        original
+    );
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    fs::remove_file(root.join("input/data.csv")).unwrap();
+    success(
+        command(&root)
+            .args(["--non-interactive", "build"])
+            .env("TMPDIR", scratch)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"second");
+    let tree = git(
+        &root,
+        &["ls-tree", "-r", "--name-only", "HEAD", "--", "scratch"],
+    );
+    let tree = String::from_utf8(tree).unwrap();
+    assert!(
+        !tree.contains("projr-get-") && !tree.contains("data.csv"),
+        "{tree}"
+    );
+    assert_ne!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        git(&root, &["ls-files", "--", ":(glob)**/.projr-get-*/**"]),
+        b""
+    );
+    assert_eq!(
+        git(
+            &root,
+            &["ls-tree", "-r", "HEAD", "--", stage.to_str().unwrap()]
+        ),
+        b""
+    );
 }

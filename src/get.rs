@@ -374,7 +374,7 @@ const MANIFEST_EXPANDED_LIMIT: u64 = 1024 * 1024 * 1024;
 pub(crate) fn workspace() -> Result<(tempfile::TempDir, Utf8PathBuf)> {
     let directory = crate::path_safety::private_directory(
         &fs::canonicalize(std::env::temp_dir())?,
-        "projr-get-",
+        STAGE_PREFIX,
     )?;
     let path = Utf8PathBuf::try_from(fs::canonicalize(directory.path())?)
         .context("Temporary path must be UTF-8")?;
@@ -874,6 +874,9 @@ pub(crate) struct Stage {
     pub(crate) delete: Vec<String>,
 }
 
+/// Reserved prefix for download workspaces and installation stages.
+pub(crate) const STAGE_PREFIX: &str = ".projr-get-";
+
 impl Stage {
     /// A private staging directory beside `path`, on the same filesystem as the
     /// destination's parent so files move in and aside by rename.
@@ -883,7 +886,7 @@ impl Stage {
         crate::path_safety::resolve_path(parent.as_std_path(), true)?;
         Ok(Self {
             index,
-            directory: crate::path_safety::private_directory(parent.as_std_path(), ".projr-get-")?,
+            directory: crate::path_safety::private_directory(parent.as_std_path(), STAGE_PREFIX)?,
             existing,
             write: Vec::new(),
             delete: Vec::new(),
@@ -1049,7 +1052,7 @@ fn apply(position: usize, stage: &Stage, path: &Utf8Path, changes: &mut Vec<Chan
 /// destination. If installation fails, every change is undone in reverse order;
 /// an original that cannot be moved back is kept and its location reported. An
 /// interrupted process (as opposed to an error) can leave a destination partly
-/// updated. A cleanup warning leaves the completed installation in place.
+/// updated. A cleanup error reports the completed install and retained stages.
 pub(crate) fn commit(stages: Vec<Stage>, labels: &[String], paths: &[Utf8PathBuf]) -> Result<()> {
     commit_with_finish(stages, labels, paths, || Ok(()))
 }
@@ -1090,13 +1093,19 @@ fn commit_with_finish(
     });
     let applied = result.is_ok();
     let Err(failure) = result.and_then(|()| finish()) else {
-        // Removing the stages discards the set-aside originals.
+        // Cleanup can already have discarded some originals. Never roll back here.
+        let mut failures = Vec::new();
         for stage in stages {
             let directory = stage.directory.path().display().to_string();
-            if stage.directory.close().is_err() {
-                eprintln!("Could not remove the private staging folder {directory}.");
+            if let Err(error) = stage.directory.close() {
+                failures.push(format!("{directory} ({error})"));
             }
         }
+        anyhow::ensure!(
+            failures.is_empty(),
+            "Installation completed, but private staging cleanup failed. Check retained folders before staging files in Git: {}",
+            failures.join(", ")
+        );
         return Ok(());
     };
     let mut kept = std::collections::BTreeSet::new();

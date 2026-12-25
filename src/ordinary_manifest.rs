@@ -261,7 +261,11 @@ fn write_binding(base: &Utf8Path, namespace: &str, id: &str, bytes: &[u8]) -> Re
 /// Observe final staged/published bytes, not the project's source manifest.
 /// Ordinary empty markers intentionally discard file-empty directory shapes.
 pub(crate) fn observe(path: &Utf8Path, label: &str) -> Result<FlatDirectory> {
-    let mut directory = crate::cas_tree::observe_directory(path, label)?;
+    let mut directory = crate::cas_tree::observe_directory(
+        crate::path_safety::SnapshotScope::Explicit,
+        path,
+        label,
+    )?;
     if directory.files.is_empty() {
         directory.empty_directories.clear();
     }

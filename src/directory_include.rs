@@ -255,6 +255,15 @@ impl Includes {
             .any(|entry| entry.final_path && entry.source.is_some())
     }
 
+    /// Staged includes moved with the prior output trees. Final ownership is unchanged.
+    pub(crate) fn reset_staged_outputs(&mut self) {
+        for entry in &mut self.reserved {
+            if !entry.final_path {
+                entry.before = None;
+            }
+        }
+    }
+
     /// Reject script-owned entries before copying, clearing or promoting their bytes.
     pub(crate) fn check_script_outputs(&self, pre_cleared: bool) -> Result<()> {
         for entry in &self.reserved {
