@@ -3496,6 +3496,44 @@ fn retry_archive_skips_a_completed_archive_before_a_pending_latest_send() {
 }
 
 #[test]
+fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
+    let (fixture, delivery) = pending_local("archive", None);
+    let file = fixture.pending_file();
+    let frozen = file
+        .parent()
+        .unwrap()
+        .join("files/labels/output/results.csv");
+    let mut receipt = fixture.pending_publication();
+    let group = receipt["destinations"][0].clone();
+    assert_eq!(group["provider"], "ordinary_local");
+    assert_eq!(group["targets"], 1);
+    let mut wrong_count = group.clone();
+    wrong_count["targets"] = 2.into();
+    let mut wrong_provider = group;
+    wrong_provider["provider"] = "github_release".into();
+    for groups in [vec![], vec![wrong_count], vec![wrong_provider]] {
+        receipt["destinations"] = groups.into();
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let refused = fixture.retry();
+        assert!(
+            !refused.status.success(),
+            "accepted {}",
+            receipt["destinations"]
+        );
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        assert_eq!(fs::read(&frozen).unwrap(), b"result\n84\n");
+        assert!(!delivery.join("output").exists());
+        assert!(!delivery.join("BUILD-history.csv").exists());
+        assert!(!delivery.join("VERSION-history.csv").exists());
+        assert_eq!(
+            fs::read(delivery.join("VERSION")).unwrap(),
+            b"Project: v1.2.3\n"
+        );
+    }
+}
+
+#[test]
 fn retry_archive_requires_original_history_even_if_the_tables_are_absent() {
     let (fixture, delivery) = pending_local("archive", None);
     let pending = fixture.pending_publication();
@@ -3505,7 +3543,13 @@ fn retry_archive_requires_original_history_even_if_the_tables_are_absent() {
     legacy["retry"].as_object_mut().unwrap().remove("latest");
     let file = fixture.pending_file();
     fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
-    assert!(!fixture.retry().status.success());
+    let refused = fixture.retry();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        diagnostic.contains("Missing or unexpected original local publication history"),
+        "{diagnostic}"
+    );
     assert_eq!(fixture.pending_publication(), legacy);
     assert!(!delivery.join("output").exists());
     assert!(!delivery.join("BUILD-history.csv").exists());
