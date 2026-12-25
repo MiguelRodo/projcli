@@ -7097,6 +7097,21 @@ metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
   Recursive include expansion and lifecycle order are unchanged.
   Linux passed the six round 5 suites (104 passed, three ignored),
   48 doctests (four ignored) and warnings-as-errors rustdoc.
+- **Round 8 review (projcli extension).** On `ff064bc` with `hooks/alias`
+  pointing to `.`, the Unix `test_pipelines` fixture rejected
+  `hooks/alias/run.py` despite `!hooks/alias/../hooks/[r]un.py`.
+  The resolver now compares the wildcard suffix with the canonical file
+  relative to the resolved directory prefix when both traverse the same
+  sequence of links. It checks only selected paths. Ponytail review retained
+  the selected spellings because a wildcard can itself match a link, as in
+  `!hooks/a*py` for `hooks/alias/run.py`. The fixture checks both directions,
+  different and repeated links, a missing prefix and a bounded recursive
+  exclusion with two cyclic links. The direct hook must still run once.
+  Linux passed 113 tests across `test_pipelines`, `test_real_git_publication`,
+  `test_reproduce_compare`, `test_run_environment`, `test_attempt_writer`
+  and `test_source` (three ignored), 48 doctests (four ignored) and
+  warnings-as-errors rustdoc. Lifecycle order is unchanged. Windows,
+  case-insensitive volumes and native projr remain unverified.
 - **Ponytail review (full).** Combining exclusions across groups could hide
   a start hook inside a directory subject to clearing. Build and replay now
   use the same ordered union. A file check at dispatch prevents Python from

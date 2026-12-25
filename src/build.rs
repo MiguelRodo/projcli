@@ -2660,20 +2660,17 @@ fn resolve_hook_patterns(
         let Some(route) = hook_route(&prefix)? else {
             continue;
         };
-        if !suffix.as_str().is_empty() {
-            patterns.push(glob::Pattern::new(&script_glob_pattern(
-                &route,
-                suffix.as_str(),
-            )?)?);
-        } else {
-            match route.metadata() {
-                Ok(meta) if meta.is_file() => {
-                    excluded.insert(hook_identity(route.as_std_path())?);
-                }
-                Ok(_) => {}
-                Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
-                Err(e) => return Err(e.into()),
+        match route.metadata() {
+            Ok(meta) if suffix.as_str().is_empty() && meta.is_file() => {
+                excluded.insert(hook_identity(route.as_std_path())?);
             }
+            Ok(meta) if !suffix.as_str().is_empty() && meta.is_dir() => {
+                let base = hook_identity(route.as_std_path())?;
+                patterns.push((route, base, glob::Pattern::new(suffix.as_str())?));
+            }
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
+            Err(e) => return Err(e.into()),
         }
     }
 
@@ -2705,19 +2702,17 @@ fn resolve_hook_patterns(
 
     if !patterns.is_empty() {
         for (identity, file) in &matched_files {
-            let route = if identity.links.is_empty() {
-                let native =
-                    camino::Utf8Path::from_path(&identity.target).context("Non-UTF-8 hook path")?;
-                crate::path_safety::tool_path_text(native)?
-            } else {
-                hook_route(file)?
-                    .context("Missing hook path")?
-                    .into_string()
-            };
-            if patterns
-                .iter()
-                .any(|pattern| pattern.matches_path(file.as_std_path()) || pattern.matches(&route))
-            {
+            let route = hook_route(file)?.context("Missing hook path")?;
+            if patterns.iter().any(|(prefix, base, pattern)| {
+                let matches = |path: &Path, parent: &Path| {
+                    path.strip_prefix(parent)
+                        .is_ok_and(|suffix| pattern.matches_path(suffix))
+                };
+                // Check selected spellings too: a wildcard can cover a link itself.
+                matches(file.as_std_path(), prefix.as_std_path())
+                    || matches(route.as_std_path(), prefix.as_std_path())
+                    || (identity.links == base.links && matches(&identity.target, &base.target))
+            }) {
                 excluded.insert(identity.clone());
             }
         }

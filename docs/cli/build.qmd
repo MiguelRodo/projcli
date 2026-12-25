@@ -210,7 +210,9 @@ With `pre: ['hooks/*.py', '!hooks/old.py']`, an excluded `old.py` symlink
 does not prevent a regular `run.py` from running, even if the link points
 to `run.py`. If `hooks/alias` links to `hooks/` and `hooks/nested/` exists,
 `!hooks/alias/run.py` also excludes `hooks/alias/nested/../run.py`.
-It leaves `hooks/run.py` and paths through other links alone. Preflight
+The wildcard exclusion `!hooks/alias/../hooks/[r]un.py` reaches the same
+file through the same link, so it also excludes `hooks/alias/run.py`.
+Both exclusions leave `hooks/run.py` and paths through other links alone. Preflight
 checks every remaining path for symlinks before removing duplicates.
 
 Hook exclusions match the selected paths without searching the tree again.

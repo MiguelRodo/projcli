@@ -205,6 +205,30 @@ fn hook_exclusions_remove_links_without_hiding_their_targets() {
     for (pre, allowed) in [
         ("'hooks/*.py', '!hooks/old.py', '!hooks/outside.py'", true),
         (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/../hooks/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/../hooks/run.py, '!hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/second/../hooks/[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/alias/run.py, '!hooks/alias/../hooks/alias/[r]un.py'",
+            true,
+        ),
+        (
+            "hooks/run.py, hooks/alias/alias/run.py, '!hooks/alias/../hooks/[r]un.py'",
+            false,
+        ),
+        (
+            "hooks/run.py, hooks/alias/run.py, '!hooks/alias/../missing/[r]un.py'",
+            false,
+        ),
+        (
             "hooks/run.py, hooks/alias/run.py, '!hooks/alias/nested/../[r]un.py'",
             true,
         ),
@@ -248,6 +272,7 @@ fn hook_exclusions_remove_links_without_hiding_their_targets() {
             "hooks/run.py, hooks/alias/../hooks/run.py, '!hooks/[r]un.py'",
             false,
         ),
+        ("hooks/run.py, hooks/alias/run.py, '!hooks/a*py'", true),
         ("hooks/run.py, hooks/alias/run.py", false),
         ("hooks/run.py, hooks/old.py", false),
         ("hooks/run.py, hooks/old.py, '!hooks/run.py'", false),
@@ -282,7 +307,7 @@ fn recursive_hook_exclusions_do_not_follow_directory_cycles() {
     use std::time::{Duration, Instant};
 
     let (_temporary, root) = project(
-        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, hooks/skip.py, '!hooks/nested/../**/skip.py']}\n",
+        "build:\n  git: false\n  scripts: []\n  hooks: {pre: [hooks/run.py, hooks/skip.py, hooks/alias/run.py, '!hooks/alias/../hooks/**/run.py', '!hooks/nested/../**/skip.py']}\n",
     );
     let hooks = root.join("hooks");
     fs::create_dir_all(hooks.join("nested")).unwrap();
