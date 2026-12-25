@@ -224,12 +224,43 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     let log = fs::read_to_string(root.join(".projr/BUILDLOG.md")).unwrap();
     assert!(!log.contains(&api.base) && !log.contains("zen-secret"));
 
-    // The same record already in place downloads no files again.
+    // A tagged record also needs only the metadata check.
+    let mut saved = record(&root);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
     let before = api.requests().len();
     success(proj(&root, &["build"], &env));
     let after = api.requests();
     assert_eq!(after.len(), before + 1, "metadata only");
     assert_eq!(after.last().unwrap().0, "/api/records/11");
+
+    // A previous ZIP member can match its own record but not the selected file.
+    fs::write(root.join("input/data.csv"), b"member").unwrap();
+    saved["files"]["data.csv"] =
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"member")).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+
+    // Without a published checksum a tagged record cannot prove the selection.
+    let mut unchecked = metadata.clone();
+    unchecked["files"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("checksum");
+    let set_metadata = |value: &serde_json::Value| {
+        routes.lock().unwrap().insert(
+            "/api/records/11".into(),
+            (200, value.to_string().into_bytes()),
+        );
+    };
+    set_metadata(&unchecked);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    let before = api.requests().len();
+    success(proj(&root, &["build"], &env));
+    assert_eq!(api.requests().len(), before + 2);
+    set_metadata(&metadata);
 
     // A changed file selection on the same record is downloaded.
     consumer(
@@ -239,6 +270,44 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     );
     success(proj(&root, &["build"], &env));
     assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+
+    let mut saved = record(&root);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    // Repeating one name cannot stand in for the other file in a two-file pin.
+    consumer(
+        &root,
+        "{record: 11, files: [data.csv, data.csv]}",
+        "{study: {cue: if-change}}",
+    );
+    fs::remove_file(root.join("seen.txt")).unwrap();
+    let before = api.requests().len();
+    let error = failure(proj(&root, &["build"], &env));
+    assert!(error.contains("data.csv"), "{error}");
+    assert_eq!(api.requests().len(), before);
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(record(&root), saved);
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+
+    // Extraction changes no filenames when the narrower selection has no ZIP.
+    consumer(
+        &root,
+        "{record: 11, files: [data.csv], extract: true}",
+        "{study: {cue: if-change}}",
+    );
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+    assert!(!root.join("input/other.csv").exists());
+
+    // projr treats an empty list as all files, even after a one-file selection.
+    let mut saved = record(&root);
+    saved["files"]["data.csv"] = format!("md5:{}", md5(&data)).into();
+    fs::write(root.join(".projr/source/raw-data.json"), saved.to_string()).unwrap();
+    consumer(&root, "{record: 11, files: []}", "study");
+    success(proj(&root, &["source", "--remote", "zenodo:study"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), data);
+    assert_eq!(fs::read(root.join("input/other.csv")).unwrap(), other);
+    assert_eq!(record(&root)["files"].as_object().unwrap().len(), 2);
 
     // A concept follows the latest version; a file on another host gets no token.
     fs::remove_dir_all(root.join("input")).unwrap();
@@ -279,6 +348,68 @@ fn records_select_files_verify_md5_and_send_the_token_only_to_the_api() {
     consumer(&root, "{record: 11, files: [absent.csv]}", "study");
     let error = failure(proj(&root, &["build"], &env));
     assert!(error.contains("has no absent.csv"), "{error}");
+}
+
+#[test]
+fn pinned_source_rechecks_selected_zip_even_when_member_names_match() {
+    let routes = Arc::new(Mutex::new(Routes::new()));
+    let api = Server::start(routes.clone());
+    let mut files = Vec::new();
+    for name in ["one.zip", "two.zip"] {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("data.csv", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        files.push(serde_json::json!({
+            "key": name, "checksum": format!("md5:{}", md5(&bytes)),
+            "links": {"self": format!("{}/{name}", api.base)}
+        }));
+        routes
+            .lock()
+            .unwrap()
+            .insert(format!("/{name}"), (200, bytes));
+    }
+    let metadata = serde_json::json!({"id": 11, "files": files});
+    routes.lock().unwrap().insert(
+        "/api/records/11".into(),
+        (200, metadata.to_string().into_bytes()),
+    );
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap().join("consumer");
+    let base = format!("{}/api", api.base);
+    let env = [
+        ("PROJR_ZENODO_API", base.as_str()),
+        ("ZENODO_TOKEN", "zen-secret"),
+    ];
+    let select = |name: &str, extract: bool| {
+        consumer(
+            &root,
+            &format!("{{record: 11, files: [{name}], extract: {extract}}}"),
+            "{study: {cue: if-change}}",
+        );
+    };
+    select("one.zip", true);
+    success(proj(&root, &["build"], &env));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"one.zip");
+    select("two.zip", true);
+    success(proj(&root, &["source", "--cue", "if-change"], &env));
+    let changed = fs::read(root.join("input/data.csv")).unwrap();
+    assert_eq!(changed, b"two.zip");
+    assert_eq!(api.requests().last().unwrap().0, "/two.zip");
+    let saved = record(&root).to_string();
+    assert!(!saved.contains("zen-secret") && !saved.contains(&api.base));
+    let before = api.requests().len();
+    success(proj(&root, &["source", "--cue", "always"], &env));
+    assert_eq!(api.requests().len(), before + 2, "metadata and ZIP");
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), changed);
+    let before = api.requests().len();
+    success(proj(&root, &["source"], &env));
+    assert_eq!(api.requests().len(), before + 1, "metadata only");
+    select("two.zip", false);
+    success(proj(&root, &["source"], &env));
+    assert!(root.join("input/two.zip").is_file());
+    assert!(!root.join("input/data.csv").exists());
 }
 
 #[test]

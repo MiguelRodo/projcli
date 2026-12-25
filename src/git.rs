@@ -90,6 +90,11 @@ impl SystemGit {
 
     // Keep whole-repository scope, excluding reserved live claims at every depth.
     fn writer_exclusion(&self) -> anyhow::Result<Vec<String>> {
+        use crate::{get::STAGE_PREFIX, path_safety::PRIVATE_SUFFIX_LEN};
+        let stage_glob = format!(
+            "**/{STAGE_PREFIX}{}/**",
+            "[A-Za-z0-9]".repeat(PRIVATE_SUFFIX_LEN)
+        );
         // An inherited GIT_WORK_TREE can point elsewhere and still report an empty prefix.
         anyhow::ensure!(
             self.run_cmd(&["rev-parse", "--is-inside-work-tree"])? == "true",
@@ -123,6 +128,7 @@ impl SystemGit {
                 "-t",
                 "-z",
                 "--",
+                &format!(":(top,glob){stage_glob}"),
                 ":(top,glob)**/.projr/build.lock",
                 ":(top,glob)**/.projr/logs/local-failures/**",
                 ":(top,glob)**/.projr/dev/**",
@@ -140,6 +146,7 @@ impl SystemGit {
             "Cannot inspect Git writer exclusions"
         );
         let mut exclusions = std::collections::BTreeSet::from([
+            format!(":(top,exclude,glob){stage_glob}"),
             ":(top,exclude,glob)**/.projr/build.lock".to_owned(),
             ":(top,exclude,glob)**/.projr/logs/local-failures/**".to_owned(),
             ":(top,exclude,glob)**/.projr/dev/**".to_owned(),
@@ -180,6 +187,17 @@ impl SystemGit {
             let path = String::from_utf8_lossy(path);
             let components: Vec<_> = path.split('/').collect();
             for (index, component) in components.iter().enumerate() {
+                if index + 1 < components.len()
+                    && component.strip_prefix(STAGE_PREFIX).is_some_and(|suffix| {
+                        suffix.len() == PRIVATE_SUFFIX_LEN
+                            && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                {
+                    anyhow::ensure!(
+                        kind == b"? ",
+                        "Private installation stages must not be tracked by Git"
+                    );
+                }
                 if *component != ".projr" {
                     continue;
                 }

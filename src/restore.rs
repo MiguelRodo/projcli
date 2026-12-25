@@ -293,7 +293,7 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// SATVILab/projr@5f915ef `R/restore-build.R:27-170`).
 ///
 /// The checkout's `.projr/manifests` (or a projr-written legacy `manifest.csv`)
-/// names each label's files and MD5s at the build version. Directories that
+/// names each label's files and digests at the build version. Directories that
 /// already match are left alone and need no network access; recorded empty
 /// directories need none either. Other labels come from the selected remote:
 /// GitHub `archive` by default, a registered GitHub title (its destination as
@@ -306,6 +306,16 @@ fn restore_version(root: &Utf8Path, version: Option<&str>) -> anyhow::Result<Str
 /// If VERSION is missing, restore creates it under its existing writer claim,
 /// honoring the active profiles' DESCRIPTION synchronization policy.
 pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<RestoreOutcome> {
+    restore_with_cue(root, request, false)
+}
+
+/// Apply source's `if-empty` per label under the same claim as installation.
+/// Keep skipped paths in the overlap checks for labels that still need files.
+pub(crate) fn restore_with_cue(
+    root: &Utf8Path,
+    request: &RestoreRequest,
+    if_empty: bool,
+) -> anyhow::Result<RestoreOutcome> {
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
     let raw = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
@@ -348,14 +358,11 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let _claim = crate::attempt::Attempt::acquire(root)
         .context("Cannot restore while another build or restore owns this project")?;
     let version = restore_version(root, request.version.as_deref())?;
-    let sync = config.settings.sync_description_version.unwrap_or(true);
     let version_path = root.join("VERSION");
-    let missing_version = if version_path.try_exists()? {
-        None
-    } else {
+    let version_absent = !version_path.try_exists()?;
+    if version_absent {
         crate::path_safety::resolve_path(version_path.as_std_path(), true)?;
-        Some(crate::version::prepare_version_write(root, &version, sync)?)
-    };
+    }
     let paths = labels
         .iter()
         .map(|label| config.get_path(root, label))
@@ -373,19 +380,32 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     }
     let mut todo = Vec::new();
     let mut release = Vec::new();
+    let mut present = Vec::new();
     for (index, snapshot) in snapshots.iter().enumerate() {
         let files = snapshot.as_ref().and_then(|s| s.files.as_ref());
-        let matches = match files {
-            Some(files) => {
-                paths[index].is_dir()
-                    && crate::get::hash_dir(&paths[index], &labels[index])? == *files
-            }
-            None => false,
+        let local = if if_empty || files.is_some() {
+            crate::get::hash_dir_like(
+                &paths[index],
+                &labels[index],
+                files.map(Vec::as_slice).unwrap_or_default(),
+            )?
+        } else {
+            Vec::new()
         };
-        todo.push(!matches);
+        let skip = if_empty && !local.is_empty();
+        let matches = files == Some(&local) && paths[index].is_dir();
+        let needed = !skip && !matches;
+        present.push(skip);
+        todo.push(needed);
         // Recorded empty directories need no remote access.
-        release.push(!matches && files.is_none_or(|files| !files.is_empty()));
+        release.push(needed && files.is_none_or(|files| !files.is_empty()));
     }
+    let sync = config.settings.sync_description_version.unwrap_or(true);
+    let missing_version = if present.contains(&false) && version_absent {
+        Some(crate::version::prepare_version_write(root, &version, sync)?)
+    } else {
+        None
+    };
     let (_guard, workspace) = crate::get::workspace()?;
     let transfer = crate::get::Transfer {
         workspace: &workspace,
@@ -424,6 +444,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
         match remote_source(root, &raw, &version, request, &transfer) {
             Ok(Some(source)) => {
+                source.check_archive_labels(&labels, &version, &paths)?;
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;
                 }
@@ -457,22 +478,40 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             if !release[index] || known {
                 continue;
             }
-            let Some(snapshot) =
-                crate::get::snapshot(&remote.store, &remote.csv, &labels[index], &version)?
+            let label = &labels[index];
+            if let Some(id) = snapshots[index].as_ref().and_then(|s| s.id.as_ref()) {
+                if let Some(files) = crate::get::matching_files(remote, label, id)? {
+                    recovered.push(crate::manifest_store::RecoveredList {
+                        archive: &remote.store,
+                        label,
+                        id: id.clone(),
+                        files,
+                        versions: Vec::new(),
+                    });
+                }
+                continue;
+            }
+            let Some(snapshot) = crate::get::snapshot(&remote.store, &remote.csv, label, &version)?
             else {
                 continue;
             };
+            let (Some(id), Some(files)) = (snapshot.id, snapshot.files) else {
+                continue;
+            };
+            let mut versions = vec![version.clone()];
             if let Some(first) = snapshot.versions.first()
                 && *first != version
-                && crate::get::snapshot(&project.store, &project.csv, &labels[index], first)?
-                    .is_none()
+                && crate::get::snapshot(&project.store, &project.csv, label, first)?.is_none()
             {
-                recovered.extend(snapshot.rows.iter().cloned().map(|mut row| {
-                    row.version = first.clone();
-                    row
-                }));
+                versions.push(first.clone());
             }
-            recovered.extend(snapshot.rows);
+            recovered.push(crate::manifest_store::RecoveredList {
+                archive: &remote.store,
+                label,
+                id,
+                files,
+                versions,
+            });
         }
     }
     let selected: Vec<usize> = (0..labels.len()).filter(|i| todo[*i]).collect();
@@ -502,9 +541,11 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
                 return write_version();
             }
             let backup = crate::manifest_store::capture_project_write(root, &recovered)?;
-            crate::manifest_store::write_project(root, &recovered)
-                .and_then(|()| write_version())
-                .map_err(|error| backup.restore_changed(error, &[]))
+            let finish = || {
+                crate::manifest_store::write_recovered(root, &recovered)?;
+                write_version()
+            };
+            finish().map_err(|error| backup.restore_changed(error, &[]))
         },
     )?;
     let mut outcomes = Vec::new();
@@ -514,7 +555,11 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             None => outcomes.push(crate::get::Installed {
                 label: label.clone(),
                 path: paths[index].clone(),
-                status: "verified",
+                status: if present[index] {
+                    "present"
+                } else {
+                    "verified"
+                },
             }),
         }
     }

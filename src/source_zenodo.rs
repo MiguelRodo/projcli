@@ -61,7 +61,7 @@ impl Definition {
     /// # Errors
     ///
     /// Unknown fields, zero or several selectors, non-digit identifiers,
-    /// unsafe file names, an invalid token name or invalid `get` settings.
+    /// unsafe or repeated file names, an invalid token name or invalid `get` settings.
     pub(crate) fn parse(value: &Value) -> Result<Self> {
         let map = value
             .as_object()
@@ -88,6 +88,7 @@ impl Definition {
         let files = match map.get("files") {
             None | Some(Value::Null) => None,
             Some(Value::String(name)) => Some(vec![name.clone()]),
+            Some(Value::Array(names)) if names.is_empty() => None,
             Some(Value::Array(names)) => Some(
                 names
                     .iter()
@@ -97,8 +98,10 @@ impl Definition {
             ),
             Some(_) => anyhow::bail!("files must be a file name or a list of them"),
         };
+        let mut seen = std::collections::HashSet::new();
         for name in files.iter().flatten() {
             portable(name).with_context(|| format!("files: {name}"))?;
+            anyhow::ensure!(seen.insert(name), "Duplicate Zenodo file in files: {name}");
         }
         let token = crate::git::configured_token_name(value)
             .map_err(|_| {
@@ -153,6 +156,8 @@ impl Definition {
 
 /// Metadata resolved before any file download.
 pub(crate) struct Resolved {
+    /// The API base that supplied this record, independent of file download links.
+    pub(crate) api: String,
     /// The record ID, or `draft:<id>` for a draft (projr's fetch-record version).
     pub(crate) version: String,
     /// A draft can change, so it is never reused without downloading.
@@ -444,6 +449,7 @@ pub(crate) fn resolve(
         });
     }
     Ok(Resolved {
+        api: base,
         version: if draft.is_some() {
             format!("draft:{record_id}")
         } else {

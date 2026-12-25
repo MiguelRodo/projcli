@@ -1,4 +1,5 @@
 //! Ordered analysis selection from explicit files, source directories and globs.
+use crate::path_safety::retained_output;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -70,6 +71,9 @@ fn walk(
     blocked: &[Utf8PathBuf],
     files: &mut Vec<Utf8PathBuf>,
 ) -> anyhow::Result<()> {
+    if retained_output(directory.as_std_path()) {
+        return Ok(());
+    }
     let mut entries = std::fs::read_dir(directory)
         .with_context(|| format!("Cannot enumerate script directory {directory}"))?
         .collect::<Result<Vec<_>, _>>()
@@ -271,6 +275,15 @@ fn resolve_list(
         discovered.retain(|file| !excluded(file));
         return Ok(vec![discovered]);
     }
+    let resolve_source = |path: &Utf8Path| -> anyhow::Result<Utf8PathBuf> {
+        let resolved = crate::path_safety::resolve_path(path.as_std_path(), true)?;
+        anyhow::ensure!(
+            !retained_output(&resolved),
+            "Cannot run a retained output as a script: {path}"
+        );
+        Utf8PathBuf::from_path_buf(resolved)
+            .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
+    };
     let mut selected = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut literals = std::collections::HashSet::new();
@@ -280,7 +293,7 @@ fn resolve_list(
         let mut files = Vec::new();
         let mut literal = false;
         if target.exists() {
-            crate::path_safety::resolve_path(target.as_std_path(), true)?;
+            resolve_source(&target)?;
             if target.is_dir() {
                 anyhow::ensure!(
                     !metadata_directory(&target),
@@ -311,7 +324,7 @@ fn resolve_list(
             for part in &parts[..first] {
                 directory.push(part);
             }
-            crate::path_safety::resolve_path(directory.as_std_path(), true)?;
+            resolve_source(&directory)?;
             anyhow::ensure!(
                 !metadata_directory(&directory),
                 "Script glob selection enters project metadata: {value}"
@@ -337,13 +350,7 @@ fn resolve_list(
         // Each include expands lexically; explicit include order remains authoritative.
         files = files
             .into_iter()
-            .map(|file| {
-                Utf8PathBuf::from_path_buf(crate::path_safety::resolve_path(
-                    file.as_std_path(),
-                    true,
-                )?)
-                .map_err(|_| anyhow::anyhow!("Script path must be UTF-8"))
-            })
+            .map(|file| resolve_source(&file))
             .collect::<anyhow::Result<Vec<_>>>()?;
         // Within an include the prefix is common. Compare UTF-8 bytes with '/' separators.
         #[cfg(not(windows))]

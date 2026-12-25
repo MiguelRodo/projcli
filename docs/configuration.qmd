@@ -267,7 +267,10 @@ directories:
 ```
 
 Here `bundle/output-tables/raw/` receives the raw files, including hidden files
-and empty directories. A missing source yields an empty subdirectory. Rebuilding
+and empty directories. The build skips retained attempts in the source
+even when copying would change their path. Selecting a directory inside
+a retained attempt fails, including with `hash: false`. A missing source
+yields an empty subdirectory. Rebuilding
 replaces the entire included subdirectory while preserving unrelated output
 under the normal clear policy. Use `include: []` to disable inherited includes.
 
@@ -592,19 +595,27 @@ build:
   A higher-priority list replaces the entire lower-priority list.
 - With `build.steps`, `proj build` runs `build.hooks` and the selected pipelines' hooks.
   Within each phase, outer hooks run first, then pipeline hooks in selection
-  order. A phase accepts a path or list. Identical entries run once per phase.
-  Hook selectors share exclusions within each combined phase. If an exclusion
-  in one phase hides an active hook in the other from startup checks, the
-  build stops before hooks. Use literal paths for predictable selection.
+  order. A phase accepts a path or list. Each resolved path runs once per phase.
+  Each list has its own exclusions. With ordered steps, an exclusion matching
+  a hook still selected in another list stops the build before hooks.
+  Use literal paths for predictable selection.
   A bare `!` is invalid as a hook exclusion, even in a list. A trailing
   slash matches directories only. For example, `!@scripts/check.py/`
   cannot exclude a regular file named `check.py`.
 - If only `dev.steps` is set, production keeps the usual hook lists.
-  For example, a file listed in both `pre` and `both` runs twice before
+  For example, a file listed in both `pre` and `both` runs once before
   analysis and once afterwards. Replay keeps the same counts even if a
   local preview override is absent from Git.
   Startup checks also cover these separate lists. An exclusion in one list
   cannot hide a hook that another list runs from output protection.
+  Both build modes and replay keep the hook paths selected at startup.
+  A file created during analysis cannot join a post hook glob.
+  Existing hook filenames with brackets match literally. If no file named
+  `hook[12].py` exists, only a legacy unlabelled hook include can use that
+  pattern alone to select `hook1.py` and `hook2.py`. With ordered steps or
+  an `@scripts` label, a wildcard include needs `*` or `?`. Exclusions still
+  treat brackets as a character class when the literal file is absent.
+  For example, `['hook*.py', '!hook[12].py']` then excludes both files.
 - A pipeline entry accepts a name, a glob or a list such as
   `{pipeline: ['model-*', report]}`. Globs expand in definition order.
   Each pipeline runs once at its first reference. An unknown pipeline or
@@ -663,8 +674,16 @@ build:
   `scripts`/`hooks`. Inline entries run first unless the highest-precedence
   configuration layer that sets `pipeline` puts `scripts` (or `hooks`) after
   `pipeline`; above, `setup.R` runs before `clean.R`. A development build checks
-  the `dev` block before the `build` block. `both` hooks join `pre` and `post`,
-  and a hook named more than once runs once, at its first position.
+  the `dev` block before the `build` block. In each block, `both` follows
+  `pre` at the start and `post` at the end. Exclusions affect only the list
+  that contains them. Each matching path runs once per phase at its first
+  position across all blocks, including when no pipeline is selected.
+  With an existing `hooks/` directory, `pre: [prepare.py]` and
+  `both: [hooks/../prepare.py]` run the same file once at the start and
+  once at the end. On a case-sensitive filesystem, selection keeps
+  `Prepare.py` and `prepare.py` distinct. The recovery guard rejects
+  this ambiguous pair before either hook runs. A literal exclusion such as
+  `!Prepare.py` removes both spellings only when they resolve to the same path.
 - A selected pipeline with no scripts and no inline scripts runs no
   analysis. The same exclusion rules apply to the combined list as to
   `build.scripts` alone.
@@ -833,13 +852,18 @@ Validation errors: a remote not under `remotes`, an ambiguous title (use
 per-remote entry, unquoted or malformed versions, values outside the table, a
 `content` label that is not a declared raw directory, and CAS or Xet stores. A
 label supplied by two remotes, or two overlapping directories, fails when the
-fetch is planned. A profile or local layer's `build.source` replaces the lower
-value whole.
+fetch is planned. Keep every selected raw directory outside every selected
+local archive and keep the archives outside the raw directories. This includes
+archives supplying other labels. A profile or local layer's `build.source`
+replaces the lower value whole.
 
 Production builds fetch before start hooks; development builds only with
 `dev.source: true`. The last fetch of each label is recorded in the Git-ignored
-`.projr/source/<label>.json`, projr's format; a file changed locally since then
-is a conflict. See [proj source](cli/source.qmd).
+`.projr/source/<label>.json`. A local edit the fetch would overwrite or remove
+is a conflict. Development source adds a `source_id` digest to archive and
+download records. With `if-change`, changing the resolved archive or selected
+Zenodo ZIPs requires a fresh check even at the same version. Older pins need
+one successful check before offline reuse. See [proj source](cli/source.qmd).
 
 Local development sources use `remotes.project.<title>` with `path`, optional
 producer `profile`, `stage: dev` and ordinary `get` settings. Select them by

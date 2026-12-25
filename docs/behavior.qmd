@@ -55,22 +55,22 @@ actual test evidence, Ponytail reviews and remaining gaps; update it with each P
 - Explicit script and hook patterns, including exclusions, must have valid glob syntax. Invalid exclusions must fail preflight rather than silently select unintended code. An exclusion-only script list filters discovery in plain projects and filters the active profile’s native inputs and top-level scripts in Quarto projects. Bookdown rejects exclusion-only lists before clearing. `- exclude: path` entries normalise to `!path`. The root `README.Rmd` is never analysis.
 - A restricted Quarto book keeps the native order of surviving chapters, their groups, appendices and references. A nonempty book requires its root index. The CLI verifies the effective selection before analysis and again at renderer launch. Temporary edits to project, profile and included configuration stay inside the project. Recovery restores their original bytes before promotion.
 - Engine order follows projr 0.9 (`R/engines.R`): explicit entries run in order; a Quarto project's `.qmd` documents (a Bookdown book's `.Rmd` chapters) render together once, at the position of the last one selected; other documents render standalone where listed, even inside the project; when the list has includes, only a selected project document triggers the project render. An automatic build renders the project first, then the top-level scripts (projcli adds `.py`). A standalone output that would replace project output in `docs` fails the build. `--args-engine` passes a bounded, validated subset of projr's per-engine `args_engine` options (Quarto profile/quiet/execute_params, R Markdown quiet/params, Bookdown quiet) as argument vectors and YAML data files; output-affecting options are rejected before hooks.
+- Current source resolves `pre`, `post` and `both` hook patterns independently before fetching inputs. Each inline or pipeline list has its own exclusions. Excluding a hook removes every spelling of its resolved path in that list. Literal exclusions use native case resolution for files and links. Hook exclusion globs match selected paths without another tree walk. A parent step after a wildcard in a hook exclusion fails preflight. Excluding a symlink leaves its target eligible. Alternate paths through the same sequence of links match each other when they resolve to the same file. A glob can match the canonical path below its literal directory prefix when that prefix and the selected file traverse the same links in the same order, including repetitions. Paths through different links remain separate. Preflight rejects symlinks in every remaining path before deduplication. A selected hook runs once per phase at its first matching position, even if several lists or path spellings select it. The resolved native path identifies each hook. Build and replay use the same selection rules for startup evidence, path protection and execution. The selected names stay fixed even if earlier hooks create new matches. At dispatch, build and replay require each hook to remain a regular file and reject symlinks in its path. File contents can still change.
 - Development builds run only `dev.hooks`; production `build.hooks` never run in a preview (projr 0.8.0 behaviour, superseding the earlier fallback to `build.hooks`).
 - Development source supports [sequential YAML steps](configuration.qmd#sequential-steps)
   from projr 0.27.0. A preview inherits `build.steps` without pipeline hooks
   unless `dev.steps` replaces the whole selection. Explicit pipeline references
-  add their hooks after outer hooks, once per identical entry per phase. Each pipeline
+  add their hooks after outer hooks, once per resolved path per phase. Each pipeline
   expands once in place. Each list retains repeated literal scripts, shares
   glob matches across references and applies its own exclusions. Production
   startup evidence binds `build.steps` and the resolved script order, including
   repeats, and both resolved hook sequences. Same-commit replay checks these
   sequences before hooks when the record includes them.
-  Production with `build.steps` and its replay use the startup hook paths.
+  Builds, previews and replay use the startup hook paths.
   Each must still be a regular project file without symbolic links at launch.
-  New matches are ignored. File contents can still change. Legacy production
-  and previews continue resolving hook patterns at each phase.
-  Only steps active in
-  the selected mode trigger this hook merge. Legacy selectors cannot
+  New matches are ignored. File contents can still change.
+  Ordered steps reject an exclusion that matches a hook still selected
+  in another list. Only steps active in the selected mode trigger this check. Legacy selectors cannot
   be mixed with steps. Parallel groups and stages remain unsupported.
 - Legacy named pipelines follow projr 0.9 (`R/pipeline.R`): top-level `pipelines.<name>` holds `scripts` and `hooks`; `build.pipeline`, `dev.pipeline` or `--pipeline` selects names or globs (`*`, `?`), or `false`/`[]` for none. Each pipeline runs once, at its first position; an unmatched entry fails before any hook. Inline scripts and hooks combine with the pipelines' entries, before or after them according to their key position relative to `pipeline` in the highest-precedence layer that sets `pipeline` (a development build checks `dev` blocks first). `--scripts` (development builds) replaces the inline scripts in that position. **Same as projr 0.16.0 (user decision D4, adopted upstream after SATVILab/projr#1074):** a development build that inherits `build.pipeline` runs its scripts but not its hooks; pipeline hooks run in a development build only when `dev.pipeline` or `--pipeline` selects them. Pipeline hook files never count as discovered analysis.
 - Production restrictions use projr's `branch` and `not_behind_git` (legacy `not_behind`) keys. The upstream check defaults on as in projr, skipping silently, without starting Git, outside a repository (no `.git` entry at the project root or an ancestor), skipping silently without a tracking upstream, warning when the upstream cannot be compared and warning on a failed fetch; explicit `true` is strict. This supersedes the earlier explicit-only fetch policy and projcli's `only_branches`/`not_branches` keys.
@@ -424,7 +424,37 @@ an override, named cache directories keep their own configured roles. A
 production build stages under its planned release version, including when
 output promotion is disabled. Run context freezes
 the base and version before hooks and scripts, including an unversioned preview.
-Private version staging is disposable. Control state such as manifest history,
+Before production analysis, move any prior staged trees for the declared
+`output*` labels into a fresh `.previous-attempt-*` directory at the same
+version. Before moving the first tree, write a local `.gitignore` containing
+`*` in that directory so ordinary Git staging skips the retained files
+even in a custom cache. In R packages the managed `.Rbuildignore` also
+excludes retained attempts under versioned `projr/` paths, including
+previously selected caches. Build inventories and configured CAS and Xet
+snapshots skip generated retention directories under any selected label.
+Build inventories and directory includes check the resolved source path
+before traversal. A configured snapshot or include rooted inside a retained
+attempt fails. Production checks selected snapshot roots before start hooks
+and output clearing, even for a label with `hash: false`. Includes skip those
+directories before copying files beneath the receiving label, including
+during preview. Explicit Rust directory
+snapshots and restore verification still inspect the complete tree.
+Start hooks and analysis then see clean output
+paths on retries at the same version. Resolve hook paths by phase at preflight.
+Build and replay skip retained attempt trees when selecting scripts and
+hooks, even after changing caches. Recursive analysis skips these trees
+before reading their contents. Explicit files, directories or glob bases
+inside a retained attempt fail preflight.
+Automatic discovery excludes the resolved targets of inactive hooks,
+including links to retained outputs in unselected pipelines or the other
+build mode.
+Build and replay check that each selected hook remains a regular file
+without symlinks at dispatch. Its contents can change. Preflight rejects
+moves that would break access to the working directory, temporary storage,
+selected inputs, directory mappings, configured Rscript or a selected Python
+executable specified by path. This includes paths through a moved directory
+followed by `..`. Preserve other cache contents, including
+renderer scratch. Previews keep their existing staging policy. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.
 
 ## Explicit path representation
@@ -466,7 +496,7 @@ settings. Next comes a nonempty `PROJR_CLEAR_OUTPUT`, then `build.clear-output`
 The older spelling `build.clear_output` selects the same policy. A layer can
 supply only one spelling. Invalid values fail before active layers merge.
 
-After read-only validation/recovery setup, start hooks run first. Other preparation
+After validation and recovery setup, isolate prior staged outputs before start hooks. Other preparation
 (ignore metadata, renderer staging and fresh native artifact isolation) follows.
 Pre-clear is immediately before analysis; post-clear is immediately after successful
 analysis, before restoration/staging/promotion/hooks. These clear configured final
@@ -663,12 +693,14 @@ of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
 cannot replace .projr. Optional Git integration excludes reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging.
+`.projr/build.lock` paths and private download and installation folders (`.projr-get-` plus
+six ASCII letters or digits) at every repository depth from clean-state checks
+and staging. It rejects tracked claims and tracked files in these folders.
 The build also excludes its exact temporary child context from whole-repository
 staging, including when the temporary directory is beside a nested project.
 Unix builds also exclude paths with the same generated filename, device and
 inode, including a second mount of the temporary directory. Other platforms
-compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
+compare canonical paths. End hooks still have access to the context. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -819,6 +851,9 @@ preflight and before start hooks:
 - Selected script/hook file names, observed byte lengths and BLAKE3 fingerprints.
   Names are relative to the physical project root; external, overlong or URL-like names
   are replaced with opaque ordinal names and explicitly marked redacted.
+- Separate fingerprints of the resolved pre and post hook sequences for
+  both legacy selections and ordered steps. Same-commit replay compares
+  each recorded phase before execution. Older records can lack these fields.
 - A Git revision when Git integration is enabled, with a state saying that its
   preflight gate was accepted. With Git disabled, Git is not queried and the
   revision is unknown. Neither state proves an unchanged execution tree.
@@ -1419,6 +1454,11 @@ for `.projr`, `_projr`, `_projr*.yml`, Quarto/editor folders, `*.code-workspace`
 preserved byte-for-byte (files are rewritten with LF), unlike projr.
 
 
+In development source, projects with DESCRIPTION also get a managed
+`.Rbuildignore` rule for files under private download and installation folders at any
+depth. A working-tree package build can otherwise include originals left
+behind by a failed rollback or cleanup.
+
 Production builds and directory initialization refresh the managed Git ignore
 rules for conventional credential files at any depth. A project with DESCRIPTION
 also gets root-anchored package exclusions for the same four names. See the
@@ -1469,7 +1509,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   including nested links. Links whose entire paths stay clear of the
   destinations remain usable.
 - Every file is checked against the checkout's `.projr/manifests` snapshot (or a
-  projr legacy `manifest.csv`) by MD5. A directory that matches needs no remote.
+  projr legacy `manifest.csv`) with its recorded digest. Development source
+  accepts lowercase bare MD5 and tagged `md5:`, `blake3:` and `sha256:` per
+  file for restore, get, source and reproduction. New captures keep writing bare MD5.
+  A directory that matches needs no remote.
   A recorded empty directory needs no download. If restore must change it,
   an explicit `local:<title>` must still resolve so restore can check for overlap.
 - The destination defaults to GitHub `archive`; a registered GitHub title uses the
@@ -1477,7 +1520,13 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   unregistered name is a concrete tag in the checkout's repository. An archive of
   an earlier version with the identical snapshot is used when the exact one is
   missing. A remote whose own manifest records a different snapshot fails
-  ("Sources disagree").
+  ("Sources disagree"). When the checkout retains only the snapshot ID,
+  restore saves the matching list under that ID for offline verification.
+  In development source, a first restore also preserves the indexed
+  archive's exact CSV bytes and ID. A legacy archive can supply the files
+  at another version whose canonical list matches the checkout's ID.
+  For `get local --path`, a matching archive list can verify the producer's
+  own files when the producer has only the ID.
 - Without `--clear`, local files that differ from the snapshot, including extra
   files, are an error; matching files are kept.
 - Every label is downloaded in full, staged beside its destination and verified
@@ -1491,16 +1540,17 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   staging stops the restore before any change. Not crash-atomic: a killed process
   can leave a label partly updated.
 - In development source, restore retains displaced files until it records
-  recovered snapshots and finishes any required VERSION and DESCRIPTION
-  writes. A metadata error triggers rollback of the metadata and all changed
-  labels. Manifest rollback targets the affected indexes, newly created
+  recovered snapshots, repairs missing indexed file lists and finishes any
+  required VERSION and DESCRIPTION writes. A metadata error triggers rollback
+  of the metadata and all changed labels. Manifest rollback targets the
+  affected indexes, newly created
   file lists and any changes to FORMAT or .gitattributes. Existing directories
   and unrelated files stay in place, including during legacy import.
   Index inspection errors stop import. The writer reuses an existing
   immutable list only when its bytes match the encoded snapshot.
   Recovery folders request mode 0700 on Unix.
   Cleanup runs separately after installation. A cleanup failure leaves
-  the completed install in place and warns about the retained folders.
+  the completed install in place and reports an error listing the retained folders.
 - `proj get local --path|--remote` and `proj get github --repo|--remote [--tag]`
   copy another build's directories into `<out>/<label>/` through the same path;
   `--overwrite` plays the role of `--clear`.
@@ -1540,27 +1590,60 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   a source's `content` may map local raw labels to published producer labels.
   Ordinarily configured local and GitHub sources use the producer label for
   manifest and payload reads and the local label for installation and conflicts.
-  Discovery honors registered fetch mappings. The recorded producer label
-  (or identity for older records) participates in exact-version offline checks.
+  Discovery honors registered fetch mappings and counts earlier publications
+  through an exact requested build or the advertised latest build. When all
+  requested labels match the sole remote, resolved archive identity, producer
+  mapping and exact pin, discovery delegates to the ordinary planner without
+  listing that archive. Records without a producer label use the local label.
 - A production build plans its fetches after the archive version check and before
   any project or remote change: it reads remote metadata, picks the label's newest
   build at or before the selected version, and downloads what is needed into
-  private staging, MD5-verified against the remote's snapshot. Under `cue:
-  if-empty`, folders with files are left alone without network access; a pinned
-  exact version already in place (per the fetch record) needs none either. The
-  fetched inputs are installed just before start hooks and are not rolled back
+  private staging, verified against the remote's snapshot. Under `cue:
+  if-empty`, folders with files are left alone without network access. Empty
+  folders still need a fetch even after an empty extraction. Only under
+  `if-change` can an exact archive pin work offline when the saved remote,
+  producer label, resolved archive, version and local file hashes all match.
+  An older record without `source_id` still protects local edits and needs one
+  successful check against the source before it can support offline reuse.
+  The development CLI excludes records with a non-null projr `selection` or
+  `receiver` from whole-label pin reuse and skips sync deletions when
+  expanding such a fetch. Changing the recorded producer label has the
+  same effect. With no prior record, ordinary sync deletion rules apply.
+  When a fetch needs a local archive, projcli checks its resolved path against
+  raw destinations and, for builds, managed outputs and the active staging
+  directory. This includes directories staging would create before `..`.
+  An overlap stops the operation before installing inputs or running hooks.
+  Exact pins are checked against manifest history without requiring the
+  archive's latest VERSION. The archive pin and BUILDLOG identify the selected build even when a
+  label's most recent snapshot came from an earlier build. The fetched inputs
+  are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
   After installation, projcli removes the fetch plan's private downloads.
   Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
-  MD5s): a file the fetch would overwrite or delete that differs from the last
-  fetch is a conflict. `conflict: error` stops; `local` keeps such files;
+  digests, plus projcli's `source_id` digest for archives and downloads). A file
+  the fetch would overwrite or delete that differs from the last
+  fetch is a conflict. In development source, a recorded location must match
+  the resolved consumer directory for pins and conflict checks. Legacy records
+  without locations still apply by label. Retained files use the previous
+  fetch hash or count as untracked when their origin is unknown. Matching
+  hashes across releases do not transfer ownership to a newer release.
+  Undoing a kept edit to the last fetched bytes permits a later update.
+  `conflict: error` stops; `local` keeps such files;
   `remote` replaces them.
 - `proj source` mirrors `projr_source()`: `--label`, `--remote` (title or
   `<type>:<title>`), `--version` (also `current`, which restores this checkout's
   recorded inputs through `proj restore`), `--cue` (default `if-change`),
-  `--strategy`, `--inspect`, `--conflict`. Without `build.source` or `--remote`,
+  `--strategy`, `--inspect`, `--conflict`. An explicit `--cue never` skips
+  discovery and restoration after validation and the project claim check.
+  With `--version current --cue if-empty`, only empty or missing labels are
+  eligible for restore, even under `--conflict remote`. A populated label
+  reports `present` with a null version. When all labels are populated,
+  source skips both missing VERSION creation and DESCRIPTION synchronization.
+  Restoring `current` rejects explicit
+  `download-all` and `download-missing` strategies before making changes.
+  Without `build.source` or `--remote`,
   each label comes from the one registered remote that has published it. On a
   terminal, a conflict asks whether to keep or replace the files; otherwise
   `--conflict` or the configured policy decides, and noninteractive calls never
@@ -1575,10 +1658,27 @@ projcli differences: development builds fetch only with `dev.source: true`
 (decision D3; projr also fetches in dev builds); discovery propagates a remote
 that cannot be listed as an error rather than treating it as "not published"
 (decision D5; a missing Release or local archive is still "not published");
-installation stages only each changed label's planned writes beside its
-directory, verifies them, and applies every label's writes and deletions file by
-file with set-aside originals, so a failure part-way undoes every change (projr
-writes and deletes files in place without rollback); `version: current`
+installation stages each changed label's planned writes beside its directory
+and verifies them. Development source includes fetch records for current and
+updated labels in the same rollback operation, as in projr 0.27.0. The shared
+installer requests mode 0700 for Unix staging and ZIP extraction directories.
+Before deleting files it rejects native aliases of incoming parent directories
+to preserve existing directory permissions. If rollback cannot restore a parent,
+its files stay in the reported staging directory. A failure while installing
+records restores the previous data and records, with any
+unrecoverable original retained and reported. If cleanup fails after installation,
+the command reports the completed install and retained paths. The build stops
+before start hooks and Git staging. A later analysis failure keeps the completed
+fetch. Before installation, a build rejects planned writes and deletions
+that overlap managed recovery targets, including selected scripts and hooks.
+This check includes portable case and Unicode normalization aliases even
+on case-sensitive filesystems. Hook selection is frozen separately for each
+phase before fetching. An unchanged script can share its input directory
+with files being updated.
+When an output and a planned input share a missing parent, recovery
+removes the new output and leaves the input and its parent in place.
+Process interruption can still leave partial changes.
+`version: current`
 also accepts a registered local remote (as `proj restore --destination
 local:<title>` does); `restore-repo` failures exit non-zero with the reason
 rather than returning `FALSE`; CAS/Xet stores cannot be sources.
@@ -1592,6 +1692,37 @@ consumer conflict handling and staged installation. A development directory
 has no completion manifest. Release-stage producers and automatic post-clone
 reads from local producers are outside this slice.
 
+In development source, `proj source` and builds resolve the active archive
+registration before checking a pin. A recorded destination can supply a past
+template expansion when its recorded address settings still match. An omitted
+GitHub repository follows the current origin. Historical `get` and `restore`
+lookups retain their own rules.
+For local archive targets, source, get and replay treat a leading `~/` as
+literal under the producer root only when the selected projcli attempt
+records that local title and expanded path. Otherwise, including projr
+BUILDLOG history, `~` and `~/` require an absolute `HOME`. The same location
+governs reads and overlap checks. Before managed writes, source preflight
+rejects symlinks along the archive base even when fetching skips every label.
+
+Before reusing pins or staging source files, the planner checks every selected
+raw destination against every selected local archive. Equal paths and nesting
+in either direction fail, including when another label would write over an
+archive whose own fetch would skip a populated directory.
+Even if every directory is populated, builds check resolvable local archives
+and paths needed to reach them against managed outputs and staging. A skipped
+fetch may leave a template unresolved when a placeholder value is unavailable.
+For versioned local archives with appended labels, source, get and restore
+reject symbolic links at the intermediate producer label directory. Get and
+restore also check both the full and empty paths for the requested version.
+Source, get and restore check version links immediately under each selected
+producer label against every destination before installation, including
+deletion alone. A destination cannot contain a directory needed to traverse
+a version link before a later `..`. This protects older versions that could supply unchanged
+snapshots and labels skipped while another fetch runs. With no appended label
+the commands check the version entries directly under the archive base. In a latest
+layout with appended labels, both the label and its empty variant must be
+free of symbolic links. An absent directory still permits offline pin reuse.
+
 Read-only `remotes.url` registrations (projr 0.15/0.16) download one HTTPS
 file, verify an optional SHA-256 pin, optionally extract a ZIP with the shared
 guarded extractor, and supply every selected raw label through the same MD5
@@ -1601,11 +1732,23 @@ limit (decision of 28 November). Read-only `remotes.zenodo` registrations
 (projr 0.15/0.16) resolve a record, a concept's latest record or a draft
 deposition through the Zenodo API, then download the selected files through
 the same path, verifying each against its published MD5 checksum (a file
-without one is used with a warning). A token goes only to the API's own origin; the API
-base comes only from the process environment. `proj restore` without
+without one is used with a warning). A published record's metadata is still
+read under `if-change`. Reuse requires the same API, record, selected file
+names **before** extraction, extraction setting and installed bytes. Drafts
+always need a download under this cue. A token goes only to the API's own
+origin. The API base comes only from the process environment. `proj restore` without
 `--destination` falls back from the archive to each raw label's recorded
 Zenodo record (or the same draft) and verifies it against the checkout's
 manifest, as projr 0.16.0's `projr_restore()` does.
+
+In development source, repeated names in a Zenodo `files` selection fail
+before metadata lookup, even with a saved pin.
+For pinned URL and published Zenodo downloads, a selection without ZIP
+extraction must match the saved filenames exactly. Direct downloads must
+also match the URL pin or published Zenodo checksum. A tagged record without
+a published checksum requires a fresh download. Extracted member names
+cannot establish ZIP identity. Tagged records therefore require a fresh ZIP
+download. Legacy bare MD5 records retain the [name check](cli/source.qmd).
 
 The production BUILDLOG reports selected source versions. Remaining gaps include projr's
 exemption of a `LICENSE` it wrote into a licensed folder (projcli has no folder
@@ -1663,7 +1806,8 @@ commit-first builds never leave it untracked.)
 
 `proj reproduce compare --baseline PATH --version V` compares configured final
 output and documentation directories to the release's recorded file paths and
-MD5s. A missing directory differs from an existing empty directory. A missing
+digests. Replay also checks each raw input with its recorded digest before
+analysis, including after start hooks. A missing directory differs from an existing empty directory. A missing
 baseline file list or an empty set of labels yields `exact: false`. Corrupt
 snapshots and filesystem inspection errors fail the query. See the
 [comparison command](cli/reproduce.qmd) for label selection, profile handling

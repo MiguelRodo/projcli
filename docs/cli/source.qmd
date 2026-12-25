@@ -45,29 +45,121 @@ Which remotes are used:
   none of them supplies is an error ("Name a remote").
 - Without `build.source`, the CLI checks ordinary local and GitHub remotes and
   registered local producer dev sources for each mapped producer label. A label
-  found at multiple sources needs `--remote`. A remote that has not published a
-  manifest (a missing Release or archive folder) is skipped; a remote that cannot
-  be listed or read is an error (decision D5; projr treats it as unpublished).
+  found at multiple sources needs `--remote`. Discovery counts publications
+  up to and including the exact pin from `--version` or the remote's `get.version`.
+  Otherwise it checks through each archive's advertised latest version. A
+  missing Release or unpublished archive is skipped. Listing errors stop
+  discovery (decision D5).
 
 Arguments override the configured settings for this call. Every selected label is
-checked before anything changes: the remote's metadata is read, the label's
-newest build at or before the selected version is chosen, and the files needed
-are downloaded into private staging and checked against that build's MD5s.
+checked before anything changes. When the archive needs checking, proj reads
+its metadata and chooses the label's newest build at or before the selected
+version. It downloads required files into private staging and checks them
+against that build's [per-file digests](get.qmd). For example, suppose v1.2.5 publishes only `output`
+and v1.2.4 last published `raw-data`. For a v1.2.5 pin, proj reads the v1.2.4
+snapshot of `raw-data` and records v1.2.5 as the selected build. Repeating
+the v1.2.5 pin can then work offline.
+Development source keeps the recorded tags
+in the fetch record and checks them on offline reuse. When a producer changes
+algorithms, local edits are checked against the previous fetch's algorithm.
+On case-insensitive volumes, if a planned write of `data.csv` would replace
+a local `Data.csv`, the fetch stops and keeps the local file. This applies
+even to `download-missing`.
 
 In development source, a pin such as `--version 1.2.4` selects the producer
-build. A fixed archive path works even if the consumer's VERSION is malformed.
+build from manifest history even if the archive lacks a VERSION file.
+`latest` still needs that file. A fixed archive path works even if the consumer's VERSION is malformed.
 If the archive location still needs `@version` after checking recorded
 destinations and build history, the checkout must supply a completed version.
 
 With `content: {raw-survey: output}`, `--label raw-survey` fetches the producer’s
 `output` directory. The machine result and fetch record include `from: output`.
-An exact-version pin can run offline when the record also matches the producer
-label and local bytes. Older records without `from` refer to the local label.
+Older records without `from` refer to the local label.
+
+With `if-change`, an exact archive version can run offline when the remote,
+resolved location, layout, producer label, version and local files match the
+last fetch. With a single registered archive and matching records for
+every requested label, this also works without naming `--remote`.
+Changing the archive or producer mapping forces discovery to check the
+publisher again, including when you omit `--label`.
+For example, changing `remotes.local.archive.path` from one study
+to another checks the new archive even if both have version `1.2.4`. An
+unavailable replacement fails the fetch. GitHub sources check the API,
+repository, tag and asset naming settings. An omitted repository follows
+the checkout’s current Git origin.
+
+Keep each raw destination separate from every selected local archive. For
+example, a fetch into `input` could delete an archive at `input/arch`.
+Both `proj source` and builds reject that layout before changing inputs or
+fetch records. The same rule covers an input inside the archive, an identical
+path and overlaps across labels. `--conflict remote` cannot override it.
+A build also checks the archive against managed output directories and the
+active staging directory. Keep the archive outside these directories even
+with `clear-output: never`, since promotion or recovery can still replace files.
+Avoid paths such as `store/VERSION/../../input` when `store` is the archive.
+Staging would create the missing `VERSION` directory before following `..`,
+so the fetch stops before installation or hooks. Archive paths also cannot
+depend on a directory the build may clear. For example, clearing `results`
+would break `results/required/../../store` by deleting `required`.
+
+In a versioned archive such as `store/raw-data/v1.2.4`, `raw-data` cannot be
+a symbolic link. Version directories, including `v1.2.4-empty`, cannot link
+into any selected input or its parents. They also cannot pass through an
+input directory before backing out via `..`. The check covers older versions and
+runs even when sync only deletes files. It lists the version entries directly
+under each selected producer label, or under the base with
+`path-append-label: false`, without walking their contents. A version link
+that cannot be resolved stops the sync. Latest layouts with an appended
+label reject links at both `raw-data` and `raw-data-empty`. For mapped labels,
+these checks use the producer's name.
+
+Development source saves a SHA-256 digest called `source_id` in each archive
+or download fetch record. The digest lets proj compare addresses and selections
+without recording paths to external archives, URLs or credentials. A record
+without this digest still protects local edits. Reconnect once to verify a pin
+and refresh its record. Only `if-change` reuses pins. With `if-empty`, proj
+skips populated folders and fetches empty ones again, even when a pinned
+ZIP previously extracted no files. An explicit `--cue never` skips discovery
+and restoration and returns an empty label list. When every selected label is
+already populated under `if-empty`, a configured fetch needs no download.
+Builds still check each resolvable local archive against outputs and staging
+before hooks. A missing template value such as an unrecorded `@uuid` can
+remain unresolved until a fetch is needed.
+
+For example, a projcli build that publishes to `~/saved/@uuid` creates a
+literal `~` directory under the project. When the recorded local title and
+expanded path match, the build refuses an output at `~/saved` even with
+populated inputs. A build that only reads this archive supplies no such
+destination evidence. Without a match, `~/` resolves under the absolute
+`HOME` directory. Keep symlinks out of the archive base path. A build could
+otherwise clear a directory needed to follow a link during the next fetch.
+
+In development source, a projr fetch record with a non-null `selection` or
+`receiver` describes a restricted fetch. When fetching the whole label, the
+CLI checks the source even if every recorded file matches. For that fetch,
+`sync-diff` and `sync-purge` keep local files absent from the source.
+The same protection applies on a change of producer label. For example,
+switching from `raw-old` to `raw-new` adds `new.csv` and keeps `old.csv`
+for that fetch. With no previous record, ordinary sync and conflict rules
+apply. Recorded digests still identify edits. The `if-empty` cue still leaves
+nonempty folders alone.
 
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
 differs from the record, or that the record does not list, is a local change.
-On a terminal, `proj source` lists them and asks whether to keep or replace
+In development source, the record identifies the resolved local directory.
+Changing a profile to use another directory prevents reuse of the old record,
+even if the files match. Legacy records without a location still apply by label.
+For files left in place, a known earlier fetch hash takes precedence over the
+requested inventory. If you keep a local edit with `--conflict local`, then
+restore the last fetched bytes, a later sync can update the file without a
+conflict. This holds even when two consecutive releases list the same hash.
+When the address changes, the record keeps the previous `source_id` for
+unchanged files with a known source.
+A file of unknown origin remains protected even if it
+matched the source on a previous sync.
+
+On a terminal, `proj source` lists local changes and asks whether to keep or replace
 them, or cancel; otherwise `--conflict` or the configured policy decides, and
 `error` stops with the list:
 
@@ -78,8 +170,39 @@ Run proj source to choose, or set conflict: local to keep these files or conflic
 
 `--non-interactive` and `--machine` never ask. Each changed label's new or
 changed files are copied from the verified download into a hidden folder beside
-its directory and checked again; then every label's writes and deletions are
-applied file by file. Unchanged files are not touched (they keep their
+its directory and checked again. In development source, the CLI also
+stages the fetch records for current and updated labels before changing any
+data. It installs the data file by file and the records last, keeping all
+originals until the final record succeeds. On Unix the CLI requests mode
+0700 for data and record staging folders and the temporary folder for ZIP
+extraction. If rollback cannot restore a folder, its files stay in the reported
+staging folder. Before deleting files, the CLI rejects
+an incoming parent name that resolves to an existing folder under a different
+spelling, so it cannot recreate that folder with wider permissions.
+A read-only record can block the fetch. If cleanup fails after installation,
+the command exits with an error and lists the private folders to check. The
+new data and records stay installed. A build stops before start hooks and Git
+staging. Later builds exclude private folders named `.projr-get-` followed by
+six ASCII letters or digits and reject tracked files inside them. Check the
+reported folders for private originals before running Git manually.
+The same exclusion covers the download workspace in Git and in the
+[managed package rules](ignore.qmd). Keep the system temporary directory
+outside the checkout because other temporary files can still be staged.
+
+In development source, a build stops before installation if a planned write
+or deletion overlaps a path it would restore on failure. For example, if
+`input/check.py` is a selected script or hook, a fetch may update
+`input/data.csv` while leaving `check.py` unchanged. To update the script
+itself, run `proj source` separately and review the change before building.
+The check treats `Δ.py` and `δ.py` as aliases even on a case-sensitive
+volume. A post-hook exclusion cannot hide a selected pre hook from this
+check. A new file matching a hook glob becomes eligible on a future build,
+after the next preflight.
+
+A later build failure also leaves the fetched data and records in place.
+For example, if the first build creates both `work/input` and `work/results`,
+recovery removes the failed output and keeps `work/input`.
+Unchanged files are not touched (they keep their
 modification times and hard links). A file about to be overwritten or deleted is
 first moved aside, so a failure part-way undoes every change; an original that
 cannot be moved back is kept and its path reported. A directory that changes
@@ -91,6 +214,14 @@ killed process can leave a label partly updated. `--version current` delegates t
 error, and `--remote` names the destination (a local remote too, as with
 `proj restore --destination local:<title>`). Without `--remote` it uses
 restore's default, including each label's recorded Zenodo record.
+Restoring `current` rejects explicit `--strategy download-missing` and
+`--strategy download-all` before changing files.
+With `--version current --cue if-empty`, proj checks each label separately.
+Even with `--conflict remote`, populated directories stay untouched and
+report `present` with a null `version`. Missing or empty directories still
+qualify for restore. If all selected directories are populated, proj leaves
+a missing `VERSION` absent and skips `DESCRIPTION` synchronization, even if
+the file is malformed.
 
 In development source, `proj source` and `build.source` reject destinations at
 or below the project's `VERSION` and `DESCRIPTION` paths, including case
@@ -166,14 +297,33 @@ used as received and a warning says so. `extract: true` unzips a `.zip` file
 in place of the archive, with the same path, link and CRC checks as other
 ZIP transfers; `path` must then be a plain file name. The download replaces
 the label's contents through the usual verified staging and conflict rules.
-Its recorded version is the SHA-256 pin, or `latest`. A pinned download already
-in place is reused without network access unless `cue: always`.
+Its recorded version is the SHA-256 pin, or `latest`. With `if-change`, a
+matching pin and files allow offline reuse at the same URL and saved path.
+The address check excludes queries and fragments so a renewed signed query
+alone does not trigger another download.
+
+For both URL and Zenodo pins, proj checks local files against the saved
+fetch record using each file's digest format (bare MD5, `md5:`, `blake3:`
+or `sha256:`). Zenodo still requires a metadata request. Without a ZIP to
+extract, the selected names must match the saved names exactly, even with
+`extract: true`. Before reusing a file as a direct download, proj also checks
+its bytes against the URL pin or Zenodo's published checksum. This prevents
+a same-named ZIP member from standing in for the download. If Zenodo has
+no checksum, a tagged record requires a fresh download.
+With `if-change`, narrowing the selection triggers a refresh so
+`sync-diff` can remove unselected files under the usual conflict rules.
+
+When extracting a ZIP, the saved member names cannot identify the original
+archive. A record with any tagged digest triggers a fresh download. Legacy
+bare MD5 records retain the earlier reuse check. It requires the selected
+non-ZIP names to be present and the extracted ZIP names to be absent. Use
+`cue: always` to force a refresh.
 
 `version` must be `latest`, and `content` lists consumer labels only (there
 are no remote labels to map). No credentials are sent. Redirects, including
-relative ones, are followed up to ten times and may not leave HTTPS. A changed
-`path` or `extract` with the same `sha256` is fetched again. Errors and the BUILDLOG name the remote
-(`url:survey`), never its URL. A url remote cannot be a `build.dest`
+relative ones, are followed up to ten times and may not leave HTTPS.
+Errors and the BUILDLOG name the remote (`url:survey`), never its URL.
+A url remote cannot be a `build.dest`
 destination, a `--version current` source or a discovered source; name it in
 `build.source` or with `--remote`. Plain `http://` is accepted only for literal
 loopback addresses, which the test fixtures use.
@@ -194,13 +344,19 @@ build:
 
 Set exactly one of `record` (a pinned published version), `concept` (follows
 the latest version) or `draft` (an unpublished deposition, which needs a token).
+In development source, omitting `files`, setting `files: null` or using
+`files: []` selects every file. To select a subset, list each filename
+only once. A duplicate fails before lookup even if the previous download
+is pinned.
 proj reads the record's metadata, downloads each selected file and checks it
 against Zenodo's published MD5 checksum; a file without a checksum warns. The
 recorded version is the record ID (for a concept, the latest record's ID), or
-`draft:<id>`. A published record already in place, with the same `files` and
-`extract` selection, downloads no files again, although its metadata is still
-read; a draft is always downloaded. Metadata redirects are followed only
-within the API (Zenodo redirects a concept to its latest record).
+`draft:<id>`. With `if-change`, proj reads the metadata and checks the API,
+record ID, selected names and `extract` setting against the last fetch.
+Switching from `one.zip` to `two.zip` downloads the second archive even if
+both extract to `data.csv`. Published records use the pin and ZIP checks above. A draft is downloaded again.
+Metadata redirects are followed only within the API (Zenodo redirects a
+concept to its latest record).
 
 `ZENODO_TOKEN` (or `ZENODO_TOKEN_<NAME>` for `token: <name>`) is sent as a
 bearer token only to the Zenodo API's own origin, never to another file host
@@ -208,7 +364,7 @@ or a redirect. A fetch after `proj restore-repo` uses only `ZENODO_TOKEN`.
 `PROJR_ZENODO_API` (default `https://zenodo.org/api`) selects another HTTPS
 API and is read only from the process environment, never from the project's
 `_environment` files (which cannot set it), so a checkout cannot redirect your token. Draft file URLs
-must be under that API. Restoring recorded Zenodo inputs is not implemented yet.
+must be under that API. For recorded inputs see [proj restore](get.qmd).
 
 ## proj restore-repo
 
