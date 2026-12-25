@@ -85,7 +85,7 @@ output build's transition to the next development version.
 ```{mermaid}
 %%| label: fig-lifecycle-pre
 %%| fig-cap: "Released pre-build order."
-%%| fig-alt: "Select root and profiles, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets and dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
+%%| fig-alt: "Select root and profiles, check renv profile markers and snapshot support, write projr's starter configuration when no base file exists (current source), validate merged configuration, capture run inputs and resolve destination placeholders, preflight targets including CAS and standalone document conflicts with renv, check dependencies, briefly claim existing local latest destinations for push-first history and file checks, check archive versions and temporary storage, plan build.source fetches into private staging, capture recovery state, create missing GitHub Releases, register one-off archives in the base configuration, install fetched raw inputs, remove private downloads, run start hooks, then finish preparation."
 %%{init: {"htmlLabels": false}}%%
 flowchart TB
   classDef default fill:#f0f4f7,stroke:#637b89,color:#153b32
@@ -96,7 +96,7 @@ flowchart TB
   S["Current source: write starter<br/>_projr.yml if no base file"]
   C["[R/T] Validate typed configuration<br/>and explicit resource mappings"]
   D["[R] Capture root, profiles,<br/>mappings, mode and active run<br/>version; source: resolve @version/<br/>@branch/@uuid destinations"]
-  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
+  E["[R/T] Preflight source groups / globs,<br/>exclusions, output collisions,<br/>renv conflicts with CAS stores<br/>and standalone render paths,<br/>dependencies and enabled Git;<br/>source: expand active CLI or YAML steps,<br/>select ordered production hooks,<br/>resolve script labels and sort<br/>each analysis include,<br/>claim existing local latest<br/>destinations for push-first reads,<br/>release, then check archive versions"]
   P["Source: create missing GitHub<br/>Releases (pending note)"]
   O["Source: register one-off archives<br/>under remotes in base _projr.yml<br/>(restored on failure)"]
   Q["Source: protect version metadata<br/>Check temporary storage against<br/>build trees and fetch destinations<br/>Plan verified build.source downloads<br/>Local edits stop the build"]
@@ -106,7 +106,9 @@ flowchart TB
   T["Source: check post-only renv<br/>dependencies under recovery"]
   R["Source: pre renv snapshot<br/>if selected"]
   H["[R] Complete safe staging and renderer<br/>preparation"]
-  A --> B --> S --> C --> D --> E --> Q --> F --> T --> P --> O --> R --> I --> G --> H
+  N["Current source: check selected renv<br/>markers and snapshot support"]
+  N -->|"Missing profile or unsupported snapshot"| REFUSE["Stop before starter files or hooks"]
+  A --> B --> N --> S --> C --> D --> E --> Q --> F --> T --> P --> O --> R --> I --> G --> H
   classDef existing fill:#e5f2ed,stroke:#146859,color:#153b32
   classDef main fill:#e7effa,stroke:#315b89,color:#183954
   classDef target fill:#fff3d8,stroke:#8a5b00,color:#342600
@@ -314,7 +316,8 @@ Production builds run selected R maintenance at H before recording outputs.
 In source, `build.renv` defaults to `pre-and-post` and also accepts `pre`, `post`
 and `never`. The selected phases run in a production output build with a root
 lockfile or activation script. With `post`, the dependency check still runs
-before start hooks. Previews skip both phases. Preview.6 requires explicit
+before start hooks. A selected non-default renv profile requires snapshots
+to be disabled in production output builds. Previews skip both phases. Preview.6 requires explicit
 snapshot selection.
 
 The end-hook/next-dev adjacency is approved. The released implementation places
