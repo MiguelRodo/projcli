@@ -92,6 +92,74 @@ claim one.
   stable Git attributes and configuration during verification. It does
   not reconstruct historical Git settings.
 
+## Temporary storage and production inventories (development source)
+
+- **New.** [projr 0.27.0 manifest store](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/manifest-store.R)
+  supplies the storage comparison. The temporary child context and recovery
+  backup belong to projcli. When the system temporary directory was under
+  raw data, both appeared in recorded file lists. Archive publication could
+  then fail after the backup disappeared.
+- **Ponytail review (full).** Filtering temporary-looking names would drop
+  real data. The preflight shares the inventory's hash selection and checks
+  physical path components before the build creates either private file.
+- **Tests.** `tests/test_manifest_csv.rs` covers equality, nested paths, output
+  capture, a sibling directory, an unhashed input, preview and disabled output.
+  All 73 Linux tests passed across the CSV, manifest store, path safety, build
+  restoration, run context and source suites. Local probes with and without an
+  archive rejected both raw overlaps. Both sibling controls recorded only
+  `ordinary.txt` for raw data. Rustdoc passed 48 examples with four ignored
+  and generated API docs with warnings denied.
+- **Round 1.** Four of six local probes showed private files copied through
+  unhashed includes. Check every source in the resolved include order, including
+  intermediate outputs. Keep the unhashed, unincluded control. The macOS
+  sibling test failed on the `/var` alias. Pass a canonical fixture root to
+  the guarded manifest reader. All six include probes and 79 Linux tests
+  passed after the fix. The macOS rerun is pending.
+- **Round 2.** A no-op script promoted private files from default staging.
+  Local CAS also stored a context from an unhashed raw input. Check the
+  physical promotion and CAS/Xet source plans before creating the private
+  files, including legacy CAS content. The CLI guide recommends temporary
+  storage outside the worktree and all build trees because the inventory
+  guard leaves Git staging unchanged. All 129 selected Linux tests passed,
+  including the unselected raw control. All six staging and CAS probes and
+  six include probes passed, along with 48 Rustdoc examples (four ignored).
+- **Round 3.** Six of twelve Linux controls copied private files into staged
+  results on `82eee69`. Inventory selection alone missed includes in previews
+  and builds with output disabled. Check the physical sources in the frozen
+  include plan before creating private files. The regression covers configured
+  raw inputs, staged output and docs, and successful sibling controls in both
+  modes.
+- **Round 4.** A second unchanged `upload-missing` build recorded temporary
+  files in a local catalogue. Active latest and archive stores can be read
+  back even without new uploads. Check their resolved bases before hooks
+  when output is enabled. The ordinary local regression checks an unchanged
+  catalogue and version, Unix temporary-directory aliases, and an inactive
+  destination. Post-fix verification is pending.
+- **Round 5.** On `da50381`, a loopback download into an unhashed raw
+  directory satisfied its own `if-empty` check. The build ran its pre-hook
+  without installing the file. A second preview with temporary storage in a
+  retained include destination failed after its pre-hook. Both sibling
+  controls passed. The build now checks include sources and reserved paths
+  before planning fetches. The shared source planner rejects temporary storage
+  under selected fetch destinations before creating its workspace.
+  `tests/test_source_url.rs` checks rejection before a request for both
+  `source` and `build`, plus a successful sibling. `tests/test_manifest_csv.rs`
+  checks pre-hook rejection on a repeat preview. Post-fix runs are pending.
+- **Round 6.** On `9386f51`, a stand-in for R saw numbered recovery files
+  under `inst/scratch` in the project passed to `R CMD build`. With a sibling
+  temporary directory it saw none. Both runs published a synthetic placeholder
+  locally. This checks source paths only. Real R tarball contents remain
+  unverified. The generated package preflight now checks the whole project
+  when commits are disabled. Committing builds drop the recovery backup before
+  committing and normally package an extracted commit. Git staging rules stay
+  unchanged. The Unix regression in `tests/test_manifest_csv.rs` checks
+  rejection before hooks and a successful sibling control with a fake R.
+  Post-fix verification is pending.
+- **Unverified.** Cross-platform CI and native renderer checks remain pending.
+  The guard compares canonical paths. It cannot detect another mount of a
+  subdirectory under a different path or control temporary files created by
+  user code.
+
 ## Release artifacts, slice A (projr 0.16.1/0.16.2)
 
 - **Same.** Destination content may list `code` or `package` when no
