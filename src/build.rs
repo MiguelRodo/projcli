@@ -289,25 +289,49 @@ pub fn build_project_with_policies(
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
-        // A first build writes projr's starter configuration (user decision, 25 November).
-        crate::profile::write_starter(project_root, &environment)?;
         let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
         // ==========================================
 
-        // 1. Config Audit
-        let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
+        // Validate renv before seeding a project that only has local or named layers.
+        let read_configuration = || -> anyhow::Result<_> {
+            let (combined, layers) =
+                crate::yml::get_combined_layers(Some(&profile_text), project_root)
+                    .context("Failed to read project configuration")?;
+            let directory_order = crate::run_context::directory_order(&combined);
+            let analysis_configuration =
+                (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
+            let project: ProjConfig = serde_json::from_value(combined)
+                .context("Failed to deserialize combined configuration")?;
+            let renv =
+                crate::r_housekeeping::selected_profile(project_root, &layers, &environment)?;
+            anyhow::ensure!(
+                is_dev
+                    || project.build.output_run == Some(false)
+                    || project.build.renv == crate::yml::RenvSnapshot::Never
+                    || renv.as_deref().is_none_or(|name| name == "default"),
+                "Named renv snapshots are not supported. Set build.renv: false or use the default profile"
+            );
+            Ok((
+                directory_order,
+                analysis_configuration,
+                project,
+                layers,
+                renv,
+            ))
+        };
+        let mut settings = read_configuration()?;
+        if crate::profile::write_starter(project_root, &environment)? {
+            settings = read_configuration()?;
+        }
+        let (directory_order, analysis_configuration, project_config, layers, renv_profile) =
+            settings;
+        if let Some(name) = &renv_profile {
+            environment.set("RENV_PROFILE", name.as_str());
+        }
         crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
-        let (combined, layers) =
-            crate::yml::get_combined_layers(Some(selected_profile), project_root)
-                .context("Failed to read project configuration")?;
-        let directory_order = crate::run_context::directory_order(&combined);
-        let analysis_configuration =
-            (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
-        let project_config: ProjConfig = serde_json::from_value(combined)
-            .context("Failed to deserialize combined configuration")?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
         environment.self_contained_html = config.settings.self_contained_html.unwrap_or(true);
         environment.set_rscript(project_config.config.r.executable(project_root)?);
@@ -981,7 +1005,7 @@ pub fn build_project_with_policies(
         if let Some(plan) = &restricted {
             protected_inputs.extend(plan.dependencies().cloned());
         }
-        if publishing {
+        if publishing || renv_profile.is_some() {
             let changelog = project_root.join("CHANGELOG.md");
             for base in ordinary
                 .iter()
@@ -995,6 +1019,9 @@ pub fn build_project_with_policies(
                     .then_some(&dir.path)
                 }))
                 .chain(config.dest.iter().filter_map(|name| {
+                    if !publishing {
+                        return None;
+                    }
                     config
                         .remotes
                         .local
@@ -1008,9 +1035,21 @@ pub fn build_project_with_policies(
                 let base = camino::Utf8Path::from_path(&physical)
                     .context("Destination path must be UTF-8")?;
                 anyhow::ensure!(
-                    !crate::path_safety::portable_paths_overlap(&changelog, base),
+                    !publishing || !crate::path_safety::portable_paths_overlap(&changelog, base),
                     "Managed destination overlaps project CHANGELOG.md"
                 );
+                if renv_profile.is_some() {
+                    anyhow::ensure!(
+                        !crate::path_safety::portable_paths_overlap(
+                            &project_root.join("renv"),
+                            base
+                        ) && !crate::path_safety::portable_paths_overlap(
+                            &project_root.join("renv.lock"),
+                            base
+                        ),
+                        "Managed destination overlaps selected renv state"
+                    );
+                }
                 for path in citations.paths() {
                     anyhow::ensure!(
                         !crate::path_safety::portable_paths_overlap(path, base),
@@ -1110,6 +1149,7 @@ pub fn build_project_with_policies(
                     clear_stage,
                     selected_cache.is_some(),
                     analysis_configuration,
+                    renv_profile.as_deref(),
                 ),
             ))
         } else {

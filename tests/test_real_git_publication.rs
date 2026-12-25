@@ -127,6 +127,9 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
+            "RENV_PROFILE",
+            "RENV_PATHS_RENV",
+            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -1721,6 +1724,44 @@ print('analysis replay witness')
     assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base).unwrap().replace(
+            "  scripts:",
+            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("hook.py"),
+        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "use a local renv selection"]);
+    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
+    let error = String::from_utf8_lossy(&replay.stderr);
+    assert!(
+        !replay.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
 }
 
 #[test]

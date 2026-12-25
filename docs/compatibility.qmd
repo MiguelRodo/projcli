@@ -26,33 +26,6 @@ claim one.
 - **Unverified.** Runtime checks await remote CI. These fixtures cover one CLI
   checkout and do not exercise R parallel workers or cross-tool contention.
 
-## Script groups in inventory and publication (development source)
-
-- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
-  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
-  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
-  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
-  exclude these labels from publication. projcli keeps script selection and
-  startup source evidence separate from file inventory.
-- **New.** The exclusion extends to configured CAS and Xet sends. Existing
-  manifests and attempt records remain unchanged. Strict replay can refuse an
-  older development build whose policy counted script groups as hashed.
-- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
-  of scripts with omitted content, analysis execution with explicit script
-  content and acceptance of `hash: false`. The `script_groups_` cases in
-  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
-  raw and output bytes, startup evidence, one-off archives and store refusals.
-  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
-  stored snapshot. Combined CI at `db45875` passed the publication and
-  snapshot checks. The CLI rejected `hash: false` but the test expected
-  private details in its redacted error. It now checks the directory and
-  field through `merged_configuration_from` and verifies CLI redaction
-  separately. **Unverified** pending the corrected test run, paired R execution
-  and live provider testing.
-- **Ponytail review (full).** A separate startup count used the old cache-only
-  exception. It now uses the inventory selector. Review also found separate
-  legacy CAS selection, which now checks the effective publication list.
-
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -5693,6 +5666,34 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   tag function; `ring` supplies the UUID. One module each for placeholders and the
   version check; no new dependencies.
 
+## Named renv selection (development source)
+
+- **Same intent.** Follow projr 0.27.0
+  [tool selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/profile.R#L378-L421),
+  [marker checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/misc.R#L374-L393)
+  and [child selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-renv-library.R#L1-L57).
+  Build children receive the resolved name. Null inherits across ordered layers.
+- **Different.** The CLI checks `_environment.required` before adding
+  the YAML-selected `RENV_PROFILE` to the child environment. A missing key
+  stops the build. [projr warns at this point](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L208-L230).
+  This comparison follows the call order in the two implementations.
+- **Different.** Require portable names, regular project-local markers and
+  no renv state or lockfile redirection. The root recovery set cannot restore a
+  named lockfile. Refuse non-default production snapshots before starter writes.
+  Library placement, package restoration and named snapshots from
+  [the upstream tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-profile-renv.R#L50-L263)
+  remain outside this change. Dependency evidence still covers root declarations.
+- **Ponytail review (full).** An ignored local selector can disappear on
+  checkout. Bind the effective name by digest in startup policy and refuse
+  replay on recorded or current selection. An environment-only choice absent
+  from both checkout and [legacy Markdown metadata](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L540-L567)
+  cannot be inferred. Keep managed destinations away from selected renv state.
+- **Evidence.** At `8837d30` a disposable Python preview rejected both valid
+  and missing profiles during parsing. Added `test_config_layout` cases for
+  selection, missing markers, activation, snapshot policy and output overlap.
+  `test_real_git_publication` covers replay without a local override.
+  Post-change runtime and platform verification pending.
+
 ## Named Quarto settings (development source)
 
 - **Same intent.** [projr 0.27.0 configuration cache](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/config-cache.R#L44-L66)
@@ -5701,7 +5702,7 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   The first non-null setting wins. This supersedes the older restriction
   on named files described in the 0.9 comparison.
 - **Different.** [Named profile validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml.R#L198-L216)
-  also permits renv in projr. Projcli still refuses it.
+  also permits renv in projr. See the separate renv selection comparison above.
 - **Ponytail review (full).** Resolving only the merged `profile` key could
   lose a lower Quarto setting when a higher layer contains projr shorthand.
   Inspect the ordered layers and freeze the selection once for the environment

@@ -318,8 +318,13 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named layers can set only `quarto` under `profile`. They cannot select
-projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+Named layers can set `quarto` and `renv` under `profile`. They cannot select
+projr profiles. In development source, builds resolve each tool independently.
+A nonempty `RENV_PROFILE` after environment loading overrides the first
+non-null `profile.renv` in local, active and base order. Validate a selected
+project profile before writing starter files and pass its name to child
+processes. Named production snapshots outside the root lockfile and replay
+of a selected renv profile are unsupported and fail before hooks. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
@@ -1289,10 +1294,7 @@ selected Rscript. Package installation is outside project rollback.
 ## Script source groups (candidate)
 
 A configured scripts or scripts-<name> resource is a source, never an output or
-cache. Development source excludes these labels from production inventory and
-automatic publication. An explicit hash setting or a request to publish one of
-these labels fails before hooks. Selected source evidence remains separate.
-build.scripts may select its name, a project-relative directory, source
+cache. build.scripts may select its name, a project-relative directory, source
 files, or globs. Directories recurse; patterns expand lexically in include order,
 duplicates run once, and all ! exclusions apply last. A *.R pattern is shallow;
 **/*.R includes current and nested files. Data and assets are not executed.
