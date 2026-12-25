@@ -120,6 +120,7 @@ impl ConfigurationEvidence {
         cache_selected: bool,
         ordered: Option<(&Utf8Path, &[Utf8PathBuf], &crate::build::StartupHooks)>,
         analysis: Option<crate::config_evidence::Fingerprint>,
+        renv_profile: Option<&str>,
     ) -> Self {
         // The source inventory observes each file once. Bind every occurrence
         // separately, without storing paths or growing the record with repeats.
@@ -143,7 +144,7 @@ impl ConfigurationEvidence {
         let ordered_scripts_blake3 = ordered.map(|(root, scripts, _)| sequence(root, scripts));
         let ordered_hooks_blake3 = ordered
             .map(|(root, _, hooks)| [sequence(root, &hooks.pre), sequence(root, &hooks.post)]);
-        let policy = serde_json::json!({
+        let mut policy = serde_json::json!({
             "execution_directory":format!("{execution:?}").to_ascii_lowercase(),
             "output_clear_stage":format!("{clear:?}").to_ascii_lowercase(),
             "path_representation":format!("{:?}",config.settings.path_representation.unwrap_or(crate::paths::PathFormat::Auto)).to_ascii_lowercase(),
@@ -155,6 +156,11 @@ impl ConfigurationEvidence {
             "hashed_directories":config.directories.iter().filter(|(label,directory)|
                 directory.hash.unwrap_or(!label.to_ascii_lowercase().starts_with("cache"))).count()
         });
+        // Include local and environment overrides without retaining their names.
+        if let Some(name) = renv_profile {
+            policy["renv_profile_blake3"] =
+                blake3::hash(name.as_bytes()).to_hex().to_string().into();
+        }
         let policy_blake3 = blake3::hash(&serde_json::to_vec(&policy).unwrap())
             .to_hex()
             .to_string();
@@ -369,6 +375,14 @@ impl Snapshot {
             .collect()
     }
 
+    /// Selected renv libraries cannot yet be reconstructed in a replay checkout.
+    pub(crate) fn selected_renv_profile(&self) -> bool {
+        self.configuration
+            .policy
+            .get("renv_profile_blake3")
+            .is_some()
+    }
+
     /// Whether the recorded run routed safe output through a configured cache.
     pub(crate) fn selected_cache(&self) -> bool {
         self.configuration
@@ -419,6 +433,37 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_off_replay_limit_counts_repeated_script_occurrences() {
+        let root = Utf8Path::new("project");
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "captured_at": "", "stage": "before_start_hooks",
+            "source_scope": "selected_scripts_and_hooks_only", "source_state": "git_not_queried",
+            "selected_sources": [{
+                "name": "fit.py", "outside_project": false, "name_redacted": false,
+                "status": "observed"
+            }],
+            "selected_sources_omitted": 0, "implicit_renderer_project": false,
+            "dependency_scope": "", "dependencies": [], "runner_scope": "", "runners": [],
+            "configuration": {"scope": "", "policy": {}, "policy_blake3": ""}
+        }))
+        .unwrap();
+
+        let mut scripts = vec![root.join("fit.py"); 256];
+        let mut at_limit = snapshot.clone();
+        at_limit.record_step_order(&scripts);
+        assert_eq!(at_limit.step_order, Some(vec![0; 256]));
+        assert_eq!(at_limit.replay_steps(root).unwrap(), scripts);
+
+        scripts.push(root.join("fit.py"));
+        let mut over_limit = snapshot;
+        over_limit.record_step_order(&scripts);
+        let record = serde_json::to_value(&over_limit).unwrap();
+        assert!(record.get("step_order").is_none());
+        assert!(over_limit.replay_steps(root).is_err());
+    }
+
     fn probe(bytes: Vec<u8>) -> Output {
         #[cfg(unix)]
         let status = {

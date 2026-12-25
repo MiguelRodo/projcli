@@ -122,6 +122,13 @@ and `--scripts` forms require a project without YAML steps.
 ## Features
 
 - **Pre-flight Dependency Checks:** Before modifying files or triggering git snapshots, the build engine statically resolves targets to identify dependencies. Depending on the matched scripts (such as `.Rmd`, `.qmd`, or `.py`) and configuration files, it asserts the availability of `Rscript` (verifying required R namespaces like `rmarkdown` or `bookdown`), `quarto`, or python executable commands. Any missing R packages can be resolved automatically via the `PROJR_AUTO_INSTALL` environment variable, or through an interactive terminal prompt.
+- **renv profiles** select the child `RENV_PROFILE` for both build commands.
+  For a profile other than `default`, set `build.renv: false` in production
+  output builds. Keep local CAS stores and temporary document outputs
+  separate from `renv/` and `renv.lock` even when output is disabled.
+  The build checks local publication destinations for profile overlap
+  before it tries to lock a latest destination to read its history.
+  See [profile selection and markers](../configuration.qmd#configuration-files-and-profiles).
 - **R dependency snapshots** run before start hooks and after promotion by
   default in production output builds with `renv.lock` or `renv/activate.R`.
   Set `build.renv` to `pre`, `post`, `pre-and-post` or `never`. A post-only build
@@ -207,8 +214,11 @@ redirection, recursive discovery or a new project-root policy.
 
 In development source, `build.steps: []` skips the entire analysis and all
 pipeline hooks. This allows upload of existing results. `dev.steps: []`
-selects only the outer development hooks. The following combination rules
-apply to the legacy syntax.
+selects only the outer development hooks. The [shared development example](../compatibility.qmd#native-steps-comparison)
+shows which scripts run for an inherited pipeline, an explicit selection
+and an empty sequence in both projr and proj.
+
+The following combination rules apply to the legacy syntax.
 
 `build.scripts: []` supplies no inline entries.
 Production builds can still version and export existing files. Hooks
