@@ -1082,6 +1082,1172 @@ fn restore_from_github_archive_checks_manifests_and_disagreement() {
     server.finish();
 }
 
+fn flat_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let directory = tempfile::tempdir().unwrap();
+    for (name, bytes) in files {
+        fs::write(directory.path().join(name), bytes).unwrap();
+    }
+    zip_of(&directory.path().canonicalize().unwrap())
+}
+
+fn study_release() -> BTreeMap<String, (u16, Vec<u8>)> {
+    study_release_with_payload("study-raw-data-v1.2.4.zip")
+}
+
+fn project_bundle(name: &str) -> Vec<u8> {
+    let manifest = manifest_zip(&[("data.csv", name)]);
+    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
+    flat_zip(&[("manifest.zip", &manifest), ("VERSION.zip", &version)])
+}
+
+fn study_release_with_payload(asset: &str) -> BTreeMap<String, (u16, Vec<u8>)> {
+    release(
+        "archive",
+        &[
+            ("study-projr.zip", project_bundle("study")),
+            (asset, flat_zip(&[("data.csv", b"study")])),
+            ("pilot-projr.zip", project_bundle("pilot")),
+            (
+                "pilot-raw-data-v1.2.4.zip",
+                flat_zip(&[("data.csv", b"pilot")]),
+            ),
+        ],
+    )
+}
+
+fn changed_registration() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temporary, root) = github_project(&[("data.csv", "study")]);
+    fs::remove_dir_all(root.join(".projr/manifests")).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    reports: {repo: owner/repo, tag: archive, prefix: pilot}
+",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".projr/BUILDLOG.md"),
+        "#### v1.2.4: release
+
+**`projr` config**
+
+```yaml
+remotes:
+  github:
+    reports: {repo: owner/repo, tag: archive, prefix: study, token: foreign}
+```
+
+**Resolved archive destinations**
+
+```yaml
+github:
+  reports: {repo: owner/repo, destination: archive}
+```
+",
+    )
+    .unwrap();
+    (temporary, root)
+}
+
+/// Relevant fields from projr 0.27 R/buildlog.R .buildlog_add and .buildlog_get_destinations.
+fn study_record() -> Vec<u8> {
+    serde_json::to_vec_pretty(&serde_json::json!({
+        "version": "v1.2.4",
+        "yml": {
+            "directories": {"raw-data": {"path":"input"}},
+            "remotes": {"github": {"reports": {
+                "repo":"owner/repo", "tag":"archive", "prefix":"study", "token":"foreign"
+            }}}
+        },
+        "destinations": {"github":{"reports":{
+            "title":"archive", "destination":"archive", "repo":"owner/repo",
+            "prefix":"study", "transport":null
+        }}}
+    }))
+    .unwrap()
+}
+
+fn assert_json_record_refused(root: &Utf8Path, server: Server, args: &[&str]) {
+    let error = failure(github(&server, root.as_std_path(), args));
+    assert!(
+        error.contains("v1.2.4.json") && error.contains("unsupported"),
+        "{error}"
+    );
+    assert!(
+        !server
+            .finish()
+            .iter()
+            .any(|path| path.contains("/releases/"))
+    );
+    assert!(!root.join("input/data.csv").exists());
+    assert!(!root.join("copy/raw-data/data.csv").exists());
+    assert!(!root.join(".projr/manifests").exists());
+}
+
+fn native_record_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temp, root) = changed_registration();
+    fs::remove_file(root.join(".projr/BUILDLOG.md")).unwrap();
+    fs::create_dir(root.join(".projr/builds")).unwrap();
+    fs::write(root.join(".projr/builds/v1.2.4.json"), study_record()).unwrap();
+    (temp, root)
+}
+
+fn migrated_empty_checkout() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (temp, root) = native_record_checkout();
+    fs::write(root.join("VERSION"), "v1.2.4-1\n").unwrap();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    fs::write(
+        root.join(".projr/legacy/BUILDLOG.md"),
+        "#### v1.2.3: previous\n",
+    )
+    .unwrap();
+    proj::manifest_store::write(
+        &root.join(".projr/manifests"),
+        &[proj::manifest::ManifestRow {
+            label: "raw-data".into(),
+            r#fn: String::new(),
+            version: "v1.2.3".into(),
+            hash: String::new(),
+        }],
+        None,
+        false,
+    )
+    .unwrap();
+    (temp, root)
+}
+
+#[test]
+fn local_get_never_overwrites_from_an_older_markdown_release() {
+    let (temp, root) = migrated_empty_checkout();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}\n",
+    )
+    .unwrap();
+    let consumer = temp.path().join("consumer");
+    fs::create_dir_all(consumer.join("raw-data")).unwrap();
+    let edit = consumer.join("raw-data/local.csv");
+    fs::write(&edit, "edited").unwrap();
+    let result = command(&consumer)
+        .arg("--project")
+        .arg(&consumer)
+        .args(["get", "local", "--path"])
+        .arg(&root)
+        .args(["--label", "raw-data", "--overwrite", "--out"])
+        .arg(&consumer)
+        .output()
+        .unwrap();
+    assert_eq!(fs::read(edit).unwrap(), b"edited");
+    let error = failure(result);
+    assert!(
+        error.contains("--version") || error.contains("v1.2.4.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn github_bundle_named_get_never_inherits_an_older_markdown_tag() {
+    let (_temp, root) = migrated_empty_checkout();
+    fs::write(
+        root.join(".projr/legacy/BUILDLOG.md"),
+        "#### v1.2.3: previous
+
+**Resolved archive destinations**
+
+```yaml
+github: {reports: {destination: obsolete}}
+```
+",
+    )
+    .unwrap();
+    let server = Server::start(study_release());
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    );
+    assert!(server.finish().is_empty());
+    let error = failure(result);
+    assert!(
+        error.contains("JSON history") && error.contains("--version"),
+        "{error}"
+    );
+}
+
+#[test]
+fn github_bundle_implicit_restore_never_clears_from_an_older_markdown_release() {
+    let (_temp, root) = migrated_empty_checkout();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/local.csv"), "edited").unwrap();
+    let server = Server::start(study_release());
+    let result = github(&server, root.as_std_path(), &["restore", "--clear"]);
+    assert!(server.finish().is_empty());
+    assert_eq!(fs::read(root.join("input/local.csv")).unwrap(), b"edited");
+    let error = failure(result);
+    assert!(
+        error.contains("--version") || error.contains("v1.2.4.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn github_bundle_versioned_tag_override_keeps_the_recorded_repository() {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap();
+    fs::write(log, history.replace("repo: owner/repo, tag:", "tag:")).unwrap();
+    fixture_git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://127.0.0.1/owner/fork.git",
+        ],
+    );
+    for (out, tag) in [
+        ("default", &[][..]),
+        ("override", &["--tag", "archive"][..]),
+    ] {
+        let mut routes = study_release();
+        routes.extend(
+            study_release()
+                .into_iter()
+                .map(|(path, route)| (path.replace("owner/repo", "owner/fork"), route)),
+        );
+        let server = Server::start(routes);
+        let mut args = vec![
+            "get",
+            "github",
+            "--remote",
+            "reports",
+            "--version",
+            "1.2.4",
+            "--out",
+            out,
+        ];
+        args.extend_from_slice(tag);
+        let result = github(&server, root.as_std_path(), &args);
+        let requests = server.finish();
+        success(result);
+        assert!(
+            requests
+                .iter()
+                .all(|path| path.starts_with("/repos/owner/repo/")),
+            "{requests:?}"
+        );
+        assert_eq!(
+            fs::read(root.join(out).join("raw-data/data.csv")).unwrap(),
+            b"study"
+        );
+    }
+}
+
+#[test]
+fn github_bundle_unversioned_get_uses_the_current_repository() {
+    let (_temp, root) = changed_registration();
+    let file = root.join("_projr.yml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("owner/repo", "owner/new"),
+    )
+    .unwrap();
+    let mut routes = study_release();
+    routes.extend(
+        study_release()
+            .into_iter()
+            .map(|(path, route)| (path.replace("owner/repo", "owner/new"), route)),
+    );
+    let server = Server::start(routes);
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    );
+    let requests = server.finish();
+    success(result);
+    assert!(
+        requests
+            .iter()
+            .all(|path| path.starts_with("/repos/owner/new/")),
+        "{requests:?}"
+    );
+    assert_eq!(
+        fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+        b"pilot"
+    );
+}
+
+#[test]
+fn github_bundle_historical_inline_archive_does_not_inherit_the_active_prefix() {
+    let (_temp, root) = changed_registration();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    let log = root.join(".projr/BUILDLOG.md");
+    let recorded = fs::read_to_string(&log)
+        .unwrap()
+        .replace("remotes:", "build:");
+    fs::write(root.join(".projr/legacy/BUILDLOG.md"), recorded).unwrap();
+    fs::remove_file(log).unwrap();
+    assert_study_restore(&root);
+}
+
+#[test]
+fn github_bundle_json_record_blocks_registered_get_fallback() {
+    let (_temp, root) = native_record_checkout();
+    assert_json_record_refused(
+        &root,
+        Server::start(study_release()),
+        &[
+            "get",
+            "github",
+            "--remote",
+            "reports",
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+        ],
+    );
+}
+
+#[test]
+fn github_bundle_json_record_blocks_restore_fallback() {
+    let (_temp, root) = native_record_checkout();
+    assert_json_record_refused(&root, Server::start(study_release()), &["restore"]);
+    assert_json_record_refused(
+        &root,
+        Server::start(study_release()),
+        &["restore", "--destination", "github:reports"],
+    );
+}
+
+const STUDY_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn study_branch(root: &Utf8Path) -> BTreeMap<String, (u16, Vec<u8>)> {
+    let mut routes = study_release();
+    let sha = STUDY_COMMIT;
+    routes.insert(
+        "/repos/owner/repo/git/ref/heads/main".into(),
+        (
+            200,
+            format!(r#"{{"object":{{"type":"commit","sha":"{sha}"}}}}"#).into_bytes(),
+        ),
+    );
+    routes.insert(
+        format!("/repos/owner/repo/contents/_projr.yml?ref={sha}"),
+        (200, fs::read(root.join("_projr.yml")).unwrap()),
+    );
+    routes
+}
+
+#[test]
+fn github_bundle_json_record_blocks_producer_branch_fallback() {
+    let (_temp, root) = changed_registration();
+    let mut routes = study_branch(&root);
+    routes.insert(
+        format!("/repos/owner/repo/contents/.projr/builds/v1.2.4.json?ref={STUDY_COMMIT}"),
+        (200, study_record()),
+    );
+    assert_json_record_refused(
+        &root,
+        Server::start(routes),
+        &[
+            "get",
+            "github",
+            "--repo",
+            "owner/repo@main",
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+        ],
+    );
+}
+
+fn assert_branch_history_refused(version: Option<&str>) {
+    let (_temp, root) = changed_registration();
+    let mut routes = study_branch(&root);
+    let contents = |path: &str| format!("/repos/owner/repo/contents/{path}?ref={STUDY_COMMIT}");
+    if let Some(version) = version {
+        routes.insert(contents("VERSION"), (200, version.as_bytes().to_vec()));
+    }
+    routes.insert(
+        contents(".projr/builds"),
+        (200, br#"[{"type":"file","name":"v1.2.4.json"}]"#.to_vec()),
+    );
+    routes.insert(contents(".projr/builds/v1.2.4.json"), (200, study_record()));
+    assert_json_record_refused(
+        &root,
+        Server::start(routes),
+        &[
+            "get",
+            "github",
+            "--repo",
+            "owner/repo@main",
+            "--out",
+            "copy",
+        ],
+    );
+}
+
+#[test]
+fn github_bundle_branch_missing_version_checks_json_history() {
+    assert_branch_history_refused(None);
+}
+
+#[test]
+fn github_bundle_branch_development_version_checks_json_history() {
+    assert_branch_history_refused(Some("v1.2.4-1\n"));
+}
+
+#[test]
+fn github_bundle_branch_uses_active_project_only_after_complete_history_lookup() {
+    for (version, count) in [(None, 0), (Some("v1.2.4-1"), 999), (None, 1000)] {
+        let (_temp, root) = changed_registration();
+        let mut routes = study_branch(&root);
+        if let Some(version) = version {
+            routes.insert(
+                format!("/repos/owner/repo/contents/VERSION?ref={STUDY_COMMIT}"),
+                (200, version.as_bytes().to_vec()),
+            );
+        }
+        let listing = format!("/repos/owner/repo/contents/.projr/builds?ref={STUDY_COMMIT}");
+        if count > 0 {
+            let entries: Vec<_> = (0..count)
+                .map(|i| serde_json::json!({"type":"file", "name":format!("note-{i}")}))
+                .collect();
+            routes.insert(
+                listing.clone(),
+                (200, serde_json::to_vec(&entries).unwrap()),
+            );
+        }
+        let server = Server::start(routes);
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &[
+                "get",
+                "github",
+                "--repo",
+                "owner/repo@main",
+                "--out",
+                "copy",
+            ],
+        );
+        let requests = server.finish();
+        assert_eq!(requests.iter().filter(|path| *path == &listing).count(), 1);
+        if count == 1000 {
+            assert!(failure(result).contains("--version"));
+            assert!(!requests.iter().any(|path| path.contains("/releases/")));
+        } else {
+            success(result);
+            assert_eq!(
+                fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+                b"pilot"
+            );
+        }
+    }
+}
+
+fn assert_migrated_get(branch: bool, inline: bool) {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    if inline {
+        let history = fs::read_to_string(&log).unwrap();
+        fs::write(
+            &log,
+            history.replace("remotes:", "remotes: {github: {}}\nbuild:"),
+        )
+        .unwrap();
+        // Branch discovery must find the recorded title even after it was removed.
+        if branch {
+            fs::write(
+                root.join("_projr.yml"),
+                "directories: {raw-data: {path: input}}\n",
+            )
+            .unwrap();
+        }
+    }
+    let mut routes = if branch {
+        study_branch(&root)
+    } else {
+        study_release()
+    };
+    let migrated = ".projr/legacy/BUILDLOG.md";
+    let selection = if branch {
+        routes.insert(
+            format!("/repos/owner/repo/contents/{migrated}?ref={STUDY_COMMIT}"),
+            (200, fs::read(&log).unwrap()),
+        );
+        fs::remove_file(log).unwrap();
+        ["--repo", "owner/repo@main"]
+    } else {
+        fs::create_dir(root.join(".projr/legacy")).unwrap();
+        fs::rename(log, root.join(migrated)).unwrap();
+        ["--remote", "reports"]
+    };
+    let server = Server::start(routes);
+    success(github(
+        &server,
+        root.as_std_path(),
+        &[
+            "get",
+            "github",
+            selection[0],
+            selection[1],
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+        ],
+    ));
+    assert_eq!(
+        fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+        b"study"
+    );
+    assert!(
+        !server
+            .finish()
+            .iter()
+            .any(|path| path.ends_with("/assets/3"))
+    );
+}
+
+#[test]
+fn github_bundle_branch_get_reads_migrated_buildlog() {
+    assert_migrated_get(true, false);
+    assert_migrated_get(true, true);
+}
+
+#[test]
+fn github_bundle_registered_get_reads_migrated_buildlog() {
+    assert_migrated_get(false, false);
+    assert_migrated_get(false, true);
+}
+
+fn assert_study_restore(root: &Utf8Path) {
+    let server = Server::start(study_release());
+    success(github(
+        &server,
+        root.as_std_path(),
+        &["restore", "--destination", "github:reports"],
+    ));
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
+    let requests = server.finish();
+    assert!(!requests.iter().any(|path| path.ends_with("/assets/3")));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|path| path.contains("/releases/tags/"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["/repos/owner/repo/releases/tags/archive"]
+    );
+}
+
+#[test]
+fn github_bundle_restore_reads_migrated_buildlog() {
+    let (_temp, root) = changed_registration();
+    fs::create_dir(root.join(".projr/legacy")).unwrap();
+    fs::rename(
+        root.join(".projr/BUILDLOG.md"),
+        root.join(".projr/legacy/BUILDLOG.md"),
+    )
+    .unwrap();
+    assert_study_restore(&root);
+}
+
+fn assert_restore_from_logged_definition(active: &str) {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap();
+    let (definition, _) = history
+        .split_once("**Resolved archive destinations**")
+        .unwrap();
+    fs::write(log, definition).unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!("directories: {{raw-data: {{path: input}}}}\n{active}"),
+    )
+    .unwrap();
+    assert_study_restore(&root);
+}
+
+#[test]
+fn github_bundle_restore_logged_definition_beats_changed_repository_and_tag() {
+    assert_restore_from_logged_definition(
+        "remotes: {github: {reports: {repo: other/project, tag: other, prefix: pilot}}}\n",
+    );
+}
+
+#[test]
+fn github_bundle_restore_logged_definition_survives_registration_removal() {
+    assert_restore_from_logged_definition("");
+}
+
+#[test]
+fn github_bundle_registered_get_selects_prefix_by_requested_version() {
+    let (_temp, root) = changed_registration();
+    let server = Server::start(study_release());
+    for (out, version) in [("study", &["--version", "1.2.4"][..]), ("pilot", &[][..])] {
+        let mut args = vec!["get", "github", "--remote", "reports", "--out", out];
+        args.extend_from_slice(version);
+        success(github(&server, root.as_std_path(), &args));
+        assert_eq!(
+            fs::read_to_string(root.join(out).join("raw-data/data.csv")).unwrap(),
+            out
+        );
+    }
+    server.finish();
+}
+
+#[test]
+fn github_bundle_restore_rejects_zenodo_in_either_recorded_location() {
+    for field in ["prefix: study", "destination: archive"] {
+        let (_temp, root) = changed_registration();
+        let log = root.join(".projr/BUILDLOG.md");
+        let history = fs::read_to_string(&log).unwrap();
+        fs::write(
+            log,
+            history.replace(field, &format!("{field}, transport: zenodo")),
+        )
+        .unwrap();
+        let server = Server::start(study_release());
+        let result = github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports"],
+        );
+        assert!(server.finish().is_empty());
+        let error = failure(result);
+        assert!(error.contains("zenodo"), "{error}");
+    }
+}
+
+#[test]
+fn github_bundle_named_get_rejects_malformed_active_registration_before_inference() {
+    let (_temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    archive: [{prefix: study}]
+",
+    )
+    .unwrap();
+    let copy = root.join("copy/raw-data");
+    fs::create_dir_all(&copy).unwrap();
+    fs::write(copy.join("data.csv"), "study").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("pilot-projr.zip", project_bundle("pilot")),
+            (
+                "pilot-raw-data-v1.2.4.zip",
+                flat_zip(&[("data.csv", b"pilot")]),
+            ),
+        ],
+    ));
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &[
+            "get",
+            "github",
+            "--remote",
+            "archive",
+            "--out",
+            "copy",
+            "--overwrite",
+        ],
+    );
+    let requests = server.finish();
+    assert_eq!(
+        fs::read(copy.join("data.csv")).unwrap(),
+        b"study",
+        "{requests:?}"
+    );
+    assert!(requests.is_empty(), "{requests:?}");
+    failure(result);
+}
+
+#[test]
+fn github_bundle_restore_rejects_malformed_registration_before_inferring_another_project() {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap().replace(
+        "{repo: owner/repo, tag: archive, prefix: study, token: foreign}",
+        "[{prefix: study}]",
+    );
+    fs::write(log, history).unwrap();
+    let manifest = manifest_zip(&[("data.csv", "pilot")]);
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("pilot-projr.zip", flat_zip(&[("manifest.zip", &manifest)])),
+            (
+                "pilot-raw-data-v1.2.4.zip",
+                flat_zip(&[("data.csv", b"pilot")]),
+            ),
+        ],
+    ));
+    let result = github(
+        &server,
+        root.as_std_path(),
+        &["restore", "--destination", "github:reports"],
+    );
+    let requests = server.finish();
+    assert!(!root.join("input/data.csv").exists(), "{requests:?}");
+    assert!(!root.join(".projr/manifests").exists());
+    assert!(requests.is_empty(), "{requests:?}");
+    let error = failure(result);
+    assert!(error.contains("recorded"), "{error}");
+}
+
+#[test]
+fn github_bundle_restore_uses_recorded_prefix_even_after_registration_removal() {
+    for removed in [false, true] {
+        let (_temp, root) = changed_registration();
+        if removed {
+            fs::write(
+                root.join("_projr.yml"),
+                "directories: {raw-data: {path: input}}\n",
+            )
+            .unwrap();
+        }
+        let server = Server::start(study_release());
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports"],
+        ));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
+        assert!(!server.finish().iter().any(|p| p.ends_with("/assets/3")));
+    }
+}
+
+#[test]
+fn github_bundle_restore_uses_recorded_latest_payload_after_registration_changes() {
+    for (removed, layout, payload) in [
+        (true, "structure: latest", "study-raw-data.zip"),
+        (
+            false,
+            "structure: latest, path: observations, path-append-label: false",
+            "study-observations.zip",
+        ),
+    ] {
+        let (_temp, root) = changed_registration();
+        if removed {
+            fs::write(
+                root.join("_projr.yml"),
+                "directories: {raw-data: {path: input}}\n",
+            )
+            .unwrap();
+        }
+        let log = root.join(".projr/BUILDLOG.md");
+        let history = fs::read_to_string(&log)
+            .unwrap()
+            .replace("prefix: study", &format!("prefix: study, {layout}"));
+        fs::write(log, history).unwrap();
+        let server = Server::start(study_release_with_payload(payload));
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:reports"],
+        ));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
+        assert!(
+            !server
+                .finish()
+                .iter()
+                .any(|path| path.ends_with("/assets/3"))
+        );
+    }
+}
+
+#[test]
+fn github_bundle_shared_claim_stops_reads_before_any_download() {
+    for prefix in ["study-", ""] {
+        let (_temp, root) = github_project(&[("data.csv", "study")]);
+        let server = Server::start(release(
+            "archive",
+            &[
+                ("projr-manifest.lock", b"pending".to_vec()),
+                (
+                    &format!("{prefix}manifest.zip"),
+                    manifest_zip(&[("data.csv", "study")]),
+                ),
+                (
+                    &format!("{prefix}VERSION.zip"),
+                    flat_zip(&[("VERSION", b"Project: v1.2.4\n")]),
+                ),
+                (
+                    &format!("{prefix}raw-data-v1.2.4.zip"),
+                    flat_zip(&[("data.csv", b"study")]),
+                ),
+            ],
+        ));
+        let error = failure(github(
+            &server,
+            root.as_std_path(),
+            &[
+                "get",
+                "github",
+                "--repo",
+                "owner/repo",
+                "--tag",
+                "archive",
+                "--out",
+                "copy",
+            ],
+        ));
+        assert!(error.contains("projr-manifest.lock"), "{error}");
+        assert!(!server.finish().iter().any(|p| p.contains("/assets/")));
+    }
+}
+
+#[test]
+fn github_bundle_branch_does_not_reopen_a_registered_archive() {
+    let mut routes = study_release();
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    routes.insert(
+        "/repos/owner/repo/git/ref/heads/main".into(),
+        (
+            200,
+            format!(r#"{{"object":{{"type":"commit","sha":"{sha}"}}}}"#).into_bytes(),
+        ),
+    );
+    routes.insert(
+        format!("/repos/owner/repo/contents/_projr.yml?ref={sha}"),
+        (
+            200,
+            b"directories: {raw-data: {path: input}}
+remotes:
+  github:
+    reports: {tag: archive, prefix: study}
+    snapshots: {structure: cas, tag: snapshots}
+"
+            .to_vec(),
+        ),
+    );
+    routes.insert(
+        format!("/repos/owner/repo/contents/VERSION?ref={sha}"),
+        (200, b"v1.2.4\n".to_vec()),
+    );
+    let server = Server::start(routes);
+    let temp = tempfile::tempdir().unwrap();
+    success(github(
+        &server,
+        &temp.path().canonicalize().unwrap(),
+        &[
+            "get",
+            "github",
+            "--repo",
+            "owner/repo@main",
+            "--out",
+            "copy",
+        ],
+    ));
+    assert_eq!(
+        fs::read(temp.path().join("copy/raw-data/data.csv")).unwrap(),
+        b"study"
+    );
+    let requests = server.finish();
+    assert_eq!(
+        requests.iter().filter(|p| p.contains("/assets?")).count(),
+        1
+    );
+    assert!(!requests.iter().any(|p| p.ends_with("/tags/snapshots")));
+}
+
+#[test]
+fn github_bundle_named_zenodo_get_never_requests_a_release() {
+    let (_temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(
+        root.join("_projr.yml"),
+        "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    reports: {transport: zenodo, repo: zenodo/archive, tag: draft-9, prefix: study}
+",
+    )
+    .unwrap();
+    let server = Server::start(BTreeMap::new());
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    ));
+    let requests = server.finish();
+    assert!(requests.is_empty(), "{requests:?}");
+    assert!(error.contains("zenodo"), "{error}");
+}
+
+#[test]
+fn github_bundle_named_snapshot_stores_do_not_request_a_release() {
+    for structure in ["cas", "xet"] {
+        let (_temp, root) = github_project(&[("data.csv", "study")]);
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                "directories: {{raw-data: {{path: input}}}}
+remotes:
+  github:
+    reports: {{repo: owner/repo, tag: archive, prefix: study, structure: {structure}}}
+"
+            ),
+        )
+        .unwrap();
+        let server = Server::start(study_release());
+        failure(github(
+            &server,
+            root.as_std_path(),
+            &["get", "github", "--remote", "reports", "--out", "copy"],
+        ));
+        assert!(server.finish().is_empty());
+    }
+}
+
+#[test]
+fn github_bundle_duplicate_nested_version_stops_before_payload() {
+    // Rewrite both the local and central names without changing any offsets.
+    let mut version = flat_zip(&[
+        ("EARLIER", b"Project: v1.2.3\n"),
+        ("VERSION", b"Project: v1.2.4\n"),
+    ]);
+    let offsets: Vec<_> = version
+        .windows(7)
+        .enumerate()
+        .filter_map(|(i, w)| (w == b"EARLIER").then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), 2);
+    for i in offsets {
+        version[i..i + 7].copy_from_slice(b"VERSION");
+    }
+    let manifest = manifest_zip(&[("data.csv", "study")]);
+    let server = Server::start(release(
+        "archive",
+        &[
+            (
+                "projr.zip",
+                flat_zip(&[("VERSION.zip", &version), ("manifest.zip", &manifest)]),
+            ),
+            ("raw-data-v1.2.4.zip", flat_zip(&[("data.csv", b"study")])),
+        ],
+    ));
+    let temp = tempfile::tempdir().unwrap();
+    failure(github(
+        &server,
+        &temp.path().canonicalize().unwrap(),
+        &[
+            "get",
+            "github",
+            "--repo",
+            "owner/repo",
+            "--tag",
+            "archive",
+            "--out",
+            "copy",
+        ],
+    ));
+    assert!(!server.finish().iter().any(|p| p.ends_with("/assets/2")));
+}
+
+#[test]
+fn github_bundle_legacy_latest_payload_reports_reserved_name() {
+    let (_temp, root) = github_project(&[("data.csv", "study")]);
+    fs::write(root.join("_projr.yml"), "directories: {raw-data: {path: input}}
+remotes:
+  github:
+    reports: {repo: owner/repo, tag: archive, structure: latest, path: projr, path-append-label: false}
+").unwrap();
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("projr.zip", flat_zip(&[("data.csv", b"study")])),
+            ("manifest.zip", manifest_zip(&[("data.csv", "study")])),
+            (
+                "VERSION.zip",
+                flat_zip(&[("VERSION", b"Project: v1.2.4\n")]),
+            ),
+        ],
+    ));
+    let error = failure(github(
+        &server,
+        root.as_std_path(),
+        &["get", "github", "--remote", "reports", "--out", "copy"],
+    ));
+    assert!(
+        error.contains("projr.zip") && error.contains("reserved"),
+        "{error}"
+    );
+    assert!(!server.finish().iter().any(|p| p.contains("/assets/")));
+}
+
+#[test]
+fn github_metadata_uses_one_listing_and_the_selected_projects_assets() {
+    let manifest = manifest_zip(&[("data.csv", "abc")]);
+    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\nraw-data: v1.2.4\n")]);
+    let bundle = flat_zip(&[
+        ("manifest.zip", &manifest),
+        ("VERSION.zip", &version),
+        ("CHANGELOG.zip", &flat_zip(&[("CHANGELOG.md", b"Draft")])),
+        ("VERSION-history.csv", b"new"),
+        ("BUILD-history.csv", b"new"),
+    ]);
+    let data = flat_zip(&[("data.csv", b"abc")]);
+    let args = [
+        "--machine",
+        "get",
+        "github",
+        "--repo",
+        "owner/repo",
+        "--tag",
+        "archive",
+        "--out",
+        "copy",
+    ];
+    for prefix in ["", "trial-A-"] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let server = Server::start(release(
+            "archive",
+            &[
+                (&format!("{prefix}projr.zip"), bundle.clone()),
+                (&format!("{prefix}raw-data-v1.2.4.zip"), data.clone()),
+                (
+                    &format!("{prefix}manifest.zip"),
+                    manifest_zip(&[("data.csv", "old")]),
+                ),
+                (&format!("{prefix}VERSION.zip"), vec![]),
+            ],
+        ));
+        let value = success(github(&server, &root, &args));
+        assert_eq!(value["result"]["get"]["version"], "v1.2.4");
+        assert_eq!(
+            fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
+            b"abc"
+        );
+        let requests = server.finish();
+        assert_eq!(
+            requests.iter().filter(|p| p.contains("/assets?")).count(),
+            1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter_map(|p| p.split_once("/assets/").map(|(_, id)| id))
+                .collect::<Vec<_>>(),
+            ["1", "2"]
+        );
+    }
+
+    let (_temporary, root) = github_project(&[("data.csv", "abc")]);
+    let server = Server::start(release(
+        "archive",
+        &[
+            ("trial-A-projr.zip", bundle),
+            ("trial-A-raw-data-v1.2.4.zip", data),
+            ("other-manifest.zip", vec![]),
+        ],
+    ));
+    let error = failure(github(&server, root.as_std_path(), &args[1..]));
+    assert!(error.contains("several projects"), "{error}");
+    for transport in ["", ", transport: github", ", transport: null"] {
+        let (_temporary, root) = github_project(&[("data.csv", "abc")]);
+        fs::write(
+            root.join("_projr.yml"),
+            format!(
+                "directories: {{raw-data: {{path: input}}}}
+remotes:
+  github:
+    archive: {{repo: owner/repo, prefix: trial-A{transport}}}
+"
+            ),
+        )
+        .unwrap();
+        success(github(
+            &server,
+            root.as_std_path(),
+            &[
+                "--machine",
+                "get",
+                "github",
+                "--remote",
+                "archive",
+                "--out",
+                "registered",
+            ],
+        ));
+        assert_eq!(
+            fs::read(root.join("registered/raw-data/data.csv")).unwrap(),
+            b"abc"
+        );
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["--machine", "restore", "--destination", "github:archive"],
+        ));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"abc");
+    }
+    assert!(!server.finish().iter().any(|p| p.ends_with("/assets/3")));
+}
+
+#[test]
+fn github_incomplete_or_invalid_bundles_never_use_superseded_metadata() {
+    let manifest = manifest_zip(&[("data.csv", "abc")]);
+    let version = flat_zip(&[("VERSION", b"Project: v1.2.4\n")]);
+    for bundle in [
+        vec![],
+        flat_zip(&[("manifest.zip", &manifest)]),
+        flat_zip(&[("VERSION.zip", &version)]),
+        flat_zip(&[
+            ("VERSION.zip", &version),
+            ("manifest.zip", &manifest),
+            ("extra", b"?"),
+        ]),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let server = Server::start(release(
+            "archive",
+            &[
+                ("projr.zip", bundle),
+                ("manifest.zip", manifest.clone()),
+                ("VERSION.zip", version.clone()),
+                ("raw-data-v1.2.4.zip", flat_zip(&[("data.csv", b"abc")])),
+            ],
+        ));
+        failure(github(
+            &server,
+            &root,
+            &[
+                "get",
+                "github",
+                "--repo",
+                "owner/repo",
+                "--tag",
+                "archive",
+                "--out",
+                "copy",
+            ],
+        ));
+        assert!(!root.join("copy/raw-data").exists());
+        assert!(
+            server
+                .finish()
+                .iter()
+                .filter(|p| p.contains("/assets/"))
+                .all(|p| p.ends_with("/1"))
+        );
+    }
+}
+
 #[test]
 fn get_github_reads_a_tag_and_a_branch_without_a_local_project() {
     let wanted = [("data.csv", "abc"), ("sub/notes.txt", "nested")];
