@@ -78,7 +78,8 @@ pub struct ProjConfig {
     pub parameters: serde_yaml::Value,
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// projr `profile` key (default and local files only); validated when read.
+    /// Only base and local files select projr profiles. Named files may set
+    /// `profile.quarto`. Each layer is validated when read.
     #[serde(default)]
     pub profile: Option<Value>,
     /// projr named pipelines, in YAML key order.
@@ -673,26 +674,52 @@ fn deserialize_explicit_bool<'de, D: serde::Deserializer<'de>>(
 
 /// Defines auto-generated ignore rules applied to tracked directories.
 ///
-/// Can either be a single string rule or a list of multiple target platforms
-/// (e.g. `["git", "rbuild"]`).
-///
-/// # Errors
-///
-/// Standard fallback occurs dynamically if untagged keys don't match list or string.
+/// Scalar `true` and `ignore` select both targets. Scalar `false`, `no-ignore`
+/// and `manual` select neither. Lists contain only legacy target names, checked
+/// when the project configuration is validated.
 ///
 /// ```rust
 /// use proj::yml::IgnoreConfig;
-/// let config1 = IgnoreConfig::Single("all".to_string());
-/// let config2 = IgnoreConfig::Multiple(vec!["git".to_string(), "rbuild".to_string()]);
+/// assert_eq!(serde_json::from_str::<IgnoreConfig>("false").unwrap(),
+///            IgnoreConfig::Multiple(vec![]));
 /// ```
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
-#[serde(untagged)]
+#[serde(untagged, from = "IgnoreValue")]
 pub enum IgnoreConfig {
-    /// Omitted policy; ordinary resources ignore all, script sources use generated-only Git rules.
-    #[serde(skip_deserializing)]
+    /// Use the directory's default policy, including generated-only Git rules for scripts.
     Unspecified,
+    /// One legacy target name.
     Single(String),
+    /// Legacy target names, or an empty list to suppress automatic directory rules.
     Multiple(Vec<String>),
+}
+
+/// Accepted directory policy shapes before resolving scalar aliases.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IgnoreValue {
+    Flag(bool),
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<IgnoreValue> for IgnoreConfig {
+    fn from(value: IgnoreValue) -> Self {
+        let enabled = match value {
+            IgnoreValue::Flag(flag) => flag,
+            IgnoreValue::One(name) => match name.as_str() {
+                "ignore" => true,
+                "no-ignore" | "manual" => false,
+                _ => return Self::Single(name),
+            },
+            IgnoreValue::List(names) => return Self::Multiple(names),
+        };
+        if enabled {
+            Self::Single("all".into())
+        } else {
+            Self::Multiple(Vec::new())
+        }
+    }
 }
 
 pub(crate) fn validate_clear_output(value: Option<&str>) -> anyhow::Result<()> {
@@ -713,7 +740,9 @@ pub(crate) fn validate_ignore(value: &IgnoreConfig) -> anyhow::Result<()> {
             .iter()
             .any(|allowed| value.eq_ignore_ascii_case(allowed))
     }) {
-        anyhow::bail!("Directory ignore values must be all, git, or rbuild; use [] for no ignores");
+        anyhow::bail!(
+            "Directory ignore accepts true, false, ignore, no-ignore, manual, or targets all, git, rbuild. Lists accept only targets or []"
+        );
     }
     Ok(())
 }
@@ -1281,7 +1310,8 @@ pub(crate) fn read_configuration_file(path: &Utf8Path) -> anyhow::Result<Value> 
 /// An explicit list supplies the exact layers, including any always profiles.
 /// With no list, resolve the current selection. Local overrides win over profiles and
 /// earlier-listed profiles win over later profiles, and profiles win over the base.
-/// Named profile files cannot set the `profile` key. Reading never modifies project files.
+/// Named files may set `profile.quarto`. Only base and local files may select
+/// projr profiles. Reading never modifies project files.
 pub fn get_combined_yml(
     explicit_profile: Option<&str>,
     base_dir: &Utf8Path,
@@ -1341,8 +1371,10 @@ fn load_layers(
         if let Some(path) = crate::profile::existing_config(base_dir, &profile)? {
             let layer = read_configuration_file(&path)?;
             anyhow::ensure!(
-                layer.get("profile").is_none(),
-                "The profile key is read only from the default and local files, not from {}.",
+                layer.get("profile").is_none_or(|key| key
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("quarto"))),
+                "Only the default and local files can select projr profiles. Use profile.quarto in {}.",
                 path.file_name().unwrap_or_default()
             );
             layers.push(layer.clone());
@@ -1356,6 +1388,23 @@ fn load_layers(
     }
     layers.reverse();
     Ok((base_val, layers))
+}
+
+/// Read Quarto settings independently of projr selection, in active layer order.
+/// A null inherits, while an explicit empty list clears lower-priority settings.
+pub(crate) fn configured_quarto_profiles(
+    root: &Utf8Path,
+    active: &str,
+) -> anyhow::Result<Vec<String>> {
+    let (_, layers) = load_layers(Some(active), root)?;
+    for layer in layers {
+        if let Some(key) = layer.get("profile")
+            && key.get("quarto").is_some_and(|value| !value.is_null())
+        {
+            return Ok(crate::profile::parse_profile_key(key)?.quarto);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Returns the selected merged configuration without creating files or directories.

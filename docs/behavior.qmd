@@ -222,8 +222,11 @@ R Markdown runtime and document-rendering hooks fail before controlled writes.
 Project-render validation remains conservative fresh-tree validation, not a complete
 renderer output manifest. Unsupported layout rejection does not assert renderer parity.
 
-`clear_output` accepts only `pre`, `post`, or `never`; directory `ignore` accepts
-`all`, `git`, `rbuild` (case-insensitive), or an empty list. Invalid values fail
+`clear_output` accepts only `pre`, `post`, or `never`. Directory `ignore` accepts
+`all`, `git`, `rbuild` (case-insensitive) or a list of these names, including
+`[]`. In development source, scalar `true` and `ignore` mean `all`. Scalar
+`false`, `no-ignore` and `manual` mean `[]`. These aliases apply to active
+declarations and leave omitted defaults unchanged. Invalid values fail
 before analysis, ignore synchronization or cleanup, including direct cleanup APIs.
 
 
@@ -318,15 +321,27 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named profile files cannot set `profile`. QUARTO_PROFILE no longer selects
-projr profiles, though it (or `profile.quarto`) selects `_environment-<profile>`
-files before the projr profiles, as in projr. When projcli loads `_environment`,
+Named layers can set only `quarto` under `profile`. They cannot select
+projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+the first non-null field in local, active profiles (including always layers)
+and base order. An empty list clears it. Replay uses the recorded active
+order for the checkout. Projcli reads `_environment.local` before selecting
+environment files once. Inherited values take priority, except that a file
+can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
+variable unchanged, including when it is absent. A nonempty comma-separated
+`QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
+overrides YAML and reaches Quarto unchanged
+but selects no Quarto environment files.
+Quarto names (including `local` and `default`) select `_environment-<profile>`
+files before the projr names and never select projr layers. A profile file
+or the final `_environment` may fill an unset or empty `QUARTO_PROFILE` for
+rendering without reselecting files. When projcli loads `_environment`,
 `_environment-<profile>` or `_environment.local`, it ignores API
 destinations or approval locations (`GITHUB_API_URL`, `PROJR_ZENODO_API`,
 `HF_ENDPOINT`, `R_USER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PROJR_RUN_CONFIG`,
 `PROJR_MAX_DOWNLOAD_SIZE`, `PROJR_UV_VERSION`, `PROJR_BUILD_*`), as in projr
 0.16.0; Quarto's own loading of these files for the code it renders is unchanged. The key's `quarto` entry is frozen into the run context when
-QUARTO_PROFILE is unset and passed to every Quarto command (not to scripts or hooks),
+QUARTO_PROFILE is unset or empty and passed to every Quarto command (not to scripts or hooks),
 with `--output-dir` for project renders whenever a Quarto profile applies.
 The private per-run PROJ_RUN_CONTEXT snapshot carries only root, effective profiles,
 validated final directory mappings, active version and mode. Child path/version
