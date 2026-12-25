@@ -419,9 +419,6 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
         .destination
         .as_deref()
         .is_some_and(|s| s.starts_with("local:"));
-    if needs_payload && !local {
-        crate::get::reject_local_json_record(root, &version)?;
-    }
     if needs_payload || (local && todo.contains(&true)) {
         let wanted: Vec<&str> = (0..labels.len())
             .filter(|i| release[*i])
@@ -444,7 +441,13 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
             && wanted
                 .iter()
                 .all(|label| origins.iter().any(|origin| origin_label(origin) == *label));
-        match remote_source(root, &raw, &version, request, &transfer) {
+        let resolve_archive = || {
+            if !local {
+                crate::get::reject_local_json_record(root, &version)?;
+            }
+            remote_source(root, &raw, &version, request, &transfer)
+        };
+        match resolve_archive() {
             Ok(Some(source)) => {
                 if let crate::get::Kind::Local { base, .. } = &source.kind {
                     crate::get::check_destinations(Some(root), &paths, std::slice::from_ref(base))?;

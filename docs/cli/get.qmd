@@ -207,6 +207,8 @@ If the selected version has a projr JSON build record such as
 `.projr/builds/v1.2.4.json`, a versioned registered get, producer branch
 lookup or restore needing GitHub data stops before reading the Release.
 This prevents a changed registration from selecting another project.
+Without `--destination`, restore can still use recorded Zenodo origins
+when they cover every required download. It then skips GitHub entirely.
 Without `--version`, branch discovery first checks `.projr/builds` at the
 selected commit. A versioned JSON record stops discovery even when VERSION
 is missing or under development. If the listing reaches GitHub’s 1,000-entry

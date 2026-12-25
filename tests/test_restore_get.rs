@@ -1215,6 +1215,7 @@ fn github_bundle_json_record_blocks_registered_get_fallback() {
 #[test]
 fn github_bundle_json_record_blocks_restore_fallback() {
     let (_temp, root) = native_record_checkout();
+    assert_json_record_refused(&root, Server::start(study_release()), &["restore"]);
     assert_json_record_refused(
         &root,
         Server::start(study_release()),

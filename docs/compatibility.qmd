@@ -147,6 +147,16 @@ claim one.
   49 tests passed. Corrections and the added missing, 999 and 1,000 entry
   listing controls await CI. All fixtures use loopback HTTP.
 
+- **Ponytail integration review (full).** Combined CI at `1391ae5` (tree `b2f030f`) failed
+  `restore_uses_native_json_origin_with_only_the_active_named_credential`
+  in `tests/test_source_zenodo.rs`. The GitHub history check ran before
+  restore could use the recorded Zenodo origins. Apply the check during
+  archive resolution so the existing fallback handles complete coverage
+  without a GitHub request. Explicit GitHub selection and incomplete coverage
+  still fail. Extended `github_bundle_json_record_blocks_restore_fallback`
+  to check implicit selection without origins. The JSON origin reader is
+  separate work. Both cases await CI on the corrected combined tree.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
