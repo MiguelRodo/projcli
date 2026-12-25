@@ -5585,8 +5585,16 @@ projects use projcli yet, so projcli's own earlier forms are not migrated.
   `test_config_layout` checks the context, final variable and marker together.
   `test_environment_inputs` checks invalid path rejection. Projcli keeps its
   narrower ASCII letter, digit, underscore and hyphen rule for these names.
-- **Unverified.** The earlier CLI failed all twelve root and nested fixture
-  comparisons before analysis. `test_config_layout` covers priority, clearing,
+- **Ponytail review, round 2.** The earlier CLI failed all twelve root and
+  nested comparisons before analysis. At `075a17d` the CLI passed all twelve
+  and five environment checks. A separate probe
+  loaded draft values for a space in `QUARTO_PROFILE`, and an inherited test
+  marker masked the selected file. Clear that marker in the fixture.
+  Follow projr's raw nonempty check for both [file selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/env.R#L103-L109)
+  and [rendering](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-engines.R#L42-L53).
+  `test_config_layout` and the fake renderer in `test_engine_order`
+  distinguish an empty value from a single space.
+- **Unverified after round 2.** `test_config_layout` covers priority, clearing,
   inherited overrides and invalid named selections. `test_real_git_publication`
   checks the same Quarto names during a build and Git replay. Post-change
   runtime and platform verification pending.

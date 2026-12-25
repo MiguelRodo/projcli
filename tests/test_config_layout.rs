@@ -18,7 +18,8 @@ fn proj(root: &Path, args: &[&str], projr_profile: Option<&str>) -> std::process
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
         .env_remove("PROJR_PROFILE")
-        .env_remove("QUARTO_PROFILE");
+        .env_remove("QUARTO_PROFILE")
+        .env_remove("TEST_NAMED_ENGINE");
     if let Some(profile) = projr_profile {
         command.env("PROJR_PROFILE", profile);
     }
@@ -277,6 +278,8 @@ Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
     for (yaml, inherited, file, expected) in [
         ("[print, web]", None, None, "print,web/-/print"),
         ("[print, web]", Some("native"), None, "/native/native"),
+        ("draft", Some(""), None, "draft//draft"),
+        ("draft", Some(" "), None, "/ /named"),
         (
             "draft",
             None,
@@ -317,6 +320,7 @@ Path('seen').write_text('/'.join([','.join(context['quarto_profiles']),
         for name in [
             "print",
             "native",
+            "named",
             "draft",
             "publication",
             "local",
