@@ -370,6 +370,23 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
         delivery
     }
 
+    /// Leave an empty archive writable for preflight, then deny the post-push send.
+    #[cfg(unix)]
+    fn build_with_read_only_delivery(&self, content: &str) -> (PathBuf, Output) {
+        let script = self.root.join("analysis.py");
+        let analysis = fs::read_to_string(&script).unwrap();
+        fs::write(
+            &script,
+            analysis + "\n(Path(__file__).resolve().parents[1] / 'delivery').chmod(0o555)\n",
+        )
+        .unwrap();
+        let delivery = self.with_local_content(content);
+        let permissions = fs::metadata(&delivery).unwrap().permissions();
+        let result = self.build(false);
+        fs::set_permissions(&delivery, permissions).unwrap();
+        (delivery, result)
+    }
+
     /// Runs `proj publish retry`.
     fn retry(&self) -> Output {
         self.command(env!("CARGO_BIN_EXE_proj"))
@@ -3349,11 +3366,14 @@ fn rejected_push_sends_nothing_and_blocks_the_next_build_until_resolved() {
 }
 
 /// Push a build to the bare upstream but block the local send under a foreign claim.
-fn pending_latest(earlier: Option<(&str, Option<&str>)>) -> (Fixture, PathBuf) {
+fn pending_local(
+    structure: &str,
+    earlier: Option<(&str, &str, Option<&str>)>,
+) -> (Fixture, PathBuf) {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("VERSION"), "v1.2.3\n").unwrap();
-    let delivery = fixture.with_local_content("[output]\n      structure: latest");
-    if let Some((strategy, advertisement)) = earlier {
+    let delivery = fixture.with_local_content(&format!("[output]\n      structure: {structure}"));
+    if let Some((earlier_structure, strategy, advertisement)) = earlier {
         let completed = delivery.with_file_name("completed");
         if let Some(advertisement) = advertisement {
             fs::create_dir_all(completed.join("output")).unwrap();
@@ -3370,16 +3390,16 @@ fn pending_latest(earlier: Option<(&str, Option<&str>)>) -> (Fixture, PathBuf) {
             .unwrap()
             .replace("dest: [delivery]", "dest: [completed, delivery]");
         fs::write(path, config + &format!(
-            "    completed:\n      path: {}\n      structure: latest\n      content: [output]\n      send: {{inspect: file, strategy: {strategy}}}\n",
+            "    completed:\n      path: {}\n      structure: {earlier_structure}\n      content: [output]\n      send: {{inspect: file, strategy: {strategy}}}\n",
             serde_json::to_string(completed.to_str().unwrap()).unwrap()
         )).unwrap();
         fixture.git(&["commit", "-am", "add an earlier send"]);
     }
-    block_latest_send(&fixture, &delivery, "Project: v1.2.3\n");
+    block_local_send(&fixture, &delivery, "Project: v1.2.3\n");
     (fixture, delivery)
 }
 
-fn block_latest_send(fixture: &Fixture, delivery: &Path, version: &str) {
+fn block_local_send(fixture: &Fixture, delivery: &Path, version: &str) {
     fs::write(delivery.join("VERSION"), version).unwrap();
     fs::create_dir(delivery.join(".projr")).unwrap();
     let claim = delivery.join(".projr/build.lock");
@@ -3488,7 +3508,26 @@ fn retry_latest_keeps_the_pre_analysis_history_when_a_writer_intervenes_before_p
 
 #[test]
 fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
-    let (first, delivery) = pending_latest(None);
+    assert_stale_retry_refused("latest", "output/results.csv");
+}
+
+#[test]
+fn retry_archive_preserves_a_newer_publication_from_another_checkout() {
+    assert_stale_retry_refused("archive", "output/v1.2.5/results.csv");
+}
+
+fn publication_bytes(base: &Path, result: &str) -> [Vec<u8>; 4] {
+    [
+        result,
+        "VERSION",
+        "VERSION-history.csv",
+        "BUILD-history.csv",
+    ]
+    .map(|name| fs::read(base.join(name)).unwrap())
+}
+
+fn assert_stale_retry_refused(structure: &str, result: &str) {
+    let (first, delivery) = pending_local(structure, None);
     let pending = first.pending_publication();
     let temporary = tempfile::tempdir().unwrap();
     let second = Fixture {
@@ -3521,15 +3560,7 @@ fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let published = || {
-        [
-            "output/results.csv",
-            "VERSION",
-            "VERSION-history.csv",
-            "BUILD-history.csv",
-        ]
-        .map(|name| fs::read(delivery.join(name)).unwrap())
-    };
+    let published = || publication_bytes(&delivery, result);
     let newer = published();
     assert_eq!(newer[0], b"result\n99\n");
     assert!(String::from_utf8_lossy(&newer[1]).contains("Project: v1.2.5"));
@@ -3540,6 +3571,7 @@ fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
         "stale retry replaced the latest data"
     );
     assert_eq!(published(), newer);
+    assert!(!delivery.join("output/v1.2.4").exists());
     assert!(!retry.status.success());
     let diagnostic = String::from_utf8_lossy(&retry.stderr);
     assert!(diagnostic.contains("history changed"), "{diagnostic}");
@@ -3547,8 +3579,141 @@ fn retry_latest_preserves_a_newer_publication_from_another_checkout() {
 }
 
 #[test]
+fn retry_archive_skips_a_completed_archive_before_a_pending_latest_send() {
+    let (fixture, delivery) = pending_local("latest", Some(("archive", "sync-diff", None)));
+    let completed = delivery.with_file_name("completed");
+    let archive = || publication_bytes(&completed, "output/v1.2.4/results.csv");
+    let before = archive();
+    let pending = fixture.pending_publication();
+    let id = pending["id"].as_str().unwrap();
+    assert_eq!(before[0], b"result\n84\n");
+    assert!(String::from_utf8_lossy(&before[3]).contains(id));
+    assert!(!delivery.join("output").exists());
+
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(archive(), before);
+    assert_eq!(
+        fs::read(delivery.join("output/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    assert!(
+        fs::read_to_string(delivery.join("BUILD-history.csv"))
+            .unwrap()
+            .contains(id)
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
+fn retry_archive_refuses_a_missing_or_inconsistent_destination_group() {
+    let (fixture, delivery) = pending_local("archive", None);
+    let file = fixture.pending_file();
+    let frozen = file
+        .parent()
+        .unwrap()
+        .join("files/labels/output/results.csv");
+    let mut receipt = fixture.pending_publication();
+    let group = receipt["destinations"][0].clone();
+    assert_eq!(group["provider"], "ordinary_local");
+    assert_eq!(group["targets"], 1);
+    let mut wrong_count = group.clone();
+    wrong_count["targets"] = 2.into();
+    let mut wrong_provider = group.clone();
+    wrong_provider["provider"] = "github_release".into();
+    for groups in [
+        vec![],
+        vec![wrong_count],
+        vec![wrong_provider],
+        vec![group.clone(), group],
+    ] {
+        receipt["destinations"] = groups.into();
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        if receipt["destinations"].as_array().unwrap().is_empty() {
+            let next = fixture.build(false);
+            let diagnostic = String::from_utf8_lossy(&next.stderr);
+            assert!(!next.status.success());
+            assert!(
+                diagnostic.contains("Invalid pending receipt"),
+                "{diagnostic}"
+            );
+        }
+        let refused = fixture.retry();
+        assert!(
+            !refused.status.success(),
+            "accepted {}",
+            receipt["destinations"]
+        );
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        assert_eq!(fs::read(&frozen).unwrap(), b"result\n84\n");
+        assert!(!delivery.join("output").exists());
+        assert!(!delivery.join("BUILD-history.csv").exists());
+        assert!(!delivery.join("VERSION-history.csv").exists());
+        assert_eq!(
+            fs::read(delivery.join("VERSION")).unwrap(),
+            b"Project: v1.2.3\n"
+        );
+    }
+}
+
+#[test]
+fn retry_archive_requires_original_history_even_if_the_tables_are_absent() {
+    let (fixture, delivery) = pending_local("archive", None);
+    let pending = fixture.pending_publication();
+    let mut legacy = pending.clone();
+    // The receipt keeps the original latest-only wire key for both layouts.
+    assert_eq!(legacy["retry"]["latest"].as_array().unwrap().len(), 1);
+    legacy["retry"].as_object_mut().unwrap().remove("latest");
+    let file = fixture.pending_file();
+    fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let refused = fixture.retry();
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        diagnostic.contains("Missing or unexpected original local publication history"),
+        "{diagnostic}"
+    );
+    assert_eq!(fixture.pending_publication(), legacy);
+    assert!(!delivery.join("output").exists());
+    assert!(!delivery.join("BUILD-history.csv").exists());
+    assert!(!delivery.join("VERSION-history.csv").exists());
+    assert_eq!(
+        fs::read(delivery.join("VERSION")).unwrap(),
+        b"Project: v1.2.3\n"
+    );
+
+    fs::write(file, serde_json::to_vec(&pending).unwrap()).unwrap();
+    // A writer can leave an empty variant before publishing any history.
+    let empty = delivery.join("output/v1.2.4-empty");
+    fs::create_dir_all(&empty).unwrap();
+    let refused = fixture.retry();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("files changed since preflight"));
+    assert_eq!(fixture.pending_publication(), pending);
+    assert!(!delivery.join("output/v1.2.4").exists());
+    fs::remove_dir(empty).unwrap();
+
+    let retry = fixture.retry();
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(
+        fs::read(delivery.join("output/v1.2.4/results.csv")).unwrap(),
+        b"result\n84\n"
+    );
+    assert!(!fixture.root.join(".projr/pending-publications").exists());
+}
+
+#[test]
 fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
-    let (fixture, delivery) = pending_latest(Some(("sync-diff", None)));
+    let (fixture, delivery) = pending_local("latest", Some(("latest", "sync-diff", None)));
     let pending = fixture.pending_publication();
     let completed = delivery.with_file_name("completed");
     let history = completed.join("BUILD-history.csv");
@@ -3660,7 +3825,10 @@ fn retry_latest_skips_a_completed_destination_and_sends_only_the_pending_one() {
 
 #[test]
 fn retry_latest_does_not_certify_new_data_as_an_older_version_after_interruption() {
-    let (fixture, delivery) = pending_latest(Some(("sync-diff", Some("output: v1.2.3\n"))));
+    let (fixture, delivery) = pending_local(
+        "latest",
+        Some(("latest", "sync-diff", Some("output: v1.2.3\n"))),
+    );
     let pending = fixture.pending_publication();
     let first = delivery.with_file_name("completed");
     let version = first.join("VERSION");
@@ -3714,7 +3882,7 @@ fn retry_latest_checks_pending_files_and_keeps_unchanged_and_empty_versions() {
     fs::write(&file, b"result\n84\n").unwrap();
     fs::write(delivery.join("output/previous.csv"), b"previous\n21\n").unwrap();
     let version = "Project: v1.2.3\noutput: v1.2.3\nraw: v1.2.3\n";
-    block_latest_send(&fixture, &delivery, version);
+    block_local_send(&fixture, &delivery, version);
     let pending = fixture.pending_publication();
 
     // A different writer can replace files without reaching the first CSV write.
@@ -3755,7 +3923,7 @@ fn retry_latest_accepts_reused_starred_and_unadvertised_directory_versions() {
         ("upload-all", "output: v1.2.3\n", Some("output: v1.2.4*")),
         ("upload-missing", "", None),
     ] {
-        let (fixture, delivery) = pending_latest(Some((strategy, Some(before))));
+        let (fixture, delivery) = pending_local("latest", Some(("latest", strategy, Some(before))));
         let completed = delivery.with_file_name("completed");
         let version = completed.join("VERSION");
         let summary = fs::read_to_string(&version).unwrap();
@@ -3779,7 +3947,7 @@ fn retry_latest_accepts_reused_starred_and_unadvertised_directory_versions() {
 
 #[test]
 fn retry_latest_requires_original_history_even_if_the_tables_are_absent() {
-    let (fixture, delivery) = pending_latest(None);
+    let (fixture, delivery) = pending_local("latest", None);
     let pending = fixture.pending_publication();
     let version = delivery.join("VERSION");
     fs::write(&version, "Project: v1.2.5\n").unwrap();
@@ -3802,12 +3970,8 @@ fn retry_latest_requires_original_history_even_if_the_tables_are_absent() {
 #[cfg(unix)]
 #[test]
 fn a_send_failing_after_the_push_keeps_the_pushed_commit_and_the_receipt() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
-    let delivery = fixture.with_local_destination();
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
-    let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    let (delivery, result) = fixture.build_with_read_only_delivery("[output]");
     assert!(!result.status.success());
     let diagnostic = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -4124,12 +4288,8 @@ fn a_committed_build_publishes_the_code_archive_without_recording_it_in_the_proj
 #[cfg(unix)]
 #[test]
 fn a_retry_resends_the_frozen_code_archive() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(true);
-    let delivery = fixture.with_local_content("[output, code]");
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o555)).unwrap();
-    let result = fixture.build(false);
-    fs::set_permissions(&delivery, fs::Permissions::from_mode(0o755)).unwrap();
+    let (delivery, result) = fixture.build_with_read_only_delivery("[output, code]");
     assert!(!result.status.success());
     let build = fixture.text(&["rev-parse", "HEAD"]);
     let expected = code_archive(&fixture, &build);
@@ -4353,16 +4513,7 @@ fn pending_text_build(fixture: &Fixture) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     let delivery = fixture.with_local_destination();
-    let lock = delivery.join(".projr/build.lock");
-    fs::create_dir_all(lock.parent().unwrap()).unwrap();
-    fs::write(&lock, "busy").unwrap();
-    let build = fixture.build(false);
-    fs::remove_file(lock).unwrap();
-    let error = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        !build.status.success() && error.contains("publication is pending"),
-        "{error}"
-    );
+    block_local_send(fixture, &delivery, "Project: v1.2.3\n");
     let saved = fixture
         .root
         .join(".projr/pending-publications")
