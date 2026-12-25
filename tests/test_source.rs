@@ -1445,3 +1445,148 @@ fn source_rejects_invalid_producer_names_before_build_hooks() {
         assert!(!root.join(".projr/source/raw-data.json").exists());
     }
 }
+
+#[test]
+fn download_missing_preserves_an_edited_file_with_different_case() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let store = base.join("store");
+    let payload = store.join("raw-data/v1.2.4");
+    fs::create_dir_all(&payload).unwrap();
+    fs::write(payload.join("data.csv"), b"remote").unwrap();
+    fs::write(store.join("VERSION"), "Project: v1.2.4\nraw-data: v1.2.4\n").unwrap();
+    let row = proj::manifest::ManifestRow {
+        label: "raw-data".into(),
+        r#fn: "data.csv".into(),
+        version: "v1.2.4".into(),
+        hash: format!("sha256:{}", proj::manifest_store::sha256_hex(b"remote")),
+    };
+    let manifests = Utf8Path::from_path(&store).unwrap().join("manifests");
+    proj::manifest_store::write(&manifests, &[row], None, false).unwrap();
+    let root = consumer(&base, &store, "  source: arch\n");
+    let input = root.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("Data.csv"), b"edited").unwrap();
+    let alias = input.join("data.csv").exists();
+    let output = proj(
+        &root,
+        &[
+            "source",
+            "--version",
+            "1.2.4",
+            "--cue",
+            "always",
+            "--strategy",
+            "download-missing",
+            "--conflict",
+            "error",
+        ],
+    );
+    assert_eq!(fs::read(input.join("Data.csv")).unwrap(), b"edited");
+    if alias {
+        let error = failure(output);
+        assert!(
+            error.contains("Ambiguous native filesystem alias"),
+            "{error}"
+        );
+        assert!(!root.join(".projr/source/raw-data.json").exists());
+    } else {
+        success(output);
+        assert_eq!(fs::read(input.join("data.csv")).unwrap(), b"remote");
+    }
+}
+
+// projr records a remote selection digest or the receiver's requested names.
+fn check_tagged_archive_pin(selection: serde_json::Value, receiver: serde_json::Value) {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (producer, store) = producer(&base, &["data"]);
+    let root = consumer(&base, &store, "");
+    let full = selection.is_null() && receiver.is_null();
+    let input = root.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("data.csv"), b"data").unwrap();
+    let mut previous = serde_json::json!({
+        "label": "raw-data",
+        "from": "raw-data",
+        "remote": "local:arch",
+        "version": "v1.2.4",
+        "selection": selection,
+        "receiver": receiver,
+        "files": {"data.csv": format!("sha256:{}", proj::manifest_store::sha256_hex(b"data"))}
+    });
+    if full {
+        fs::create_dir(input.join("sub")).unwrap();
+        fs::write(input.join("sub/notes.txt"), b"nested").unwrap();
+        previous["files"]["sub/notes.txt"] =
+            format!("sha256:{}", proj::manifest_store::sha256_hex(b"nested")).into();
+        fs::rename(store, base.join("offline")).unwrap();
+    }
+    fs::create_dir_all(root.join(".projr/source")).unwrap();
+    fs::write(
+        root.join(".projr/source/raw-data.json"),
+        serde_json::to_vec(&previous).unwrap(),
+    )
+    .unwrap();
+
+    let value = success(proj(
+        &root,
+        &[
+            "--machine",
+            "source",
+            "--remote",
+            "arch",
+            "--version",
+            "1.2.4",
+        ],
+    ));
+    assert_eq!(
+        value["result"]["source"]["labels"][0]["status"],
+        if full { "pinned" } else { "update" }
+    );
+    assert_eq!(files(&input), files(&producer.join("input")));
+    if full {
+        assert_eq!(record(&root), previous);
+    } else {
+        assert!(record(&root)["files"]["sub/notes.txt"].is_string());
+    }
+}
+
+#[test]
+fn tagged_archive_selection_cannot_pin_the_whole_label() {
+    check_tagged_archive_pin("a".repeat(32).into(), serde_json::Value::Null);
+}
+
+#[test]
+fn tagged_archive_receiver_cannot_pin_the_whole_label() {
+    check_tagged_archive_pin(serde_json::Value::Null, serde_json::json!(["data.csv"]));
+}
+
+#[test]
+fn full_tagged_archive_pin_works_offline() {
+    check_tagged_archive_pin(serde_json::Value::Null, serde_json::Value::Null);
+}
+
+#[test]
+fn a_previous_tagged_record_distinguishes_local_edits_after_a_digest_change() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let (_, store) = producer(&base, &["old", "new"]);
+    let root = consumer(&base, &store, "  source: arch\n");
+    success(proj(&root, &["source", "--version", "1.2.4"]));
+    let mut previous = record(&root);
+    previous["files"]["data.csv"] =
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"old")).into();
+    let path = root.join(".projr/source/raw-data.json");
+    fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let local = root.join("input/data.csv");
+    let args = ["source", "--version", "1.2.5", "--conflict", "error"];
+    fs::write(&local, "edited").unwrap();
+    let error = failure(proj(&root, &args));
+    assert!(error.contains("local changes"), "{error}");
+    assert_eq!(fs::read(&local).unwrap(), b"edited");
+    assert_eq!(record(&root), previous);
+    fs::write(&local, "old").unwrap();
+    success(proj(&root, &args));
+    assert_eq!(fs::read(&local).unwrap(), b"new");
+}
