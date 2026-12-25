@@ -422,3 +422,26 @@ fn exact_restore_uses_recorded_local_layout_and_label_setting() {
         );
     }
 }
+
+#[test]
+fn restore_accepts_a_recorded_local_title_removed_from_current_configuration() {
+    let temp = project();
+    let root = temp.path();
+    record(root, "v1.10.0");
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:\n  raw-data: {path: input}\n",
+    )
+    .unwrap();
+    let unknown = run(
+        root,
+        &["restore", "--destination", "local:unknown", "--clear"],
+    );
+    assert!(!unknown.status.success());
+    let error = String::from_utf8_lossy(&unknown.stderr);
+    assert!(error.contains("Unknown local remote: unknown"), "{error}");
+    assert!(!root.join("input").exists());
+    assert!(!root.join("VERSION").exists());
+
+    installed(restore(root, &[]), &root.join("input/file.txt"), "v1.10.0");
+}
