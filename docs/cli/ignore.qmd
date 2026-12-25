@@ -29,7 +29,9 @@ These unignore entries represent permanent, user-specified negations and are pla
 ## When automatic rules are updated
 
 Directory initialization and production builds update the managed ignore rules
-from `_projr.yml`. Reading configuration (`proj yml read`) and looking up paths
+from the active configuration. In development source, a directory's
+[`ignore` setting](../configuration.qmd#directory-ignore) also accepts booleans,
+`ignore`, `no-ignore` and `manual`. Reading configuration (`proj yml read`) and looking up paths
 leave ignore files unchanged. A preview does not refresh ignore rules, except
 that a build or preview writing the starter `_projr.yml` also seeds the starter
 lines and an empty managed block, as projr does.
@@ -41,7 +43,7 @@ parent folder with a projr configuration, else the current directory. See [proje
 
 - `.gitignore` controls which untracked files Git normally ignores.
 - `.Rbuildignore` excludes files when building an R source package. It is only
-  updated when the project has a DESCRIPTION file; it does not prove CRAN compliance.
+  created automatically when DESCRIPTION exists. An existing file can still be refreshed.
 
 These files use different pattern languages: Git uses ignore patterns, while
 R uses regular expressions. projcli converts configured paths for each file.
