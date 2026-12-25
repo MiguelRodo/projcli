@@ -434,7 +434,7 @@ build:
       content: [raw, output]
 ~~~
 
-Omitted content selects eligible raw, output and docs labels. Explicit null, false
+Omitted content selects eligible non-cache declared labels. Explicit null, false
 or an empty list selects none; build subsets cannot enable excluded labels.
 auto means remote for this CAS writer. remote stores complete tree objects and
 snapshot metadata beside file objects; project stores that metadata under the

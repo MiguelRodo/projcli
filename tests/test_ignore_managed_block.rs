@@ -166,3 +166,53 @@ fn git_ignores_projr_local_configuration() {
         assert!(status.success(), "{ignored}");
     }
 }
+
+#[test]
+fn directory_ignore_scalars_control_both_files_and_keep_legacy_defaults() {
+    let temp = project(None);
+    let root = temp.path();
+    fs::write(root.join("DESCRIPTION"), "Package: study\nVersion: 0.1.0\n").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  scripts-a: {path: first, ignore: true}
+  raw-b: {path: second, ignore: false}
+  scripts-c: {path: third, ignore: ignore}
+  raw-d: {path: fourth, ignore: no-ignore}
+  raw-e: {path: fifth, ignore: manual}
+  raw-f: {path: sixth, ignore: []}
+  raw-g: {path: seventh, ignore: [Git]}
+  raw-h: {path: eighth, ignore: RBUILD}
+  output: {path: results}
+  scripts: {path: analysis}
+  data: {path: data}
+",
+    )
+    .unwrap();
+    let git = refresh(root);
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    for (path, git_rule, rbuild_rule) in [
+        ("first", true, true),
+        ("second", false, false),
+        ("third", true, true),
+        ("fourth", false, false),
+        ("fifth", false, false),
+        ("sixth", false, false),
+        ("seventh", true, false),
+        ("eighth", false, true),
+        ("results", true, true),
+        ("analysis", false, true),
+        ("data", false, false),
+    ] {
+        assert_eq!(
+            git.lines().any(|line| line == format!("{path}/**")),
+            git_rule,
+            "{path}"
+        );
+        assert_eq!(
+            rbuild.lines().any(|line| line == format!("^{path}$")),
+            rbuild_rule,
+            "{path}"
+        );
+    }
+}
