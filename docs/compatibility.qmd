@@ -162,6 +162,77 @@ claim one.
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
+## Manual lines in automatic ignore updates (development source)
+
+- **Same by source inspection.** [projr 0.27.0 ignore writer](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L180-L231)
+  keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
+  with their original endings and skips identical writes. Automatic updates in
+  projcli now follow this approach so a rule refresh preserves user edits.
+  Both reject files containing NUL bytes and
+  [line breaks in generated rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L179-L182).
+- **Different.** projcli still generates its own rules and requires UTF-8.
+  It refuses a bare CR anywhere in `.gitignore` because Git can read the
+  entire generated block as one comment. The pinned writer can reuse a
+  bare CR for new lines ([projr issue 1535](https://github.com/SATVILab/projr/issues/1535)).
+  Both still accept bare CR in `.Rbuildignore`.
+  This supersedes the earlier LF-only limitation for automatic updates.
+  Manual add and remove now share the logical line reader, keeping their
+  existing LF output on edits. Rejecting NUL, CR and LF in supplied manual
+  paths is a local safeguard. Manual command parity remains unverified.
+- **Tests and gaps.** [projr build fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-auto.R#L1-L79)
+  and [refresh fixtures](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-ignore-refresh.R#L214-L255)
+  informed `tests/test_ignore_managed_block.rs` and `tests/test_config_layout.rs`.
+  Before the fix, CI reproduced altered manual bytes on refresh and starter
+  seeding and rejected a first marker after the byte-order mark. Tests also
+  check unchanged modification times for both files, matching rule endings
+  and refusal of NUL bytes. CI passed the other ten managed block cases
+  and reproduced silent success on a CR-only `.gitignore`. The next CI run
+  passed the bare CR refusal and retention checks but reproduced a generated
+  rule containing CR and a lost blank separator in `.Rbuildignore`.
+  The expanded Unix test checks both files stay unchanged for paths containing
+  CR or LF, including an R-only rule. The separator test checks exact bytes
+  across two refreshes for both joins and deletion. Verification of these
+  corrections and a paired native run remain pending.
+- **Ponytail review.** The preview starter had a second LF-only writer.
+  Both paths now use the same guarded update. Seeding still leaves an
+  existing managed block alone. Checking each delimiter during that shared
+  scan also catches a bare CR after the first line without another file read.
+  Review found that incoming rules could introduce new line breaks and
+  adjacent CR and LF endings could merge. Validate both sets of generated
+  rules before the first update and preserve two endings at each join.
+- **Round 2 review.** CI job `160017518904` on run `51761488832` reproduced
+  duplicate markers after manual removal from a CR-only R file and acceptance
+  of a NUL in a generated directory rule. Both manual commands now use the
+  refresh reader and all incoming rules reject NUL. Tests also cover manual
+  addition after a byte-order mark and unchanged files for invalid manual
+  paths. Verification of the fixes remains pending.
+- **Round 3 review.** CI run `51764471979` reproduced loss of an added
+  exclusion on refresh and manual edits to files with malformed markers.
+  Like [projr 0.27.0 manual add](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore-manual.R),
+  add checks for duplicates only above the block. Both commands reuse
+  the marker pair validated by the refresh parser. The regressions check
+  adding twice before refresh and unchanged bytes after rejected edits.
+  A Git rule matching a marker could now duplicate it, so manual add
+  rejects those rules and a test covers both marker lines.
+  Verification of the fixes remains pending.
+- **Round 4 review.** CI snapshot 1053 reproduced two failures in
+  `tests/test_ignore_managed_block.rs`. Manual add altered the bytes of a
+  hard-linked backup. Manual remove left `_tmp/keep.txt` ignored after
+  refresh when a byte-order mark and the same exception preceded the new
+  block. Both commands now share automatic refresh’s guarded replacement
+  for existing files. Remove checks for duplicates only below the end
+  marker, whether new or existing. The regression uses local Git to check
+  both exceptions and an ignored sibling, then checks repeated removal
+  leaves identical bytes. These are local safeguards. Verification of the
+  fixes and comparison with native projr remain pending.
+- **Round 5 review.** CI snapshot 1081 reproduced the loss of a single-space
+  `.Rbuildignore` rule on manual add before an existing block and manual
+  remove when creating a block. Both paths now discard only empty lines
+  because [R package builds](https://svn.r-project.org/R/trunk/src/library/tools/R/build.R)
+  use nonempty lines as exclusion patterns. The two cases in
+  `tests/test_ignore_managed_block.rs` check the rule after editing and
+  after refresh. Verification of the fix and native projr parity are pending.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)
@@ -7529,6 +7600,69 @@ and [pipeline tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50
   here exercised previews. Production and replay used Python in disposable
   projects and local Git. Project ordering used simulated renderers. No
   release, installed CLI update or live provider verification follows.
+
+## Sequential development steps in projr 0.27.0 {#native-steps-comparison}
+
+The [native development selection rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L280-L290)
+let a preview inherit a production sequence. For example, put the following
+in `_projr.yml` alongside the five named R files.
+
+```yaml
+directories: {output: {path: _output}, cache: {path: cache}}
+pipelines:
+  analysis: {steps: [fit.R], hooks: {pre: [pre.R], post: [post.R]}}
+build:
+  git: false
+  steps: [before.R, {pipeline: analysis}, after.R]
+```
+
+From the example root, run `projr::projr_build_dev(project = getwd())`.
+The explicit root authorizes the build in a fresh Rscript session. Expect
+`before.R → fit.R → after.R`. Add
+`dev: {steps: [{pipeline: analysis}]}` to run `pre.R → fit.R → post.R`
+instead. The [pipeline selection code](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L111-L179)
+adds pipeline hooks only on explicit selection. Use `dev: {steps: []}` to
+skip analysis. Separate development hooks still run.
+
+**New acceptance check.** Use Python 3.8+ and put `Rscript` on PATH.
+The fixture uses a fresh home and drops inherited `R_LIBS*` settings.
+Ensure `Rscript --vanilla` can load the pinned projr package with its
+`RemoteSha` and dependencies from a site or system library. Run the
+following from the repository root and choose a new evidence file.
+
+```bash
+python3 tests/acceptance/native_steps.py /path/to/proj --evidence steps.json
+```
+
+The driver copies each disposable project before either tool runs. It compares
+the native plan and both actual traces, including development hooks. It checks
+alphabetical discovery, exclusions, two calls to a repeated script and one
+call to a repeated pipeline. A script that would fail guards against accidental
+discovery outside the automatic case. Each tool reuses its own project and
+cache for the second run. A failed pre-hook must stop before analysis and a
+retry must complete in that same project.
+
+- **Different at baseline.** In a local, offline Linux container, pinned
+  projr matched all 16 expected outcomes. CLI source `b913a3f` lacked
+  `steps` support and exited with code 1 before any marker in all 16 runs.
+  Even the discovery fixture defines an unselected pipeline with `steps`.
+- **Ponytail review.** A nonzero exit alone would count a configuration
+  rejection as the injected failure. Require the deliberate error and exactly
+  the first hook marker. Check fixed expected orders alongside the native plan
+  so a missing selection cannot pass through agreement on empty traces.
+- **Same in the integrated preview.** With CLI source `0d27b43` in the
+  offline Linux container, all 16 comparisons passed. Both tools exited
+  with status 1 after only `devpre` on the deliberate failure. Both retries
+  ran `devpre → pre → fit → devpost → post` and exited successfully.
+- **Fixture review.** Pre-creating an empty trace let preview recovery
+  restore its empty contents after each run. The driver now removes the
+  previous trace before invoking either tool. A missing trace counts as
+  zero markers, which fails every expected sequence in this check.
+- **Repeated on 25 December.** All 16 comparisons passed on `9fd43aa8`.
+  A fresh Rscript control stopped for missing approval when the project
+  argument was omitted. Providing the root ran the selected scripts.
+- **Unverified here.** Production builds, two-way archive retrieval, parallel
+  groups and adapters are outside this development check.
 
 ## Active version in build scripts and hooks (projr 0.27.0)
 
