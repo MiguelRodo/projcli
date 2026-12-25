@@ -866,3 +866,210 @@ fn plain_record_install_failure_removes_only_its_new_csv_and_restores_exact_vers
     );
     assert!(!root.join(".projr/build.lock").exists());
 }
+
+fn script_archive(root: &Path, content: &str) {
+    fs::write(root.join("VERSION"), b"v1.2.3-4\n").unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/a.csv"), b"abc").unwrap();
+    fs::create_dir(root.join("analysis")).unwrap();
+    fs::create_dir(root.join("helpers")).unwrap();
+    fs::write(root.join("helpers/private.txt"), "source asset").unwrap();
+    fs::write(
+        root.join("analysis/run.py"),
+        "from pathlib import Path\nPath('ran').touch()\nout = Path('cache/projr/v1.2.4/output/result.csv')\nout.parent.mkdir(parents=True, exist_ok=True)\nout.write_bytes(b'result')\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        format!(
+            "directories:
+  scripts: {{path: analysis}}
+  scripts-extra: {{path: helpers}}
+  raw: {{path: input}}
+  output: {{path: released}}
+  cache: {{path: cache, projr: true}}
+build:
+  git: false
+  scripts: [scripts]
+  dest: [arch]
+remotes:
+  local:
+    arch:
+      path: store
+      {content}
+"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn script_groups_run_without_entering_build_inventory_or_archive() {
+    for content in ["", "content: true"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        script_archive(&root, &format!("send: {{inspect: file}}\n      {content}"));
+        success(invoke(&root, "build"));
+        assert!(root.join("ran").exists());
+        let attempt = record(&root, "v1.2.4");
+        let startup = &attempt["startup_provenance"];
+        assert_eq!(startup["configuration"]["policy"]["hashed_directories"], 2);
+        assert_eq!(startup["selected_sources"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            fs::read(root.join("store/raw/v1.2.4/a.csv")).unwrap(),
+            b"abc"
+        );
+        assert_eq!(
+            fs::read(root.join("store/output/v1.2.4/result.csv")).unwrap(),
+            b"result"
+        );
+        let rows = proj::manifest_store::read_project(path(&root)).unwrap();
+        let history = csv::Reader::from_path(root.join("store/VERSION-history.csv"))
+            .unwrap()
+            .deserialize::<std::collections::BTreeMap<String, String>>()
+            .map(|row| row.unwrap()["directory"].clone())
+            .collect::<Vec<_>>();
+        for label in ["raw", "output"] {
+            assert!(history.iter().any(|name| name == label), "{history:?}");
+        }
+        for label in ["scripts", "scripts-extra"] {
+            assert!(!history.iter().any(|name| name == label), "{history:?}");
+            assert!(
+                !root.join("store").join(label).exists(),
+                "published {label} with {content:?}"
+            );
+            assert!(
+                !rows.iter().any(|row| row.label == label),
+                "inventoried {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn script_groups_in_explicit_archive_content_fail_before_execution() {
+    for label in ["scripts", "scripts-extra"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        script_archive(
+            root,
+            &format!("send: {{inspect: file}}\n      content: [raw, {label}]"),
+        );
+        let output = invoke(root, "build");
+        assert!(
+            !root.join("ran").exists(),
+            "analysis ran with {label} selected"
+        );
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(label));
+        assert!(!root.join("store").exists());
+    }
+}
+
+#[test]
+fn script_groups_cannot_set_hash_even_when_false() {
+    for label in ["scripts", "scripts-extra"] {
+        for hash in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            fs::write(
+                root.join("_projr.yml"),
+                format!("directories:\n  {label}: {{path: analysis, hash: {hash}}}\n"),
+            )
+            .unwrap();
+            let error = proj::yml::merged_configuration_from(path(&root), Some(""), true)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(label) && error.contains("hash"), "{error}");
+
+            let output = command(&root, "yml")
+                .args(["get", "--check"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "accepted {label}.hash = {hash}");
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                message.contains("private details were withheld"),
+                "{message}"
+            );
+            assert!(
+                !message.contains(label) && !message.contains("hash"),
+                "{message}"
+            );
+            assert!(output.stdout.is_empty());
+        }
+    }
+}
+
+#[test]
+fn script_groups_are_rejected_by_store_and_one_off_publication() {
+    for (content, args) in [
+        ("structure: cas\n      content: [scripts-extra]", &[][..]),
+        (
+            "structure: cas\n      content: [scripts-extra]\n      inspect: file",
+            &[][..],
+        ),
+        ("structure: xet\n      content: [scripts-extra]", &[][..]),
+        ("content: false", &["--archive-local", "scripts-extra"][..]),
+        ("content: false", &["--archive-github", "scripts-extra"][..]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        script_archive(root, content);
+        let output = command(root, "build").args(args).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("scripts-extra"),
+            "{error}"
+        );
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("store").exists());
+    }
+}
+
+#[test]
+fn script_groups_fail_checked_snapshot_content_only_when_selected() {
+    for (provider, options) in [
+        ("local", "structure: xet, path: store"),
+        ("github", "structure: cas, manifest-style: tree"),
+        ("github", "structure: xet"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let config = format!(
+            "directories:
+  scripts-extra: {{path: analysis}}
+  raw: {{path: input}}
+remotes:
+  {provider}:
+    arch: {{{options}, content: [raw, scripts-extra]}}
+build:
+  git: false
+  dest: [arch]
+"
+        );
+        let file = root.join("_projr.yml");
+        fs::write(&file, config.replace("[arch]", "{arch: {content: [raw]}}")).unwrap();
+        success(
+            command(&root, "yml")
+                .args(["get", "--check"])
+                .output()
+                .unwrap(),
+        );
+
+        fs::write(&file, config).unwrap();
+        let output = command(&root, "yml")
+            .args(["get", "--check"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "accepted scripts-extra for {provider} {options}"
+        );
+        let error = proj::yml::merged_configuration_from(path(&root), Some(""), true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("scripts-extra"), "{error}");
+        assert!(!root.join("store").exists());
+    }
+}

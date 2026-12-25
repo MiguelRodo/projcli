@@ -37,60 +37,6 @@ impl Actions {
     }
 }
 
-/// Resolve the first non-null layer after loading environment files. An inherited
-/// profile alone does not turn a project without renv markers into a renv project.
-pub(crate) fn selected_profile(
-    root: &Utf8Path,
-    layers: &[serde_json::Value],
-    environment: &RunEnvironment,
-) -> anyhow::Result<Option<String>> {
-    let configured = layers
-        .iter()
-        .find_map(|layer| layer.pointer("/profile/renv")?.as_str());
-    let inherited = environment.value("RENV_PROFILE").filter(|v| !v.is_empty());
-    let value = match (inherited, configured) {
-        (None, None) => return Ok(None),
-        (Some(_), None) if !renv_detected(root)? && !has_profiles_directory(root)? => {
-            return Ok(None);
-        }
-        (Some(value), _) => value.to_str().context("Invalid RENV_PROFILE encoding")?,
-        (None, Some(name)) => name,
-    };
-    let name = crate::profile::renv_name(value)?;
-    for key in ["RENV_PATHS_RENV", "RENV_PATHS_LOCKFILE"] {
-        anyhow::ensure!(
-            environment.value(key).is_none_or(|v| v.is_empty()),
-            "profile.renv does not support {key}"
-        );
-    }
-    let directory = if name == "default" {
-        root.to_owned()
-    } else {
-        root.join("renv/profiles").join(name)
-    };
-    let lock = directory.join("renv.lock");
-    let regular = |path: &Utf8Path| -> anyhow::Result<bool> {
-        crate::path_safety::resolve_path(path.as_std_path(), true)?;
-        match fs::metadata(path) {
-            Ok(meta) => {
-                anyhow::ensure!(meta.is_file(), "Expected a regular renv marker at {path}");
-                Ok(true)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e).with_context(|| format!("Cannot inspect renv marker at {path}")),
-        }
-    };
-    let activation = regular(&root.join("renv/activate.R"))?;
-    anyhow::ensure!(
-        regular(&lock)? || (activation && directory.try_exists()?),
-        "renv profile '{name}' has no lockfile ({lock}) or activation in this project"
-    );
-    if name != "default" {
-        crate::path_safety::validate_native_names(&root.join("renv/profiles"), name, false)?;
-    }
-    Ok(Some(name.to_owned()))
-}
-
 /// Freeze production README and snapshot selection before any hook or managed write.
 pub(crate) fn production_actions(
     root: &Utf8Path,
@@ -112,21 +58,6 @@ pub(crate) fn production_actions(
         readme,
         renv,
     })
-}
-
-fn has_profiles_directory(root: &Utf8Path) -> anyhow::Result<bool> {
-    match fs::metadata(root.join("renv/profiles")) {
-        Ok(meta) => Ok(meta.is_dir()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(error).context("Cannot inspect renv/profiles"),
-    }
 }
 
 fn renv_detected(root: &Utf8Path) -> anyhow::Result<bool> {
