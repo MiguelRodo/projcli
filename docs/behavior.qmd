@@ -557,9 +557,12 @@ The production inventory uses projr 0.6+'s directory manifest store
 the earlier projcli root manifest.csv; a projr-written root manifest.csv is
 imported once and left unchanged. It is independent of CAS. Preserve the
 four-column row semantics (label, fn, version, MD5 hash) and production
-pre/post/history semantics. Before creating the private run context or recovery
-backup, every build checks the physical sources selected by its output include
-plan. The system temporary directory cannot be at or below those sources.
+pre/post/history semantics. Before staging source downloads or creating the
+private run context or recovery backup, every build checks its include sources
+and reserved destinations. The system temporary directory cannot be at or
+below any of these paths. The shared source planner also checks every selected
+fetch destination before creating its download workspace, even for unhashed
+inputs. This keeps private downloads out of local file checks such as `if-empty`.
 Previews and builds with output disabled use staged managed outputs and docs
 and configured raw inputs. Production also checks sources selected for
 inventory, staged output promotion or CAS/Xet publication. Output-enabled

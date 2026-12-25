@@ -240,11 +240,12 @@ impl Includes {
         Ok(())
     }
 
-    /// Physical source trees selected for copying in this build mode.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &Utf8Path> {
+    /// Include sources and all destinations reserved for ownership checks.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Utf8Path> {
         self.reserved
             .iter()
-            .filter_map(|entry| entry.source.as_deref())
+            .flat_map(|entry| entry.source.iter().chain([&entry.path]))
+            .map(Utf8PathBuf::as_path)
     }
 
     /// Restrict rollback to production ownership records; safe results survive previews and failures.

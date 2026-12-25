@@ -272,19 +272,12 @@ pub(crate) fn validate_temporary_directory<'a>(
     is_dev: bool,
     transfer_sources: impl Iterator<Item = &'a camino::Utf8PathBuf>,
 ) -> anyhow::Result<()> {
-    let temporary = fs::canonicalize(std::env::temp_dir())
-        .context("Cannot resolve system temporary directory")?;
-    let check = |path: &Utf8Path| -> anyhow::Result<()> {
-        let directory = crate::path_safety::resolve_path(path.as_std_path(), true)?;
-        anyhow::ensure!(
-            !temporary.starts_with(directory),
-            "System temporary directory overlaps a build source or publication destination. Choose a temporary directory outside it"
-        );
-        Ok(())
-    };
+    let check = crate::path_safety::temporary_directory_check()?;
     // Includes still copy into staging during previews and output-disabled builds.
-    for source in includes.sources() {
-        check(source).with_context(|| format!("Cannot use directory include source {source}"))?;
+    for path in includes.paths() {
+        check(path).with_context(|| {
+            format!("Cannot use directory include source or destination {path}")
+        })?;
     }
     if is_dev {
         return Ok(());
