@@ -7472,6 +7472,152 @@ to the core skill. The guidance now points to `ponytail-review` and keeps
 `ponytail-task-to-pr` opt-in. Verification covered file contents and skill
 metadata. The task-to-PR workflow was not run. CLI behavior is unchanged.
 
+## Hook selection at preflight
+
+- **Same.** Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L1329-L1338),
+  projcli rejects missing literal hooks before execution.
+- **Different.** [projr resolves hook paths by phase](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-hooks.R#L23-L36).
+  Projcli also supports hook globs. The extra literal check in Rust
+  `df10681` rejected `hook[12].py` after the glob had matched both files.
+  Current source keeps one selection per group for validation and execution.
+  Startup evidence preserves distinct paths in pre, post, both order for
+  inline hooks alone and combined start then end order with pipeline hooks.
+- **Round 1 review.** Reproduced the loss of protection on `83f180d` with an
+  empty selected pipeline and `both: ['!released/start.py']`. The Rust
+  `pipeline::Plan.hooks` field now holds ordered hook blocks instead of a
+  single merged block. Each list applies its exclusions independently.
+  First-match deduplication by resolved path within each phase agrees with
+  [projr's phase selection](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179)
+  for repeated literals. Glob exclusions remain a projcli extension.
+  The existing script placement and development inheritance rules still apply.
+- **Round 2 review.** On `b5e55be`, adding `hooks/../b-hook.py` to
+  `both` ran `b-hook.py` twice at the start and twice at the end.
+  After list-local exclusions, build and replay now compare guarded native
+  paths for each phase and the startup record, keeping the first spelling.
+  The ordering regression covers inline and named pipelines. A second
+  assertion checks that three scripts and three hooks yield six startup
+  entries. Linux CLI probes with `Prepare.py` and `prepare.py` at the root
+  and under `hooks/` reached recovery validation with both paths and failed
+  before execution as required by the existing case-alias guard.
+  Replay still requires an exact match, so older records containing
+  duplicate aliases can fail verification. Native projr alias behavior is
+  unverified.
+- **Round 3 review (new Rust guard).** On `45485f1`, the first hook
+  replaced the second with a symlink to itself and wrote its marker twice.
+  The shared subprocess launcher now repeats the preflight symlink check
+  before testing for a regular file. Replay keeps its checkout boundary check.
+  The Unix regression in `test_output_lifecycle` checks both a linked file
+  and a linked parent directory. Each must stop the build after one marker.
+  Native projr behavior for replacement links remains unverified.
+- **Round 4 review (projcli extension).** On `b69f770`, excluding `hook1.py`
+  still ran it after `hook2.py` through `hooks/../hook1.py`. An exclusion
+  through that alias or `./hook1.py` also missed the direct include.
+  Build and replay now use the same resolved path for list exclusions and
+  phase deduplication. The CLI regression in `test_pipelines` checks both
+  directions and glob patterns. Ponytail review found that dropping a trailing
+  slash made a directory pattern match a regular file. The regression checks
+  that both directory-only exclusions and paths through a missing directory
+  leave both hooks selected. Native alias parity is unverified.
+- **Round 5 review (projcli extension).** On `7e0de12`, preflight rejected
+  `hooks/old.py` even when the list excluded that link. It also skipped
+  native lookup of literal exclusions without `..`. The resolver now keeps
+  a link separate from its target, looks up existing literals and checks
+  each surviving spelling for links before phase deduplication. Dispatch
+  repeats the check. The Unix `test_pipelines` fixture covers excluded
+  external and internal links, a linked parent and selected links alongside
+  their targets. Ponytail review found that automatic discovery still needs
+  the actual target of an inactive hook link to avoid running it as analysis.
+  A production build with a linked development hook checks that distinction.
+  The portable case test compares the two canonical paths before asserting
+  which hook runs. Linux exercised the distinct-file case.
+  Round 5 reran the six suites below with `test_script_groups` in place
+  of `test_path_safety` (102 passed, three ignored), 48 doctests (four ignored)
+  and warnings-as-errors rustdoc. Case-insensitive volumes and native projr
+  remain unverified.
+- **Round 6 review (projcli extension).** On `eb50259`, the Unix
+  `test_pipelines` fixture rejected `hooks/alias/nested/../run.py` after
+  `!hooks/alias/run.py` had excluded that route. The resolver now compares
+  the canonical file and the sequence of links used to reach it. The direct
+  hook runs once. The fixture also checks the reverse spelling, two links
+  in either order, missing parents and directory-only patterns. Ponytail
+  review found that comparing globs with the canonical file alone could
+  hide a selected link. Glob matching now removes ordinary directory and
+  parent pairs from selected paths while retaining links. Automatic
+  discovery reuses the canonical file. Lifecycle order is unchanged.
+  The round 5 suites passed again on Linux (102 passed, three ignored),
+  along with 48 doctests (four ignored) and warnings-as-errors rustdoc.
+  Windows, case-insensitive volumes and native projr remain unverified.
+- **Round 7 review (projcli extension).** On `f7dd99f`, two links back to
+  `hooks/` made `!hooks/nested/../**/skip.py` exceed a one-second limit
+  even without a matching file. Hook exclusions now check literal paths
+  directly and match glob suffixes against the selected paths. Parent
+  steps after a wildcard fail preflight because resolving them would
+  require enumerating additional directories. The bounded Unix
+  `test_pipelines` regression checks the cycle and a selected `skip.py`.
+  Ponytail review retained the canonical spelling for ordinary files and
+  the separate link routes, missing-parent and directory-only checks.
+  On non-Unix hosts, an existing link uses the spelling in its parent
+  directory, preferring exact matches. The case test covers `!hooks/OLD.py`
+  on case-insensitive volumes with permission to create links.
+  Windows, case-insensitive volumes and native projr remain unverified.
+  Recursive include expansion and lifecycle order are unchanged.
+  Linux passed the six round 5 suites (104 passed, three ignored),
+  48 doctests (four ignored) and warnings-as-errors rustdoc.
+- **Round 8 review (projcli extension).** On `ff064bc` with `hooks/alias`
+  pointing to `.`, the Unix `test_pipelines` fixture rejected
+  `hooks/alias/run.py` despite `!hooks/alias/../hooks/[r]un.py`.
+  The resolver now compares the wildcard suffix with the canonical file
+  relative to the resolved directory prefix when both traverse the same
+  sequence of links. It checks only selected paths. Ponytail review retained
+  the selected spellings because a wildcard can itself match a link, as in
+  `!hooks/a*py` for `hooks/alias/run.py`. The fixture checks both directions,
+  different and repeated links, a missing prefix and a bounded recursive
+  exclusion with two cyclic links. The direct hook must still run once.
+  Linux passed 113 tests across `test_pipelines`, `test_real_git_publication`,
+  `test_reproduce_compare`, `test_run_environment`, `test_attempt_writer`
+  and `test_source` (three ignored), 48 doctests (four ignored) and
+  warnings-as-errors rustdoc. Lifecycle order is unchanged. Windows,
+  case-insensitive volumes and native projr remain unverified.
+- **Round 9 review (projcli extension).** On `869f213`, the Windows
+  `\\?\` prefix met the wildcard test before the first directory. A Linux
+  CLI reproduction in a directory named `project [1]` also ran `own.py`
+  despite a literal absolute exclusion. Ponytail review found the same
+  risk for absolute includes in a bracketed root. Both now normalize
+  Windows drive and UNC paths and separate the literal project root
+  before glob parsing. The `test_pipelines` CLI regression uses
+  `canonicalize()` in plain and bracketed roots, swaps literal and glob
+  paths between absolute and relative forms, and checks that a malformed
+  absolute exclusion fails without a marker. The Windows fixture also
+  covers ordinary forward slashes. Linux passed 114 tests across the six
+  round 8 suites (three ignored), both `test_script_exclusions` tests,
+  48 doctests (four ignored), warnings-as-errors rustdoc and help checks
+  for build, build-dev and reproduce. Lifecycle order is unchanged.
+  Windows execution, case-insensitive volumes and native projr remain
+  unverified.
+- **Round 10 review (projcli extension).** On `97b45d8`, the Linux CLI
+  regression `canonical_hook_paths_keep_the_project_root_literal` ran
+  `own.py` despite an absolute exclusion containing `/./project [1]/`.
+  Hook includes and exclusions now compare project root components before
+  parsing globs. Ponytail review found that stripping the prefix also drops
+  trailing directory markers. The resolver preserves their meaning, and the
+  regression checks both `/` and `/.` alongside repeated separators and
+  `./` in plain and bracketed roots. Windows and native projr remain unverified.
+- **Ponytail review (full).** Combining exclusions across groups could hide
+  a start hook inside a directory subject to clearing. Build and replay now
+  use the same ordered union. A file check at dispatch prevents Python from
+  running a replacement directory's `__main__.py`. The plan fixes paths only.
+  It provides no content immutability or concurrent writer guarantee.
+- **Local verification.** Linux passed 103 tests across `test_pipelines`,
+  `test_output_lifecycle`, `test_path_safety`,
+  `test_real_git_publication`, `test_script_exclusions` and `test_empty_scripts`
+  (three ignored), plus 48 doctests (four ignored), warnings-as-errors rustdoc
+  and the original CLI help checks for build, build-dev and reproduce.
+  The regressions cover the empty selected pipeline, overlapping literal
+  and glob matches with and without pipelines, cross-pipeline exclusions,
+  script order and real-Git replay of a pipeline override. A local archive probe fetched a
+  second matching Python file. The first hook saw it on disk and only the first
+  hook ran. Windows and a native projr hook comparison remain unverified.
+
 ## Sequential YAML steps in development source (25 December 2026)
 
 This comparison uses SATVILab/projr 0.27.0
@@ -7846,3 +7992,48 @@ retry must complete in that same project.
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## Hook selection with ordered steps and legacy selectors
+
+- **Same and different.** [projr 0.27.0 combines phase entries in order](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L170-L179).
+  Projcli also deduplicates resolved paths across literal names, labels
+  and globs. Production, preview and replay all use the preflight selection.
+  This supersedes the earlier phase-time matching and legacy duplicate counts.
+  A single star stays within one directory. Use `!hooks/a*/run.py` to
+  match `hooks/alias/run.py`. The earlier `!hooks/a*py` example cannot
+  cross that separator. Only unlabelled legacy hook includes accept a
+  bracket class alone when the literal file is missing.
+- **Ponytail review during integration.** Main `34443137` used ordered
+  startup lists for production and a second lookup for legacy and preview
+  hooks. Keeping that second lookup could run an unrecorded post hook.
+  The shared selector now preserves each hook block and applies each list's
+  exclusions before phase deduplication. Ordered steps still reject an
+  exclusion matching another list's active hook. Legacy lists remain
+  independent. The existing launch check covers file and parent links and
+  directory replacement in both build and replay.
+- **Verification.** Local checks covered Rust formatting and whitespace.
+  Runtime checks of this merge remain pending, including `test_pipelines`
+  (labelled hooks in a bracketed directory, cross-list conflict, linked
+  routes and shallow stars), `test_script_groups`, `test_output_lifecycle`
+  and `test_real_git_publication` (one call per phase even with ignored
+  preview settings). Earlier results above apply to their recorded trees.
+
+### Replay of hook phases and Windows paths
+
+- **New in projcli.** Both legacy and ordered selections record the pre and
+  post sequences separately. Same-commit replay checks each available phase
+  fingerprint. Earlier records without these fields retain their existing checks.
+  Inline steps preserve the combined phase inventory order of
+  [main at 34443137](https://github.com/MiguelRodo/projcli/blob/34443137d686f854e622a93536e9d616c78a0041/src/pipeline.rs#L508).
+- **Ponytail review round 11.** Both real Git regressions failed on
+  `c04b1f89`. Losing an ignored bracketed file let replay drop a legacy
+  pre hook while retaining the post hook. Inline steps listed a post hook
+  before a shared hook, reversing the earlier startup inventory. The fix
+  keeps legacy script selection separate from ordered script fingerprints.
+- **Windows.** Job `160048482394` on `f409e577` failed two
+  `test_pipelines` cases. The literal check now inspects the route before
+  Windows can collapse `missing/..` or `*/..`. Existing bracketed directory
+  names still work literally. The wildcard rejection and same-file exclusion
+  tests retain their original assertions.
+- **Pending.** Runtime verification of both corrections, including the added
+  bracketed directory case and Windows execution, remains pending.
