@@ -748,6 +748,69 @@ fn build_protects_the_pinned_archive_from_output_clearing_and_promotion() {
     }
 }
 
+#[test]
+fn build_protects_a_literal_tilde_archive_when_populated_input_skips_fetch() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let home = base.join("home");
+    fs::create_dir(&home).unwrap();
+    let root = consumer(
+        &base,
+        Path::new("~/saved/@uuid"),
+        "  source: arch\n  clear-output: pre\n",
+    );
+    let build = || {
+        command(&root)
+            .env("HOME", &home)
+            .args(["--non-interactive", "build"])
+            .output()
+            .unwrap()
+    };
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::create_dir(root.join("input")).unwrap();
+    fs::write(root.join("input/data.csv"), "original").unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+    fs::write(
+        &yaml,
+        "directories:
+  raw-data: {path: input}
+  output: {path: results}
+build:
+  scripts: []
+  git: false
+  dest: [arch]
+  restrictions: {not_behind_remote: false}
+remotes:
+  local:
+    arch: {path: ~/saved/@uuid, content: [raw-data], send: {inspect: file}}
+",
+    )
+    .unwrap();
+    success(build());
+    let archive = root.join("~/saved");
+    let before = files(&archive);
+    assert!(before.iter().any(|(path, bytes)| {
+        path.ends_with("/raw-data/v1.2.4/data.csv") && bytes.as_slice() == b"original"
+    }));
+
+    fs::write(root.join("input/data.csv"), "edited").unwrap();
+    fs::write(root.join("analysis.py"), "pass\n").unwrap();
+    fs::write(
+        yaml,
+        config
+            .replace("path: results", "path: ~/saved")
+            .replace("scripts: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+    let result = build();
+    assert_eq!(files(&archive), before);
+    let error = failure(result);
+    assert!(error.contains("overlap local archives"), "{error}");
+    assert!(!root.join("seen.txt").exists());
+    assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"edited");
+}
+
 #[cfg(unix)]
 #[test]
 fn source_staging_cannot_create_a_missing_archive_version_directory_before_dotdot() {
