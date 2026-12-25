@@ -2,7 +2,7 @@
 //!
 //! Follows SATVILab/projr@5f915ef `R/get.R`, `R/get-install.R`,
 //! `R/get-project.R` and `R/restore-build.R`. Every selected label's files are
-//! checked against a build's `.projr/manifests` snapshot (recorded file digest) before
+//! checked against a build's `.projr/manifests` snapshot (MD5 per file) before
 //! any destination changes. Each label is staged beside its destination and all
 //! labels are staged before the first changes. A changed destination is then
 //! updated file by file: only new or changed files move in and only files the
@@ -30,7 +30,7 @@ use std::{
     fs,
 };
 
-/// A snapshot's files: sorted `(path, digest)` pairs.
+/// A snapshot's files: sorted `(path, md5)` pairs.
 pub(crate) type Files = Vec<(String, String)>;
 
 /// One label's recorded file list at one build version.
@@ -40,7 +40,9 @@ pub(crate) struct Snapshot {
     pub(crate) files: Option<Files>,
     /// Versions with this file list up to and including the requested one.
     pub(crate) versions: Vec<String>,
-    /// SHA-256 of the exact indexed CSV or the canonical legacy list.
+    /// The four-column rows, as recorded.
+    pub(crate) rows: Vec<ManifestRow>,
+    /// SHA-256 of the canonical file list.
     pub(crate) id: Option<String>,
 }
 
@@ -87,7 +89,7 @@ fn sort_versions(versions: &mut Vec<String>) {
 }
 
 /// projr's `.restore_build_files`: a lone blank row is an empty directory;
-/// otherwise paths must be unique, relative and normalized, hashes valid.
+/// otherwise paths must be unique, relative and normalized, hashes lowercase MD5.
 pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
     if rows.len() == 1 && rows[0].r#fn.is_empty() && rows[0].hash.is_empty() {
         return Ok(Vec::new());
@@ -103,7 +105,11 @@ pub(crate) fn files_of(rows: &[ManifestRow]) -> Result<Files> {
                 && !name.ends_with('/')
                 && name.as_bytes().get(1) != Some(&b':')
                 && name.split('/').all(|part| part != "." && part != "..")
-                && crate::manifest::digest_format(&row.hash).is_ok(),
+                && row.hash.len() == 32
+                && row
+                    .hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "Invalid file list in build snapshot."
         );
         files.push((name.clone(), row.hash.clone()));
@@ -214,6 +220,7 @@ pub(crate) fn snapshot(
     Ok(Some(Snapshot {
         files: Some(files_of(&rows)?),
         versions,
+        rows,
         id: Some(id),
     }))
 }
@@ -240,57 +247,29 @@ pub(crate) fn matching_files(source: &Source, label: &str, id: &str) -> Result<O
     Ok(None)
 }
 
-/// Find the first archived list matching the project's snapshot identity.
-pub(crate) fn matching_archive_files(
-    sources: &[Source],
-    label: &str,
-    id: &str,
-) -> Result<Option<Files>> {
-    sources
-        .iter()
-        .filter(|source| matches!(source.kind, Kind::Local { .. } | Kind::Github { .. }))
-        .find_map(|source| matching_files(source, label, id).transpose())
-        .transpose()
-}
-
-/// Versions in this archive with the same indexed or legacy file list.
-fn matching_versions(source: &Source, label: &str, id: Option<&str>) -> Result<Vec<String>> {
+/// Versions in a store's index sharing `id`; a later upload can repair an archive.
+fn matching_versions(store: &Utf8Path, label: &str, id: Option<&str>) -> Result<Vec<String>> {
     let Some(id) = id else {
         return Ok(Vec::new());
     };
-    if manifest_store::ready(&source.store)? {
-        return Ok(manifest_store::read_index(&source.store, Some(label))?
-            .into_iter()
-            .filter(|entry| entry.snapshot == id)
-            .map(|entry| entry.version)
-            .collect());
+    if !manifest_store::ready(store)? {
+        return Ok(Vec::new());
     }
-    let mut versions = Vec::new();
-    for (version, rows) in legacy_groups(&source.csv, label)? {
-        if snapshot_id(&files_of(&rows)?) == id {
-            versions.push(version);
-        }
-    }
-    Ok(versions)
+    Ok(manifest_store::read_index(store, Some(label))?
+        .into_iter()
+        .filter(|entry| entry.snapshot == id)
+        .map(|entry| entry.version)
+        .collect())
 }
 
 /// MD5 of every regular file below `path`; links and special files are errors.
 /// A cache label's framework-owned `projr/` subdirectory is excluded, as projr's
 /// `.build_label_get_dir_exc` does.
 pub(crate) fn hash_dir(path: &Utf8Path, label: &str) -> Result<Files> {
-    hash_dir_like(path, label, &[])
-}
-
-/// Recompute local digests with each file's recorded format in a sorted snapshot.
-pub(crate) fn hash_dir_like(
-    path: &Utf8Path,
-    label: &str,
-    expected: &[(String, String)],
-) -> Result<Files> {
     if missing(path)? {
         return Ok(Vec::new());
     }
-    crate::manifest::inventory(path, is_cache(label), true, expected)
+    crate::manifest::inventory_directory(path, is_cache(label))
 }
 
 /// projr's label class tests strip `-` and `_` and ignore case (`R/dir.R:162-165`).
@@ -507,7 +486,7 @@ pub(crate) fn metadata_source(root: &Utf8Path) -> Source {
     }
 }
 
-/// Copy a guarded directory and verify its staged inventory.
+/// Copy a guarded directory and verify its staged MD5 inventory.
 pub(crate) fn copy_verified(
     source: &Utf8Path,
     dest: &Utf8Path,
@@ -519,7 +498,7 @@ pub(crate) fn copy_verified(
     if is_cache(label) && fs::symlink_metadata(dest.join("projr")).is_ok() {
         fs::remove_dir_all(dest.join("projr"))?;
     }
-    if hash_dir_like(dest, label, expected)? == *expected {
+    if hash_dir(dest, label)? == *expected {
         return Ok(true);
     }
     for entry in fs::read_dir(dest)? {
@@ -535,7 +514,11 @@ pub(crate) fn copy_verified(
 
 /// SHA-256 of the canonical sorted file list, including an empty snapshot.
 pub(crate) fn snapshot_id(files: &Files) -> String {
-    manifest_store::sha256_hex(&manifest_store::encode_list(files))
+    let pairs = files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), hash.as_str()))
+        .collect::<Vec<_>>();
+    manifest_store::sha256_hex(&manifest_store::encode_files(&pairs))
 }
 
 fn same_names(left: &Files, right: &Files) -> bool {
@@ -1081,7 +1064,7 @@ fn commit_with_finish(
     for stage in &stages {
         let path = &paths[stage.index];
         anyhow::ensure!(
-            hash_dir_like(path, &labels[stage.index], &stage.existing)? == stage.existing,
+            hash_dir(path, &labels[stage.index])? == stage.existing,
             "{path} changed while restoring; nothing was replaced"
         );
         // Deletions run first, so a write onto a directory is safe only when
@@ -1175,7 +1158,7 @@ impl std::fmt::Display for NoMatchingFiles {
 
 impl std::error::Error for NoMatchingFiles {}
 
-/// Stages every label beside its destination, verifying each file's digest against
+/// Stages every label beside its destination, verifying each file's MD5 against
 /// the snapshot, before changing any destination (projr `.get_install`), then
 /// updates each changed destination file by file with [`commit`].
 /// Matching directories are left untouched. Without `overwrite`, local files that
@@ -1196,12 +1179,13 @@ pub(crate) fn install_with_finish(
     let mut outcomes = Vec::new();
     for (index, label) in request.labels.iter().enumerate() {
         let path = &request.paths[index];
+        let existing = hash_dir(path, label)?;
         let present = !missing(path)?;
         let mut expected: Option<Files> = None;
         let mut project: Option<Snapshot> = None;
         let mut found = false;
         let mut staged = false;
-        let mut snapshots = request
+        let snapshots = request
             .sources
             .iter()
             .map(|source| snapshot(&source.store, &source.csv, label, request.version))
@@ -1217,24 +1201,6 @@ pub(crate) fn install_with_finish(
                 request.version
             );
         }
-        // The producer may have the payload but only an ID for its list.
-        // Prefer an agreed exact-version list before searching other versions.
-        if request.sources.first().is_some_and(Source::metadata_like)
-            && let Some((Some(project), others)) = snapshots.split_first_mut()
-            && project.files.is_none()
-            && let Some(id) = &project.id
-        {
-            project.files = match others.iter().flatten().find_map(|snap| snap.files.as_ref()) {
-                Some(files) => Some(files.clone()),
-                None => matching_archive_files(request.sources, label, id)?,
-            };
-        }
-        let formats = snapshots
-            .iter()
-            .flatten()
-            .find_map(|s| s.files.as_deref())
-            .unwrap_or_default();
-        let existing = hash_dir_like(path, label, formats)?;
         for (source, snapshot) in request.sources.iter().zip(snapshots) {
             if let Kind::Zenodo { label: own, .. } = &source.kind
                 && own != label
@@ -1283,7 +1249,7 @@ pub(crate) fn install_with_finish(
             }
             if !source.metadata_like() {
                 snap.versions
-                    .extend(matching_versions(source, label, snap.id.as_deref())?);
+                    .extend(matching_versions(&source.store, label, snap.id.as_deref())?);
                 sort_versions(&mut snap.versions);
             }
             if !request.overwrite
@@ -1434,15 +1400,54 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
+/// Track Markdown fences without discarding the body of a YAML block.
+fn outside_fences() -> impl FnMut(&str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    move |line| {
+        let text = line.trim_start_matches(' ');
+        if line.len() - text.len() <= 3
+            && let Some(marker @ ('`' | '~')) = text.chars().next()
+        {
+            let length = text.chars().take_while(|c| *c == marker).count();
+            if length >= 3 {
+                match fence {
+                    None if marker != '`' || !text[length..].contains('`') => {
+                        fence = Some((marker, length))
+                    }
+                    Some((open, n))
+                        if open == marker && length >= n && text[length..].trim().is_empty() =>
+                    {
+                        fence = None
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+        }
+        fence.is_none()
+    }
+}
+
 /// Iterate over a projr Markdown build log in its recorded order.
 pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry<'_>> {
-    let mut lines = text.lines().peekable();
+    let mut outside = outside_fences();
+    let mut lines = text
+        .lines()
+        .map(move |line| {
+            let version = if outside(line) {
+                buildlog_version(line)
+            } else {
+                None
+            };
+            (line, version)
+        })
+        .peekable();
     std::iter::from_fn(move || {
         let (header, version) = lines
             .by_ref()
-            .find_map(|line| buildlog_version(line).map(|version| (line, version)))?;
+            .find_map(|(line, version)| version.map(|v| (line, v)))?;
         let mut body = Vec::new();
-        while let Some(line) = lines.next_if(|line| buildlog_version(line).is_none()) {
+        while let Some((line, _)) = lines.next_if(|(_, version)| version.is_none()) {
             body.push(line);
         }
         Some(BuildlogEntry {
@@ -1454,35 +1459,23 @@ pub(crate) fn buildlog_entries(text: &str) -> impl Iterator<Item = BuildlogEntry
 }
 
 impl BuildlogEntry<'_> {
+    /// An attempt marker inside a fenced example belongs to the example.
+    pub(crate) fn has_attempt_marker(&self) -> bool {
+        let mut outside = outside_fences();
+        self.body
+            .iter()
+            .any(|line| outside(line) && line.starts_with("- Attempt: attempt-"))
+    }
+
     /// Generated section titles and Markdown titles in authored text outside code fences.
     fn headings(&self) -> impl Iterator<Item = (usize, &str)> {
-        let mut fence: Option<(char, usize)> = None;
+        let mut outside = outside_fences();
         self.body
             .iter()
             .copied()
             .enumerate()
             .filter(move |(_, line)| {
-                let text = line.trim_start_matches(' ');
-                if line.len() - text.len() <= 3
-                    && let Some(marker @ ('`' | '~')) = text.chars().next()
-                {
-                    let length = text.chars().take_while(|c| *c == marker).count();
-                    if length >= 3 {
-                        match fence {
-                            None => fence = Some((marker, length)),
-                            Some((open, n))
-                                if open == marker
-                                    && length >= n
-                                    && text[length..].trim().is_empty() =>
-                            {
-                                fence = None
-                            }
-                            _ => {}
-                        }
-                        return false;
-                    }
-                }
-                fence.is_none() && line.starts_with("**") && line.ends_with("**")
+                outside(line) && line.starts_with("**") && line.ends_with("**")
             })
     }
 
@@ -1623,12 +1616,14 @@ pub(crate) fn buildlog_base(root: &Utf8Path) -> Result<Option<String>> {
     );
     let mut reader = BufReader::new(fs::File::open(&path)?).take(METADATA_LIMIT + 1);
     let mut line = String::new();
+    let mut outside = outside_fences();
     while reader.read_line(&mut line)? != 0 {
         anyhow::ensure!(
             reader.limit() != 0,
             "BUILDLOG release header search exceeds the metadata limit"
         );
-        if let Some(version) = buildlog_version(&line)
+        if outside(&line)
+            && let Some(version) = buildlog_version(&line)
             && version.split('.').count() == 3
             && !version.contains('-')
         {
@@ -2475,7 +2470,8 @@ pub(crate) fn resolve(
                 };
                 let mut present = false;
                 for source in &sources[1..] {
-                    present |= !matching_versions(source, &label, snap.id.as_deref())?.is_empty();
+                    present |=
+                        !matching_versions(&source.store, &label, snap.id.as_deref())?.is_empty();
                 }
                 if !present {
                     for source in &sources[1..] {
