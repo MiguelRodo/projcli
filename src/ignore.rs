@@ -398,7 +398,7 @@ pub(crate) fn prior_archives(
         return Ok(Vec::new());
     }
     let text = crate::fs_utils::read_managed_text(&path)?;
-    let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+    let lines: Vec<_> = text.lines().collect();
     let Some((start, end)) = managed_block(&lines, &path)? else {
         return Ok(Vec::new());
     };
@@ -407,7 +407,7 @@ pub(crate) fn prior_archives(
     let mut patterns = Vec::new();
     for template in templates {
         if let Some((pattern, git)) = crate::template::archive_pattern(template) {
-            if rules.contains(&git) {
+            if rules.contains(&git.as_str()) {
                 paths.extend(inherited_directories(root, template)?);
             }
             patterns.push(pattern);
