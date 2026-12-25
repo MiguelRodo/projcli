@@ -166,3 +166,15 @@ fn git_ignores_projr_local_configuration() {
         assert!(status.success(), "{ignored}");
     }
 }
+
+#[test]
+fn remove_help_distinguishes_r_exclusions_from_git_exceptions() {
+    let output = Command::new(env!("CARGO_BIN_EXE_proj"))
+        .args(["ignore", "remove", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("--type git"), "{help}");
+    assert!(help.contains("! is literal"), "{help}");
+}
