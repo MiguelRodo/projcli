@@ -4279,12 +4279,17 @@ fn replay_refuses_a_pipeline_hidden_by_an_unfinished_description_fence() {
     let resources = "\n**System Resources**\n\n```yaml\nos: linux\n```\n";
     let sections = format!("{resources}\n**`projr` config**\n\n```yaml\nbuild: {{}}\n```\n");
     let closed = format!("{sections}````\n");
+    let older = "----\n\n#### v2.0.0: Previous\n\n**Description**\n\n~~~text\nolder example\n~~~\n\n**Metadata**\n";
+    let older_with_pipeline =
+        format!("{older}\n**Pipeline**\n\n```yaml\nname: []\nsteps: null\n```\n");
     for (open, section, tail, reject) in [
         ("~~~", "", "", false),
         ("~~~", "**Pipeline**\nplain text", "", false),
         ("~~~", pipeline, "~~~", false),
         ("````", pipeline, "````", false),
         ("~~~", pipeline, "", true),
+        ("~~~", pipeline, older, true),
+        ("~~~", pipeline, older_with_pipeline.as_str(), true),
         ("````", pipeline, closed.as_str(), false),
         ("```", pipeline, "", true),
         ("```", pipeline, resources, true),
