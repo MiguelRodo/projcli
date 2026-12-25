@@ -137,6 +137,36 @@ fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
     assert_eq!(refresh(temp.path()), expected);
 }
 
+#[cfg(unix)]
+#[test]
+fn refresh_refuses_line_breaks_in_generated_directory_rules() {
+    let original = "# local rules  \r\nscratch/";
+    for path in [r"tmp\rdata", r"tmp\ndata"] {
+        let temp = project(Some(original));
+        let root = temp.path();
+        let config = format!("directories:\n  cache: {{path: \"{path}\"}}\nbuild:\n  git: false\n");
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        assert!(!init(root).status.success(), "{path}");
+        assert_eq!(
+            fs::read(root.join(".gitignore")).unwrap(),
+            original.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn refresh_keeps_rbuildignore_separator_after_cr_terminated_rules() {
+    let temp = project(None);
+    let root = temp.path();
+    let path = root.join(".Rbuildignore");
+    fs::write(&path, format!("{START}\rold\r\n\n{END}")).unwrap();
+    let expected = format!("{START}\r^_tmp$\r^_tmp/$\r\n\n{END}");
+    for _ in 0..2 {
+        refresh(root);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+}
+
 #[test]
 fn refresh_refuses_bare_cr_gitignore_without_rewriting() {
     for original in ["# local rules\rscratch/\r", "# local rules\nscratch/\r"] {
