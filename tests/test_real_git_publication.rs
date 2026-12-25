@@ -127,6 +127,9 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
             "PROJR_PROFILE",
             "STUDY_MODE",
             "QUARTO_PROFILE",
+            "RENV_PROFILE",
+            "RENV_PATHS_RENV",
+            "RENV_PATHS_LOCKFILE",
             "PROJR_CLEAR_OUTPUT",
         ] {
             command.env_remove(key);
@@ -904,8 +907,7 @@ fn successful_git_build_never_commits_live_writer_claim() {
     );
 }
 
-#[test]
-fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() {
+fn nested_fixture() -> Fixture {
     let mut fixture = Fixture::new(false);
     let repository = fixture.root.clone();
     let entries: Vec<_> = fs::read_dir(&repository)
@@ -919,6 +921,346 @@ fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() 
         fs::rename(&path, nested.join(path.file_name().unwrap())).unwrap();
     }
     fixture.root = nested;
+    fixture
+}
+
+#[test]
+fn build_refuses_git_routed_to_another_worktree_before_analysis() {
+    let project = Fixture::new(false);
+    let other = Fixture::new(false);
+    let scratch = other.root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let before = other.git(&["rev-parse", "HEAD"]);
+    let index = other.git(&["ls-files", "--stage"]);
+    let output = project
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("GIT_DIR", other.root.join(".git"))
+        .env("GIT_WORK_TREE", &other.root)
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .output()
+        .unwrap();
+    assert_eq!(other.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(other.git(&["ls-files", "--stage"]), index);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("outside the Git worktree"), "{error}");
+    assert!(!project.root.join("released/results.csv").exists());
+}
+
+#[test]
+fn git_build_rejects_temporary_files_in_an_unhashed_include_before_copying() {
+    let fixture = Fixture::new(false);
+    let input = fixture.root.join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(
+        fixture.root.join("_projr.yml"),
+        r#"directories:
+  raw: {path: input, hash: false}
+  output: {path: released, include: raw, ignore: []}
+build:
+  scripts: []
+  git: {commit: true, push: false}
+"#,
+    )
+    .unwrap();
+    fixture.git(&["commit", "-am", "Include empty raw directory"]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fixture.git(&["ls-files", "--stage"]);
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("TMPDIR", &input)
+        .env("TEMP", &input)
+        .env("TMP", &input)
+        .output()
+        .unwrap();
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fixture.git(&["ls-files", "--stage"]), index);
+    let released = fixture.root.join("released");
+    assert_eq!(fs::read_dir(&released).unwrap().count(), 1);
+    assert_eq!(
+        fs::read(released.join("previous.csv")).unwrap(),
+        b"previous\n21\n"
+    );
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("temporary directory overlaps"), "{error}");
+}
+
+fn history_after_recovery_cleanup_error(commit: bool) -> serde_json::Value {
+    let fixture = Fixture::new(false);
+    let scratch = fixture.root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    if !commit {
+        let config = fixture.root.join("_projr.yml");
+        let yaml = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            yaml.replace("git: {commit: true, push: false}", "git: false"),
+        )
+        .unwrap();
+    }
+    let script = fixture.root.join("analysis.py");
+    let analysis = fs::read_to_string(&script).unwrap();
+    fs::write(
+        script,
+        analysis
+            + r#"
+scratch = Path('scratch')
+backup, = scratch.glob('proj-build-recovery-*')
+backup.rename(scratch / 'moved-backup')
+"#,
+    )
+    .unwrap();
+    fixture.git(&[
+        "commit",
+        "-am",
+        "Move the disposable recovery directory during analysis",
+    ]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fixture.git(&["ls-files", "--stage"]);
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
+        .env("PROJCLI_TEST_FAIL_ANALYSIS", "0")
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Owned staging retained at") && error.contains("proj-build-recovery-"),
+        "{error}"
+    );
+    assert!(scratch.join("moved-backup").is_dir());
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fixture.git(&["ls-files", "--stage"]), index);
+    fixture.assert_release_files();
+    let version = if commit { "v1.2.4\n" } else { "v1.2.4-1\n" };
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("VERSION")).unwrap(),
+        version
+    );
+
+    let root = fixture.root.canonicalize().unwrap();
+    let history =
+        proj::history::read(camino::Utf8Path::from_path(&root).unwrap(), None, 20).unwrap();
+    let history = serde_json::to_value(history).unwrap();
+    let entries = history["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry["release_version"], "v1.2.4");
+    assert_eq!(entry["git"]["push"], "not_requested");
+    assert!(entry["git"]["head"].is_null());
+    entry.clone()
+}
+
+#[test]
+fn local_cleanup_error_keeps_one_completed_local_record_without_publication() {
+    let entry = history_after_recovery_cleanup_error(false);
+    assert_eq!(entry["status"], "completed");
+    assert_eq!(entry["git"]["commit"], "not_requested");
+    assert_eq!(entry["distribution_may_have_started"], false);
+}
+
+#[test]
+fn cleanup_error_stops_git_before_staging_and_keeps_one_failed_attempt() {
+    let entry = history_after_recovery_cleanup_error(true);
+    assert_eq!(entry["status"], "failed");
+    assert_eq!(entry["git"]["commit"], "not_attempted");
+}
+
+#[cfg(unix)]
+#[test]
+fn git_keeps_sibling_edit_without_read_only_config_recovery_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A failing build may leave a read-only copy in the disposable scratch tree.
+    fn restore_writable_dirs(root: &Path) {
+        for entry in fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o700)).unwrap();
+                restore_writable_dirs(&entry.path());
+            }
+        }
+    }
+
+    let fixture = Fixture::new(false);
+    let config = fixture.root.join(".projr/config");
+    let scratch = fixture.root.join("scratch");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir(&scratch).unwrap();
+    fs::write(scratch.join("notes"), b"before").unwrap();
+    fs::write(fixture.root.join(".gitignore"), "cache/\n/.projr/config/\n").unwrap();
+    let local = config.join("local.yml");
+    let settings = b"build:\n  scripts: [edit.py]\n";
+    fs::write(&local, settings).unwrap();
+    fs::write(
+        fixture.root.join("edit.py"),
+        "from pathlib import Path\nPath('scratch/notes').write_bytes(b'after')\n",
+    )
+    .unwrap();
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-m", "Track ordinary scratch edit target"]);
+    fixture.git(&["check-ignore", "-q", ".projr/config/local.yml"]);
+
+    let original = fs::metadata(&config).unwrap().permissions();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = fs::write(config.join("write-probe"), b"");
+    let result = fixture
+        .command(env!("CARGO_BIN_EXE_proj"))
+        .args(["--non-interactive", "build", "--patch"])
+        .env("TMPDIR", &scratch)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .output();
+    let mode = fs::metadata(&config).map(|meta| meta.permissions().mode() & 0o777);
+    fs::set_permissions(&config, original).unwrap();
+    restore_writable_dirs(&scratch);
+
+    assert_eq!(
+        probe.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let output = result.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(mode.unwrap(), 0o555);
+    assert_eq!(fs::read(local).unwrap(), settings);
+    assert_eq!(fixture.git(&["show", "HEAD:scratch/notes"]), b"after");
+    assert_eq!(
+        fixture.text(&[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "scratch",
+            ".projr/config"
+        ]),
+        "scratch/notes"
+    );
+    assert_eq!(fs::read_dir(scratch).unwrap().count(), 1);
+}
+
+#[test]
+fn git_excludes_the_exact_build_context_and_rejects_it_if_already_staged() {
+    for (nested, staged, alias) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        #[cfg(unix)]
+        (true, false, true),
+        #[cfg(unix)]
+        (true, true, true),
+    ] {
+        let fixture = if nested {
+            nested_fixture()
+        } else {
+            Fixture::new(false)
+        };
+        let repository = if nested {
+            fixture.root.parent().unwrap()
+        } else {
+            &fixture.root
+        };
+        let scratch = repository.join("scratch [1]");
+        fs::create_dir(&scratch).unwrap();
+        let temp = if alias {
+            repository.parent().unwrap()
+        } else {
+            &scratch
+        };
+        let config = fs::read_to_string(fixture.root.join("_projr.yml")).unwrap();
+        fs::write(
+            fixture.root.join("_projr.yml"),
+            format!("{config}  hooks: {{post: [end.py]}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("analysis.py"),
+            r#"import os, subprocess
+from pathlib import Path
+context = Path(os.environ['PROJ_RUN_CONTEXT'])
+assert context.parent.samefile(os.environ['TMPDIR'])
+scratch = Path(os.environ['SCRATCH'])
+if not scratch.samefile(context.parent):
+    os.link(context, scratch / context.name)
+(scratch / '.tmp-user').write_bytes(b'ordinary')
+Path(context.name).write_bytes(b'same name elsewhere')
+if os.environ['STAGE_CONTEXT'] == '1':
+    subprocess.check_call(['git', 'add', '--', ':(top,literal)scratch [1]'])
+"#,
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("end.py"),
+            r#"import json, os
+from pathlib import Path
+assert json.loads(Path(os.environ['PROJ_RUN_CONTEXT']).read_text(encoding='utf-8'))['directories']
+"#,
+        )
+        .unwrap();
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-m", "temporary directory fixture"]);
+        let before = fixture.text(&["rev-parse", "HEAD"]);
+        let result = fixture
+            .command(env!("CARGO_BIN_EXE_proj"))
+            .args(["--non-interactive", "build", "--patch"])
+            .env("STAGE_CONTEXT", if staged { "1" } else { "0" })
+            .env("SCRATCH", &scratch)
+            .env("TMPDIR", temp)
+            .env("TEMP", temp)
+            .env("TMP", temp)
+            .output()
+            .unwrap();
+        if staged {
+            assert!(!result.status.success());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("must not be staged"));
+            assert_eq!(fixture.text(&["rev-parse", "HEAD"]), before);
+            continue;
+        }
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let paths = fixture.text(&["ls-tree", "--full-tree", "-r", "--name-only", "HEAD"]);
+        let files: Vec<_> = paths
+            .lines()
+            .filter(|path| path.starts_with("scratch [1]/"))
+            .collect();
+        assert_eq!(files, ["scratch [1]/.tmp-user"]);
+        assert_eq!(
+            fixture.git(&["show", "HEAD:scratch [1]/.tmp-user"]),
+            b"ordinary"
+        );
+        assert!(paths.lines().any(
+            |path| path.split('/').next_back().unwrap().starts_with(".tmp")
+                && !path.starts_with("scratch [1]/")
+        ));
+        assert_eq!(
+            fs::read_dir(&scratch).unwrap().count(),
+            if alias { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn nested_project_claim_exclusion_is_literal_and_keeps_whole_repository_scope() {
+    let fixture = nested_fixture();
     let analysis = fs::read_to_string(fixture.root.join("analysis.py")).unwrap();
     fs::write(fixture.root.join("analysis.py"), analysis + "\nPath('../outside-generated').write_bytes(b'outside')\nPath('.projr/attempts').mkdir(exist_ok=True)\nPath('.projr/attempts/retained.json').write_text('{}')\n").unwrap();
     fixture.git(&["add", "-A"]);
@@ -1726,6 +2068,117 @@ print('analysis replay witness')
     assert!(String::from_utf8_lossy(&out.stderr).contains("Dependency reconstruction"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("analysis replay witness"));
     assert_eq!(f.git_at(&f.upstream, &["show-ref"]), refs);
+}
+
+#[test]
+fn push_first_latest_rejects_renv_overlap_before_claiming_the_profile() {
+    let f = Fixture::new(true);
+    let config = f.root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap().replace(
+        "  scripts:",
+        "  renv: false\n  dest: [delivery]\n  scripts:",
+    );
+    fs::write(
+        config,
+        yaml + "profile: {renv: paper}\nremotes:\n  local:\n    delivery: {path: renv/profiles/paper, structure: latest, content: [output]}\n",
+    ).unwrap();
+    let profile = f.root.join("renv/profiles/paper");
+    fs::create_dir_all(profile.join(".projr")).unwrap();
+    fs::write(profile.join("renv.lock"), "{}").unwrap();
+    // A foreign claim exposes even a transient lock attempt during history capture.
+    let claim = profile.join(".projr/build.lock");
+    fs::write(
+        f.root.join(".gitignore"),
+        "cache/\nrenv/profiles/paper/.projr/build.lock\n",
+    )
+    .unwrap();
+    fs::write(&claim, "other writer").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "select latest inside the renv profile"]);
+    f.git(&["push", "fixture-upstream", &format!("HEAD:{TARGET}")]);
+    assert_eq!(f.text(&["status", "--porcelain"]), "");
+
+    let result = f.build(false);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(fs::read(&claim).unwrap(), b"other writer");
+    assert!(
+        !result.status.success() && error.contains("overlaps selected renv state"),
+        "{error}"
+    );
+}
+
+#[test]
+fn replay_refuses_a_selected_renv_profile_even_without_the_local_override() {
+    let f = Fixture::new(false);
+    let base = f.root.join("_projr.yml");
+    fs::write(
+        &base,
+        fs::read_to_string(&base).unwrap().replace(
+            "  scripts:",
+            "  renv: false\n  hooks: {pre: [hook.py]}\n  scripts:",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("hook.py"),
+        "import os\nprint('hook ran')\nassert os.environ['RENV_PROFILE'] == 'paper'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\n_projr-local.yml\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "use a local renv selection"]);
+    fs::write(f.root.join("_projr-local.yml"), "profile: {renv: paper}\n").unwrap();
+    let result = f.build(false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let replay = f.replay("without-profile", &["--version", "1.2.4"]);
+    let error = String::from_utf8_lossy(&replay.stderr);
+    assert!(
+        !replay.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
+}
+
+#[test]
+fn replay_refuses_the_renv_profile_in_a_projr_markdown_entry_before_hooks() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.root.join("_projr.yml"),
+        "directories: {output: {path: released}}\nbuild: {renv: false, hooks: {pre: [early.py]}, scripts: []}\n",
+    ).unwrap();
+    fs::write(f.root.join("early.py"), "raise RuntimeError('hook ran')\n").unwrap();
+    fs::create_dir_all(f.root.join("renv/profiles/paper")).unwrap();
+    fs::write(f.root.join("renv/profiles/paper/renv.lock"), "{}").unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        "#### v2.0.1: Completed\n\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {renv: paper}\nbuild: {renv: false}\n```\n",
+    ).unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+    fs::write(
+        f.root.join("manifest.csv"),
+        "label,fn,version,hash\noutput,,v2.0.1,\n",
+    )
+    .unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&[
+        "commit",
+        "-m",
+        "Record a profile supplied by a local override",
+    ]);
+    let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("selected renv profile"),
+        "{error}"
+    );
+    assert!(!error.contains("hook ran"));
 }
 
 #[test]
@@ -4255,6 +4708,29 @@ fn replay_refuses_a_redacted_one_off_script_before_hooks() {
     assert!(!f.root.parent().unwrap().join("redacted/hook-ran").exists());
 }
 
+fn replay_hook_fixture(configured: &str, body: &str) -> Fixture {
+    let f = Fixture::new(false);
+    let config = format!(
+        "directories: {{output: {{path: released}}}}\nbuild: {{{configured}hooks: {{pre: early.py}}}}\n"
+    );
+    fs::write(f.root.join("_projr.yml"), config).unwrap();
+    fs::write(
+        f.root.join("early.py"),
+        "raise Exception('reached early hook')\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        format!("#### v2.0.1: Completed\n\n{body}"),
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "record pipeline selection"]);
+    f
+}
+
 #[test]
 fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
     for (configured, recorded, reject) in [
@@ -4267,31 +4743,17 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         ("", "steps: null", false),
         ("scripts: [analysis.py], ", "", false),
     ] {
-        let f = Fixture::new(false);
-        fs::write(
-            f.root.join("_projr.yml"),
-            format!("directories: {{output: {{path: released}}}}\nbuild: {{{configured}hooks: {{pre: early.py}}}}\n"),
-        ).unwrap();
-        fs::write(
-            f.root.join("early.py"),
-            "raise Exception('reached early hook')\n",
-        )
-        .unwrap();
-        fs::create_dir_all(f.root.join(".projr")).unwrap();
         let list_example = if configured.is_empty() && recorded == "steps: []" {
-            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n- Example\n  - Detail\n\n  ~~~text\n  sample\n    ~~~\n\n"
+            "- ```text\n  example\n  ```\n\n- Example\n\n  ~~~text\n  sample\n    ~~~\n\n- Example\n  - Detail\n\n  ~~~text\n  sample\n    ~~~\n\n- - ~~~text\n    example\n    ~~~\n\n"
         } else if recorded == "steps: [other.py]" {
             "12. ~~~text\n    example\n    ~~~\n\n"
         } else {
             ""
         };
-        fs::write(
-            f.root.join(".projr/BUILDLOG.md"),
-            format!("#### v2.0.1: Completed\n\n```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n{list_example}**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"),
-        ).unwrap();
-        fs::write(f.root.join("VERSION"), "v2.0.1\n").unwrap();
-        f.git(&["add", "-A"]);
-        f.git(&["commit", "-m", "record pipeline selection"]);
+        let body = format!(
+            "```markdown\n#### v1.0.0: Example\n- Attempt: attempt-example\n```\n\n```example```\n\n{list_example}**Metadata**\n\n**Pipeline**\n\n```yaml\nname: []\n{recorded}\n```\n"
+        );
+        let f = replay_hook_fixture(configured, &body);
         if configured.is_empty() && recorded == "steps: []" {
             let example = f.replay("example", &["--version", "1.0.0"]);
             assert!(!example.status.success());
@@ -4329,6 +4791,57 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
             !reject,
             "{configured} {recorded}: {output:?}"
         );
+    }
+}
+
+#[test]
+fn replay_refuses_a_renv_profile_hidden_by_an_unfinished_description_fence() {
+    for (closing, expected) in [("~~~\n", "selected renv profile"), ("", "unfinished fence")] {
+        let body = format!(
+            "**Description**\n\n~~~text\nexample\n{closing}\n**Metadata**\n\n**`projr` config**\n\n```yaml\nprofile: {{renv: paper}}\nbuild: {{renv: false}}\n```\n"
+        );
+        let f = replay_hook_fixture("renv: false, scripts: [], ", &body);
+        let result = f.replay("markdown-renv", &["--version", "2.0.1"]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert!(!error.contains("reached early hook"), "{error}");
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn replay_refuses_a_pipeline_hidden_by_an_unfinished_description_fence() {
+    let pipeline = "**Pipeline**\n\n```yaml\nname: []\nsteps: []\n```\n";
+    let resources = "\n**System Resources**\n\n```yaml\nos: linux\n```\n";
+    let sections = format!("{resources}\n**`projr` config**\n\n```yaml\nbuild: {{}}\n```\n");
+    let closed = format!("{sections}````\n");
+    let older = "----\n\n#### v2.0.0: Previous\n\n**Description**\n\n~~~text\nolder example\n~~~\n\n**Metadata**\n";
+    let older_with_pipeline =
+        format!("{older}\n**Pipeline**\n\n```yaml\nname: []\nsteps: null\n```\n");
+    for (open, section, tail, reject) in [
+        ("~~~", "", "", false),
+        ("~~~", "**Pipeline**\nplain text", "", false),
+        ("~~~", pipeline, "~~~", false),
+        ("````", pipeline, "````", false),
+        ("~~~", pipeline, "", true),
+        ("~~~", pipeline, older, true),
+        ("~~~", pipeline, older_with_pipeline.as_str(), true),
+        ("````", pipeline, closed.as_str(), false),
+        ("```", pipeline, "", true),
+        ("```", pipeline, resources, true),
+        ("```", pipeline, sections.as_str(), true),
+    ] {
+        let f = replay_hook_fixture(
+            "",
+            &format!("**Description**\n\n{open}text\nexample\n\n**Metadata**\n\n{section}{tail}"),
+        );
+        let output = f.replay("unfinished", &["--version", "2.0.1"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(error.contains("reached early hook"), !reject, "{output:?}");
+        if reject {
+            assert!(error.contains("Pipeline"), "{output:?}");
+        }
     }
 }
 

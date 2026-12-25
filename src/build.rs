@@ -293,26 +293,90 @@ pub fn build_project_with_policies(
         let mut environment = RunEnvironment::resolve(Some(&profile_text), project_root)
             .context("Failed to resolve build environment")?;
         environment.set(crate::PROJECT_ROOT_ENV, project_root.as_str());
-        // A first build writes projr's starter configuration (user decision, 25 November).
-        crate::profile::write_starter(project_root, &environment)?;
         let quarto_profiles = environment.quarto_profiles.clone();
 
         // ==========================================
         // STEP B: Pre-Build Validation & Execution
         // ==========================================
 
-        // 1. Config Audit
-        let selected_profile = environment.text("PROJR_PROFILE").unwrap_or_default();
-        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
-        let (combined, layers) =
-            crate::yml::get_combined_layers(Some(selected_profile), project_root)
-                .context("Failed to read project configuration")?;
+        // Validate renv before seeding a project that only has local or named layers.
+        let read_configuration = || -> anyhow::Result<_> {
+            let (combined, layers) =
+                crate::yml::get_combined_layers(Some(&profile_text), project_root)
+                    .context("Failed to read project configuration")?;
+            let renv =
+                crate::r_housekeeping::selected_profile(project_root, &layers, &environment)?;
+            if !is_dev && renv.as_deref().is_some_and(|name| name != "default") {
+                let build = &combined["build"];
+                anyhow::ensure!(
+                    build["output_run"].as_bool() == Some(false)
+                        || crate::yml::renv_setting(&build["renv"])?
+                            == crate::yml::RenvSnapshot::Never,
+                    "Named renv snapshots are not supported. Set build.renv: false or use the default profile"
+                );
+            }
+            Ok((combined, layers, renv))
+        };
+        let mut settings = read_configuration()?;
+        if crate::profile::write_starter(project_root, &environment)? {
+            settings = read_configuration()?;
+        }
+        // Null directory overrides can inherit their mappings from the starter.
+        let (combined, layers, renv_profile) = settings;
         let directory_order = crate::run_context::directory_order(&combined);
         let analysis_configuration =
             (!is_dev).then(|| crate::config_evidence::Fingerprint::capture(&combined));
         let project_config: ProjConfig = serde_json::from_value(combined)
             .context("Failed to deserialize combined configuration")?;
+        if let Some(name) = &renv_profile {
+            environment.set("RENV_PROFILE", name.as_str());
+        }
+        crate::yml::require_active_configuration_for_profiles(project_root, &profiles.active)?;
         let config = project_config.validate_and_resolve(project_root, is_dev)?;
+        let managed_destination = |path: &camino::Utf8Path| -> anyhow::Result<camino::Utf8PathBuf> {
+            let physical =
+                crate::path_safety::resolve_path(project_root.join(path).as_std_path(), true)?;
+            let base = camino::Utf8PathBuf::from_path_buf(physical)
+                .map_err(|_| anyhow::anyhow!("Destination path must be UTF-8"))?;
+            if renv_profile.is_some() {
+                for protected in ["renv", "renv.lock"] {
+                    anyhow::ensure!(
+                        !crate::path_safety::portable_paths_overlap(
+                            &project_root.join(protected),
+                            &base
+                        ),
+                        "Managed destination overlaps selected renv state"
+                    );
+                }
+            }
+            Ok(base)
+        };
+        // Preview recovery captures every legacy store. Production writes selected
+        // stores even with output_run disabled. Check both before tool probes.
+        let selected_stores = config.dest.iter().filter_map(|name| {
+            config
+                .remotes
+                .local
+                .as_ref()?
+                .get(name)
+                .map(|store| &store.path)
+        });
+        if renv_profile.is_some() {
+            if is_dev {
+                for store in config
+                    .remotes
+                    .local
+                    .iter()
+                    .flat_map(|stores| stores.values())
+                {
+                    managed_destination(&store.path)?;
+                }
+            } else {
+                for path in selected_stores.clone() {
+                    managed_destination(path)?;
+                }
+            }
+        }
         environment.self_contained_html = config.settings.self_contained_html.unwrap_or(true);
         environment.set_rscript(project_config.config.r.executable(project_root)?);
         let mut destinations = crate::remote_registry::selected(&project_config)?;
@@ -534,6 +598,39 @@ pub fn build_project_with_policies(
         if quarto_exists && build_scripts.is_none() {
             validate_implicit_quarto_roots(project_root, &config)?;
         }
+        // Distinct inputs must not silently overwrite a shared final file or asset tree.
+        if !standalone_documents.is_empty() {
+            let mut destinations: Vec<camino::Utf8PathBuf> = Vec::new();
+            let docs_root = config.get_path(project_root, "docs")?;
+            for file in &standalone_documents {
+                let docs = crate::script_selection::document_directory(
+                    project_root,
+                    file,
+                    &docs_root,
+                    &config,
+                )?;
+                let plan = document_output_paths(file, &docs, project_root)?;
+                if renv_profile.is_some() {
+                    for path in [&plan.target, &plan.assets]
+                        .into_iter()
+                        .chain(plan.intermediate.iter())
+                    {
+                        managed_destination(path)?;
+                    }
+                }
+                for target in [&plan.destination, &plan.destination_assets] {
+                    let identity = managed_destination(target)?;
+                    anyhow::ensure!(
+                        !destinations.iter().any(|previous| {
+                            crate::path_safety::portable_paths_overlap(previous, &identity)
+                        }),
+                        "Selected documents collide at final output: {target}"
+                    );
+                    destinations.push(identity);
+                }
+            }
+        }
+
         let restricted = if quarto_exists && build_scripts.is_some() {
             let inspection = match native_inspection {
                 Some(info) => info,
@@ -547,48 +644,6 @@ pub fn build_project_with_policies(
         } else {
             None
         };
-        if !standalone_documents.is_empty() {
-            let docs = config.get_path(project_root, "docs")?;
-            for file in &standalone_documents {
-                document_output_paths(
-                    file,
-                    &crate::script_selection::document_directory(
-                        project_root,
-                        file,
-                        &docs,
-                        &config,
-                    )?,
-                    project_root,
-                )?;
-            }
-        }
-
-        // Distinct inputs must not silently overwrite a shared final file or asset tree.
-        if !standalone_documents.is_empty() {
-            let mut destinations: Vec<camino::Utf8PathBuf> = Vec::new();
-            for file in &standalone_documents {
-                let docs = crate::script_selection::document_directory(
-                    project_root,
-                    file,
-                    &config.get_path(project_root, "docs")?,
-                    &config,
-                )?;
-                let plan = document_output_paths(file, &docs, project_root)?;
-                for target in [&plan.destination, &plan.destination_assets] {
-                    let identity = crate::path_safety::resolve_path(target.as_std_path(), true)?;
-                    let identity = camino::Utf8PathBuf::from_path_buf(identity)
-                        .map_err(|_| anyhow::anyhow!("Output path must be UTF-8"))?;
-                    anyhow::ensure!(
-                        !destinations.iter().any(|previous| {
-                            crate::path_safety::portable_paths_overlap(previous, &identity)
-                        }),
-                        "Selected documents collide at final output: {target}"
-                    );
-                    destinations.push(identity);
-                }
-            }
-        }
-
         let r_actions = if is_dev {
             crate::r_housekeeping::Actions::default()
         } else {
@@ -650,6 +705,10 @@ pub fn build_project_with_policies(
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         for target in &ordinary {
+            // History capture can claim a latest destination before the later collision checks.
+            if renv_profile.is_some() {
+                managed_destination(&target.base)?;
+            }
             let (_, base) =
                 crate::publication::local_base(project_root, Some(&target.path), &templates)?;
             if !archive_ignores.contains(&base) {
@@ -839,6 +898,7 @@ pub fn build_project_with_policies(
             is_dev,
         )?;
         environment.set(crate::RUN_CONTEXT_ENV, run_context.path().as_os_str());
+        environment.build_context = Some(run_context.path().to_owned());
         environment.set("PROJR_BUILD_VERSION", initial_version.to_string(true));
         let citations = crate::citations::Citations::prepare(
             project_root,
@@ -863,7 +923,7 @@ pub fn build_project_with_policies(
         if let Some(plan) = &restricted {
             protected_inputs.extend(plan.dependencies().cloned());
         }
-        if publishing {
+        if publishing || renv_profile.is_some() {
             let changelog = project_root.join("CHANGELOG.md");
             for base in ordinary
                 .iter()
@@ -876,21 +936,12 @@ pub fn build_project_with_policies(
                         || label.to_ascii_lowercase().starts_with("cache"))
                     .then_some(&dir.path)
                 }))
-                .chain(config.dest.iter().filter_map(|name| {
-                    config
-                        .remotes
-                        .local
-                        .as_ref()?
-                        .get(name)
-                        .map(|remote| &remote.path)
-                }))
+                .chain(selected_stores.filter(|_| publishing))
             {
-                let physical =
-                    crate::path_safety::resolve_path(project_root.join(base).as_std_path(), true)?;
-                let base = camino::Utf8Path::from_path(&physical)
-                    .context("Destination path must be UTF-8")?;
+                let physical = managed_destination(base)?;
+                let base = physical.as_path();
                 anyhow::ensure!(
-                    !crate::path_safety::portable_paths_overlap(&changelog, base),
+                    !publishing || !crate::path_safety::portable_paths_overlap(&changelog, base),
                     "Managed destination overlaps project CHANGELOG.md"
                 );
                 for path in citations.paths() {
@@ -996,6 +1047,7 @@ pub fn build_project_with_policies(
                         .as_ref()
                         .map(|_| (project_root, resolved_files.as_slice(), &resolved_hooks)),
                     analysis_configuration,
+                    renv_profile.as_deref(),
                 ),
             );
             if pipeline_plan.scripts_placement == Some(crate::pipeline::Placement::StepsOverride) {
@@ -1355,7 +1407,7 @@ pub fn build_project_with_policies(
                 }
                 // Fetched raw inputs stay installed if the build later fails (projr
                 // `R/build.R:597`); raw directories are not managed build state.
-                let sources = crate::source::install(project_root, &source_plan)?;
+                let sources = crate::source::install(project_root, source_plan)?;
                 // Basic validation/recovery and any requested R snapshot are complete.
                 run_hooks(&hooks_config.pre, &resolved_hooks.pre)?;
                 for (file, expected_target, expected_assets, expected_intermediate) in
@@ -1828,6 +1880,8 @@ pub fn build_project_with_policies(
                         version_get_from(project_root).map(|version| version.to_string(true)),
                         outputs,
                     )?;
+                    // Cleanup can still fail, but this attempt already has a history entry.
+                    diagnostic_allowed = false;
                 }
                 Ok(())
             })) {
@@ -1838,7 +1892,7 @@ pub fn build_project_with_policies(
                 backup.restore_result(finish)
             } else {
                 match finish {
-                    Ok(()) => Ok(()),
+                    Ok(()) => backup.discard(),
                     Err(error) => Err(backup.restore(error)),
                 }
             };
@@ -1905,14 +1959,22 @@ pub fn build_project_with_policies(
             let version_tag =
                 (config.git.tag && push_target.is_some()).then(|| initial_version.to_string(true));
             let publication = (|| -> anyhow::Result<()> {
+                // Once disposal starts, the backup may be incomplete. Keep the local
+                // release on failure and never proceed to staging or sending.
+                let mut begin_distribution = || -> anyhow::Result<()> {
+                    if let Some(backup) = publication_backup.take() {
+                        distribution_started = true;
+                        backup.discard()?;
+                    }
+                    Ok(())
+                };
                 let mut committed_transition = None;
                 if commit_first {
                     if let Some(target) = &push_target {
                         crate::git::validate_push_target_in(project_root, &environment, target)?;
                     }
                     log.seal_git_with_plan(&plan)?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2080,8 +2142,7 @@ pub fn build_project_with_policies(
                         ordinary.len(),
                         |pending| {
                             if !ordinary.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::publication::publish_local(
                                 project_root,
@@ -2099,8 +2160,7 @@ pub fn build_project_with_policies(
                         github.len(),
                         |_| {
                             if !github.is_empty() {
-                                distribution_started = true;
-                                drop(publication_backup.take());
+                                begin_distribution()?;
                             }
                             crate::github_publication::publish(
                                 project_root,
@@ -2126,8 +2186,7 @@ pub fn build_project_with_policies(
                                 "cas",
                                 1,
                                 |_| {
-                                    distribution_started = true;
-                                    drop(publication_backup.take());
+                                    begin_distribution()?;
                                     crate::cas::ingest_directory(
                                         project_root,
                                         &remote.path,
@@ -2151,8 +2210,7 @@ pub fn build_project_with_policies(
                         crate::cas_remote::provider(target),
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::cas_remote::publish(
                                 project_root,
                                 target,
@@ -2169,8 +2227,7 @@ pub fn build_project_with_policies(
                         "xet_local",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::xet_remote::publish(
                                 project_root,
                                 target,
@@ -2186,8 +2243,7 @@ pub fn build_project_with_policies(
                         "xet_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_xet_github::publish(
                                 project_root,
                                 target,
@@ -2203,8 +2259,7 @@ pub fn build_project_with_policies(
                         "cas_github",
                         1,
                         |_| {
-                            distribution_started = true;
-                            drop(publication_backup.take());
+                            begin_distribution()?;
                             crate::configured_cas_github::publish(
                                 project_root,
                                 target,
@@ -2219,8 +2274,7 @@ pub fn build_project_with_policies(
                     committed_transition
                 } else if config.git.commit {
                     log.seal_git()?;
-                    distribution_started = true;
-                    drop(publication_backup.take());
+                    begin_distribution()?;
                     publish_git_recorded_in(
                         project_root,
                         &environment,
@@ -2294,7 +2348,7 @@ pub fn build_project_with_policies(
         })();
         if let Some(backup) = publication_backup {
             return match publication_result {
-                Ok(()) => Ok(()),
+                Ok(()) => backup.discard(),
                 Err(error) => Err(backup.restore(error)),
             };
         }
@@ -3529,7 +3583,7 @@ case "$1" in
 symbolic-ref) echo feature ;;
 check-ref-format) exit 0 ;;
 ls-files) exit 0 ;;
-rev-parse) exit 0 ;;
+rev-parse) if [ "$2" = --is-inside-work-tree ]; then echo true; fi ;;
 config)
  for key do :; done
  case "$key" in

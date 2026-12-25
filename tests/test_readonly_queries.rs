@@ -325,6 +325,18 @@ dev: {hooks: {pre: preview.py}}
 }
 
 #[test]
+fn build_plan_checks_renv_syntax_but_defers_project_markers() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let layer = root.join("_projr-fast.yml");
+    fs::write(&layer, "profile: {renv: model}\nbuild: {steps: []}\n").unwrap();
+    let plan = inspect_build(root, &["--profile", "fast"], true);
+    assert_eq!(plan["profiles"], serde_json::json!(["fast"]));
+    fs::write(&layer, "profile: {renv: '../invalid'}\n").unwrap();
+    inspect_build(root, &["--profile", "fast"], false);
+}
+
+#[test]
 fn build_plan_rejects_a_legacy_exclusion_that_hides_an_active_hook() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();

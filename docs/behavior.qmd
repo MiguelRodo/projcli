@@ -241,8 +241,11 @@ R Markdown runtime and document-rendering hooks fail before controlled writes.
 Project-render validation remains conservative fresh-tree validation, not a complete
 renderer output manifest. Unsupported layout rejection does not assert renderer parity.
 
-`clear_output` accepts only `pre`, `post`, or `never`; directory `ignore` accepts
-`all`, `git`, `rbuild` (case-insensitive), or an empty list. Invalid values fail
+`clear_output` accepts only `pre`, `post`, or `never`. Directory `ignore` accepts
+`all`, `git`, `rbuild` (case-insensitive) or a list of these names, including
+`[]`. In development source, scalar `true` and `ignore` mean `all`. Scalar
+`false`, `no-ignore` and `manual` mean `[]`. These aliases apply to active
+declarations and leave omitted defaults unchanged. Invalid values fail
 before analysis, ignore synchronization or cleanup, including direct cleanup APIs.
 
 
@@ -268,7 +271,8 @@ under the conservative path guards; callers should supply resolved physical path
 
 Git commits, pushes and network/upstream checks default off even when Git metadata
 exists. Only the resolved configured actions execute. Commit-enabled builds require
-clean initial Git state to avoid sweeping in unrelated edits; no-op commits succeed.
+clean initial Git state to avoid sweeping in unrelated edits. The project must
+be inside the selected Git worktree at preflight and staging. No-op commits succeed.
 Push captures the current branch's configured upstream remote/reference before
 build writes. Missing upstream and unmodeled custom push-only routing fail early.
 Native authentication is the default. An explicit token-helper opt-in uses fixed
@@ -291,6 +295,12 @@ Restore exact captured bytes/presence on both success and failure; restoration
 failure makes preview fail and reports retained recovery data when available.
 Declared cache is disposable and excluded from recovery; preview/cache artifacts
 remain there. No Git/publication operations execute in preview.
+
+In development source, the build enters publication by discarding the
+private recovery copy before staging or sending. If cleanup fails, the build
+stops and preserves the local release because the backup may be incomplete.
+Successful recovery also removes its copy and reports cleanup errors alongside
+any original failure. Failed restoration still retains available recovery data.
 
 Recovery uses private temporary storage outside project cache. Unsafe linked or
 overlapping recovery paths fail before analysis; file-based/worktree VCS pointers
@@ -348,14 +358,32 @@ Child configuration queries keep the captured selection. Explicit child
 overrides retain the captured always list. Replay uses the recorded active list
 without adding layers from the checkout. Child overrides during replay keep
 the ordered `always_profiles` from the attempt when present.
-Named layers can set only `quarto` under `profile`. They cannot select
-projr profiles. `profile.renv` remains unsupported. Quarto selection takes
+Named layers can set `quarto` and `renv` under `profile`. They cannot select
+projr profiles. In development source, builds resolve each tool independently.
+A nonempty `RENV_PROFILE` after environment loading overrides the first
+non-null `profile.renv` in local, active and base order. Without a YAML
+selection or project markers, skip inherited name validation. Validate both
+the selected lockfile and activation script when present before writing
+starter files. Resolve inherited directories against the starter and pass
+the selected name to children. Preview recovery must keep every local CAS
+store it captures separate from selected renv state. Production checks
+selected local CAS stores even with `output_run: false`. Both modes reject
+overlapping standalone document targets, asset directories and notebook
+intermediates before renderer probes. Named production
+snapshots outside the root lockfile and replay of a selected renv profile
+are unsupported and fail before hooks. Replay also refuses a non-null
+`profile.renv` in the selected projr BUILDLOG configuration even if the
+local override is absent from the checkout. Replay refuses an unfinished
+example that hides the Pipeline or projr configuration YAML. With a selected
+renv profile, check ordinary local destinations for overlap before acquiring
+any destination lock for history capture. Quarto selection takes
 the first non-null field in local, active profiles (including always layers)
 and base order. An empty list clears it. Replay uses the recorded active
 order for the checkout. Projcli reads `_environment.local` before selecting
 environment files once. Inherited values take priority, except that a file
-can fill an empty `QUARTO_PROFILE`. An empty file assignment leaves this
-variable unchanged, including when it is absent. A nonempty comma-separated
+can fill an empty `QUARTO_PROFILE` or `RENV_PROFILE`. An empty file
+assignment leaves either variable unchanged, including when it is absent.
+A nonempty comma-separated
 `QUARTO_PROFILE` takes precedence over `profile.quarto`. Whitespace alone
 overrides YAML and reaches Quarto unchanged
 but selects no Quarto environment files.
@@ -648,9 +676,13 @@ retry. This is cooperative build exclusion, not a filesystem sandbox or a promis
 of crash recovery. Arbitrary scripts and other tools can still change files.
 
 Managed caches, output/document destinations and ordinary publication targets
-cannot replace .projr. Optional Git integration excludes only reserved live
-.projr/build.lock paths at every repository depth from clean-state checks and staging, preserving the
-existing whole-repository staging scope. A tracked claim is rejected. This does
+cannot replace .projr. Optional Git integration excludes reserved live
+.projr/build.lock paths at every repository depth from clean-state checks and staging.
+The build also excludes its exact temporary child context from whole-repository
+staging, including when the temporary directory is beside a nested project.
+Unix builds also exclude paths with the same generated filename, device and
+inode, including a second mount of the temporary directory. Other platforms
+compare canonical paths. End hooks still have access to the context. A tracked claim is rejected. This does
 not exclude .projr/attempts. (projcli's state moved from `.proj/` to projr's
 `.projr/` on 26 November 2026; the tracked records are under `.projr/attempts/`
 because projr Git-ignores `.projr/logs/`.) The approved final Git receipt sequence is described below.
@@ -895,9 +927,13 @@ This does not select pre-distribution failed-log retention or claim M2 closure.
 
 ## Development source: local diagnostics before distribution
 
-Production failures after writer ownership is acquired retain a small JSON
-diagnostic in .projr/logs/local-failures/. This implements the approved local-only
-retention choice. It records the opaque attempt ID, UTC times, coarse failed
+Once a production build owns the writer claim, it saves a JSON diagnostic in
+`.projr/logs/local-failures/` for failures that precede both publication and
+local completion. If a plain local build has already recorded
+completion, failure to remove its recovery copy still fails the command.
+History keeps the single completed local record and makes no publication claim.
+
+The diagnostic records the opaque attempt ID, UTC times, coarse failed
 stage, failure status, possible-distribution flag (false) and recognised numeric
 versions before/after ordinary recovery. It omits raw exception text, command
 arguments, configuration, URLs, credentials and host/user identity. The original
@@ -1530,6 +1566,8 @@ Confirmed behavior (MiguelRodo/issues#910 slice 6; SATVILab/projr@5f915ef
   exact version already in place (per the fetch record) needs none either. The
   fetched inputs are installed just before start hooks and are not rolled back
   if the build later fails (projr). They are the build's recorded inputs.
+  After installation, projcli removes the fetch plan's private downloads.
+  Cleanup failure stops the build before start hooks and Git staging.
 - Local change detection uses projr's Git-ignored fetch record
   `.projr/source/<label>.json` (label, remote, version, snapshot, files and their
   MD5s): a file the fetch would overwrite or delete that differs from the last
@@ -1668,6 +1706,12 @@ disqualify the surrounding entry. Inline code leaves subsequent metadata
 visible. A projcli `steps_override` marker requires same-commit
 startup evidence with a complete script order, capped at 256 entries.
 BUILDLOG alone cannot supply that evidence. Checkout without execution remains available.
+If an unfinished fence hides a literal
+`**Pipeline**` heading followed by fenced YAML, both checkout and replay
+reject the ambiguous selection before hooks. Each generated YAML block
+closes independently of the enclosing example. A `----` separator followed
+by a release header ends the check even if the older entry contains a
+closing fence or its own Pipeline section.
 When a later pre-build logs the release, replay selects the older
 pre-build snapshot with that VERSION or requires an explicit code commit.
 Replay captures the output baseline before running hooks. A matching local or
