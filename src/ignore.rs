@@ -317,17 +317,32 @@ pub(crate) fn update_ignores_for_generated(
             }
         }
     }
-    let gitignore_path = project_root.join(".gitignore");
-    update_ignore_file(&gitignore_path, git_dirs, git_ignores, GIT_STARTER)?;
-
+    let mut targets = vec![(
+        project_root.join(".gitignore"),
+        git_dirs,
+        git_ignores,
+        GIT_STARTER,
+    )];
     let rbuildignore_path = project_root.join(".Rbuildignore");
     if project_root.join("DESCRIPTION").exists() || rbuildignore_path.exists() {
-        update_ignore_file(
-            &rbuildignore_path,
+        targets.push((
+            rbuildignore_path,
             rbuild_dirs,
             rbuild_ignores,
             RBUILD_STARTER,
-        )?;
+        ));
+    }
+    // Validate both sets before changing either file.
+    for (path, directories, others, _) in &targets {
+        for rule in directories.iter().chain(others) {
+            anyhow::ensure!(
+                !rule.contains(['\r', '\n']),
+                "Generated rule for {path} contains a line break: {rule:?}"
+            );
+        }
+    }
+    for (path, directories, others, starter) in targets {
+        update_ignore_file(&path, directories, others, starter)?;
     }
 
     Ok(())
@@ -499,11 +514,19 @@ fn sync_ignore_block(
                 return Ok(());
             }
             updated.push_str(&original[..offsets[first]]);
+            // A bare CR and a separate LF would merge into one line ending.
             for rule in rules {
                 updated.push_str(rule);
+                if ending == "\n" && updated.ends_with('\r') {
+                    updated.push('\r');
+                }
                 updated.push_str(ending);
             }
-            updated.push_str(&original[offsets[last]..]);
+            let tail = &original[offsets[last]..];
+            if updated.ends_with('\r') && tail.starts_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(tail);
         }
         None => {
             updated.push_str(&original[..original.len() - text.len()]);

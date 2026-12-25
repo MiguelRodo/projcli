@@ -141,16 +141,24 @@ fn refresh_keeps_matching_rule_endings_when_only_the_middle_changes() {
 #[test]
 fn refresh_refuses_line_breaks_in_generated_directory_rules() {
     let original = "# local rules  \r\nscratch/";
-    for path in [r"tmp\rdata", r"tmp\ndata"] {
+    for (path, ignore) in [
+        (r"tmp\rdata", "all"),
+        (r"tmp\ndata", "all"),
+        (r"tmp\ndata", "rbuild"),
+    ] {
         let temp = project(Some(original));
         let root = temp.path();
-        let config = format!("directories:\n  cache: {{path: \"{path}\"}}\nbuild:\n  git: false\n");
-        fs::write(root.join("_projr.yml"), config).unwrap();
-        assert!(!init(root).status.success(), "{path}");
-        assert_eq!(
-            fs::read(root.join(".gitignore")).unwrap(),
-            original.as_bytes()
+        fs::write(root.join(".Rbuildignore"), original).unwrap();
+        let config = format!(
+            "directories:\n  cache: {{path: \"{path}\", ignore: {ignore}}}\nbuild:\n  git: false\n"
         );
+        fs::write(root.join("_projr.yml"), config).unwrap();
+        let output = init(root);
+        assert!(!output.status.success(), "{path}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("line break"));
+        for file in [".gitignore", ".Rbuildignore"] {
+            assert_eq!(fs::read(root.join(file)).unwrap(), original.as_bytes());
+        }
     }
 }
 
@@ -159,11 +167,19 @@ fn refresh_keeps_rbuildignore_separator_after_cr_terminated_rules() {
     let temp = project(None);
     let root = temp.path();
     let path = root.join(".Rbuildignore");
-    fs::write(&path, format!("{START}\rold\r\n\n{END}")).unwrap();
-    let expected = format!("{START}\r^_tmp$\r^_tmp/$\r\n\n{END}");
-    for _ in 0..2 {
-        refresh(root);
-        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    for (before, expected) in [
+        ("\rold\r\n\n", "\r^_tmp$\r^_tmp/$\r\n\n"),
+        ("\n^_tmp$\n^_tmp/$\rold\n", "\n^_tmp$\n^_tmp/$\r\r\n"),
+        ("\n^_tmp$\n^_tmp/$\rold\n\n", "\n^_tmp$\n^_tmp/$\r\n\n"),
+    ] {
+        fs::write(&path, format!("{START}{before}{END}")).unwrap();
+        for _ in 0..2 {
+            refresh(root);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{START}{expected}{END}")
+            );
+        }
     }
 }
 

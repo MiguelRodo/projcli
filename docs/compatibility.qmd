@@ -60,7 +60,8 @@ claim one.
   keeps a leading UTF-8 byte-order mark, retains matching lines at both ends
   with their original endings and skips identical writes. Automatic updates in
   projcli now follow this approach so a rule refresh preserves user edits.
-  Both reject files containing NUL bytes.
+  Both reject files containing NUL bytes and
+  [line breaks in generated rules](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/ignore.R#L179-L182).
 - **Different.** projcli still generates its own rules and requires UTF-8.
   It refuses a bare CR anywhere in `.gitignore` because Git can read the
   entire generated block as one comment. The pinned writer can reuse a
@@ -75,13 +76,20 @@ claim one.
   seeding and rejected a first marker after the byte-order mark. Tests also
   check unchanged modification times for both files, matching rule endings
   and refusal of NUL bytes. CI passed the other ten managed block cases
-  and reproduced silent success on a CR-only `.gitignore`. Verification
-  of the new refusal, a later bare CR after LF, retained R behavior and a
-  paired native run remains pending.
+  and reproduced silent success on a CR-only `.gitignore`. The next CI run
+  passed the bare CR refusal and retention checks but reproduced a generated
+  rule containing CR and a lost blank separator in `.Rbuildignore`.
+  The expanded Unix test checks both files stay unchanged for paths containing
+  CR or LF, including an R-only rule. The separator test checks exact bytes
+  across two refreshes for both joins and deletion. Verification of these
+  corrections and a paired native run remain pending.
 - **Ponytail review.** The preview starter had a second LF-only writer.
   Both paths now use the same guarded update. Seeding still leaves an
   existing managed block alone. Checking each delimiter during that shared
   scan also catches a bare CR after the first line without another file read.
+  Review found that incoming rules could introduce new line breaks and
+  adjacent CR and LF endings could merge. Validate both sets of generated
+  rules before the first update and preserve two endings at each join.
 
 ## Publication retry with Git line endings (audit 8, development source)
 
