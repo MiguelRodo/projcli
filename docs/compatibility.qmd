@@ -162,6 +162,60 @@ claim one.
   hard links, other Git writers, copies made by scripts and historical
   commits are outside this guard. Cross-platform CI remains pending.
 
+## Script groups in inventory and publication (development source)
+
+- **Same intent.** projr 0.27.0 rejects a hash setting on script directories
+  in [yml-check.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L307-L322).
+  [yml-dir.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-dir.R#L32-L39)
+  limits hashing to other roles. Its [script directory tests](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/tests/testthat/test-dir-scripts.R#L283-L340)
+  exclude these labels from publication. projcli keeps script selection and
+  startup source evidence separate from file inventory.
+- **New.** The exclusion extends to configured CAS and Xet sends. Existing
+  manifests and attempt records remain unchanged. Strict replay can refuse an
+  older development build whose policy counted script groups as hashed.
+- **Tests.** Remote CI with the tests from `e62a041` reproduced publication
+  of scripts with omitted content, analysis execution with explicit script
+  content and acceptance of `hash: false`. The `script_groups_` cases in
+  `tests/test_manifest_csv.rs` also check `content: true`, both hash values,
+  raw and output bytes, startup evidence, one-off archives and store refusals.
+  `tests/test_configured_cas_tree.rs` checks implicit CAS selection through the
+  stored snapshot. Combined CI at `db45875` passed the publication and
+  snapshot checks. The CLI rejected `hash: false` but the test expected
+  private details in its redacted error. It now checks the directory and
+  field through `merged_configuration_from` and verifies CLI redaction
+  separately. Combined CI at `30d0a9b` passed that corrected test.
+- **Ponytail review round 1.** Two additional regressions failed at `30d0a9b`.
+  The archive history listed both script labels, and checked configuration
+  accepted `scripts-extra` for local Xet. Following
+  [projr's eligible labels](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication.R#L570-L576),
+  local sends and retries now skip script labels when adding `not_published`
+  rows. Existing rows remain readable. Snapshot checks validate effective
+  content after applying the destination subset. The test covers local Xet
+  and GitHub CAS/Xet with a raw-only control. The configuration guide now
+  explains why files under a published raw directory still appear there.
+  **Unverified** pending the corrected regressions, paired R execution and
+  live provider testing.
+- **Ponytail review round 2.** Excluding scripts from inventory also removed
+  the temporary storage check that kept the private run context out of Git
+  in those directories. The real-Git regression from `c29e150` failed in
+  combined CI at `6f4ea79` because the build succeeded. Committing builds now
+  check all declared script directories separately before hooks. Self-review
+  confirmed that Git can still commit with output disabled, so this check
+  also runs in that case. Verification of the refusal, unchanged HEAD and
+  index, and successful sibling control is pending.
+- **Ponytail review round 3, new for projcli stores.** Combined CI at
+  `973c796` reproduced the failure in
+  `a_retry_resends_the_frozen_code_archive_when_automatic_cas_skips_scripts`.
+  The push succeeded but retry rejected unchanged settings because it
+  counted an empty CAS selection. Retry now uses the build's label selector
+  for local and GitHub CAS and Xet. The real-Git tests also check that
+  adding local Xet with explicit `output` or GitHub CAS with automatic
+  `output` stops retry before any send. Post-change execution and live
+  provider behavior remain unverified.
+- **Ponytail review (full).** A separate startup count used the old cache-only
+  exception. It now uses the inventory selector. Review also found separate
+  legacy CAS selection, which now checks the effective publication list.
+
 ## Publication retry with Git line endings (audit 8, development source)
 
 - **Same intent.** [projr 0.27.0 publication-retry.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L436-L579)

@@ -56,6 +56,11 @@ it:
 8. sends what remains, marking the receipt as each group starts and finishes,
    then removes the receipt.
 
+Build and retry both skip CAS and Xet destinations that select no labels.
+For example, when only `directories.scripts` is declared, automatic store
+content selects nothing. The ordinary archive can still send a generated
+`code` artifact. If a store selects any label, retry refuses to send.
+
 The digest check requires every frozen byte to stay unchanged. When comparing
 against Git, retry accepts CRLF line endings that Git stored as LF only in
 `CHANGELOG.md`, `.projr/manifests/FORMAT` and `.projr/manifests/.gitattributes`.
