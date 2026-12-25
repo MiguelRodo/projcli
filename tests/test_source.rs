@@ -1567,6 +1567,84 @@ fn full_tagged_archive_pin_works_offline() {
     check_tagged_archive_pin(serde_json::Value::Null, serde_json::Value::Null);
 }
 
+fn check_sync_diff_after_remapping(keep_record: bool) {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let store = base.join("store");
+    let mut rows = Vec::new();
+    for name in ["old", "new"] {
+        let label = format!("raw-{name}");
+        let payload = store.join(&label).join("v1.2.4");
+        fs::create_dir_all(&payload).unwrap();
+        let file = format!("{name}.csv");
+        fs::write(payload.join(&file), name).unwrap();
+        rows.push(proj::manifest::ManifestRow {
+            label,
+            r#fn: file,
+            version: "v1.2.4".into(),
+            hash: format!(
+                "sha256:{}",
+                proj::manifest_store::sha256_hex(name.as_bytes())
+            ),
+        });
+    }
+    fs::write(
+        store.join("VERSION"),
+        "Project: v1.2.4\nraw-old: v1.2.4\nraw-new: v1.2.4\n",
+    )
+    .unwrap();
+    let manifests = Utf8Path::from_path(&store).unwrap().join("manifests");
+    proj::manifest_store::write(&manifests, &rows, None, false).unwrap();
+
+    let root = consumer(&base, &store, "");
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap().replace(
+        &format!("arch: {{path: {}}}", yaml_path(&store)),
+        &format!(
+            "arch: {{path: {}, get: {{content: {{raw-data: raw-old}}}}}}",
+            yaml_path(&store)
+        ),
+    );
+    let args = [
+        "source",
+        "--remote",
+        "arch",
+        "--version",
+        "1.2.4",
+        "--strategy",
+        "sync-diff",
+        "--conflict",
+        "remote",
+    ];
+    fs::write(&yaml, &config).unwrap();
+    success(proj(&root, &args));
+    assert_eq!(record(&root)["from"], "raw-old");
+    let old = root.join("input/old.csv");
+    assert_eq!(fs::read(&old).unwrap(), b"old");
+    if !keep_record {
+        fs::remove_file(root.join(".projr/source/raw-data.json")).unwrap();
+    }
+    fs::write(&yaml, config.replace("raw-old", "raw-new")).unwrap();
+    success(proj(&root, &args));
+    assert_eq!(record(&root)["from"], "raw-new");
+    assert_eq!(fs::read(root.join("input/new.csv")).unwrap(), b"new");
+    if keep_record {
+        assert_eq!(fs::read(old).unwrap(), b"old");
+    } else {
+        assert!(!old.exists());
+    }
+}
+
+#[test]
+fn sync_diff_keeps_files_after_a_producer_label_change() {
+    check_sync_diff_after_remapping(true);
+}
+
+#[test]
+fn sync_diff_removes_extras_without_a_previous_record() {
+    check_sync_diff_after_remapping(false);
+}
+
 #[test]
 fn sync_diff_keeps_extras_when_expanding_a_partial_fetch() {
     let temporary = tempfile::tempdir().unwrap();
