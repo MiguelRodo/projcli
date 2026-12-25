@@ -648,6 +648,7 @@ ul.task-list li input[type="checkbox"] {
 </table>
 <p>Solid arrows show the reviewed controlled order. Renderers can handle several documents as one project; arbitrary mixed-language one-by-one scheduling is not promised. Dotted connections mark an unresolved association, not an execution step.</p>
 <p>An <strong>output build</strong> means the production <code>proj build</code> path. A <strong>preview</strong> means <code>proj build-dev</code>. Clearing here means final-output clearing, not arbitrary deletion of project files or preparation of a fresh cache.</p>
+<p>In development source, <a href="./cli/get.html"><code>proj restore</code></a> runs separately from these build stages. It keeps displaced inputs until it finishes recording recovered snapshots and writing any missing <code>VERSION</code> and synchronized <code>DESCRIPTION</code>. A failure during those writes rolls back the inputs and affected metadata while leaving unrelated manifest entries in place. This includes errors inspecting provisional indexes or verifying existing snapshot lists. Only a successful metadata write releases the originals.</p>
 </section>
 <section id="the-three-stages" class="level2">
 <h2 class="anchored" data-anchor-id="the-three-stages">The three stages</h2>
