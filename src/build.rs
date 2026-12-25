@@ -184,7 +184,9 @@ pub fn build_project(
 
 /// Command-line script, pipeline and one-off archive choices for one build.
 ///
-/// `pipeline` (`--pipeline`) replaces `build.pipeline`/`dev.pipeline`, and
+/// `steps` replaces the entire sequence. A pipeline argument is shorthand
+/// for that one-off selection when the configuration uses ordered steps.
+/// Otherwise `pipeline` (`--pipeline`) replaces `build.pipeline`/`dev.pipeline`, and
 /// `scripts` (`--scripts`) replaces the inline scripts while still combining with
 /// a selected pipeline, as projr's `pipeline` and `scripts` arguments do.
 ///
@@ -194,7 +196,9 @@ pub fn build_project(
 /// ```
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct BuildSelection {
-    /// Pipeline names or globs, or `Selection::None` for no pipeline.
+    /// Complete replacement sequence, mutually exclusive with scripts and pipeline.
+    pub steps: Option<crate::pipeline::Steps>,
+    /// Pipeline names or globs, or `Selection::None` for no legacy pipeline.
     pub pipeline: Option<crate::pipeline::Selection>,
     /// Script entries in place of the configured inline scripts.
     pub scripts: Option<Vec<String>>,
@@ -400,12 +404,13 @@ pub fn build_project_with_policies(
         // Pipelines resolve before any hook; an unmatched entry fails here. Dev
         // builds run only dev.hooks unless a pipeline is selected explicitly
         // (decision D4); production hooks may publish or notify.
-        let pipeline_plan = crate::pipeline::plan(
+        let pipeline_plan = crate::pipeline::plan_with_steps(
             &project_config,
             &layers,
             is_dev,
             selection.pipeline.as_ref(),
             selection.scripts.clone(),
+            selection.steps.as_ref(),
         )?;
         if !pipeline_plan.names.is_empty() {
             eprintln!("Pipeline {}", pipeline_plan.names.join(", "));
@@ -1060,7 +1065,7 @@ pub fn build_project_with_policies(
             None
         };
         let startup_provenance = if !is_dev {
-            Some(crate::provenance::Snapshot::capture(
+            let mut snapshot = crate::provenance::Snapshot::capture(
                 project_root,
                 &selected_sources,
                 (quarto_exists || bookdown_exists) && build_scripts.is_none(),
@@ -1074,7 +1079,11 @@ pub fn build_project_with_policies(
                     selected_cache.is_some(),
                     analysis_configuration,
                 ),
-            ))
+            );
+            if pipeline_plan.scripts_placement == Some(crate::pipeline::Placement::StepsOverride) {
+                snapshot.record_step_order(&resolved_files);
+            }
+            Some(snapshot)
         } else {
             None
         };

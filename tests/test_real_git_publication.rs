@@ -227,11 +227,16 @@ if os.environ['PROJCLI_TEST_FAIL_ANALYSIS']=='1':
     }
 
     fn build(&self, fail_analysis: bool) -> Output {
+        self.build_with_args(fail_analysis, &[])
+    }
+
+    fn build_with_args(&self, fail_analysis: bool, args: &[&str]) -> Output {
         let output = self
             .command(env!("CARGO_BIN_EXE_proj"))
             .args(["--machine", "--non-interactive", "--project"])
             .arg(&self.root)
             .args(["build", "--description", "real local Git witness"])
+            .args(args)
             .env("PROJCLI_TEST_BINARY", env!("CARGO_BIN_EXE_proj"))
             .env(
                 "PROJCLI_TEST_FAIL_ANALYSIS",
@@ -2365,6 +2370,105 @@ print('replay start hook')
 }
 
 #[test]
+fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
+    let f = Fixture::new(false);
+    use proj::manifest_store as store;
+    fs::write(f.root.join("_projr.yml"), "directories: {raw: {path: raw}, raw-other: {path: other}, output: {path: released}}\nbuild: {scripts: [analysis.py], hooks: {pre: [start.py]}}\n").unwrap();
+    fs::create_dir_all(f.root.join(".projr")).unwrap();
+    fs::write(
+        f.root.join(".projr/BUILDLOG.md"),
+        "#### v2.0.0: Completed\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("VERSION"), "v2.0.0\n").unwrap();
+    fs::create_dir_all(f.root.join("raw")).unwrap();
+    fs::write(f.root.join("raw/in"), "abc").unwrap();
+    let rows = format!(
+        "label,fn,version,hash\nraw,in,v2.0.0,blake3:{}\nraw-other,in,v2.0.0,sha256:{}\noutput,done,v2.0.0,md5:900150983cd24fb0d6963f7d28e17f72\n",
+        blake3::hash(b"abc"),
+        store::sha256_hex(b"abc")
+    );
+    let physical_root = f.root.canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&physical_root).unwrap();
+    fs::write(root.join("manifest.csv"), rows).unwrap();
+    store::write_project(root, &[]).unwrap();
+    // Git retains only the snapshot ID for the second input.
+    let manifests = store::project_store(root);
+    let index = store::read_index(&manifests, Some("raw-other")).unwrap();
+    fs::remove_file(manifests.join(store::snapshot_path(&index[0]))).unwrap();
+    fs::create_dir_all(root.join("_archive/raw-other/v2.0.0")).unwrap();
+    fs::rename(
+        root.join("manifest.csv"),
+        root.join("_archive/manifest.csv"),
+    )
+    .unwrap();
+    fs::write(root.join("_archive/raw-other/v2.0.0/in"), "abc").unwrap();
+    fs::write(root.join(".gitignore"), "/_archive/\n").unwrap();
+    fs::write(root.join("analysis.py"), "from pathlib import Path\nassert Path('other/in').read_bytes() == Path('raw/in').read_bytes()\nPath('released/done').write_bytes(Path('raw/in').read_bytes())\n").unwrap();
+    fs::write(f.root.join("start.py"), "").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "record tagged input and output"]);
+    let result = f.replay("tagged", &["--version", "2.0.0"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        report["result"]["replay"]["comparison"]["exact"], true,
+        "{report}"
+    );
+
+    // Only the earlier indexed version has the list and payload for Git's ID.
+    let archive = root.join("_archive");
+    let csv = archive.join("manifest.csv");
+    let mut rows = proj::manifest::read(&csv).unwrap();
+    rows.retain(|row| row.label == "raw-other");
+    rows[0].version = "v1.9.0".into();
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    fs::remove_file(csv).unwrap();
+    fs::rename(
+        archive.join("raw-other/v2.0.0"),
+        archive.join("raw-other/v1.9.0"),
+    )
+    .unwrap();
+    let result = f.replay("older", &["--version", "2.0.0"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    fs::write(
+        f.root.join("start.py"),
+        "open('raw/in', 'w').write('abd')\n",
+    )
+    .unwrap();
+    f.git(&["commit", "-am", "change input in hook"]);
+    let head = f.text(&["rev-parse", "HEAD"]);
+    let result = f.replay("edited", &["--version", "2.0.0", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("differs from the recorded release after start hooks"),
+        "{error}"
+    );
+
+    // An older match cannot override a conflicting exact-version identity.
+    rows[0].version = "v2.0.0".into();
+    rows[0].hash = format!("sha256:{}", store::sha256_hex(b"different"));
+    store::write(&archive.join("manifests"), &rows, None, false).unwrap();
+    let result = f.replay("conflict", &["--version", "2.0.0", "--commit", &head]);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("Sources disagree about raw-other"),
+        "{error}"
+    );
+}
+
+#[test]
 fn reproduce_projr_uses_recorded_pipeline_and_ordered_multiline_profiles() {
     let f = Fixture::new(false);
     // The checkout's current always list cannot add to historical metadata.
@@ -4338,32 +4442,92 @@ fn replay_excludes_scratch_through_a_declared_script_label() {
 
 #[test]
 fn replay_keeps_interleaved_pipeline_positions_and_literal_repeats() {
+    for (args, expected) in [
+        (vec![], "start ready before analysis before "),
+        (vec!["--pipeline", "mid*"], "start ready analysis "),
+        (
+            vec![
+                "--steps",
+                r#"[{"pipeline":"middle"},"before.py","before.py","!private-token-*"]"#,
+            ],
+            "start ready analysis before before ",
+        ),
+        (
+            vec![
+                "--steps",
+                r#"["before.py","@scripts/*/run.py",{"exclude":"@scripts/scratch/run.py"},"before.py"]"#,
+            ],
+            "start before analysis/model-prep/run analysis/model/run before ",
+        ),
+    ] {
+        let f = Fixture::new(false);
+        let path = f.root.join("_projr.yml");
+        let mut config = fs::read_to_string(&path).unwrap()
+            .replace("directories:", "directories:\n  scripts: {path: analysis}")
+            .replace("  scripts: [analysis.py]", "  steps: [before.py, {pipeline: middle}, before.py, {pipeline: middle}]\n  hooks: {pre: start.py}");
+        config.push_str(
+            "pipelines:\n  middle: {steps: analysis.py, hooks: {pre: [start.py, ready.py]}}\n",
+        );
+        fs::write(path, config).unwrap();
+        for name in [
+            "before",
+            "analysis",
+            "start",
+            "ready",
+            "analysis/model/run",
+            "analysis/model-prep/run",
+            "analysis/scratch/run",
+        ] {
+            let script = f.root.join(format!("{name}.py"));
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(script, format!("import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\np.mkdir(parents=True,exist_ok=True)\nwith (p/'result').open('a') as out: out.write('{name} ')\n")).unwrap();
+        }
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-m", "interleave a named pipeline"]);
+        let built = f.build_with_args(false, &args);
+        assert!(built.status.success(), "{built:?}");
+        for entry in fs::read_dir(f.root.join(".projr/attempts")).unwrap() {
+            let record = fs::read_to_string(entry.unwrap().path()).unwrap();
+            assert!(!record.contains("private-token"));
+        }
+        let replay = f.replay("ordered", &["--version", "1.2.4"]);
+        assert!(replay.status.success(), "{replay:?}");
+        for path in [
+            f.root.join("released/result"),
+            f.root.parent().unwrap().join("ordered/released/result"),
+        ] {
+            assert_eq!(fs::read_to_string(path).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn replay_refuses_a_redacted_one_off_script_before_hooks() {
     let f = Fixture::new(false);
     let path = f.root.join("_projr.yml");
-    let mut config = fs::read_to_string(&path).unwrap()
-        .replace("  scripts: [analysis.py]", "  steps: [before.py, {pipeline: middle}, before.py, {pipeline: middle}]\n  hooks: {pre: start.py}");
-    config.push_str(
-        "pipelines:\n  middle: {steps: analysis.py, hooks: {pre: [start.py, ready.py]}}\n",
-    );
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("scripts: [analysis.py]", "hooks: {pre: [early.py]}");
     fs::write(path, config).unwrap();
-    for name in ["before", "analysis", "start", "ready"] {
-        fs::write(f.root.join(format!("{name}.py")), format!("import json, os, subprocess\nfrom pathlib import Path\np = Path(json.loads(subprocess.check_output([os.environ['PROJCLI_TEST_BINARY'], '--machine', 'path', 'get', '--label', 'output']))['result']['path'])\np.mkdir(parents=True,exist_ok=True)\nwith (p/'result').open('a') as out: out.write('{name} ')\n")).unwrap();
-    }
+    fs::write(
+        f.root.join("early.py"),
+        "from pathlib import Path\nPath('hook-ran').touch()\n",
+    )
+    .unwrap();
+    fs::write(f.root.join(".gitignore"), "cache/\nhook-ran\n").unwrap();
+    fs::write(f.root.join("private@script.py"), "pass\n").unwrap();
     f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "interleave a named pipeline"]);
-    let built = f.build(false);
+    f.git(&["commit", "-m", "redacted source name"]);
+    let built = f.build_with_args(false, &["--steps", r#"["private@script.py"]"#]);
     assert!(built.status.success(), "{built:?}");
-    let replay = f.replay("ordered", &["--version", "1.2.4"]);
-    assert!(replay.status.success(), "{replay:?}");
-    for path in [
-        f.root.join("released/result"),
-        f.root.parent().unwrap().join("ordered/released/result"),
-    ] {
-        assert_eq!(
-            fs::read_to_string(path).unwrap(),
-            "start ready before analysis before "
-        );
-    }
+    assert!(f.root.join("hook-ran").is_file());
+    let replay = f.replay("redacted", &["--version", "1.2.4"]);
+    assert!(!replay.status.success(), "{replay:?}");
+    assert!(
+        String::from_utf8_lossy(&replay.stderr).contains("redacted startup source"),
+        "{replay:?}"
+    );
+    assert!(!f.root.parent().unwrap().join("redacted/hook-ran").exists());
 }
 
 #[test]
@@ -4372,6 +4536,7 @@ fn replay_rejects_a_names_only_reader_for_ordered_projr_history() {
         ("steps: [analysis.py], ", "", true),
         ("steps: [analysis.py], ", "steps: []", true),
         ("", "steps: []", true),
+        ("", "scripts_placement: steps_override", true),
         ("scripts: [analysis.py], ", "steps: []", true),
         ("", "steps: [other.py]", true),
         ("", "steps: null", false),
@@ -4464,7 +4629,12 @@ fn retry_loads_required_environment_from_always_profile() {
 
 #[test]
 fn replay_without_analysis_keeps_tracked_outputs_for_post_hooks() {
-    for configured in ["scripts: []", "steps: []", ""] {
+    for (configured, args) in [
+        ("scripts: []", vec![]),
+        ("steps: []", vec![]),
+        ("", vec![]),
+        ("steps: [analysis.py]", vec!["--steps", "[]"]),
+    ] {
         let f = Fixture::new(false);
         if configured.is_empty() {
             fs::remove_file(f.root.join("analysis.py")).unwrap();
@@ -4478,7 +4648,7 @@ fn replay_without_analysis_keeps_tracked_outputs_for_post_hooks() {
         fs::write(f.root.join("post.py"), "from pathlib import Path\nassert Path('released/previous.csv').read_text() == 'previous\\n21\\n'\n").unwrap();
         f.git(&["add", "-A"]);
         f.git(&["commit", "-m", "post hook needs previous results"]);
-        let built = f.build(false);
+        let built = f.build_with_args(false, &args);
         assert!(built.status.success(), "{configured} {built:?}");
         let replay = f.replay("empty", &["--version", "1.2.4"]);
         assert!(replay.status.success(), "{configured} {replay:?}");

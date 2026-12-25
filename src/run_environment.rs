@@ -2,7 +2,7 @@
 use anyhow::Context;
 use camino::Utf8Path;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::{OsStr, OsString},
     fs,
     process::Command,
@@ -67,45 +67,35 @@ impl RunEnvironment {
                 crate::run_context::configuration_profiles_from(root, None)?.join(","),
             ),
         }
-        // projr's environment profiles: Quarto (QUARTO_PROFILE, else profile.quarto)
-        // then projr ones, without duplicates (R/env.R:70-86).
+        // Only the inherited and local values select files (projr R/env.R:75-84).
+        environment.load_file(&root.join("_environment.local"))?;
         let active = environment.text("PROJR_PROFILE").unwrap_or_default();
-        let mut profiles = match environment
+        let quarto = match environment
             .text("QUARTO_PROFILE")
             .filter(|value| !value.trim().is_empty())
         {
-            Some(value) => crate::profile::parse_active_profiles(value),
+            Some(value) => value
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
             None => crate::yml::configured_quarto_profiles(root, active)?,
         };
         anyhow::ensure!(
-            profiles.iter().all(|name| name
+            quarto.iter().all(|name| name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')),
             "Invalid environment profile name"
         );
-        let quarto = profiles.clone();
-        for profile in crate::profile::parse_active_profiles(active) {
-            if !profiles.contains(&profile) {
-                profiles.push(profile);
+        let projr = crate::profile::parse_active_profiles(active);
+        let mut seen = HashSet::new();
+        for profile in quarto.iter().chain(&projr) {
+            if profile != "required" && seen.insert(profile) {
+                environment.load_file(&root.join(format!("_environment-{profile}")))?;
             }
         }
-        profiles.retain(|name| name != "required");
-        let mut files = vec![root.join("_environment.local")];
-        files.extend(
-            profiles
-                .iter()
-                .map(|profile| root.join(format!("_environment-{profile}"))),
-        );
-        files.push(root.join("_environment"));
-        for file in files {
-            if crate::yml::configuration_entry_exists(&file)? {
-                for (key, value) in crate::env::read_environment_file(&file)? {
-                    if environment.value(&key).is_none() && !user_only(&key) {
-                        environment.set(&key, value);
-                    }
-                }
-            }
-        }
+        environment.load_file(&root.join("_environment"))?;
         // A native override loaded from an environment file also controls rendering.
         if !environment.quarto_profile_active() {
             environment.quarto_profiles = quarto;
@@ -124,6 +114,17 @@ impl RunEnvironment {
             }
         }
         Ok(environment)
+    }
+
+    fn load_file(&mut self, file: &Utf8Path) -> anyhow::Result<()> {
+        if crate::yml::configuration_entry_exists(file)? {
+            for (key, value) in crate::env::read_environment_file(file)? {
+                if self.value(&key).is_none() && !user_only(&key) {
+                    self.set(&key, value);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn value(&self, key: &str) -> Option<&OsStr> {

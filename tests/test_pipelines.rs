@@ -255,7 +255,7 @@ fn invalid_steps_fail_before_hooks() {
 fn steps_reject_legacy_overrides_and_preserve_profile_empty_lists() {
     let (_temp, root) = project(STEPS);
     for args in [
-        ["build", "--pipeline", "model-a"],
+        ["build", "--pipeline", "false"],
         ["build-dev", "--scripts", "arg.py"],
     ] {
         let output = build(&root, &args);
@@ -287,5 +287,69 @@ fn ordered_hook_exclusions_cannot_hide_an_active_hook_from_startup() {
             assert!(String::from_utf8_lossy(&output.stderr).contains("hides an active hook"));
             assert!(order(&root).is_empty());
         }
+    }
+}
+
+#[test]
+fn one_off_steps_replace_the_sequence_and_select_only_their_hooks() {
+    for (args, expected) in [
+        (vec!["build", "--steps", "[]"], vec!["b-hook", "b-hook"]),
+        (
+            vec!["build-dev", "--pipeline", "model-*,model-b"],
+            vec![
+                "d-hook", "p-hook", "q-hook", "own", "other", "inline", "d-hook", "p-hook",
+            ],
+        ),
+        (
+            vec![
+                "build",
+                "--steps",
+                r#"["arg.py", "other.py", {"pipeline": "model-b"}, "arg.py", {"pipeline": "model-b"}, "inline.py", "!other.py", {"exclude":"inline.py"}]"#,
+            ],
+            vec!["b-hook", "p-hook", "q-hook", "arg", "own", "arg", "b-hook"],
+        ),
+    ] {
+        let (_temp, root) = project(&format!("{STEPS}  steps: [arg.py]\n"));
+        let output = build(&root, &args);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(order(&root), expected);
+    }
+    let (_temp, root) = project(&format!(
+        "{PIPELINES}build: {{git: false, scripts: [inline.py], pipeline: q}}\n"
+    ));
+    let output = build(&root, &["build-dev", "--steps", r#"[{"pipeline":"p"}]"#]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(order(&root), ["p-hook", "own"]);
+}
+
+#[test]
+fn invalid_one_off_steps_never_start_hooks() {
+    let (_temp, root) = project(STEPS);
+    for args in [
+        vec!["build", "--steps=[]", "--pipeline=model-a"],
+        vec!["build-dev", "--scripts", "--steps=[]"],
+        vec!["build", "--steps", r#""inline.py""#],
+        vec!["build", "--steps", "[null]"],
+        vec![
+            "build",
+            "--steps",
+            r#"[{"pipeline":"absent","pipeline":"model-b"}]"#,
+        ],
+        vec!["build", "--steps", r#"[{"pipeline":"absent"}]"#],
+        vec![
+            "build",
+            "--steps",
+            r#"[{"pipeline":"model-a","exclude":"inline.py"}]"#,
+        ],
+        vec!["build-dev", "--steps", r#"["!bad["]"#],
+        vec![
+            "build-dev",
+            "--steps",
+            r#"["own.py",{"exclude":"@scripts-missing/own.py"}]"#,
+        ],
+    ] {
+        let output = build(&root, &args);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(order(&root).is_empty(), "{args:?}");
     }
 }

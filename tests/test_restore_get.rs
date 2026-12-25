@@ -283,6 +283,8 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
     for store in [
         "intact",
         "description",
+        "missing-list",
+        "mixed",
         "partial",
         "absent",
         "nested",
@@ -301,9 +303,34 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
                 .replace("path: input", "path: tree/input"),
         )
         .unwrap();
+        let other = root.join("tree/other/data.csv");
+        if store == "mixed" {
+            fs::create_dir_all(other.parent().unwrap()).unwrap();
+            fs::write(&other, "second").unwrap();
+            fs::write(
+                &config,
+                fs::read_to_string(&config)
+                    .unwrap()
+                    .replace("  output:", "  raw-other: {path: tree/other}\n  output:")
+                    .replace("[raw-data, output]", "[raw-data, raw-other, output]"),
+            )
+            .unwrap();
+        }
         build(&root);
         let manifests = root.join(".projr/manifests");
+        let mut missing_list = None;
         match store {
+            "missing-list" | "mixed" => {
+                if store == "mixed" {
+                    fs::remove_dir_all(manifests.join("raw-other")).unwrap();
+                    fs::write(&other, "edited second").unwrap();
+                }
+                let store = Utf8Path::from_path(&manifests).unwrap();
+                let index = proj::manifest_store::read_index(store, Some("raw-data")).unwrap();
+                let path = store.join(proj::manifest_store::snapshot_path(&index[0]));
+                missing_list = Some((path.clone(), fs::read(&path).unwrap()));
+                fs::remove_file(path).unwrap();
+            }
             "absent" | "unready" => fs::remove_dir_all(&manifests).unwrap(),
             "partial" | "nested" | "importing" => {
                 fs::remove_dir_all(manifests.join("raw-data")).unwrap()
@@ -320,7 +347,7 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
             .unwrap();
         }
         let protected = match store {
-            "partial" => Some(manifests.join("output")),
+            "partial" | "mixed" => Some(manifests.join("output")),
             "nested" | "importing" => Some(manifests.join("raw-data/notes")),
             "unready" => Some(manifests.join("unrelated")),
             _ => None,
@@ -389,6 +416,9 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
         if matches!(store, "partial" | "unready") {
             assert!(!manifests.join("raw-data").exists());
         }
+        if store == "mixed" {
+            assert!(!manifests.join("raw-other").exists());
+        }
         assert_eq!(identity(&data), original);
         assert!(no_staging_left(&input));
         success(proj(&root, &args));
@@ -400,6 +430,13 @@ fn restore_undoes_clear_and_manifest_recovery_when_version_sync_fails() {
             b"Package: example\r\nVersion: 1.2.4\r\n"
         );
         assert!(manifests.join("raw-data/versions.csv").is_file());
+        if store == "mixed" {
+            assert_eq!(fs::read(other).unwrap(), b"second");
+            assert!(manifests.join("raw-other/versions.csv").is_file());
+        }
+        if let Some((path, bytes)) = missing_list {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
     }
 }
 
@@ -2147,6 +2184,197 @@ fn matching_and_recorded_empty_inputs_need_no_local_archive_payload() {
         assert!(value["result"]["restore"]["source"].is_null());
         assert!(files(&root.join("input")).is_empty());
         assert!(!root.join("store").exists());
+    }
+}
+
+#[test]
+fn tagged_snapshots_verify_each_file_before_install_and_on_offline_reuse() {
+    let (_temp, root) = project("store");
+    let archive = root.join("store");
+    let raw = archive.join("raw-data/v1.2.3");
+    let output = archive.join("output/v1.2.3");
+    fs::create_dir_all(&raw).unwrap();
+    fs::create_dir_all(&output).unwrap();
+    fs::write(
+        archive.join("VERSION"),
+        "Project: v1.2.3\nraw-data: v1.2.3\noutput: v1.2.3\n",
+    )
+    .unwrap();
+    let row = |label: &str, name: &str, hash: String| proj::manifest::ManifestRow {
+        label: label.into(),
+        r#fn: name.into(),
+        version: "v1.2.3".into(),
+        hash,
+    };
+    // BLAKE3 value from projr c9c7fc6d's v1.2.4 n.csv snapshot.
+    let digest = "blake3:0b76b5f3b7fde3f31082c26f3c7a432dc392a717fc49400afd3738c4c27d5152";
+    let rows = [
+        row("raw-data", "n.csv", digest.into()),
+        row("raw-data", "note", format!("md5:{:x}", md5::compute("abc"))),
+        row(
+            "output",
+            "result.txt",
+            format!("sha256:{}", proj::manifest_store::sha256_hex(b"42\n")),
+        ),
+    ];
+    let store = archive.join("manifests");
+    proj::manifest_store::write(Utf8Path::from_path(&store).unwrap(), &rows, None, false).unwrap();
+    let manifests = files(&store);
+    fs::write(raw.join("n.csv"), "21\n").unwrap();
+    fs::write(raw.join("note"), "abc").unwrap();
+    fs::write(output.join("result.txt"), "99\n").unwrap();
+    let get = [
+        "get",
+        "local",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data,output",
+        "--out",
+        "download",
+        "--overwrite",
+    ];
+    let dest = root.join("download");
+    for label in ["raw-data", "output"] {
+        fs::create_dir_all(dest.join(label)).unwrap();
+        fs::write(dest.join(label).join("old"), "original").unwrap();
+    }
+    let old = files(&dest);
+    let error = failure(proj(&root, &get));
+    assert!(error.contains("payload contradicts"), "{error}");
+    assert_eq!(files(&dest), old);
+    fs::write(output.join("result.txt"), "42\n").unwrap();
+    success(proj(&root, &get));
+    assert_eq!(files(&dest.join("raw-data")), files(&raw));
+    assert_eq!(files(&dest.join("output")), files(&output));
+    let restore = [
+        "restore",
+        "--destination",
+        "local:arch",
+        "--label",
+        "raw-data,output",
+        "--clear",
+    ];
+    success(proj(&root, &restore));
+    // Both lists need repair. A bad second payload must leave both missing.
+    fs::write(root.join("input/n.csv"), "edited").unwrap();
+    fs::write(root.join("results/result.txt"), "edited").unwrap();
+    let project = root.join(".projr/manifests");
+    let project = Utf8Path::from_path(&project).unwrap();
+    for entry in proj::manifest_store::read_index(project, None).unwrap() {
+        fs::remove_file(project.join(proj::manifest_store::snapshot_path(&entry))).unwrap();
+    }
+    fs::write(output.join("result.txt"), "99\n").unwrap();
+    let before = files(&root);
+    let error = failure(proj(&root, &restore));
+    assert!(error.contains("payload contradicts"), "{error}");
+    assert_eq!(files(&root), before);
+    fs::write(output.join("result.txt"), "42\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let denied = project.join("output");
+        let mode = fs::metadata(&denied).unwrap().permissions();
+        let before = files(&root);
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = denied.join("probe");
+        if fs::write(&probe, "").is_err() {
+            let result = proj(&root, &restore);
+            fs::set_permissions(&denied, mode).unwrap();
+            let error = failure(result);
+            assert!(error.contains("Cannot stage manifest file"), "{error}");
+            assert_eq!(files(&root), before);
+        } else {
+            fs::set_permissions(&denied, mode).unwrap();
+            fs::remove_file(probe).unwrap();
+        }
+    }
+    success(proj(&root, &restore));
+    assert_eq!(files(project.as_std_path()), manifests);
+    fs::remove_dir_all(root.join("input")).unwrap();
+    let source = [
+        "source",
+        "--remote",
+        "arch",
+        "--label",
+        "raw-data",
+        "--version",
+        "1.2.3",
+        "--cue",
+        "if-change",
+    ];
+    success(proj(&root, &source));
+    assert_eq!(files(&root.join("input")), files(&raw));
+    assert_eq!(files(&store), manifests);
+    fs::rename(&archive, root.join("offline")).unwrap();
+    success(proj(&root, &restore));
+    success(proj(&root, &source));
+    fs::write(root.join("input/n.csv"), "edited").unwrap();
+    failure(proj(&root, &source));
+    failure(proj(&root, &restore));
+    assert_eq!(fs::read(root.join("input/n.csv")).unwrap(), b"edited");
+}
+
+#[test]
+fn tagged_list_from_earlier_archive_repairs_only_the_missing_project_snapshot() {
+    let (_temp, root) = project("store");
+    let root = Utf8Path::from_path(&root).unwrap();
+    let project = root.join(".projr/manifests");
+    let archive = root.join("store");
+    let older = archive.join("raw-data/v1.9.0");
+    fs::create_dir_all(&older).unwrap();
+    fs::write(root.join("VERSION"), "v2.0.0\n").unwrap();
+    fs::write(older.join("data.csv"), "restored").unwrap();
+    let row = |version: &str| proj::manifest::ManifestRow {
+        label: "raw-data".into(),
+        r#fn: "data.csv".into(),
+        version: version.into(),
+        hash: format!("sha256:{}", proj::manifest_store::sha256_hex(b"restored")),
+    };
+    proj::manifest_store::write(&project, &[row("v2.0.0")], None, false).unwrap();
+    proj::manifest_store::write(&archive.join("manifests"), &[row("v1.9.0")], None, false).unwrap();
+    // A valid alternate CSV spelling has its own ID. Re-encoding it would change history.
+    let bytes = format!("fn,hash\r\ndata.csv,{}\r\n", row("v2.0.0").hash);
+    let id = proj::manifest_store::sha256_hex(bytes.as_bytes());
+    let remote = archive.join("manifests");
+    for store in [&project, &remote] {
+        let mut index = proj::manifest_store::read_index(store, Some("raw-data")).unwrap();
+        fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+        index[0].snapshot = id.clone();
+        fs::write(
+            store.join("raw-data/versions.csv"),
+            proj::manifest_store::encode_index(&index),
+        )
+        .unwrap();
+        fs::write(
+            store.join(proj::manifest_store::snapshot_path(&index[0])),
+            &bytes,
+        )
+        .unwrap();
+    }
+    let missing = project.join(format!("raw-data/files-{id}.csv"));
+    let original = files(project.as_std_path());
+    let restore = ["restore", "--destination", "local:arch", "--clear"];
+    fs::remove_file(&missing).unwrap();
+    let index = remote.join("raw-data/versions.csv");
+    let before = fs::read(&index).unwrap();
+    proj::manifest_store::write(&remote, &[row("v2.0.0")], None, false).unwrap();
+    let inputs = files(&root.as_std_path().join("input"));
+    assert!(failure(proj(root.as_std_path(), &restore)).contains("Sources disagree"));
+    assert_eq!(files(&root.as_std_path().join("input")), inputs);
+    assert!(!missing.exists());
+    fs::write(index, before).unwrap();
+
+    // First repair includes a payload change. The second needs only metadata.
+    for _ in 0..2 {
+        success(proj(root.as_std_path(), &restore));
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"restored");
+        assert_eq!(files(project.as_std_path()), original);
+        fs::rename(&archive, root.join("offline")).unwrap();
+        success(proj(root.as_std_path(), &restore));
+        fs::rename(root.join("offline"), &archive).unwrap();
+        fs::remove_file(&missing).unwrap();
     }
 }
 
