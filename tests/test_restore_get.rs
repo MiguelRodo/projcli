@@ -2422,6 +2422,33 @@ fn first_restore_adds_the_earliest_matching_version_only_if_absent() {
 }
 
 #[test]
+fn restore_uses_earlier_project_version_even_when_its_shared_list_is_missing() {
+    for remove_list in [false, true] {
+        let (_temp, root) = project("store");
+        let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");
+        let archive = Utf8Path::from_path(&root).unwrap().join("store");
+        let older = archive.join("raw-data/v1.2.2");
+        fs::create_dir_all(&older).unwrap();
+        fs::write(older.join("data.csv"), b"restored").unwrap();
+        let rows = [tagged_row("v1.2.2"), tagged_row("v1.2.3")];
+        proj::manifest_store::write(&store, &rows, None, false).unwrap();
+        proj::manifest_store::write(&archive.join("manifests"), &rows[1..], None, false).unwrap();
+        let original = files(store.as_std_path());
+        if remove_list {
+            let index = proj::manifest_store::read_index(&store, Some("raw-data")).unwrap();
+            assert_eq!(index[0].snapshot, index[1].snapshot);
+            fs::remove_file(store.join(proj::manifest_store::snapshot_path(&index[0]))).unwrap();
+        }
+        let restore = ["restore", "--destination", "local:arch", "--clear"];
+        success(proj(&root, &restore));
+        assert_eq!(files(&root.join("input")), files(older.as_std_path()));
+        assert_eq!(files(store.as_std_path()), original);
+        fs::rename(archive, root.join("offline")).unwrap();
+        success(proj(&root, &restore));
+    }
+}
+
+#[test]
 fn earlier_legacy_archive_supplies_tagged_list_and_payload() {
     let (_temp, root) = project("store");
     let store = Utf8Path::from_path(&root).unwrap().join(".projr/manifests");
