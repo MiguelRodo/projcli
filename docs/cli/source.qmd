@@ -120,6 +120,12 @@ Builds still check each resolvable local archive against outputs and staging
 before hooks. A missing template value such as an unrecorded `@uuid` can
 remain unresolved until a fetch is needed.
 
+For example, a projcli build that publishes to `~/saved/@uuid` creates a
+literal `~` directory under the project. When that attempt supplies the
+UUID, setting the output to `~/saved` would put the archive at risk. The
+build refuses this overlap even with populated inputs. For projr history,
+`~/` resolves under the absolute `HOME` directory.
+
 Local changes: `.projr/source/<label>.json` records the files of the last fetch
 (projr's Git-ignored record). A file the fetch would overwrite or delete that
 differs from the record, or that the record does not list, is a local change.

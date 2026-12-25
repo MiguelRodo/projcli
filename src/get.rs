@@ -2180,10 +2180,23 @@ fn physical(path: &Utf8Path) -> Result<Utf8PathBuf> {
     Ok(result)
 }
 
-fn expand_home(path: &str) -> Utf8PathBuf {
-    match (path.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => Utf8PathBuf::from(home).join(rest),
-        _ => Utf8PathBuf::from(path),
+fn expand_home(path: &str) -> Result<Utf8PathBuf> {
+    if path == "~" || path.starts_with("~/") {
+        let home = std::env::var("HOME").context("Cannot resolve home-relative producer path")?;
+        anyhow::ensure!(Utf8Path::new(&home).is_absolute(), "HOME must be absolute");
+        return Ok(Utf8PathBuf::from(format!("{home}{}", &path[1..])));
+    }
+    Ok(Utf8PathBuf::from(path))
+}
+
+impl Record {
+    /// Anchor a read at the producer. A projcli attempt stores literal paths.
+    pub(crate) fn local_path(&self, root: &Utf8Path, target: &str) -> Result<Utf8PathBuf> {
+        if self.uuid.is_some() {
+            Ok(root.join(target))
+        } else {
+            Ok(root.join(expand_home(target)?))
+        }
     }
 }
 
@@ -2379,12 +2392,7 @@ pub(crate) fn replay_local_archives(
         else {
             continue;
         };
-        // Build-time locations are concrete, including a literal leading "~".
-        let path = if producer.record.local.contains_key(&title) || producer.record.uuid.is_some() {
-            producer_root.join(target)
-        } else {
-            producer_root.join(expand_home(&target))
-        };
+        let path = producer.record.local_path(producer_root, &target)?;
         sources.push(local_source(
             format!("local:{title}"),
             path,
@@ -2484,12 +2492,9 @@ impl Producer {
         let (target, recorded_repository) = address;
         match provider {
             Provider::Local => {
-                let path = expand_home(&target);
-                let base = if path.is_absolute() {
-                    path
-                } else {
-                    self.root.as_deref().unwrap_or(root).join(path)
-                };
+                let base = self
+                    .record
+                    .local_path(self.root.as_deref().unwrap_or(root), &target)?;
                 Ok(Archive::Local {
                     base,
                     archive: view.archive,

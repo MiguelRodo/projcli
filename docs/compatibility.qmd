@@ -793,6 +793,15 @@ claim one.
   Formatting and whitespace checks passed. Runtime verification of the
   merged tree is pending. The producer check for pin reuse does not govern
   deletion of destination-only files after a producer mapping change.
+- **Ponytail review, round 11.** On `52e0557f` the new
+  `build_protects_a_literal_tilde_archive_when_populated_input_skips_fetch`
+  test found an empty archive after the second build. Pre-clear removed the
+  producer's literal `~/saved/@uuid` while the guard checked under `HOME`.
+  Source, get and replay now share the path rule from #336 at `5c7be3c8`.
+  A projcli attempt UUID selects literal paths. Without it the reader follows
+  [projr home expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get.R#L494-L498)
+  and requires an absolute `HOME` for home-relative paths. Post-fix runtime
+  verification is pending.
 - **Unverified.** No comparative R run or live provider requests. This check
   cannot detect a remote rewriting the same pin at the same address while
   offline. Record-write rollback and provenance for deliberately skipped
