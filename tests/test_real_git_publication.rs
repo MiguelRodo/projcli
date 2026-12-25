@@ -2198,7 +2198,8 @@ fn replay_checks_tagged_inputs_after_hooks_and_compares_tagged_outputs() {
         blake3::hash(b"abc"),
         store::sha256_hex(b"abc")
     );
-    let root = camino::Utf8Path::from_path(&f.root).unwrap();
+    let physical_root = f.root.canonicalize().unwrap();
+    let root = camino::Utf8Path::from_path(&physical_root).unwrap();
     fs::write(root.join("manifest.csv"), rows).unwrap();
     store::write_project(root, &[]).unwrap();
     // Git retains only the snapshot ID for the second input.

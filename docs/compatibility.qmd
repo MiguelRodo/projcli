@@ -74,6 +74,12 @@ or executed behavior. Assume static comparison unless an entry explicitly record
   immutable list with conflicting bytes. Seven Linux suites passed 142
   tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
   all 16 local archive probes.
+- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
+  fixture's temporary path through the `/var` symlink. The fixture now
+  resolves its physical root before writing the project manifest. The
+  path guard is unchanged. On Linux, `test_real_git_publication` passed
+  again (65 passed, 3 ignored) and the tagged replay passed separately
+  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
 - **Ponytail review (full).** Shared the selected download and checksum
   between reuse and transfer, and reused the installer's archive lookup.
   Repair checks an existing project ID under the restore claim, writes
