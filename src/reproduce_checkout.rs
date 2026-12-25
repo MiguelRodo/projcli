@@ -301,11 +301,6 @@ fn projr_profiles(entry: &crate::get::BuildlogEntry<'_>) -> String {
 fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecord> {
     use crate::pipeline::Selection;
     let Some(block) = entry.yaml_block("**Pipeline**")? else {
-        anyhow::ensure!(
-            !entry.has_unfinished_example_with("**Pipeline**"),
-            "An unfinished fence hides the Pipeline section in the build log for {}.",
-            entry.version
-        );
         return Ok(PipelineRecord::Projr(None));
     };
     let names = match block.get("name") {
@@ -320,7 +315,12 @@ fn projr_pipeline(entry: &crate::get::BuildlogEntry<'_>) -> Result<PipelineRecor
             .collect::<Result<Vec<_>>>()?,
         _ => anyhow::bail!("Missing or invalid pipeline name in BUILDLOG"),
     };
-    if block.get("steps").is_some_and(|steps| !steps.is_null()) {
+    if block.get("steps").is_some_and(|steps| !steps.is_null())
+        || block
+            .get("scripts_placement")
+            .and_then(serde_json::Value::as_str)
+            == Some(crate::pipeline::Placement::StepsOverride.as_str())
+    {
         return Ok(PipelineRecord::ProjrSteps);
     }
     Ok(PipelineRecord::Projr(Some(if names.is_empty() {

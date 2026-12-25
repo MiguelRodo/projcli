@@ -1400,7 +1400,7 @@ pub(crate) struct BuildlogEntry<'a> {
     pub(crate) body: Vec<&'a str>,
 }
 
-/// Return whether the scanner is outside a Markdown fence after each line.
+/// Track Markdown fences without discarding the body of a YAML block.
 fn outside_fences() -> impl FnMut(&str) -> bool {
     let mut fence: Option<(char, usize)> = None;
     let mut list_indents = Vec::new();
@@ -1414,7 +1414,7 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
             }
         }
         let mut list_indent = list_indents.last().copied().unwrap_or(0);
-        while fence.is_none()
+        if fence.is_none()
             && indent <= list_indent + 3
             && let Some((bullet, rest)) = text.split_once([' ', '\t'])
             && (matches!(bullet, "-" | "*" | "+")
@@ -1442,6 +1442,7 @@ fn outside_fences() -> impl FnMut(&str) -> bool {
                     }
                     _ => {}
                 }
+                return false;
             }
         }
         fence.is_none()
@@ -1504,36 +1505,6 @@ impl BuildlogEntry<'_> {
         self.headings()
             .filter_map(|(index, line)| (line == "**Metadata**").then_some(index))
             .last()
-    }
-
-    /// An unfinished example can hide generated YAML even when no heading is visible.
-    pub(crate) fn has_unfinished_example_with(&self, heading: &str) -> bool {
-        let mut outside = outside_fences();
-        let mut hidden = false;
-        let mut lines = self
-            .body
-            .iter()
-            .copied()
-            .filter(|line| !line.trim().is_empty())
-            .peekable();
-        while let Some(line) = lines.next() {
-            if outside(line) {
-                hidden = false;
-            } else if line == heading && lines.next_if_eq(&"```yaml").is_some() {
-                hidden = true;
-                // The YAML terminator cannot also close the enclosing example.
-                for yaml in lines.by_ref() {
-                    if yaml == "```" {
-                        break;
-                    }
-                    if outside(yaml) {
-                        hidden = false;
-                        break;
-                    }
-                }
-            }
-        }
-        hidden
     }
 
     /// Read the fenced YAML belonging to a generated heading of this release.

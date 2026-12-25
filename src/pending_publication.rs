@@ -79,6 +79,16 @@ pub(crate) struct Receipt {
     pub(crate) retry: Option<Retry>,
 }
 
+impl Receipt {
+    /// Providers still blocking production, including sends with uncertain outcomes.
+    pub(crate) fn unfinished(&self) -> impl Iterator<Item = &str> {
+        self.destinations
+            .iter()
+            .filter(|entry| entry.state != State::Done)
+            .map(|entry| entry.provider.as_str())
+    }
+}
+
 /// The build context a retry restores; data only.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -396,12 +406,7 @@ pub(crate) fn list(root: &Utf8Path) -> Result<Vec<(Utf8PathBuf, Receipt)>> {
 /// A pending receipt exists, or the directory cannot be read.
 pub(crate) fn require_none(root: &Utf8Path) -> Result<()> {
     for (path, receipt) in list(root)? {
-        let pending: Vec<&str> = receipt
-            .destinations
-            .iter()
-            .filter(|entry| entry.state != State::Done)
-            .map(|entry| entry.provider.as_str())
-            .collect();
+        let pending: Vec<&str> = receipt.unfinished().collect();
         // A receipt whose sends all completed only missed its cleanup.
         if pending.is_empty() {
             continue;
