@@ -366,6 +366,13 @@ fn reject_link(path: &Utf8Path) -> Result<()> {
     }
 }
 
+/// Empty restores and skipped fetches can bypass the manifest reader's link check.
+pub(crate) fn check_archive_base(base: &Utf8Path) -> Result<()> {
+    crate::path_safety::resolve_path(base.as_std_path(), true)
+        .with_context(|| format!("Cannot verify local archive path {base} is free of symlinks"))?;
+    Ok(())
+}
+
 /// Protect local payloads even when a sync only deletes files. Source planning
 /// can skip a label or reuse an older version without opening its manifest.
 pub(crate) fn check_archive_label(
@@ -449,6 +456,7 @@ impl Source {
             append,
         } = &self.kind
         {
+            check_archive_base(base)?;
             for label in labels {
                 check_archive_label(base, label, *archive, *append, Some(version), destinations)?;
             }

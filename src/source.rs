@@ -1165,10 +1165,7 @@ pub(crate) fn plan(
             append,
         }) = &local
         {
-            // A skipped fetch bypasses the manifest reader's no-link check.
-            crate::path_safety::resolve_path(base.as_std_path(), true).with_context(|| {
-                format!("Cannot verify build.source archive path {base} is free of symlinks")
-            })?;
+            get::check_archive_base(base)?;
             for label in &target.content {
                 get::check_archive_label(
                     base,

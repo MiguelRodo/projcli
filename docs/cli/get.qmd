@@ -72,7 +72,9 @@ Other labels come from the destination:
   first replacement if a directory equals, contains or lies inside the
   archive. This also protects it when `--clear` restores an empty snapshot
   without downloading files. For a changed directory, the selected local
-  title must resolve even when no payload is needed.
+  title must resolve even when no payload is needed. The archive can be
+  offline in that case. Restore rejects symbolic links along the archive
+  base path because clearing a directory the link traverses can break it.
 
 Without `--destination`, a raw label whose build fetched it from a Zenodo
 record or draft (`build.source` with a `remotes.zenodo` remote, as named under

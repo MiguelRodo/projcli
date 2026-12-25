@@ -808,6 +808,14 @@ claim one.
   before treating a tilde as literal. Source preflight applies the manifest
   reader's link guard to the archive base before managed writes. Post-fix
   runs of both `test_source` regressions and the round 11 control are pending.
+- **Ponytail review, round 13.** The isolated local run of
+  `matching_and_recorded_empty_inputs_need_no_local_archive_payload` on
+  `aefff8fe` lost `input/sub/edit` after an empty restore with `--clear`
+  (tests/test_restore_get.rs line 2240). Removing `sub` breaks the recorded
+  link `store -> input/sub/../../offline`. Restore and get now share source's
+  archive base check before inspecting labels. The Unix regression checks
+  the edit, link target and reachability alongside the absent archive controls.
+  Post-fix runtime verification is pending.
 - **Integration review with main `56fbced1`.** The lifecycle diagram retains
   both the selected renv checks before local latest claims and the source
   archive checks before recovery. Static review of `src/build.rs` confirmed
