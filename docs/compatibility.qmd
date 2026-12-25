@@ -153,6 +153,20 @@ claim one.
   to distinguish invalid YAML arrays from native JSON defaults. Post-fix
   execution, native comparison and live providers remain unverified.
 
+- **Different, local overwrite protection.** In addition to [projr's selected
+  source checks](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/get-install.R#L87-L105),
+  exact `get local --path` checks the concrete destinations from the same
+  completed record an unversioned get would choose. This adds no new
+  manifest or payload source.
+- **Ponytail review and evidence.** At `db03c230` the isolated Linux run of
+  `test_local_build_history` passed 22 tests and failed both
+  `empty_snapshot_overwrite_protects_current_version_archive_after_move`
+  and `empty_snapshot_overwrite_protects_current_uuid_archive_after_move`.
+  Expanding the active template for 1.10.0 missed the 1.11.0 destination.
+  Both records now use the same path guard, retaining the distinction
+  between literal attempt paths and home-relative projr paths. Post-fix
+  execution and native comparison remain pending.
+
 ## Checkout ownership during a nested build (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 build-lock.R](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-lock.R#L4-L80)

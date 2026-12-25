@@ -1422,7 +1422,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   covers literal active paths because builds inventory them. Without a recorded
   override they can supply manifest-verified files, including a literal
   `@branch` folder outside Git. Resolvable active local archives remain
-  protected even when an older build used another location. Invalid recorded path or
+  protected even when an older build used another location. Exact reads also
+  protect the concrete local destinations of the completed build that an
+  unversioned get would select. They do not use that build as a fallback
+  source. Invalid recorded path or
   layout fields and unsupported `@git-tag` directory templates stop the read
   before replacement. Ordinary get skips CAS and Xet during discovery and
   refuses named reads of either layout. Restore and get expand `~/` in

@@ -2582,8 +2582,16 @@ fn resolve_with_history(
         let mut protected = vec![producer_root.clone()];
         // A historical lookup can bypass the current archive entirely. Keep both
         // locations protected without changing the manifest search order.
-        for target in producer.record.local.values() {
-            protected.push(producer.record.local_path(producer_root, target)?);
+        let mut protect_record = |record: &Record| -> Result<()> {
+            for target in record.local.values() {
+                protected.push(record.local_path(producer_root, target)?);
+            }
+            Ok(())
+        };
+        protect_record(&producer.record)?;
+        if request.version.is_some() {
+            // The selected version cannot reconstruct a later build's @version or @uuid.
+            protect_record(&record_with_history(producer_root, None, history)?)?;
         }
         if let Some(active) = producer.yml["remotes"]["local"].as_object() {
             for entry in active.values() {
