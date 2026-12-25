@@ -9,11 +9,11 @@ const FILE_RULES: &str = ".Renviron\n.env\n.env.local\n.httr-oauth\n/.projr/dev/
 const GIT_STARTER: &str = ".vdoc.*\n.DS_Store\nThumbs.db\n.Rproj.user\n.Rhistory\n.RData\n\
 .Ruserdata\n_projr-local.yml\n_environment.local\n";
 
-fn init(root: &Path) -> std::process::Output {
+fn run(root: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_proj"))
         .args(["--non-interactive", "--project"])
         .arg(root)
-        .args(["init", "directories"])
+        .args(args)
         .current_dir(root)
         .env_remove(proj::PROJECT_ROOT_ENV)
         .env_remove(proj::RUN_CONTEXT_ENV)
@@ -21,6 +21,10 @@ fn init(root: &Path) -> std::process::Output {
         .env_remove("QUARTO_PROFILE")
         .output()
         .unwrap()
+}
+
+fn init(root: &Path) -> std::process::Output {
+    run(root, &["init", "directories"])
 }
 
 fn project(gitignore: Option<&str>) -> tempfile::TempDir {
@@ -214,5 +218,47 @@ fn directory_ignore_scalars_control_both_files_and_keep_legacy_defaults() {
             rbuild_rule,
             "{path}"
         );
+    }
+}
+
+#[test]
+fn remove_help_distinguishes_r_exclusions_from_git_exceptions() {
+    let output = Command::new(env!("CARGO_BIN_EXE_proj"))
+        .args(["ignore", "remove", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("--type git"), "{help}");
+    assert!(help.contains("! is literal"), "{help}");
+}
+
+#[test]
+fn remove_reports_literal_r_exclusions_and_preserves_git_response() {
+    let git_message = "Successfully removed paths from ignores";
+    for target in ["git", "rbuild", "all"] {
+        let temp = project(None);
+        let root = temp.path();
+        fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        let ignore = root.join(".Rbuildignore");
+        fs::write(&ignore, "^notes\\.txt$\n").unwrap();
+        let mut args = vec!["ignore", "remove", "notes.txt"];
+        if target != "all" {
+            args.extend(["--type", target]);
+        }
+        let output = run(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let rules = fs::read_to_string(ignore).unwrap();
+        if target == "git" {
+            assert_eq!(stdout.trim(), git_message);
+            assert_eq!(rules, "^notes\\.txt$\n");
+        } else {
+            assert!(rules.lines().any(|line| line == r"^notes\.txt$"));
+            assert!(rules.lines().any(|line| line == r"^!notes\.txt$"));
+            assert!(stdout.contains(".Rbuildignore"), "{target}: {stdout}");
+            assert!(stdout.contains("! is literal"), "{target}: {stdout}");
+            assert!(!stdout.contains(git_message), "{target}: {stdout}");
+        }
     }
 }
