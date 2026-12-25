@@ -6273,17 +6273,23 @@ main on 28 November, checked with the commits API), static source:
   preserve the damaged evidence, verify reuse of a valid list and deny
   VERSION creation after a successful DESCRIPTION update. A second injected
   failure checks the retained backup mode and original CRLF bytes on Linux.
-- **Local evidence.** On unprivileged Linux, `test_restore_get` checks
+- **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
   a legacy import, exact prior bytes, original file identity and successful
-  retry. The eight suites passed 113 tests across `test_restore_get`,
+  retry. The local run passed 110 tests across `test_restore_get`,
   `test_source`, `test_local_remote_download`, `test_attempt_writer`,
   `test_manifest_store`, `test_description_sync`, `test_github_zip` and
   `test_path_safety`. Eight manifest recovery probes, four installation
   probes and two directory permission probes passed. Rustdoc passed with
-  warnings denied and 48 doctests passed with four ignored. Native projr
-  failure behavior and other operating systems remain unverified.
+  warnings denied and 48 doctests passed with four ignored.
+- **Integrated CI evidence.** The named Ubuntu CI results for `efff270`
+  confirmed 113 passing tests across those eight suites, including the three
+  review regressions. Pinned acceptance passed and the documentation built
+  without warnings. Clippy required octal notation for the test directory
+  permissions. It passed on the `41f70fb` integration after that correction.
+- **Limits.** Native projr failure behavior and other operating systems
+  remain unverified.
   Process interruption and concurrent edits remain outside rollback guarantees.
 
 ## Per-file installation and build.source fingerprint (29 November 2026)
