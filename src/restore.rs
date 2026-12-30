@@ -179,6 +179,12 @@ fn project_github_read(value: &mut Value) -> anyhow::Result<()> {
         .as_object_mut()
         .context("Invalid active GitHub definition")?;
     crate::get::github_prefix(fields.remove("prefix").as_ref())?;
+    anyhow::ensure!(
+        fields
+            .remove("title")
+            .is_none_or(|title| title.is_null() || title.is_string()),
+        "Invalid active GitHub title: expected a string"
+    );
     fields.remove("transport");
     Ok(())
 }
@@ -332,8 +338,7 @@ pub fn restore(root: &Utf8Path, request: &RestoreRequest) -> anyhow::Result<Rest
     let profiles = crate::run_context::select_profiles(request.profile.as_deref(), root)?;
     crate::yml::require_active_configuration_for_profiles(root, &profiles)?;
     let raw = crate::yml::get_combined_yml(Some(&profiles.join(",")), root)?;
-    // Keep the original prefix for archive_source. The shared publication
-    // decoder deliberately rejects it until prefixed writes are supported.
+    // Keep read-only selectors in raw for archive_source, outside the publication schema.
     let mut projection = raw.clone();
     if let Some(remotes) = projection
         .pointer_mut("/remotes/github")

@@ -1566,7 +1566,9 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   Non-null resolved tags and paths must be strings. GitHub repository,
   tag, title and path selectors must be strings when non-null. The reader
   checks the layout name and boolean `path-append-label` before applying
-  defaults. Quote numeric tags such as `"2026"`. Selected registrations
+  defaults. For ordinary reads, the tag template defaults to the legacy
+  `title` field, then the registration name. Publication settings are unchanged.
+  Quote numeric tags such as `"2026"`. Selected registrations
   and resolved destinations using Zenodo or another unsupported transport
   stop before GitHub Release lookup. Ordinary get and restore accept an
   omitted, null or explicit `github` transport.

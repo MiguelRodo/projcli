@@ -396,6 +396,12 @@ claim one.
   `github_bundle_tagged_rows_verify_through_get_and_restore` and a pure
   mapping test. Rustfmt and diff checks only here. Execution awaits the
   coordinated test run. No live provider or native R execution.
+- **Ponytail review follow-up.** [projr 0.28.0 tag fallback](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/get-project.R#L109-L115)
+  consults `tag` before `title`. Restore passed the legacy `title` field
+  to the stricter publication decoder and failed before reaching this lookup.
+  Validate and remove it from the read projection only. Publication is unchanged.
+  Extended `github_bundle_named_get_distinguishes_quoted_numeric_tag_from_defaults`
+  to check both commands with legacy, overridden and null titles. Execution pending.
 
 ## Manual lines in automatic ignore updates (development source)
 

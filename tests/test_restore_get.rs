@@ -2039,6 +2039,9 @@ fn github_bundle_named_get_distinguishes_quoted_numeric_tag_from_defaults() {
     for (fields, tag) in [
         ("repo: owner/repo, tag: \"2026\"", "2026"),
         ("repo: owner/repo, tag: null, structure: null", "archive"),
+        ("repo: owner/repo, title: legacy", "legacy"),
+        ("repo: owner/repo, tag: current, title: legacy", "current"),
+        ("repo: owner/repo, title: null", "archive"),
         ("repo: owner/repo", "archive"),
     ] {
         let (_temp, root) = github_archive_registration(fields);
@@ -2052,8 +2055,18 @@ fn github_bundle_named_get_distinguishes_quoted_numeric_tag_from_defaults() {
             root.as_std_path(),
             &["get", "github", "--remote", "archive", "--out", "copy"],
         ));
+        success(github(
+            &server,
+            root.as_std_path(),
+            &["restore", "--destination", "github:archive"],
+        ));
         let requests = server.finish();
-        assert!(requests.contains(&lookup), "{requests:?}");
+        assert_eq!(
+            requests.iter().filter(|path| *path == &lookup).count(),
+            2,
+            "{requests:?}"
+        );
+        assert_eq!(fs::read(root.join("input/data.csv")).unwrap(), b"study");
         assert_eq!(
             fs::read(root.join("copy/raw-data/data.csv")).unwrap(),
             b"study"

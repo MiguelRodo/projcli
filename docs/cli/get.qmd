@@ -245,7 +245,10 @@ as `destination: "2026"`. In a selected registration, quote a
 numeric Release tag as `tag: "2026"`. A bare `tag: 2026` stops the read
 before Release lookup. Only omitted or null fields select defaults.
 The reader expects strings for `repo`, `tag`, `title` and `path`, a boolean
-for `path-append-label` and a supported `structure` name.
+for `path-append-label` and a supported `structure` name. For an ordinary
+GitHub read without a tag override or recorded destination, get and restore
+use `tag`, then the legacy `title` field, then the registration name.
+Use `tag` for publication.
 
 Both named get and restore accept an
 omitted or null transport or `transport: github`. If the selected registration
