@@ -1526,6 +1526,7 @@ pub(crate) struct RemoteView {
 
 /// The definition registered as `remotes.<provider>.<title>` in `yml`.
 pub(crate) fn remote_view(yml: &Value, provider: &str, title: &str) -> Result<Option<RemoteView>> {
+    validate_registry(yml, "remotes", provider, "active")?;
     yml["remotes"][provider]
         .get(title)
         .map(|value| remote_definition(value, provider, "active"))
@@ -1581,30 +1582,33 @@ pub(crate) fn check_github_transport(
 }
 
 fn remote_definition(value: &Value, provider: &str, origin: &str) -> Result<RemoteView> {
-    if provider == "github" {
+    let (kind, selectors): (_, &[&str]) = if provider == "github" {
+        ("GitHub", &["repo", "tag", "title", "path"])
+    } else {
+        ("local", &["path"])
+    };
+    anyhow::ensure!(
+        optional_mapping(value) && (origin == "recorded" || !value.is_array()),
+        "Invalid {origin} {kind} definition"
+    );
+    for &key in selectors {
         anyhow::ensure!(
-            value.is_null() || value.is_object(),
-            "Invalid {origin} GitHub definition"
-        );
-        for key in ["repo", "tag", "title", "path"] {
-            anyhow::ensure!(
-                value[key].is_null() || value[key].is_string(),
-                "Invalid {origin} GitHub {key}: expected a string"
-            );
-        }
-        anyhow::ensure!(
-            value["structure"].is_null()
-                || matches!(
-                    value["structure"].as_str(),
-                    Some("latest" | "archive" | "cas" | "xet")
-                ),
-            "Invalid {origin} GitHub structure"
-        );
-        anyhow::ensure!(
-            value["path-append-label"].is_null() || value["path-append-label"].is_boolean(),
-            "Invalid {origin} GitHub path-append-label: expected a boolean"
+            value[key].is_null() || value[key].is_string(),
+            "Invalid {origin} {kind} {key}: expected a string"
         );
     }
+    anyhow::ensure!(
+        value["structure"].is_null()
+            || matches!(
+                value["structure"].as_str(),
+                Some("latest" | "archive" | "cas" | "xet")
+            ),
+        "Invalid {origin} {kind} structure"
+    );
+    anyhow::ensure!(
+        value["path-append-label"].is_null() || value["path-append-label"].is_boolean(),
+        "Invalid {origin} {kind} path-append-label: expected a boolean"
+    );
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Ok(RemoteView {
         path: text("path"),
@@ -1866,38 +1870,72 @@ pub(crate) fn buildlog_record(text: &str, version: Option<&str>) -> Result<Optio
         raw_sources: entry.yaml_block("**Raw-input sources**")?,
         ..Default::default()
     };
-    if let Some(destinations) = entry.yaml_block("**Resolved archive destinations**")? {
-        let recorded = |provider: &str| -> Vec<(String, String)> {
-            destinations
-                .get(provider)
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(title, value)| {
-                    let destination = value.get("destination")?.as_str()?;
-                    Some((title.clone(), destination.to_owned()))
-                })
-                .collect()
+    let destinations = entry.yaml_block("**Resolved archive destinations**")?;
+    read_recorded_metadata(&mut record, destinations.as_ref().unwrap_or(&Value::Null))?;
+    Ok(Some(record))
+}
+
+// jsonlite can encode an empty R list as [] instead of {}.
+fn optional_mapping(value: &Value) -> bool {
+    value.is_null() || value.is_object() || value.as_array().is_some_and(Vec::is_empty)
+}
+
+fn validate_registry(yml: &Value, section: &str, provider: &str, origin: &str) -> Result<()> {
+    anyhow::ensure!(
+        optional_mapping(yml)
+            && optional_mapping(&yml[section])
+            && optional_mapping(&yml[section][provider]),
+        "Invalid {origin} configuration: expected mappings through {section}.{provider}"
+    );
+    Ok(())
+}
+
+fn read_recorded_metadata(record: &mut Record, destinations: &Value) -> Result<()> {
+    let yml = record.yml.as_ref().unwrap_or(&Value::Null);
+    for provider in ["github", "local"] {
+        for section in ["remotes", "build"] {
+            validate_registry(yml, section, provider, "recorded")?;
+        }
+        anyhow::ensure!(
+            optional_mapping(destinations) && optional_mapping(&destinations[provider]),
+            "Invalid recorded {provider} destinations: expected a mapping"
+        );
+        let Some(entries) = destinations[provider].as_object() else {
+            continue;
         };
-        for (title, tag) in recorded("github") {
-            let repository = destinations["github"][&title]
-                .get("repo")
-                .map(|value| {
-                    let repo = value
-                        .as_str()
-                        .filter(|name| repository_name(name))
-                        .context("Invalid recorded GitHub repository in BUILDLOG")?;
-                    Ok::<_, anyhow::Error>(repo.to_owned())
-                })
-                .transpose()?;
-            if let Some(transport) = unsupported_transport(&destinations["github"][&title]) {
+        for (title, entry) in entries {
+            anyhow::ensure!(
+                optional_mapping(entry),
+                "Invalid recorded {provider} destination entry"
+            );
+            let target = &entry["destination"];
+            anyhow::ensure!(
+                target.is_null() || target.is_string(),
+                "Invalid recorded {provider} destination: expected a string"
+            );
+            if provider == "local" {
+                if let Some(path) = target.as_str() {
+                    record.local.insert(title.clone(), path.to_owned());
+                }
+                continue;
+            }
+            if let Some(transport) = unsupported_transport(entry) {
                 record.unsupported_github.insert(title.clone(), transport);
             }
-            record.github.insert(title, (repository, tag));
+            let repo = &entry["repo"];
+            anyhow::ensure!(
+                repo.is_null() || repo.as_str().is_some_and(repository_name),
+                "Invalid recorded GitHub repository in BUILDLOG"
+            );
+            if let Some(tag) = target.as_str() {
+                record.github.insert(
+                    title.clone(),
+                    (repo.as_str().map(str::to_owned), tag.to_owned()),
+                );
+            }
         }
-        record.local.extend(recorded("local"));
     }
-    Ok(Some(record))
+    Ok(())
 }
 
 /// Checkout and replay use the first existing log, even if it lacks the requested entry.
@@ -2930,4 +2968,48 @@ pub(crate) fn resolve(
         version,
         labels,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn recorded_archive_mappings_distinguish_empty_lists_from_malformed_history() {
+        for provider in ["local", "github"] {
+            for section in ["remotes", "build"] {
+                for empty in [Value::Null, json!([]), json!({})] {
+                    let mut record = Record {
+                        yml: Some(json!({section: {provider: empty}})),
+                        ..Default::default()
+                    };
+                    read_recorded_metadata(&mut record, &json!({provider: empty})).unwrap();
+                    assert!(
+                        recorded_view(&record, provider, "reports")
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+                let mut record = Record {
+                    yml: Some(json!({section: {provider: [{"reports": {}}]}})),
+                    ..Default::default()
+                };
+                assert!(read_recorded_metadata(&mut record, &Value::Null).is_err());
+            }
+            let mut record = Record::default();
+            for bad in [json!(2026), json!({"destination": 2026}), json!([{}])] {
+                assert!(
+                    read_recorded_metadata(&mut record, &json!({provider: {"reports": bad}}))
+                        .is_err()
+                );
+            }
+            read_recorded_metadata(
+                &mut record,
+                &json!({provider: {"reports": {"destination": "2026", "repo": null}}}),
+            )
+            .unwrap();
+            assert!(record.local.contains_key("reports") || record.github.contains_key("reports"));
+        }
+    }
 }

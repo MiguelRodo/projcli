@@ -1560,8 +1560,10 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   for the project prefix and payload layout. They look up each title in the
   recorded `remotes.github`, then the recorded `build.github`, then the
   active registry. Live inline archive declarations remain unsupported.
-  A selected active or Markdown GitHub definition must be a mapping or null. A scalar
-  or sequence stops the read before project inference. GitHub repository,
+  GitHub definitions accept mappings or null. In recorded metadata, an
+  empty R list (`[]`) can stand for an empty mapping. Malformed local or
+  GitHub registry and destination mappings stop reads before fallback.
+  Non-null resolved tags and paths must be strings. GitHub repository,
   tag, title and path selectors must be strings when non-null. The reader
   checks the layout name and boolean `path-append-label` before applying
   defaults. Quote numeric tags such as `"2026"`. Selected registrations
@@ -1578,7 +1580,7 @@ Confirmed behavior (MiguelRodo/issues#910 slice 5; SATVILab/projr@5f915ef
   A concrete recorded destination takes precedence over the recorded remote
   definition’s repository and tag template. Overriding the tag with
   `--tag` on a versioned named get keeps that recorded repository.
-  File rows require bare MD5.
+  Bundled file rows use the same recorded digest rules as separate metadata.
   Named credentials always come from the caller.
   The [get and restore guide](cli/get.qmd) describes project prefix selection.
   Publication, archive preflight checks and split payloads remain separate.

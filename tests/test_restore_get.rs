@@ -1810,6 +1810,106 @@ fn github_bundle_registered_get_selects_prefix_by_requested_version() {
     server.finish();
 }
 
+const HISTORICAL_READS: [(&str, &[&str]); 2] = [
+    (
+        "copy/raw-data/data.csv",
+        &[
+            "get",
+            "github",
+            "--remote",
+            "reports",
+            "--version",
+            "1.2.4",
+            "--out",
+            "copy",
+            "--overwrite",
+        ],
+    ),
+    (
+        "input/data.csv",
+        &["restore", "--destination", "github:reports", "--clear"],
+    ),
+];
+
+#[test]
+fn github_bundle_bad_history_never_falls_back_to_the_active_project() {
+    let (_temp, root) = changed_registration();
+    let log = root.join(".projr/BUILDLOG.md");
+    let history = fs::read_to_string(&log).unwrap();
+    let registered = "remotes:\n  github:\n    reports: {repo: owner/repo, tag: archive, prefix: study, token: foreign}";
+    let resolved = "github:\n  reports: {repo: owner/repo, destination: archive}";
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("pilot", "study"),
+    )
+    .unwrap();
+    for (field, invalid) in [
+        ("destination: archive", "destination: 2026"),
+        (
+            "destination: archive",
+            "destination: 2026, transport: zenodo",
+        ),
+        (
+            "destination: archive",
+            "destination: null, transport: zenodo",
+        ),
+        ("destination: archive", "transport: zenodo"),
+        (resolved, "github: {reports: [archive]}"),
+        (resolved, "github: [reports]"),
+        (
+            registered,
+            "remotes: {github: [{reports: {prefix: pilot}}]}",
+        ),
+        (registered, "build: {github: [{reports: {prefix: pilot}}]}"),
+        (registered, "remotes: [github]"),
+        (registered, "build: [github]"),
+    ] {
+        fs::write(&log, history.replace(field, invalid)).unwrap();
+        let server = Server::start(study_release());
+        for (file, args) in HISTORICAL_READS {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "edited").unwrap();
+            let result = github(&server, root.as_std_path(), args);
+            assert_eq!(fs::read(file).unwrap(), b"edited", "{invalid}: {args:?}");
+            failure(result);
+            assert!(!root.join(".projr/manifests").exists());
+        }
+        assert!(server.finish().is_empty(), "{invalid}");
+    }
+}
+
+#[test]
+fn github_bundle_tagged_rows_verify_through_get_and_restore() {
+    for digest in [
+        format!("md5:{:x}", md5::compute(b"study")),
+        format!("sha256:{}", proj::manifest_store::sha256_hex(b"study")),
+        format!("blake3:{}", blake3::hash(b"study")),
+    ] {
+        let (_temp, root) = changed_registration();
+        let csv = format!("label,fn,version,hash\nraw-data,data.csv,v1.2.4,{digest}\n");
+        let manifest = flat_zip(&[("manifest.csv", csv.as_bytes())]);
+        let server = Server::start(release(
+            "archive",
+            &[
+                ("study-projr.zip", flat_zip(&[("manifest.zip", &manifest)])),
+                (
+                    "study-raw-data-v1.2.4.zip",
+                    flat_zip(&[("data.csv", b"study")]),
+                ),
+            ],
+        ));
+        for (file, args) in HISTORICAL_READS {
+            success(github(&server, root.as_std_path(), args));
+            assert_eq!(fs::read(root.join(file)).unwrap(), b"study");
+        }
+        server.finish();
+    }
+}
+
 #[test]
 fn github_bundle_restore_rejects_zenodo_in_either_recorded_location() {
     for field in ["prefix: study", "destination: archive"] {

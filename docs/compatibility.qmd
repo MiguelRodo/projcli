@@ -220,10 +220,8 @@ claim one.
 - **Different.** projr [writes JSON build records](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/buildlog.R#L43-L99).
   Until this reader supports them, an exact JSON record stops historical
   GitHub lookup before the active registration can select another project.
-  The loopback bundles use bare MD5. Tagged rows, including
-  [the default BLAKE3](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L127-L145)
-  [hash format](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/hash.R#L145-L170),
-  remain a separate change (#320).
+  The original loopback bundles used bare MD5. Since #320, bundled
+  manifests share the tagged digest support described below.
 - **Ponytail review (full).** Restore used archive defaults for a removed
   latest registration. Reuse the get reader’s remote view, preserving both
   CAS/Xet checks. Check for JSON at the producer’s pinned commit or in the
@@ -378,6 +376,26 @@ claim one.
   overwrote edited CSV bytes in get and restore. The quoted-tag and default
   control passed. The fix and expanded layout cases await verification.
   No live GitHub or native R comparison.
+
+### Recorded archive lookups after round nine (development source)
+
+- **Same defaults, stricter validation.** Follow the [projr 0.28.0 registry
+  lookup](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/yml-dest.R#L175-L181)
+  and [resolved destination precedence](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/get-project.R#L102-L116).
+  Missing and null destinations allow template fallback. Recorded empty R
+  lists are valid empty mappings. Malformed parent mappings and non-string
+  destinations fail before selecting a different archive.
+- **Ponytail review (full).** Filtering destinations by string type dropped
+  unsupported transports. Keep the transport even for a missing or null tag.
+  Validate local and GitHub provider maps under both recorded configuration
+  sections before lookup. Bundled manifests use #320's per-file digest
+  reader for bare MD5 and tagged MD5, BLAKE3 and SHA-256.
+- **Verification.** The reviewer reproduced edited-file replacement with
+  malformed Markdown and successful tagged MD5 get and SHA-256 restore on
+  loopback. Added `github_bundle_bad_history_never_falls_back_to_the_active_project`,
+  `github_bundle_tagged_rows_verify_through_get_and_restore` and a pure
+  mapping test. Rustfmt and diff checks only here. Execution awaits the
+  coordinated test run. No live provider or native R execution.
 
 ## Manual lines in automatic ignore updates (development source)
 
