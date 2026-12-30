@@ -4692,12 +4692,35 @@ fn ignored_preview_steps_do_not_change_production_hook_counts() {
 
 #[test]
 fn replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints() {
+    check_historical_hooks(
+        "build:\n  hooks: {pre: [check.py], both: [check.py]}",
+        "xax",
+        "xxax",
+    );
+}
+
+#[test]
+fn replay_preserves_merged_legacy_pipeline_exclusions_without_sequence_fingerprints() {
+    check_historical_hooks(
+        "pipelines:\n  p: {scripts: [], hooks: {pre: ['!analysis.py']}}\n\
+         build:\n  pipeline: p\n  scripts: [analysis.py]\n  hooks: {pre: [analysis.py]}",
+        "aa",
+        "a",
+    );
+    check_historical_hooks(
+        "pipelines:\n  p: {scripts: [], hooks: {both: [analysis.py]}}\n\
+         build:\n  hooks: {both: ['!analysis.py']}\n  pipeline: p\n  scripts: [analysis.py]",
+        "aaa",
+        "a",
+    );
+}
+
+fn check_historical_hooks(selection: &str, current: &str, historical: &str) {
     let f = Fixture::new(false);
     let path = f.root.join("_projr.yml");
-    let config = fs::read_to_string(&path).unwrap().replace(
-        "scripts: [analysis.py]",
-        "hooks: {pre: [check.py], both: [check.py]}",
-    );
+    let config = fs::read_to_string(&path)
+        .unwrap()
+        .replace("build:\n  scripts: [analysis.py]", selection);
     fs::write(path, config).unwrap();
     for (file, event) in [("check.py", "x"), ("analysis.py", "a")] {
         fs::write(
@@ -4707,11 +4730,16 @@ fn replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints() {
         .unwrap();
     }
     f.git(&["add", "-A"]);
-    f.git(&["commit", "-m", "overlapping legacy hooks"]);
+    f.git(&["commit", "-m", "legacy hook selection"]);
     let built = f.build(false);
     assert!(built.status.success(), "{built:?}");
     let calls = f.root.parent().unwrap().join("calls");
-    assert_eq!(fs::read_to_string(&calls).unwrap(), "xax");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), current);
+    fs::remove_file(&calls).unwrap();
+
+    let replay = f.replay("current-hooks", &["--version", "1.2.4"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), current);
     fs::remove_file(&calls).unwrap();
 
     // 56fbced1 recorded each source once and neither sequence for this selection.
@@ -4732,7 +4760,7 @@ fn replay_preserves_overlapping_legacy_hooks_without_sequence_fingerprints() {
 
     let replay = f.replay("legacy-hooks", &["--version", "1.2.4"]);
     assert!(replay.status.success(), "{replay:?}");
-    assert_eq!(fs::read_to_string(calls).unwrap(), "xxax");
+    assert_eq!(fs::read_to_string(calls).unwrap(), historical);
 }
 
 #[test]

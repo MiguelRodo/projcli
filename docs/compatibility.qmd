@@ -8394,3 +8394,21 @@ retry must complete in that same project.
   the override, YAML and legacy cases all check for refusal before any
   further calls. Static review traced both startup evidence readers.
   Rustfmt and whitespace checks passed. Combined runtime checks are pending.
+
+### Historical named pipeline exclusions
+
+- **Same as earlier projcli builds.** [The resolver at 693b7755](https://github.com/MiguelRodo/projcli/blob/693b7755f91606f810b4b38ca857f2ef86fe2a9d/src/pipeline.rs#L416-L443)
+  combined the selected pipeline and inline hook blocks in placement order,
+  adding `both` to each phase before applying exclusions. Replay restores
+  this grouping for named pipelines without ordered steps when startup
+  evidence lacks hook fingerprints. Current builds retain separate lists.
+- **Ponytail review.** When a hook also ran as analysis, the old distinct
+  source list could hide a duplicate call. On `53c40056` the real Git
+  regression recorded `aa` instead of `a` during historical replay.
+  The fixture now checks the call trace for each current build and replay
+  before removing the sequence fields to exercise the historical path.
+  It covers exclusions in either block and both hook phases.
+- **Verification.** All 19 local cases matching `replay` in
+  `test_real_git_publication` passed, including the historical named and
+  inline fixtures, ordered steps and one-off selections. Windows remains
+  unverified for this correction.

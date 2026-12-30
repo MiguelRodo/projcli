@@ -28,6 +28,13 @@ keeps the original separate calls. For example, a file in both `pre` and
 `both` runs twice before analysis and once afterwards. New builds with
 that selection run it once before and once afterwards.
 
+For a named pipeline without ordered steps, a record without hook
+fingerprints keeps the original exclusions across hook blocks. Replay
+combines the pipeline and inline lists for each phase, including `both`,
+before applying exclusions. For example, a pipeline's `pre: ['!analysis.py']`
+suppresses the inline pre hook `analysis.py` while leaving the analysis
+script itself in place. New builds apply each list's exclusions separately.
+
 Production and replay use their startup hook lists. Files created
 during analysis cannot join a post hook glob for that run. Each selected
 hook path is checked again before launch.

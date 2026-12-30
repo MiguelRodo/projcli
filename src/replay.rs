@@ -330,7 +330,7 @@ fn analysis(
         _ => None,
     };
     let argument = selection.as_ref().filter(|_| !ordered && one_off.is_none());
-    let plan = crate::pipeline::plan_with_steps(
+    let mut plan = crate::pipeline::plan_with_steps(
         &project,
         &layers,
         false,
@@ -381,6 +381,21 @@ fn analysis(
         .startup
         .as_ref()
         .is_some_and(crate::provenance::Snapshot::lacks_hook_sequences);
+    if legacy_replay && plan.step_pipelines.is_none() && plan.hooks_placement.is_some() {
+        // Earlier named pipelines applied exclusions across all blocks in each phase.
+        let mut merged = crate::yml::HooksConfig::default();
+        for hooks in plan.hooks.drain(..) {
+            for (phase, entries) in [(&mut merged.pre, hooks.pre), (&mut merged.post, hooks.post)] {
+                phase.get_or_insert_default().extend(
+                    entries
+                        .into_iter()
+                        .flatten()
+                        .chain(hooks.both.iter().flatten().cloned()),
+                );
+            }
+        }
+        plan.hooks.push(merged);
+    }
     let resolved_hooks = build::startup_hooks(root, &plan, &cfg, legacy_replay)?;
     ensure!(
         resolved_hooks
