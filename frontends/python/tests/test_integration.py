@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -128,6 +129,23 @@ class NativeIntegration(unittest.TestCase):
         self.decoy.mkdir()
         (self.decoy / "VERSION").write_text("v8.8.8\n")
         self.options = {"project": self.project, "binary": self.binary}
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink traversal")
+    def test_parent_after_symlink(self):
+        (self.project / "VERSION").write_text("v1.2.3\n")
+        link = self.decoy / "link"
+        link.symlink_to(self.project / "input")
+        selected = Path(os.path.relpath(link)) / ".."
+        direct = subprocess.check_output(
+            [self.binary, "--project", selected, "version", "get", "--no-v"], text=True
+        ).strip()
+        self.assertEqual(direct, "1.2.3")
+        self.assertEqual(projcli.version_get(project=selected, binary=self.binary), direct)
+
+        (self.project / "proj").symlink_to(self.binary)
+        self.assertEqual(
+            projcli.version_get(project=self.project, binary=selected / "proj"), direct
+        )
 
     def test_one_off_steps(self):
         (self.project / "_projr.yml").write_text(

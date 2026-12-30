@@ -150,7 +150,9 @@ which takes no `project`. `project=None` lets proj discover the project (the
 nearest configured ancestor, or a running build's managed root); the working
 directory is never changed. The init helpers default `project` to the current
 working directory instead, so that a configured parent folder is never initialized
-by accident.
+by accident. On POSIX, Python preserves `link/..` in `project=` and `binary=`.
+If `link` points to a directory in another checkout, `..` selects the parent
+of that target, just as when invoking proj directly.
 
 | Python | CLI command | R equivalent |
 |---|---|---|

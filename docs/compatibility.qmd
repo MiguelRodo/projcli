@@ -7406,6 +7406,17 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
 
 ## Python subprocess frontend (29 November 2026)
 
+- **Same as direct CLI selection (30 December 2026, source fix):**
+  `src/project.rs::resolve_project_root` at `5c208a284a9c21d39d07a61f76f217dae382f7bd`
+  is the reference for explicit projects. On POSIX the adapter now preserves
+  `link/..` when making project and executable paths absolute. Before the fix,
+  `test_parent_after_symlink` in `tests/test_integration.py` read the decoy
+  version 8.8.8 where direct proj read 1.2.3. Ponytail review found the same
+  normalization after executable validation, so the test also launches a CLI
+  reachable only through the linked parent. The Python suite passed locally
+  against that CLI on Linux. Windows keeps its existing path handling and
+  remains unverified locally. This change assumes stable paths during a call.
+
 - **New (user decision, 29 November):** `frontends/python/projcli`, a pure-Python
   package (Python 3.10+, standard library only, hatchling build) that calls a
   separately installed proj. projr has no Python API, so there is no projr

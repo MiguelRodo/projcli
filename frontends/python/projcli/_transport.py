@@ -85,6 +85,13 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _absolute_path(path: str) -> str:
+    # POSIX resolves link/.. through the symlink, which abspath would discard.
+    if _WINDOWS:
+        return os.path.abspath(path)
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
 def resolve_binary(binary: Optional[PathLike] = None) -> str:
     """Return the absolute path of the ``proj`` executable to run.
 
@@ -130,7 +137,7 @@ def resolve_binary(binary: Optional[PathLike] = None) -> str:
             "invalid_binary",
             "On Windows choose the native proj.exe, not a batch or shell launcher.",
         )
-    return os.path.abspath(binary)
+    return _absolute_path(binary)
 
 
 def python_environment(
@@ -531,7 +538,7 @@ def cli(
     if project is not None:
         if not isinstance(project, (str, os.PathLike)) or not os.path.isdir(project):
             raise InvalidArgumentError("invalid_project", "Choose one existing project directory.")
-        selected = os.path.abspath(os.fspath(project))
+        selected = _absolute_path(os.fspath(project))
     command_args = argv(command, args, selected)
     prefix = command_prefix(binary)
     child_env = child_environment(env, python=python_environment(), binary=prefix[0])
