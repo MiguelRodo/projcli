@@ -67,7 +67,7 @@ pub(crate) struct History {
     seen: [Option<blake3::Hash>; 3],
 }
 
-/// Preflight history of one local latest destination, without raw remote data.
+/// Preflight history of one local destination, without raw remote data.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Token {
@@ -323,8 +323,8 @@ impl History {
         let builds = encode(&self.builds, BUILD_FIELDS)?;
         let summary = self.summary(legacy)?;
         self.verify(base)?;
-        if latest && let Some(pending) = pending {
-            pending.expect_latest(base, [&dirs, &builds, summary.as_bytes()])?;
+        if let Some(pending) = pending {
+            pending.expect_history(base, [&dirs, &builds, summary.as_bytes()])?;
         }
         crate::publication::write_bytes(&base.join(DIRS), &dirs)?;
         anyhow::ensure!(
