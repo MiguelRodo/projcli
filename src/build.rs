@@ -487,37 +487,15 @@ pub fn build_project_with_policies(
         let profile = Some(profile_text.clone());
         let build_scripts = &pipeline_plan.scripts;
         let hooks_config = pipeline_plan.hooks.clone();
-        // Pre-flight Environment Verification
-        let exclusions_only = |scripts: &[String]| {
-            !scripts.is_empty() && scripts.iter().all(|item| item.starts_with('!'))
-        };
-        let outer_exclusions = build_scripts.as_deref().is_some_and(exclusions_only)
-            && (pipeline_plan.step_pipelines.is_none() || pipeline_plan.names.is_empty());
-        let quarto_exclusions = outer_exclusions && quarto_exists && !bookdown_exists;
-        if bookdown_exists && outer_exclusions {
-            anyhow::bail!(
-                "Exclusion-only script lists are not supported with a Bookdown project; list the selected scripts and documents explicitly"
-            );
-        }
-        if (bookdown_exists || quarto_exists)
-            && pipeline_plan
-                .step_pipelines
-                .iter()
-                .flatten()
-                .any(|(_, pipeline)| pipeline.steps.as_deref().is_some_and(exclusions_only))
-        {
-            anyhow::bail!(
-                "Exclusion-only pipeline steps require explicit chapters in a Quarto or Bookdown project"
-            );
-        }
-        let mut resolved_files =
-            crate::script_selection::resolve(project_root, &pipeline_plan, &config, || {
-                let mut files = resolve_fallback_scripts(project_root, &all_hooks, &config)?;
-                if quarto_exists || bookdown_exists {
-                    files.retain(|file| !crate::engines::is_document(file));
-                }
-                Ok(files)
-            })?;
+
+        let (resolved_files, quarto_exclusions) = crate::build_plan::local_files(
+            project_root,
+            &pipeline_plan,
+            &all_hooks,
+            &config,
+            quarto_exists,
+            bookdown_exists,
+        )?;
         let (native_inspection, native_chapters) = if quarto_exclusions {
             // Selecting the effective profile can change which project inputs exist.
             // Validate the complete engine options once the surviving steps are known.
@@ -550,13 +528,6 @@ pub fn build_project_with_policies(
         } else {
             (None, None)
         };
-        // The root README.Rmd is never analysis, even when selected (projr).
-        resolved_files.retain(|file| {
-            !file
-                .strip_prefix(project_root)
-                .is_ok_and(|relative| relative.as_str() == "README.Rmd")
-        });
-
         if is_dev {
             eprintln!(
                 "Selected analysis scripts (include order; project documents render together at the last one):"
@@ -575,51 +546,17 @@ pub fn build_project_with_policies(
             }
         }
 
-        if quarto_exists
-            && bookdown_exists
-            && (build_scripts.is_none()
-                || resolved_files
-                    .iter()
-                    .any(|file| crate::engines::is_document(file)))
-        {
-            anyhow::bail!(
-                "Mutual Exclusion Error: Both _quarto.yml and _bookdown.yml exist in the workspace, and the build.scripts key in _projr.yml is omitted or includes .qmd or .Rmd files. Aborting build."
-            );
-        }
-        // A project renders when the build is automatic or selects one of its
-        // documents (.qmd for Quarto, .Rmd for Bookdown). Other selected documents
-        // render standalone, as in projr (`R/engines.R:57-85`).
-        let present_project = match (quarto_exists, bookdown_exists) {
-            (true, false) => Some(crate::engines::ProjectEngine::Quarto),
-            (false, true) => Some(crate::engines::ProjectEngine::Bookdown),
-            _ => None,
-        };
-        let project_engine = present_project.filter(|project| {
-            build_scripts.is_none()
-                || native_chapters
-                    .as_ref()
-                    .is_some_and(|chapters| !chapters.is_empty())
-                || resolved_files.iter().any(|file| project.owns(file))
-        });
-        let chapters: Vec<camino::Utf8PathBuf> = native_chapters.unwrap_or_else(|| {
-            resolved_files
-                .iter()
-                .filter(|file| project_engine.is_some_and(|project| project.owns(file)))
-                .cloned()
-                .collect()
-        });
-        let mut seen_chapters = std::collections::HashSet::new();
-        for chapter in &chapters {
-            anyhow::ensure!(
-                seen_chapters.insert(chapter),
-                "Quarto and Bookdown projects do not support repeated renders of individual documents: {chapter}"
-            );
-        }
-        let standalone_documents: Vec<camino::Utf8PathBuf> = resolved_files
-            .iter()
-            .filter(|file| crate::engines::is_document(file) && !seen_chapters.contains(file))
-            .cloned()
-            .collect();
+        let crate::build_plan::Documents {
+            project_engine,
+            chapters,
+            standalone_documents,
+        } = crate::build_plan::documents(
+            quarto_exists,
+            bookdown_exists,
+            build_scripts.is_none(),
+            &resolved_files,
+            native_chapters,
+        )?;
         let quarto_exists = project_engine == Some(crate::engines::ProjectEngine::Quarto);
         let bookdown_exists = project_engine == Some(crate::engines::ProjectEngine::Bookdown);
         let steps = crate::engines::plan(
@@ -650,25 +587,9 @@ pub fn build_project_with_policies(
                 .get_path(project_root, "docs")
                 .context("Document rendering requires a declared docs directory")?;
         }
+        crate::build_plan::validate_files(&resolved_files, &resolved_hooks.protected)?;
         let mut validation_files = resolved_files.clone();
         validation_files.extend(resolved_hooks.protected.iter().cloned());
-        for file in &validation_files {
-            if !crate::script_selection::supported(file) {
-                anyhow::bail!(
-                    "Unsupported selected script extension; select R, Python, QMD or R Markdown inputs"
-                );
-            }
-        }
-        if resolved_hooks
-            .protected
-            .iter()
-            .any(|file| matches!(file.extension(), Some("qmd" | "Rmd" | "rmd")))
-        {
-            anyhow::bail!(
-                "Document-rendering hooks have no supported output plan; use R/Python hooks and select documents as analysis"
-            );
-        }
-
         for file in &validation_files {
             if file.extension() == Some("qmd") {
                 validate_quarto_input(project_root, file)?;

@@ -26,8 +26,9 @@ A Python subprocess package is also available from source in this repository; se
 installed proj.
 See [what works](docs/features.qmd) for supported workflows and limits.
 
-Development source also supports [one-off step selection](docs/cli/build.qmd#one-off-steps)
-with `proj build-dev --steps '["fit.R"]'`. This flag is unavailable in preview.6.
+In development source, use [`proj build-plan`](docs/cli/build.qmd#offline-build-plan)
+to inspect selected scripts and hooks offline. Try [one-off step selection](docs/cli/build.qmd#one-off-steps)
+with `proj build-dev --steps '["fit.R"]'`. Both features are unavailable in preview.6.
 
 [Website](https://miguelrodo.github.io/projcli/) ·
 [What works](https://miguelrodo.github.io/projcli/features.html) ·
