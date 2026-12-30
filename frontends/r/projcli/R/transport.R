@@ -492,7 +492,7 @@ proj_cli <- function(
       "This CLI does not advertise the requested machine command."
     )
   }
-  if (identical(command, "capabilities")) {
+  if (command == "capabilities") {
     if (length(args)) {
       .proj_error(
         "invalid_arguments",
@@ -516,6 +516,12 @@ proj_cli <- function(
     child_env,
     timeout
   )
+  if ("capability_version" %in% names(reply[["result"]])) {
+    .proj_error(
+      "invalid_protocol",
+      "Unexpected proj capabilities reply. Check for help arguments."
+    )
+  }
   if (!identical(reply[["cli_version"]], capabilities[["cli_version"]])) {
     .proj_error(
       "cli_changed",

@@ -1213,7 +1213,9 @@ The explicitly approved R frontend is a separate subprocess package under
 frontends/r/projcli, not an embedded engine or an edit to SATVILab/projr. Initial
 transport checks protocol/capabilities per call, passes argv directly, forwards
 active libraries and deliberate environment additions, and withholds raw errors
-and diagnostics. Noninteractive mode prevents implicit package installation.
+and diagnostics. The source adapter rejects a capabilities reply to any other
+command as `invalid_protocol`, including when the CLI displays machine help.
+Noninteractive mode prevents implicit package installation.
 This does not change Rust hook/renderer ordering or supported lifecycle. M4 API
 mapping, backend escape-hatch routing, explicit dependency restoration and the
 representative reanalysis gate remain separate work. See [R guide](r-frontend.qmd).

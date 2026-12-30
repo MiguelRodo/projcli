@@ -57,6 +57,11 @@ options(projcli.binary = "/absolute/path/to/proj")
 proj_cli("capabilities")
 ~~~
 
+In the source adapter, only `proj_cli("capabilities")` (also the default)
+accepts a capabilities reply. If a command such as `proj_cli("init", "help")`
+returns that reply, R signals `projcli_error` with code `invalid_protocol`.
+For help, run `proj init --help` in a terminal.
+
 For the documented Linux/WSL user-local installation, choose it directly if R's
 PATH differs from your terminal:
 

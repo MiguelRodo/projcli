@@ -350,6 +350,26 @@ old <- code(projr_build_patch(pipeline = " "), "invalid_arguments")
 stopifnot(identical(old$message, "rejected"))
 assign("proj_cli", original, namespace)
 lockBinding("proj_cli", namespace)
+# Machine help can return capabilities even for an advertised command.
+probe <- proj_cli
+environment(probe) <- new.env(parent = namespace)
+environment(probe)$.proj_binary <- function(binary) "fake-proj"
+environment(probe)$.proj_process <- function(...) {
+  list(
+    cli_version = "1.0.0",
+    result = list(
+      capability_version = 1L,
+      non_interactive = TRUE,
+      machine_commands = list("capabilities", "build")
+    )
+  )
+}
+stopifnot(
+  probe("capabilities")$result$capability_version == 1L,
+  identical(probe(c(check = "capabilities")), probe())
+)
+code(probe(c(check = "capabilities"), "extra"), "invalid_arguments")
+code(probe("build"), "invalid_protocol")
 # A subcommand's --version=<value> passes the transport; the bare flag does not.
 argv <- get(".proj_argv", namespace)
 stopifnot(identical(
@@ -370,6 +390,7 @@ if (!nzchar(binary)) {
     dir.create(base)
     base <- normalizePath(base, winslash = "/")
     on.exit(unlink(base, recursive = TRUE, force = TRUE), add = TRUE)
+    code(proj_cli("init", "help", base, binary), "invalid_protocol")
     files <- function(dir) {
       names <- sort(list.files(dir, recursive = TRUE, all.files = TRUE))
       contents <- lapply(file.path(dir, names), function(f) {
