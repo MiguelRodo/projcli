@@ -184,7 +184,9 @@ pub fn build_project(
 
 /// Command-line script, pipeline and one-off archive choices for one build.
 ///
-/// `pipeline` (`--pipeline`) replaces `build.pipeline`/`dev.pipeline`, and
+/// `steps` replaces the entire sequence. A pipeline argument is shorthand
+/// for that one-off selection when the configuration uses ordered steps.
+/// Otherwise `pipeline` (`--pipeline`) replaces `build.pipeline`/`dev.pipeline`, and
 /// `scripts` (`--scripts`) replaces the inline scripts while still combining with
 /// a selected pipeline, as projr's `pipeline` and `scripts` arguments do.
 ///
@@ -194,7 +196,9 @@ pub fn build_project(
 /// ```
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct BuildSelection {
-    /// Pipeline names or globs, or `Selection::None` for no pipeline.
+    /// Complete replacement sequence, mutually exclusive with scripts and pipeline.
+    pub steps: Option<crate::pipeline::Steps>,
+    /// Pipeline names or globs, or `Selection::None` for no legacy pipeline.
     pub pipeline: Option<crate::pipeline::Selection>,
     /// Script entries in place of the configured inline scripts.
     pub scripts: Option<Vec<String>>,
@@ -464,12 +468,13 @@ pub fn build_project_with_policies(
         // Pipelines resolve before any hook; an unmatched entry fails here. Dev
         // builds run only dev.hooks unless a pipeline is selected explicitly
         // (decision D4); production hooks may publish or notify.
-        let pipeline_plan = crate::pipeline::plan(
+        let pipeline_plan = crate::pipeline::plan_with_steps(
             &project_config,
             &layers,
             is_dev,
             selection.pipeline.as_ref(),
             selection.scripts.clone(),
+            selection.steps.as_ref(),
         )?;
         if !pipeline_plan.names.is_empty() {
             eprintln!("Pipeline {}", pipeline_plan.names.join(", "));
@@ -845,10 +850,10 @@ pub fn build_project_with_policies(
             )?;
         }
         if publishing {
+            let push_version = (commit_before_send && config.git.commit && push_target.is_some())
+                .then(|| initial_version.to_string(true));
             for target in &mut ordinary {
-                target.capture_history(
-                    commit_before_send && config.git.commit && push_target.is_some(),
-                )?;
+                target.capture_history(push_version.as_deref())?;
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -1088,7 +1093,7 @@ pub fn build_project_with_policies(
             None
         };
         let startup_provenance = if !is_dev {
-            Some(crate::provenance::Snapshot::capture(
+            let mut snapshot = crate::provenance::Snapshot::capture(
                 project_root,
                 &selected_sources,
                 (quarto_exists || bookdown_exists) && build_scripts.is_none(),
@@ -1107,7 +1112,11 @@ pub fn build_project_with_policies(
                     analysis_configuration,
                     renv_profile.as_deref(),
                 ),
-            ))
+            );
+            if pipeline_plan.scripts_placement == Some(crate::pipeline::Placement::StepsOverride) {
+                snapshot.record_step_order(&resolved_files);
+            }
+            Some(snapshot)
         } else {
             None
         };
@@ -1982,16 +1991,11 @@ pub fn build_project_with_policies(
             // projcli manifests, write project references during their send, so
             // builds with them keep sending before the commit.
             let output_run = config.output_run.unwrap_or(true);
-            let plan: Vec<(&str, usize)> = [
-                (
-                    "ordinary_local",
-                    if output_run { ordinary.len() } else { 0 },
-                ),
-                ("github_release", if output_run { github.len() } else { 0 }),
-            ]
-            .into_iter()
-            .filter(|(_, targets)| *targets > 0)
-            .collect();
+            let plan: Vec<_> = if output_run {
+                crate::pending_publication::groups(ordinary.len(), github.len()).collect()
+            } else {
+                Vec::new()
+            };
             let commit_first = config.git.commit && !plan.is_empty() && commit_before_send;
             // Shared by the publication history and a pending receipt.
             let finished_at = chrono::Utc::now().to_rfc3339();
@@ -2047,13 +2051,13 @@ pub fn build_project_with_policies(
                         ordinary: std::mem::take(&mut ordinary),
                         github: std::mem::take(&mut github),
                     };
-                    let latest = targets
+                    let local_history = targets
                         .ordinary
                         .iter()
-                        .filter_map(|target| target.latest_history())
+                        .map(|target| target.preflight_token())
                         .collect::<anyhow::Result<Vec<_>>>();
-                    let created = latest.and_then(|latest| {
-                        let plan_digest = targets.plan(&version, &latest)?;
+                    let created = local_history.and_then(|local_history| {
+                        let plan_digest = targets.plan(&version, &local_history)?;
                         crate::pending_publication::Pending::create(
                             project_root,
                             crate::pending_publication::Receipt {
@@ -2093,8 +2097,8 @@ pub fn build_project_with_policies(
                                     source_branch: source_branch.clone(),
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
-                                    latest,
-                                    expected_latest: Default::default(),
+                                    local_history,
+                                    expected_local_history: Default::default(),
                                     files: String::new(),
                                 }),
                             },

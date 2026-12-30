@@ -277,9 +277,18 @@ claim one.
   `command_failed` with a UTF-8 BOM immediately before the first managed
   marker. Review found that prior archive lookup still used `str::lines`.
   It now shares the writer's BOM handling, line validation and borrowed
-  lines. Rerun `cargo test --test test_real_git_publication rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block`
-  to check both commits exclude archive payloads and preserve the manual
-  rules. Post-fix execution is pending.
+  lines. The integrated real-Git suite below passed
+  `rotating_archive_keeps_prior_payload_out_of_git_with_bom_before_managed_block`.
+  Both commits excluded archive payloads and preserved the manual rules.
+- **Ponytail review with #340.** Archive preflight now acquires a writer
+  claim. Making the archive read-only before the build would stop it before
+  the push. Both frozen code archive fixtures deny writes after preflight,
+  restore the original permissions and verify the pushed commit and exact
+  retried bytes. The scripts-only fixture also checks that the automatic CAS
+  store stays absent. On Linux, `cargo test --offline --locked --test
+  test_real_git_publication` passed 103 tests with three ignored on
+  `d2956bbb` combined with `5c208a28`. Cross-platform checks on the merge
+  and a direct comparison with projr remain unverified.
 
 ## Manual lines in automatic ignore updates (development source)
 
@@ -575,6 +584,55 @@ claim one.
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.
 
+## Ordinary local archive retry (projr 0.27.0)
+
+- **Same.** Recheck the history saved before analysis under the destination
+  claim. Skip a verified completed publication and stop on conflicting history.
+  See the pinned [completion check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L307-L359)
+  and [conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846).
+- **Different.** Both ordinary local layouts now use the strict fingerprints
+  described below. An archive inventory covers the target version and its
+  empty variant. Earlier snapshots are outside this scan. Keeping the receipt
+  keys `latest` and `expected_latest` preserves latest-only receipts. A pending
+  archive without original evidence cannot be retried.
+- **Tests and review.** CI run 1055 on `7b61c476` reproduced all three
+  `retry_archive_` failures in `tests/test_real_git_publication.rs` with a
+  local bare upstream. The cases cover a completed archive followed by a
+  locked latest destination, a newer publication from another checkout and
+  missing original evidence. CI run 1067 on `85ece078` passed all three,
+  including refusal of a new empty variant before a successful retry.
+  Two Unix permission tests failed before the push. Their pre-created
+  `.projr` made an unversioned destination nonempty. The fixtures now
+  leave it empty for preflight, remove write permission during analysis
+  and restore the original mode after the build. The Git conversion fixture
+  likewise takes its competing claim during analysis. Archive validation
+  remains unchanged.
+- **Ponytail review, #340 round 1.** Like projr's
+  [destination key check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L675-L684),
+  retry verifies the destinations before sending. The plan digest alone
+  missed a dropped group and allowed cleanup without sending. Build and
+  retry now share the ordered provider counts. Reading an empty list fails
+  so the next build cannot mistake it for completed work. An unfinished
+  local group requires one original history per target before digest comparison.
+  Linux CI run 1095 on `c4a5ab68` reproduced both failures in
+  `retry_archive_refuses_a_missing_or_inconsistent_destination_group` and
+  `retry_archive_requires_original_history_even_if_the_tables_are_absent`.
+  The former also checks duplicate groups in the correction. CI run 1107
+  on `604b17ce` stopped at compile time because tuple equality required
+  receipt names to live for the entire program. The shared iterator now
+  lets callers choose the borrow lifetime for the provider names.
+- **Ponytail review, #340 round 2.** Changing only the local state to `done`
+  let retry discard an unsent archive. A local run on `42522495` reproduced
+  this in `retry_archive_refuses_a_missing_or_inconsistent_destination_group`.
+  Both retry and build now reject a completed group with unequal counts of
+  expected results and recorded local histories. This consistency check
+  cannot prove the remote bytes were sent. The unit test
+  `completed_legacy_groups_count_only_recorded_latest_histories` accepts
+  one or zero matching pairs for two older targets because the previous
+  writer saved only `latest` histories and results.
+- **Unverified.** The correction awaits CI. Comparative R execution and GitHub
+  retry remain separate. Completed sends rely on metadata, without rehashing data.
+
 ## Local latest publication retry (projr 0.27.0)
 
 - **Same.** A pushing build saves the destination history observed before
@@ -648,9 +706,8 @@ claim one.
   tests, 33 configured local tests, 48 doctests (four ignored) and strict
   rustdoc passed again.
 - **Unverified or pending.** No comparative R runtime or live provider test.
-  GitHub and local `archive` retries retain their previous behavior. A completed
-  archive in a mixed local group can stop retry on its duplicate build ID
-  before a pending latest destination is sent. Source change only.
+  GitHub retries retain their previous behavior. The archive extension above
+  addresses the mixed local group gap in this earlier slice. Source change only.
 
 ## Publication retry, slice 2 (projr 0.16.2)
 
@@ -909,8 +966,8 @@ claim one.
   remotes (projr ignores it). The `get` block, a nested `path` with `extract`
   and Windows device names are rejected when the configuration is read.
 - **Different (since the Zenodo slice).** Pinned reuse also requires the
-  recorded files to match the `path`/`extract` selection, so changing either
-  with the same `sha256` downloads again. projr keeps the earlier files.
+  recorded files to match the selected names. Extracted ZIPs have the
+  limitations described above under ordinary manifest file digests.
 - **Gap.** Connection and response-header timeouts apply, but a server that
   stalls mid-body is not timed out (ureq offers only a whole-body limit, which
   would cap large downloads; see #963).
@@ -1379,6 +1436,177 @@ remain blockers to production-safety claims; arbitrary external script effects
 are outside managed rollback. No mechanical edition upgrade or CAS redesign is
 claimed. This review uses the actual Ponytail full-mode skill to prioritize root
 causes and data-preservation checks over cosmetic rewriting.
+
+## Ordinary manifest file digests (development source)
+
+- **Same as projr 0.27.0.** At SATVILab/projr `c9c7fc6db7f6a831da50b653c23a32eddb8c9994`,
+  `R/hash.R:223–265` accepts bare MD5 and tagged `md5:`, `blake3:` and
+  `sha256:` in lowercase. `R/restore-build.R:812–853` selects the algorithm
+  by filename in mixed snapshots. `R/get-install.R:536–543` checks staged
+  files and `R/source.R:2002–2014,2079–2088` checks local files against
+  the relevant record. Get, restore and source now apply these checks.
+  The SHA-256 snapshot ID still covers the exact CSV bytes including tags.
+- **Different.** New projcli captures still use bare MD5. Publication
+  comparisons and CAS identities are unchanged. Tagged writes by projcli
+  and live providers remain unverified here.
+- **New CLI coverage.** Replay checks raw inputs before analysis and
+  compares outputs using the recorded format per file. A Git snapshot ID
+  alone can identify a bare MD5 list locally. Tagged lists need the manifest
+  from Git or an archive. URL and published Zenodo pins follow the same
+  file check as `R/source.R:1564–1577`, retaining remote, version and
+  selection checks. Zenodo still reads metadata.
+- **Tests.** The parser rejects wrong lengths, uppercase, unsupported tags
+  and nonhex characters. `tests/test_restore_get.rs` exercises mixed tags,
+  a corrupt second payload with both destinations preserved, offline restore
+  and source, and refusal after local edits. `tests/test_source.rs` checks
+  the previous fetch's SHA-256 against both original and edited inputs when
+  the next archive uses bare MD5. A separate two-version local probe using
+  projr CSV bytes for BLAKE3 and SHA-256 and synthetic MD5 controls passed
+  4 of 16 cases on `df10681` and all 16 after the change.
+- **Native evidence on `132a3d4`.** Across two versions, projr and projcli
+  each read both producers' local archives (8/8). The separate explicit
+  BLAKE3 and SHA-256 reads passed (4/4). Offline pak warnings leave package
+  snapshots unverified. Those runs predate the replay and pin changes.
+- **Round 1 review.** On `132a3d4` an identical mixed baseline compared
+  as changed, an offline URL pin retried the download, and a published
+  Zenodo pin made an extra file request. Reused the existing per-file
+  hash walker. `test_reproduce_compare` checks unchanged, edited and invalid
+  entries. `test_real_git_publication` checks tagged replay, including
+  an input list recovered by its Git snapshot ID and a rejected hook edit.
+  `test_source_url` and `test_source_zenodo` cover offline reuse, malformed
+  records, local edits and metadata-only reuse with unchanged selection.
+- **Round 2 review.** On `755f13a`, narrowing a tagged Zenodo selection
+  with `extract: true` kept an unselected CSV. Replay tried GitHub when
+  only an older local version supplied Git's tagged list. Require exact
+  names when no ZIP is extracted. Check exact-version identities before
+  looking up a missing list by project ID, then use its per-file formats.
+  `test_source_zenodo` checks removal under sync-diff. `test_source_url`
+  checks that extracted ZIPs refresh with tagged digests and preserve bare
+  MD5 reuse. The record lacks ZIP identity, so changes between extracted
+  ZIP selections can still require `cue: always` with legacy records.
+  `test_real_git_publication` covers local v1.9.0 recovery for v2.0.0,
+  rejection of a conflicting v2.0.0 identity and the post-hook input check.
+  The six focused suites passed 130 tests (3 ignored), plus 48 doctests
+  (4 ignored) and all 16 cases of the separate archive probe. These
+  fixtures use local Git and loopback HTTP only.
+- **Round 3 review (new checks).** On `fe82ef0`, switching from a ZIP
+  member to a direct download named `data.csv` reused the member. A
+  v2.0.0 checkout recovered its files from v1.9.0 but lost the tagged
+  list. Both regressions failed locally before the fixes. The direct
+  download check now uses the URL pin or Zenodo checksum alongside the
+  saved digest. The URL and Zenodo suites cover same-name switches,
+  matching pins and a fresh download when a tagged record lacks a
+  published checksum. `test_restore_get` verifies that a conflicting
+  exact ID stops installation, the earlier list keeps its exact CRLF
+  bytes and original ID, and both payload and metadata-only repairs
+  permit offline verification. `test_manifest_store` covers an existing
+  immutable list with conflicting bytes. Seven Linux suites passed 142
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  all 16 local archive probes.
+- **Fixture portability.** macOS CI on `fe82ef0` rejected the replay
+  fixture's temporary path through the `/var` symlink. The fixture now
+  resolves its physical root before writing the project manifest. The
+  path guard is unchanged. On Linux, `test_real_git_publication` passed
+  again (65 passed, 3 ignored) and the tagged replay passed separately
+  with a symlinked `TMPDIR`. Native macOS confirmation remains pending.
+- **Ponytail review (full).** Shared the selected download and checksum
+  between reuse and transfer, and reused the installer's archive lookup.
+  Repair checks an existing project ID under the restore claim, writes
+  the missing CSV without replacing a competing file and leaves the
+  index alone. No build lifecycle order changed. Live providers and
+  cross-platform runs remain unverified for these fixes.
+- **New restore safeguard (Ponytail review, full).** The initial integration
+  wrote missing lists before verifying every payload. A corrupt
+  second payload left both lists behind. The first list remained after a
+  denied second list write or a failed VERSION write. Restore now runs
+  repairs alongside recovered rows in the installer's final step, following
+  the install order in [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/restore-build.R#L509-L569).
+  When only lists need repair, rollback tracks the exact list paths so it
+  can leave read-only indexes untouched. `test_restore_get` covers all
+  three failures, retry and offline reuse. Seven Linux suites passed 155
+  tests (3 ignored), plus 48 doctests (4 ignored), strict Rustdoc and
+  eight local restore checks. Equivalent native failure handling remains
+  unverified. Process interruption is outside the rollback guarantee.
+- **Round 4 review, new safeguards.** Ubuntu run `159943402784` on
+  combined `80feb2e` reproduced all four cases from `fe746e4`.
+  In `test_source_zenodo`, a repeated filename hid a removed selection.
+  The parser now rejects repeats before lookup. In `test_restore_get`,
+  a first restore re-encoded a CRLF list and the second restore rejected
+  its new ID. The writer now preserves indexed bytes and rollback tracks
+  the exact list path. A producer with only the ID can use an agreed
+  exact archive list to verify its own files. A legacy archive can supply
+  an earlier payload matching the canonical ID. Both cases previously
+  failed with no matching files. The exact-version disagreement check
+  still precedes fallback. The tests also cover offline repeats and
+  a denied VERSION write. Post-fix verification and equivalent native
+  behavior on these edge cases remain pending against the 0.27.0 pin above.
+- **Round 5 review (new regression).** Ubuntu run `159957263376` on
+  `0b304fd` reproduced a failure in `test_restore_get` only when the
+  checkout lacked its shared list. The archive supplied the v1.2.3 list
+  but only the checkout linked that ID to the v1.2.2 data. The shared reader
+  now retains matching index versions through the requested version even
+  without a list. Ponytail review confirmed that both cases use the same
+  ordering and cutoff, with exact source agreement still checked before
+  recovery. The fixture checks restored data, unchanged manifest bytes and
+  an offline repeat. Post-fix tests and native parity for this split with
+  projr 0.27.0 at the pin above remain unverified.
+- **Ponytail review, round 7.** In CI run `159987528677`, both partial archive
+  records in `test_source` incorrectly returned `pinned` without fetching
+  `sub/notes.txt`. CI run `159994109388` reproduced both failures and
+  confirmed that `sync-diff` with `--conflict remote` deleted `local.csv`
+  while expanding a restricted receiver. The full tagged record worked
+  offline in both runs. Review found that both pin checks and the sync
+  deletion plan need the same restriction, so the reader records it once.
+  Following the projr 0.27.0 pin above (`R/source-select.R:204–211` and
+  `R/source.R:629–640,1241–1250,1564–1577`), a non-null `selection` or
+  `receiver` rules out whole-label pin reuse and sync deletions for this
+  fetch. Keep per-file evidence for conflict checks. The `if-empty` cue
+  still checks local presence. This change adds no selection syntax or
+  producer identity checks. Post-fix verification awaits CI.
+- **Ponytail review, producer changes.** CI run `160002589585` reproduced
+  loss of `old.csv` after changing `from` from `raw-old` to `raw-new`.
+  The control without a prior record passed. Following the same projr
+  0.27.0 selection and sync checks above, the reader now compares the
+  recorded producer label and scope once for both pin reuse and deletion.
+  An absent record leaves ordinary sync rules intact. The older mapping
+  test assumed a switch discarded the previous producer's files. It now
+  checks both files' bytes in both directions and retains its lookup,
+  offline pin, record and BUILDLOG assertions. Post-fix CI is pending.
+- **Ponytail review, round 8.** CI run `51760385460` on `f3a2d0f` showed
+  that `files: []` let Zenodo sync delete an unchanged `data.csv` after a
+  tagged one-file fetch. Following projr 0.27.0 at the pin above
+  (`R/remote-download.R:71–81`), the shared parser now treats an empty list
+  like omitted or null `files`, selecting every listed file. Nonempty lists
+  retain filename and duplicate checks. The loopback test
+  `records_select_files_verify_md5_and_send_the_token_only_to_the_api`
+  checks both files' bytes and the two-entry record. Post-fix CI is pending.
+- **Ponytail review, round 9.** CI run `51764587059` reproduced both
+  unexpected overwrites in `test_source` with `--conflict error`. Following
+  the same projr pin (`R/source-reuse.R:34–89`, `R/source.R:976–980,2049–2072`,
+  `R/stage-run.R:3–5`), compare the recorded location before pin or conflict
+  reuse. Keep requested hashes for pins and prior fetch hashes for retained
+  files. Review found that rewriting a current record could lose unknown
+  origins, so repeated syncs also preserve that history. The tests cover
+  known and unknown origins, a profile change, matching locations and legacy
+  records without locations. **Different:** projcli still uses one record
+  per label, without projr's versioned record lookup. **Unverified:** post-fix
+  CI, native R location digests and non-ASCII or external path spellings.
+  A location mismatch discards the baseline.
+- **Ponytail review, round 10.** Remote run 1050 on `00b05873` reproduced a
+  conflict after undoing an edit and lost version attribution for unchanged
+  bytes. Like [projr 0.27.0](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/source-reuse.R#L44-L89),
+  keep prior file origins across changes of remote, version or producer
+  identity. Existing history, including unknown origins, takes precedence.
+  **Different:** projcli preserves a prior projr identity digest in history
+  without generating its own. It also keeps the baseline for a local edit
+  on a repeat request because a kept file without history reads as unknown.
+  The two `test_source` regressions exercise real version changes, equal and
+  changed requested hashes, synthetic remote and identity changes, and a
+  repeat request. Post-fix CI and native R interoperability remain unverified.
+- **Ponytail review (full).** Found that comparing digest strings directly
+  when a producer changes algorithms would report a false conflict. Recheck
+  touched files with the prior algorithm only when it differs. Reuse the
+  guarded inventory walker, its streaming buffer and the existing installer.
 
 ## Active configuration and unsupported fields (prepared change)
 
@@ -6740,6 +6968,25 @@ main on 28 November, checked with the commits API), static source:
   `sample-N/data` found 33 distinct parents including the relative root.
   The revised rule collects zero without deletions and the same 33 with
   one obsolete file. This model measures no runtime performance.
+- **Ponytail review, round 6.** The round 3 shortcut missed existing empty
+  parents. Only a missing destination can skip the grouped parent checks
+  when there are no deletions. A write could also overwrite a local edit
+  under a different spelling. The shared installer now checks the exact
+  filename by binary search in the sorted inventory before replacing a file.
+  This is a Rust safeguard beyond the pinned projr comparison.
+  Before the fix, `download_missing_preserves_an_edited_file_with_different_case`
+  and `restore_refuses_a_native_alias_of_an_empty_parent_without_deletions`
+  failed on macOS and Windows. The Linux case-sensitive controls passed.
+  Verification of the fix awaits CI.
+- **PR 320 Ponytail review, round 11.** Rollback could rename an empty
+  `Data.csv` directory to the incoming file's spelling, `data.csv`. The
+  shared installer now checks directory targets alongside their parents
+  before moving originals. This extends the Rust safeguard above.
+  At `8c4ec286`, `restore_refuses_a_native_alias_of_an_empty_directory_at_a_file_target`
+  failed on macOS and Windows and passed on case-sensitive Linux. It lists
+  the actual names after failure. The same-spelling replacement control is
+  `restore_replaces_a_local_directory_where_the_build_has_a_file`.
+  Verification of the correction awaits CI.
 - **Initial local evidence (`8382155`).** On unprivileged Linux, `test_restore_get` checked
   missing FORMAT, denied VERSION and DESCRIPTION writes, intact, partial,
   absent and unfinished stores, read-only sibling and nested directories,
@@ -8036,3 +8283,99 @@ retry must complete in that same project.
   Pipeline section and retains the closed examples.
 - **Pending.** Local checks cover formatting and the diff. Runtime verification
   awaits CI. This guard recognizes generated release boundaries only.
+
+## One-off steps from Python in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A supplied sequence replaces the configured
+  selection, including when empty. Explicit pipelines contribute hooks in
+  previews and production. See the pinned [build arguments](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **New Python API.** `build`, the three bump helpers and `build_dev` accept
+  `steps` as a list or tuple. Python validates the shape and sends one JSON
+  array so the CLI owns glob matching, pipeline expansion and execution.
+  Omitting `steps` or passing `None` preserves existing arguments.
+- **Ponytail review (local).** Truth-value checks would miss combinations
+  with `pipeline=False` or `scripts=[]`. Explicit presence checks reject
+  both before the capabilities query. The fake CLI checks that empty,
+  singleton and mixed selections each produce exactly one array argument.
+- **Earlier Linux evidence.** The same YAML probe improved from 8/20 to 20/20
+  across previews and patch builds. Traces cover inheritance, empty and
+  singleton overrides, repeats, pipeline hooks, exclusions and pipeline
+  shorthand. Conflicting selectors and malformed mappings ran no scripts.
+  The Python suite passed 31 tests, including real CLI preview and patch
+  runs with a failing configured script replaced by empty or interleaved
+  selections. One Windows launcher test was skipped. Ruff 0.8.4 passed
+  lint and format checks across the frontend. Rustdoc passed 48 examples
+  with four ignored and API docs built with warnings denied.
+- **Integration review.** The current CLI parses the array in both modes,
+  normalizes mapped exclusions and preserves repeated literal scripts.
+  The adapter omits the flag for `None` and retains CLI error handling.
+- **Combined check.** [The adapter run](https://github.com/MiguelRodo/projcli/actions/runs/51772118965)
+  passed lint and all three platform jobs on the combined development tree,
+  including Windows with Python 3.12 and Linux with 3.10 and 3.14.
+  Published binaries and live providers remain unverified.
+
+## One-off sequential CLI steps in development source (25 December 2026)
+
+- **Same as projr 0.27.0.** A one-off sequence takes precedence over the
+  whole configured sequence. A pipeline argument is shorthand for one
+  pipeline reference. The two arguments conflict. Explicit selection
+  enables pipeline hooks even in a preview. See the pinned
+  [argument handling](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build.R#L1388-L1397)
+  and [pipeline expansion](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/pipeline.R#L97-L188).
+- **Different.** Both CLI modes accept a JSON array with `--steps`.
+  A legacy project can select its existing pipeline bodies this way.
+  Without that flag, legacy `--pipeline` still combines inline scripts
+  and accepts `false`. Ordered projects reject `--pipeline false`.
+  The Rust `BuildSelection` struct gains an optional `steps` field.
+- **New.** Production overrides use `scripts_placement: steps_override`
+  even without a named pipeline. Optional startup `step_order` indexes
+  the existing first-use source list, preserving repetitions without
+  retaining CLI arguments. Same-commit replay uses those literal files
+  and resolves hooks from the recorded pipeline names. Missing or
+  redacted script evidence, omitted sources, over 256 script occurrences,
+  a different code commit or the marker alone in a BUILDLOG prevent execution.
+  Earlier records keep their existing replay path.
+- **Ponytail review.** Distinct startup files alone cannot distinguish
+  repeated scripts from a single run. An empty one-off list also used
+  to reach replay's unconditional output clearing. Record bounded order
+  and skip output replacement whenever the engine plan is empty,
+  including legacy lists and automatic discovery. Reuse the configuration
+  mapping visitor so duplicate JSON keys fail before hooks. Keep existing
+  script validation, hook preflight and pipeline expansion shared.
+- **Integration review.** The one-off CLI and YAML lists use the same
+  directory resolver and per-include path order described above.
+  The real Git replay fixture now combines a CLI glob, a mapped scratch
+  exclusion, `model-prep` before `model` and two literal runs. It checks
+  the same trace in the original build and replay. Earlier plain-path
+  and label probes established the selection failures separately.
+- **Checks pending.** The YAML-only binary rejected `build-dev --steps '[]'`
+  with exit code 2. The one-off selection tests and paired native comparisons
+  need rerunning on this branch. Frontend adapters, live providers and
+  installed versions remain outside this change.
+- **Ponytail review of the merge with `8ffee02`.** A CLI override can use
+  ordered steps even when the YAML still lists legacy scripts. The shared
+  build and replay paths both capture hook sequences for that plan, including
+  when no pipeline is named. Extended
+  `replay_checks_hooks_even_when_the_same_file_runs_as_analysis` to require
+  rejection before execution if a local exclusion changes the pre hook in
+  this case. The analysis file itself stays selected. Rustfmt and Git diff
+  checks passed. Runtime verification is pending under the local memory hold.
+- **Integration with `6c01e7a`.** Ponytail review found that the YAML
+  regression did not exercise a production CLI override of legacy scripts.
+  Extended the real Git test to require both production and replay to
+  ignore a new post hook created by analysis with `--steps`. The existing
+  legacy control still expects the new hook to run without the override.
+  Both paths use the shared production hook runner. Rustfmt and diff checks
+  passed. Runtime confirmation remains pending.
+- **PR #339, Ponytail review round 1.** Short repeats left the 256 occurrence
+  limit untested. `one_off_replay_limit_counts_repeated_script_occurrences`
+  uses one observed file. It requires all 256 runs to replay and the 257th
+  to leave the entire `step_order` absent from JSON. Replay must then refuse
+  the selection at the same pre-hook check exercised by the real Git
+  redacted-source test. The new in-memory test awaits runtime verification.
+- **Integration with `56fbced1`.** Ponytail review found adjacent startup
+  methods in conflict. Keep both the renv profile fingerprint check and
+  one-off order reconstruction. Replay still refuses selected renv profiles
+  before hooks. The lifecycle diagram includes both preflight checks.
+  Rustfmt and diff checks passed. Combined runtime checks remain pending.
