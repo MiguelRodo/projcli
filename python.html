@@ -596,6 +596,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#environment" id="toc-environment" class="nav-link" data-scroll-target="#environment">Environment</a></li>
   <li><a href="#errors-and-logs" id="toc-errors-and-logs" class="nav-link" data-scroll-target="#errors-and-logs">Errors and logs</a></li>
   <li><a href="#reference" id="toc-reference" class="nav-link" data-scroll-target="#reference">API reference</a></li>
+  <li><a href="#one-off-steps" id="toc-one-off-steps" class="nav-link" data-scroll-target="#one-off-steps">One-off steps</a></li>
   <li><a href="#differences-from-the-r-package" id="toc-differences-from-the-r-package" class="nav-link" data-scroll-target="#differences-from-the-r-package">Differences from the R package</a></li>
   <li><a href="#limits" id="toc-limits" class="nav-link" data-scroll-target="#limits">Limits</a></li>
   </ul>
@@ -646,7 +647,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 <tr class="even">
 <td>Required command</td>
-<td>A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off archives, <code>args_engine</code>, per-file restore/get/source) need a matching newer source command.</td>
+<td>A separately installed proj with machine protocol 1 and capability version 1. Options added after preview.6 (pipelines, one-off steps, one-off archives, <code>args_engine</code>, per-file restore/get/source) need a matching newer source command.</td>
 </tr>
 </tbody>
 </table>
@@ -814,7 +815,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td><code>projr_par_get()</code>, <code>projr_param_get()</code></td>
 </tr>
 <tr class="odd">
-<td><code>build(bump, *, msg, profile, pipeline, archive_local, archive_github, always_archive, args_engine, clear_output, execution_dir)</code></td>
+<td><code>build(bump, *, msg, profile, pipeline, steps, archive_local, archive_github, always_archive, args_engine, clear_output, execution_dir)</code></td>
 <td><code>build --major/--minor/--patch</code></td>
 <td><code>projr_build()</code></td>
 </tr>
@@ -824,7 +825,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td><code>projr_build_major()</code> and so on</td>
 </tr>
 <tr class="odd">
-<td><code>build_dev(*, profile, pipeline, scripts, args_engine, clear_output, execution_dir)</code></td>
+<td><code>build_dev(*, profile, pipeline, steps, scripts, args_engine, clear_output, execution_dir)</code></td>
 <td><code>build-dev</code></td>
 <td><code>projr_build_dev()</code></td>
 </tr>
@@ -909,16 +910,26 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Argument notes:</p>
 <ul>
 <li><code>msg</code>: any description text (multi-line allowed); it becomes the commit message.</li>
-<li><code>pipeline</code>: a name or glob, a nonempty list of them, or <code>False</code> for none.</li>
+<li><code>pipeline</code> accepts a name or glob, a nonempty list of them, or <code>False</code> for none in legacy projects. With YAML steps, use <code>steps=[]</code> to select none.</li>
+<li><code>steps</code> replaces the entire sequence for one run. See <a href="#one-off-steps">one-off steps</a>.</li>
 <li><code>archive_local</code>, <code>archive_github</code>: <code>None</code> or <code>False</code> is off; <code>True</code> sends every output, raw and docs label, or a label or list of labels. <code>always_archive</code> sets the one-off cue.</li>
 <li><code>args_engine</code>: a dict sent as <code>--args-engine</code> JSON. proj validates it against the selected engines (see <a href="./cli/build.html">build</a>); a rejection is a <code>CommandError</code> whose reason is in the logs.</li>
 <li><code>labels</code>: <code>None</code> selects the CLI default (for <code>restore</code>, every raw label); an empty list is an error, as in projr.</li>
-<li><code>scripts</code>: a list replacing the configured preview scripts; <code>[]</code> runs none.</li>
+<li><code>scripts</code> replaces the configured preview scripts in legacy projects. Pass <code>[]</code> to skip them.</li>
 <li><code>clear_output</code>: <code>"none"</code> (or <code>"never"</code>), <code>"pre"</code> or <code>"post"</code>.</li>
 <li>Labels, profiles and other values are passed as <code>--option=value</code>, so values that start with <code>-</code> stay literal; labels cannot contain commas.</li>
 <li><code>cli()</code> rejects transport and help arguments (<code>--machine</code>, <code>--non-interactive</code>, <code>--project</code>, <code>--help</code>, <code>-h</code> clusters and a bare <code>help</code>) before <code>--</code>, before any subprocess starts, and rejects a help reply in place of a command result.</li>
 </ul>
 <p>Command details are in the <a href="./cli/build.html">CLI reference</a>, <a href="./cli/get.html">restore and get</a> and <a href="./cli/source.html">source</a>.</p>
+</section>
+<section id="one-off-steps" class="level2">
+<h2 class="anchored" data-anchor-id="one-off-steps">One-off steps</h2>
+<p>With the development CLI, pass <code>steps</code> to <code>build_dev()</code>, <code>build()</code> or any bump helper. Omit it or pass <code>None</code> to keep the configured selection. Use a list or tuple even for a single script. For example, in a project with an <code>analysis</code> pipeline you can preview these selections independently.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>projcli.build_dev(steps<span class="op">=</span>[<span class="st">"before.py"</span>, {<span class="st">"pipeline"</span>: <span class="st">"analysis"</span>}, <span class="st">"after.py"</span>])</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>projcli.build_dev(steps<span class="op">=</span>[<span class="st">"*.py"</span>, {<span class="st">"exclude"</span>: <span class="st">"draft.py"</span>}])</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>projcli.build_dev(steps<span class="op">=</span>[])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Script paths, globs and <code>!exclusions</code> are strings. A <code>pipeline</code> dictionary takes one name or glob or a nonempty list of them. An <code>exclude</code> dictionary takes one path or glob. The CLI receives a single <a href="./cli/build.html#one-off-steps">JSON array</a> and applies the same ordering rules as in YAML. An empty list skips analysis. Outer hooks can still run and production builds can still version and publish.</p>
+<p>Combining <code>steps</code> with <code>pipeline</code> or <code>scripts</code>, even <code>False</code> or <code>[]</code>, raises <code>InvalidArgumentError</code> before Python starts the CLI.</p>
 </section>
 <section id="differences-from-the-r-package" class="level2">
 <h2 class="anchored" data-anchor-id="differences-from-the-r-package">Differences from the R package</h2>
