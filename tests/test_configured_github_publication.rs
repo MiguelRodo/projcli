@@ -19,6 +19,8 @@ type Assets = BTreeMap<String, (u64, Vec<u8>)>;
 struct State {
     exists: bool,
     appear_after_lookup: bool,
+    disappear_after_assets: bool,
+    release_id: u64,
     next: u64,
     assets: Assets,
     publish_after_version: Option<Assets>,
@@ -42,7 +44,10 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            release_id: 1,
+            ..State::default()
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let captured = state.clone();
         let halt = stop.clone();
@@ -99,7 +104,7 @@ impl Server {
                     b"{}".to_vec()
                 } else if path.starts_with("/repos/owner/repo/releases/tags/") {
                     if data.exists {
-                        json!({"id":1,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
+                        json!({"id":data.release_id,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
                     } else {
                         data.exists = data.appear_after_lookup;
                         status = 404;
@@ -113,12 +118,23 @@ impl Server {
                         .push(value["body"].as_str().unwrap_or_default().to_owned());
                     data.exists = true;
                     status = 201;
-                    json!({"id":1,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
-                } else if method == "PATCH" && path == "/repos/owner/repo/releases/1" {
+                    json!({"id":data.release_id,"tag_name":"data","upload_url":format!("{origin}/upload{{?name,label}}")}).to_string().into_bytes()
+                } else if method == "PATCH"
+                    && path == format!("/repos/owner/repo/releases/{}", data.release_id)
+                {
                     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     data.notes.push(value["body"].as_str().unwrap().to_owned());
-                    json!({"id":1,"tag_name":"data"}).to_string().into_bytes()
-                } else if path.starts_with("/repos/owner/repo/releases/1/assets?") {
+                    json!({"id":data.release_id,"tag_name":"data"})
+                        .to_string()
+                        .into_bytes()
+                } else if path.starts_with(&format!(
+                    "/repos/owner/repo/releases/{}/assets?",
+                    data.release_id
+                )) {
+                    if data.disappear_after_assets {
+                        data.exists = false;
+                        data.disappear_after_assets = false;
+                    }
                     serde_json::to_vec(&data.assets.iter().map(|(name,(id,bytes))|json!({"id":id,"name":name,"size":bytes.len()})).collect::<Vec<_>>()).unwrap()
                 } else if method == "POST" && path.starts_with("/upload?name=") {
                     let name = path.strip_prefix("/upload?name=").unwrap().to_owned();
@@ -2020,6 +2036,41 @@ fn a_failed_upload_after_the_push_is_resent_by_publish_retry() {
 }
 
 #[test]
+fn github_latest_does_not_recreate_a_release_after_skipping_branch_resolution() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    let config = root.join("_projr.yml");
+    let yaml = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        yaml.replace("      content:", "      branch: reports\n      content:"),
+    )
+    .unwrap();
+    let _remote = push_fixture(&root);
+    let original = revision(&root, "HEAD");
+    {
+        let mut state = server.state.lock().unwrap();
+        state.exists = true;
+        state.disappear_after_assets = true;
+    }
+    let output = invoke(&server, &root, &["build", "--non-interactive"]);
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest Release data is missing"),
+        "{diagnostic}"
+    );
+    assert_eq!(revision(&root, "HEAD"), original);
+    {
+        let state = server.state.lock().unwrap();
+        assert!(!state.exists && state.notes.is_empty());
+        assert!(state.locks.is_empty() && state.uploads.is_empty());
+    }
+    server.finish();
+}
+
+#[test]
 fn github_latest_does_not_adopt_a_release_created_after_preflight() {
     let server = Server::start();
     let (_temporary, root) = setup(&server);
@@ -2109,6 +2160,46 @@ fn github_latest_first_send_preserves_a_publication_after_the_version_check() {
     server.finish();
 }
 
+fn pending_receipt(root: &Path) -> std::path::PathBuf {
+    fs::read_dir(root.join(".projr/pending-publications"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("publication.json")
+}
+
+#[test]
+fn retry_github_latest_refuses_a_recreated_empty_release() {
+    let server = Server::start();
+    let (_temporary, root) = setup(&server);
+    latest(&root);
+    let _remote = push_fixture(&root);
+    fail_first_upload(&server, &root);
+    let receipt = pending_receipt(&root);
+    let pending = fs::read(&receipt).unwrap();
+    {
+        let mut state = server.state.lock().unwrap();
+        assert!(state.exists && state.assets.is_empty());
+        state.release_id = 2;
+    }
+    let retry = invoke(&server, &root, &["publish", "retry"]);
+    assert!(!retry.status.success());
+    let diagnostic = String::from_utf8_lossy(&retry.stderr);
+    assert!(
+        diagnostic.contains("GitHub latest history changed"),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read(receipt).unwrap(), pending);
+    {
+        let state = server.state.lock().unwrap();
+        assert_eq!(state.locks, ["claim", "release"]);
+        assert!(state.assets.is_empty() && state.uploads.is_empty());
+    }
+    server.finish();
+}
+
 #[test]
 fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
     let server = Server::start();
@@ -2116,13 +2207,7 @@ fn retry_github_latest_preserves_a_newer_publication_from_another_checkout() {
     latest(&first);
     let _first_remote = push_fixture(&first);
     fail_first_upload(&server, &first);
-    let receipt = fs::read_dir(first.join(".projr/pending-publications"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path()
-        .join("publication.json");
+    let receipt = pending_receipt(&first);
     let pending = fs::read(&receipt).unwrap();
 
     let (_second, second) = setup(&server);

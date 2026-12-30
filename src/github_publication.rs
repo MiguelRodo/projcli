@@ -31,6 +31,8 @@ pub(crate) struct Target {
     pub(crate) client: GithubReleaseClient,
     pub(crate) tag: String,
     pub(crate) repository: String,
+    /// Existing Release that made branch resolution unnecessary.
+    branch_release: Option<u64>,
     /// Release ID when this build created the Release up front.
     created: Option<u64>,
     /// Original Release and asset identities for a push-first latest send.
@@ -79,9 +81,15 @@ impl Target {
     /// Freeze the push-first latest catalog before checking archive versions.
     /// A missing Release stays absent until this build creates it after recovery capture.
     pub(crate) fn capture_generation(&mut self) -> anyhow::Result<()> {
-        if self.spec.latest
-            && let Some((id, _)) = self.client.release_note(&self.tag)?
-        {
+        if !self.spec.latest {
+            return Ok(());
+        }
+        let release = if self.spec.routing.branch.is_some() {
+            self.branch_release
+        } else {
+            self.client.release_note(&self.tag)?.map(|(id, _)| id)
+        };
+        if let Some(id) = release {
             let mut assets = self.unclaimed_assets(id)?;
             self.generation = Some(generation(id, &mut assets)?);
         }
@@ -363,7 +371,7 @@ pub(crate) fn capture(
     for spec in specs {
         let tag = release_tag(&spec.title, &spec.routing, templates)?;
         let route = (spec.routing.repo.clone(), spec.routing.token.clone());
-        let (repository, client) = match connections.entry(route) {
+        let (repository, mut client) = match connections.entry(route) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
             std::collections::btree_map::Entry::Vacant(entry) => entry
                 .insert(connection(
@@ -379,23 +387,25 @@ pub(crate) fn capture(
             "Configured GitHub titles resolve to the same Release tag"
         );
         // As in projr, `branch` (and `@branch`) matter only when the Release is missing.
-        let client = match spec.routing.branch.as_deref() {
-            Some(branch) if client.assets_if_exists(&tag)?.is_none() => {
+        let mut branch_release = None;
+        if let Some(branch) = spec.routing.branch.as_deref() {
+            branch_release = client.release_note(&tag)?.map(|(id, _)| id);
+            if branch_release.is_none() {
                 let branch = if branch == "@branch" {
                     templates.raw_branch()?
                 } else {
                     branch.to_owned()
                 };
                 client.release_target(&branch, &tag)?;
-                client.with_target_branch(Some(branch))
+                client = client.with_target_branch(Some(branch));
             }
-            _ => client,
-        };
+        }
         targets.push(Target {
             spec,
             client,
             tag,
             repository,
+            branch_release,
             created: None,
             generation: None,
         });
@@ -430,6 +440,11 @@ pub(crate) fn prepare_releases(
                 anyhow::ensure!(
                     target.generation.is_none(),
                     "GitHub latest Release {} is missing",
+                    target.tag
+                );
+                anyhow::ensure!(
+                    target.branch_release.is_none(),
+                    "GitHub Release {} disappeared after branch preflight",
                     target.tag
                 );
                 missing.push(index);

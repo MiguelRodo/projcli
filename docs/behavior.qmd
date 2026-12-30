@@ -736,7 +736,9 @@ completions and send only pending destinations.
 
 For ordinary GitHub `latest`, a push-first build records the Release ID and a
 fingerprint of the asset list, or the Release's absence, before checking archive
-versions. After recovery capture it verifies that state before creating any
+versions. With a configured branch, the lookup that decides whether to
+resolve the branch supplies that same Release ID or absence. After recovery
+capture it verifies that state before creating any
 missing Releases. Each new Release supplies its own ID and an empty asset
 list for the send. Retry checks the same evidence
 before sending. Both sends verify it under the manifest writer claim before

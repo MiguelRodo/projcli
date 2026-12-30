@@ -564,6 +564,18 @@ claim one.
   during the send comparison. The mock also covers a Release appearing
   after a 404. Verification of both cases after the fix is pending.
 
+- **Ponytail review and action (PR #341, round 2).** Like projr 0.28.0's
+  [branch check](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/remote-github-httr.R#L108-L149),
+  creation needs a valid configured branch and a compatible tag. Two
+  lookups could skip branch resolution on an existing Release and then
+  accept absence as the baseline. The first lookup now supplies the
+  Release ID or absence for both decisions. Preparation refuses to
+  recreate a vanished Release when branch resolution was skipped.
+  Loopback cases in `test_configured_github_publication` check unchanged
+  HEAD and no creation after disappearance, and a preserved receipt with
+  no new claim or upload after an empty Release changes ID. Runtime
+  verification is pending. No live provider was used.
+
 ## Local latest publication retry (projr 0.27.0)
 
 - **Same.** A pushing build saves the destination history observed before
