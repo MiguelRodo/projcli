@@ -779,7 +779,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="reference" class="level2">
 <h2 class="anchored" data-anchor-id="reference">API reference</h2>
-<p>Every function accepts the keyword-only transport options <code>project</code>, <code>binary</code>, <code>env</code> and <code>timeout</code> (seconds; <code>None</code> means no limit), except <code>restore_repo</code>, which takes no <code>project</code>. <code>project=None</code> lets proj discover the project (the nearest configured ancestor, or a running build’s managed root); the working directory is never changed. The init helpers default <code>project</code> to the current working directory instead, so that a configured parent folder is never initialized by accident.</p>
+<p>Every function accepts the keyword-only transport options <code>project</code>, <code>binary</code>, <code>env</code> and <code>timeout</code> (seconds; <code>None</code> means no limit), except <code>restore_repo</code>, which takes no <code>project</code>. <code>project=None</code> lets proj discover the project (the nearest configured ancestor, or a running build’s managed root); the working directory is never changed. The init helpers default <code>project</code> to the current working directory instead, so that a configured parent folder is never initialized by accident. On POSIX, Python preserves <code>link/..</code> in <code>project=</code> and <code>binary=</code>. If <code>link</code> points to a directory in another checkout, <code>..</code> selects the parent of that target, just as when invoking proj directly.</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 33%">
