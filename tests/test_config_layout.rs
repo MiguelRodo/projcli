@@ -286,7 +286,10 @@ fn targeted_ignore_conflict_stops_first_preview_before_starter_writes() {
     let result = proj(root, &["build-dev"], None);
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(!result.status.success(), "{stderr}");
-    assert!(stderr.contains("ignore-git conflicts with ignore"), "{stderr}");
+    assert!(
+        stderr.contains("ignore-git conflicts with ignore"),
+        "{stderr}"
+    );
     for name in ["_projr.yml", ".gitignore"] {
         assert!(!root.join(name).exists(), "created {name}");
     }
