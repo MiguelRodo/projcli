@@ -17,6 +17,13 @@ an empty input look populated to `if-empty`. The check also applies to
 
 ## proj source
 
+In development source, ordinary local and GitHub remote discovery and
+downloads share [get’s history check](get.qmd). If the current project has
+versioned JSON history in `.projr/builds` and no completed attempt selects
+a build, lookup stops before using older Markdown destinations. A numeric
+`source --version` selects data after remote lookup and cannot bypass this
+check.
+
 ```bash
 proj source                                   # build.source, or each label's publisher
 proj source --label raw-survey --remote github:survey-team --version 0.6

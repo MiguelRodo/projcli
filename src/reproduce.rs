@@ -117,7 +117,12 @@ fn baseline_labels(
     version: &str,
     profile: Profiles<'_>,
 ) -> Result<BTreeMap<String, String>> {
-    let record = get::local_buildlog_record(baseline, Some(version))?;
+    let record = match get::local_buildlog_path(baseline)? {
+        Some(path) => {
+            get::buildlog_record(&crate::fs_utils::read_managed_text(path)?, Some(version))?
+        }
+        None => None,
+    };
     let saved = record
         .as_ref()
         .and_then(|r| r.yml.as_ref())
