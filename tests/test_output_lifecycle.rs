@@ -407,3 +407,125 @@ if sys.argv[1:2]==['render']:
         document
     );
 }
+
+#[test]
+fn hook_patterns_accept_character_classes_and_reject_missing_literal_files_before_hooks() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    for name in ["1", "2"] {
+        fs::write(
+            root.join(format!("hook{name}.py")),
+            format!("with open('events', 'a') as f: f.write('{name}')\n"),
+        )
+        .unwrap();
+    }
+    let config = root.join("_projr.yml");
+    let yaml = "directories:\n  output: {path: released}\nbuild:\n  scripts: []\n  hooks: {pre: ['hook[12].py']}\n  git: false\n";
+    fs::write(&config, yaml.replace("]}", "], post: [missing.py]}")).unwrap();
+    let missing = invoke(&root, "build", None, None);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing.py"));
+    assert!(!root.join("events").exists());
+    for pattern in ["hook?.py", "hook[12].py"] {
+        fs::write(&config, yaml.replace("hook[12].py", pattern)).unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read(root.join("events")).unwrap(), b"12");
+        fs::remove_file(root.join("events")).unwrap();
+    }
+}
+
+#[test]
+fn a_directory_cannot_replace_a_frozen_hook_at_dispatch() {
+    for (scripts, hooks, replace) in [
+        ("run.py", "post: [finish.py]", "run.py"),
+        ("analysis.py", "pre: [start.py, finish.py]", "start.py"),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        fs::write(root.join("_projr.yml"),format!("directories: {{output: {{path: released}}}}\nbuild: {{scripts: [{scripts}], hooks: {{{hooks}}}, git: false}}\n")).unwrap();
+        fs::write(root.join("finish.py"), "pass").unwrap();
+        fs::write(root.join("analysis.py"), "pass").unwrap();
+        fs::write(
+            root.join(replace),
+            r#"from pathlib import Path
+p=Path('finish.py')
+p.unlink()
+p.mkdir()
+(p/'__main__.py').write_text("from pathlib import Path; Path('ran').touch()")
+"#,
+        )
+        .unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert!(!root.join("ran").exists());
+        assert!(
+            !result.status.success()
+                && String::from_utf8_lossy(&result.stderr).contains("finish.py")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_cannot_redirect_a_frozen_hook_at_dispatch() {
+    for replace in [
+        "finish.unlink(); finish.symlink_to('../first.py')",
+        "Path('hooks').rename('saved'); Path('hooks').symlink_to('saved')",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        fs::create_dir(root.join("hooks")).unwrap();
+        fs::write(root.join("_projr.yml"), "directories: {output: {path: released}}\nbuild: {scripts: [analysis.py], hooks: {pre: [first.py, hooks/finish.py]}, git: false}\n").unwrap();
+        fs::write(root.join("analysis.py"), "pass").unwrap();
+        fs::write(
+            root.join("hooks/finish.py"),
+            "open('events','a').write('2')",
+        )
+        .unwrap();
+        fs::write(root.join("first.py"), format!("from pathlib import Path\nopen('events','a').write('1')\nfinish = Path('hooks/finish.py')\n{replace}")).unwrap();
+        let result = invoke(&root, "build", None, None);
+        assert_eq!(fs::read(root.join("events")).unwrap(), b"1");
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("symlink"));
+    }
+}
+
+#[test]
+fn post_hooks_use_only_preflight_matches() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("_projr.yml"), "directories: {output: {path: released}}\nbuild: {git: false, scripts: [], hooks: {pre: [start.py], post: ['finish*.py']}}\n").unwrap();
+    fs::write(
+        root.join("start.py"),
+        "open('finish2.py','w').write('raise Exception()')",
+    )
+    .unwrap();
+    fs::write(root.join("finish1.py"), "open('ran','w').close()").unwrap();
+    let result = invoke(root, "build", None, None);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(root.join("finish2.py").exists() && root.join("ran").exists());
+}
+
+#[test]
+fn exclusions_cannot_hide_a_pre_hook_from_output_protection() {
+    for (pipeline, group) in [("", "post"), ("", "both"), ("pipeline: p,", "both")] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::create_dir(root.join("released")).unwrap();
+        fs::write(root.join("_projr.yml"), format!("directories: {{output: {{path: released}}}}\npipelines: {{p: {{}}}}\nbuild: {{{pipeline} scripts: [analysis.py], git: false, clear-output: post, hooks: {{pre: [released/start.py], {group}: ['!released/start.py']}}}}\n")).unwrap();
+        fs::write(root.join("analysis.py"), "open('ran','w').close()").unwrap();
+        fs::write(root.join("released/start.py"), "open('ran','w').close()").unwrap();
+        let result = invoke(root, "build", None, None);
+        assert!(!result.status.success(), "{pipeline} {group}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("start.py"));
+        assert!(root.join("released/start.py").exists() && !root.join("ran").exists());
+    }
+}

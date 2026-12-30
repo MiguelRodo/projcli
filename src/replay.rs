@@ -330,7 +330,7 @@ fn analysis(
         _ => None,
     };
     let argument = selection.as_ref().filter(|_| !ordered && one_off.is_none());
-    let plan = crate::pipeline::plan_with_steps(
+    let mut plan = crate::pipeline::plan_with_steps(
         &project,
         &layers,
         false,
@@ -377,7 +377,26 @@ fn analysis(
     scripts.retain(|file| file != &root.join("README.Rmd"));
     let steps = crate::engines::plan(&scripts, plan.scripts.is_some(), None);
     let run_analysis = !steps.is_empty();
-    let resolved_hooks = build::startup_hooks(root, &plan.hooks, &cfg)?;
+    let legacy_replay = checkout
+        .startup
+        .as_ref()
+        .is_some_and(crate::provenance::Snapshot::lacks_hook_sequences);
+    if legacy_replay && plan.step_pipelines.is_none() && plan.hooks_placement.is_some() {
+        // Earlier named pipelines applied exclusions across all blocks in each phase.
+        let mut merged = crate::yml::HooksConfig::default();
+        for hooks in plan.hooks.drain(..) {
+            for (phase, entries) in [(&mut merged.pre, hooks.pre), (&mut merged.post, hooks.post)] {
+                phase.get_or_insert_default().extend(
+                    entries
+                        .into_iter()
+                        .flatten()
+                        .chain(hooks.both.iter().flatten().cloned()),
+                );
+            }
+        }
+        plan.hooks.push(merged);
+    }
+    let resolved_hooks = build::startup_hooks(root, &plan, &cfg, legacy_replay)?;
     ensure!(
         resolved_hooks
             .pre
@@ -443,9 +462,7 @@ fn analysis(
             execution,
             clear,
             cfg.directories.values().any(|dir| dir.safe == Some(true)),
-            plan.step_pipelines
-                .as_ref()
-                .map(|_| (root.as_path(), scripts.as_slice(), &resolved_hooks)),
+            (root.as_path(), &scripts, &resolved_hooks),
             Some(crate::config_evidence::Fingerprint::capture(&raw)),
             None,
         );
