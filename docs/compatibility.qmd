@@ -8034,3 +8034,13 @@ retry must complete in that same project.
   `1be485d2c69a791df228f21a082afb42cab756393210b8befedfa90e689fa4be`).
   Air, lintr, the Rd check and `git diff --check` passed. CI with the
   revised adapter and matching CLI source remains pending.
+- **PR #344, Ponytail review round 2.** A callback reading `steps` in
+  preview or patch builds executed `quote(stop("evaluated"))` on
+  `d2d0faf0`. The shared R callback now quotes supplied values in
+  `do.call`. Both helpers return the original expression through an
+  identity callback. Review of the other callers found no changes to
+  omitted arguments or CLI routing. A parsed-code comparison confirmed
+  that formatting preserved the surrounding behavior and error messages.
+  Linux checks passed with a temporary package installation and the
+  `5c208a28` development CLI (`parity.R`, `project.R`, `configuration.R`),
+  Air, lintr and `git diff --check`. Remote checks remain pending.

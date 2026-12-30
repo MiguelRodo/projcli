@@ -160,7 +160,11 @@ stopifnot(identical(last("build-dev"), '--steps=[{"pipeline":["fit"]}]'))
 projr_build_dev(steps = list(list(pipeline = "fit")))
 stopifnot(identical(last("build-dev"), '--steps=[{"pipeline":"fit"}]'))
 callback <- function(...) list(...)
+quoted <- quote(stop("evaluated"))
+echo_steps <- function(steps) steps
 stopifnot(
+  identical(projr_build_dev(steps = quoted, backend = echo_steps), quoted),
+  identical(projr_build_patch(steps = quoted, backend = echo_steps), quoted),
   identical(projr_build_dev(backend = callback), list()),
   identical(
     projr_build_dev(steps = ordered, backend = callback),
