@@ -157,34 +157,45 @@
   if (!is.null(pipeline) || !is.null(scripts)) {
     .proj_error("invalid_arguments", "Use steps without pipeline or scripts.")
   }
-  if (is.character(steps) && is.null(dim(steps))) {
-    steps <- as.list(unname(steps))
+  # Classes and dimensions can change the JSON shape even for a single string.
+  unnamed <- function(x, mode) is.vector(x, mode) && is.null(names(x))
+  if (unnamed(steps, "character")) {
+    steps <- as.list(steps)
   }
-  single <- function(x) .proj_strings(x, scalar = TRUE, empty = FALSE)
+  strings <- function(x, scalar = TRUE) {
+    unnamed(x, "character") &&
+      .proj_strings(x, scalar = scalar, empty = FALSE) &&
+      all(nzchar(trimws(x, whitespace = "[\\h\\v]")))
+  }
   valid <- function(entry) {
-    if (is.list(entry) && identical(names(entry), "pipeline")) {
+    if (!is.vector(entry, "list")) {
+      return(strings(entry))
+    }
+    if (identical(names(entry), "pipeline")) {
       refs <- entry[[1L]]
-      if (is.list(refs) && is.null(names(refs))) {
-        return(length(refs) > 0L && all(vapply(refs, single, logical(1))))
+      if (unnamed(refs, "list")) {
+        return(length(refs) > 0L && all(vapply(refs, strings, logical(1))))
       }
-      return(.proj_strings(refs, empty = FALSE))
+      return(strings(refs, scalar = FALSE))
     }
-    if (is.list(entry) && identical(names(entry), "exclude")) {
-      entry <- entry[[1L]]
-    }
-    single(entry)
+    identical(names(entry), "exclude") && strings(entry[[1L]])
   }
-  if (
-    !is.list(steps) ||
-      !is.null(names(steps)) ||
-      !all(vapply(steps, valid, logical(1)))
-  ) {
+  json <- tryCatch(
+    if (unnamed(steps, "list") && all(vapply(steps, valid, logical(1)))) {
+      jsonlite::toJSON(steps, auto_unbox = TRUE)
+    },
+    error = function(e) NULL
+  )
+  if (is.null(json)) {
     .proj_error(
       "invalid_arguments",
-      "Use a character vector or a list of paths, pipeline or exclude entries."
+      paste0(
+        "Use an unnamed character vector or unnamed list of nonblank paths, ",
+        "pipeline or exclude entries."
+      )
     )
   }
-  paste0("--steps=", jsonlite::toJSON(steps, auto_unbox = TRUE))
+  paste0("--steps=", json)
 }
 .proj_archive_arg <- function(value, name) {
   # projr treats NULL like FALSE.
@@ -483,9 +494,10 @@ projr_build_patch <- function(
 #'
 #' @param scripts NULL for configured scripts, paths/globs/exclusions to run
 #'   instead, or `character()`/`""` to run no scripts.
-#' @param steps NULL to inherit selection, a character vector or an unnamed
-#'   list of paths, globs, pipeline or exclude entries. Use character() or
-#'   list() for no analysis. Incompatible with scripts and pipeline.
+#' @param steps NULL to inherit selection, an unnamed character vector or an
+#'   unnamed list of paths, globs, pipeline or exclude entries. Use plain
+#'   nonblank strings and flat, unnamed sequences. Use character() or list()
+#'   for no analysis. Incompatible with scripts and pipeline.
 #' @param bump TRUE warns and runs an ordinary development build (projr 0.9).
 #' @param old_dev_remove FALSE (projr's default is TRUE); TRUE requires an
 #'   existing R callback because CLI previews never delete earlier

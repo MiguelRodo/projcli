@@ -50,10 +50,12 @@ profile/quiet/execute_params, rmd quiet/params and bookdown quiet.}
 \item{pipeline}{NULL for the configured selection, pipeline names or globs, or FALSE
 for none in legacy projects.}
 \item{steps}{One-off selection for the development CLI. Omit or use NULL to
-keep the configured sequence. Supply a character vector or an unnamed list of
+keep the configured sequence. Supply an unnamed character vector or an unnamed list of
 paths, globs, !exclusions, \code{list(exclude = "draft.R")} or
 \code{list(pipeline = "analysis")} entries. Pipeline names may also be a
-character vector or unnamed list. Use \code{character()} or \code{list()} to skip analysis.
+nonempty unnamed character vector or unnamed list. Use plain, nonblank strings.
+The adapter rejects matrices and classed objects before looking up the project.
+Use \code{character()} or \code{list()} to skip analysis.
 Outer hooks and production versioning and publication can still run. Do not
 combine steps with scripts or pipeline.}
 \item{clear_output}{NULL or none/never/pre/post. Never is the explicit none alias.}

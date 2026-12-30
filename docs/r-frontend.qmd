@@ -123,14 +123,20 @@ does not create directories. Your analysis still controls its own writes.
 
 With the development CLI, supply `steps` by name to a preview or any
 production build helper. Omit it or use `NULL` to keep the configured
-selection. A character vector or unnamed list replaces the whole selection
-for this run. For a project with a pipeline named `analysis`, try
+selection. An unnamed character vector or an unnamed list replaces the whole
+selection for this run. For a project with a pipeline named `analysis`, try
 
 ~~~r
 projr_build_dev(steps = list("before.R", list(pipeline = "analysis"), "after.R"))
 projr_build_dev(steps = list("*.R", list(exclude = "draft.R")))
 projr_build_dev(steps = c("prepare.R", "fit.R", "fit.R"))
 ~~~
+
+Use plain, nonblank strings. To exclude a file, put `list(exclude = "draft.R")`
+inside the outer list as shown above. The adapter rejects named vectors such as
+`c(exclude = "draft.R")`, matrices and classed objects before looking up the
+project. For several pipeline names or globs, use a nonempty unnamed character
+vector or a flat unnamed list inside `list(pipeline = ...)`.
 
 The adapter sends one [JSON array](cli/build.qmd#one-off-steps) to the CLI.
 The CLI expands pipeline names and globs, runs each pipeline once, and

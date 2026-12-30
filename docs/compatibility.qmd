@@ -8015,3 +8015,22 @@ retry must complete in that same project.
 - **Combined check.** [Both adapter jobs](https://github.com/MiguelRodo/projcli/actions/runs/51772112926)
   passed on Windows and pinned Linux with the combined development CLI.
   Published binaries and live providers remain unverified.
+- **PR #344, Ponytail review round 1.** The adapter dropped the name in
+  `c(exclude = "scratch.R")` and selected that script for execution. It also
+  let blank exclusions and matrix values reach project lookup. Like
+  [projr 0.28.0](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/yml-scripts.R#L13-L54),
+  the adapter now requires unnamed selections and rejects blank paths
+  and exclusions. It accepts [pipeline names in sequence](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/pipeline.R#L70-L80).
+- **Stricter at the JSON boundary.** R classes and dimensions can turn a
+  string into a nested array. Only plain, unnamed sequences of nonblank
+  strings and explicit `pipeline` or `exclude` mappings are accepted.
+  Invalid inputs and encoding errors produce `invalid_arguments` before
+  project lookup. Callbacks still receive the original R values.
+- **Local checks, 30 December 2026.** The recorder failed on the named
+  exclusion before the fix. It now rejects all 19 malformed selections in
+  both build modes without a CLI call, including list matrices at the outer
+  and pipeline levels. `parity.R` and `project.R` passed on Linux with a
+  temporary package installation and the earlier development CLI (SHA-256
+  `1be485d2c69a791df228f21a082afb42cab756393210b8befedfa90e689fa4be`).
+  Air, lintr, the Rd check and `git diff --check` passed. CI with the
+  revised adapter and matching CLI source remains pending.

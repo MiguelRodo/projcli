@@ -157,6 +157,8 @@ stopifnot(identical(
 ))
 projr_build_dev(steps = list(list(pipeline = list("fit"))))
 stopifnot(identical(last("build-dev"), '--steps=[{"pipeline":["fit"]}]'))
+projr_build_dev(steps = list(list(pipeline = "fit")))
+stopifnot(identical(last("build-dev"), '--steps=[{"pipeline":"fit"}]'))
 callback <- function(...) list(...)
 stopifnot(
   identical(projr_build_dev(backend = callback), list()),
@@ -175,7 +177,32 @@ code(projr_build_patch(pipeline = FALSE, steps = "a.R"), "invalid_arguments")
 code(projr_build_dev(pipeline = "fit", steps = list()), "invalid_arguments")
 code(projr_build_patch(steps = quote(stop("evaluated"))), "invalid_arguments")
 code(projr_build_patch(steps = list(pipeline = "fit")), "invalid_arguments")
-code(projr_build_dev(steps = list(list(exclude = NA))), "invalid_arguments")
+unencodable <- rawToChar(as.raw(255))
+Encoding(unencodable) <- "bytes"
+for (bad in list(
+  c(exclude = "scratch.R"),
+  list(c(exclude = "scratch.R")),
+  matrix("a.R"),
+  matrix(list("a.R")),
+  list(matrix("a.R")),
+  list(I("a.R")),
+  list(data.frame(pipeline = "fit")),
+  unencodable,
+  " \t",
+  list(list(exclude = NA)),
+  list(list(exclude = "  ")),
+  list(list(exclude = matrix("a.R"))),
+  list(list(pipeline = c(name = "fit"))),
+  list(list(pipeline = list(name = "fit"))),
+  list(list(pipeline = c("fit", "\u00a0"))),
+  list(list(pipeline = list("fit", 1L))),
+  list(list(pipeline = list("fit", " "))),
+  list(list(pipeline = matrix("fit"))),
+  list(list(pipeline = matrix(list("fit"))))
+)) {
+  code(projr_build_patch(steps = bad), "invalid_arguments")
+  code(projr_build_dev(steps = bad), "invalid_arguments")
+}
 code(
   projr_build_dev(steps = list(list(pipeline = "fit", script = "a.R"))),
   "invalid_arguments"
