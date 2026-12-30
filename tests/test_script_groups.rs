@@ -242,7 +242,16 @@ fn default_script_ignores_keep_package_sources_but_explicit_policy_wins() {
                 "Title: Package metadata\nVersion: 1.2.3\n",
             )
             .unwrap();
-            let policy = if explicit { ", ignore: rbuild" } else { "" };
+            #[cfg(unix)]
+            if directory == "R" {
+                fs::create_dir(temp.path().join("helpers")).unwrap();
+                std::os::unix::fs::symlink("helpers", temp.path().join("R")).unwrap();
+            }
+            let policy = match (directory, explicit) {
+                ("R", true) => ", ignore-rbuild: true",
+                (_, true) => ", ignore: rbuild",
+                (_, false) => "",
+            };
             fs::write(temp.path().join("_projr.yml"),format!(
                 "directories:\n  scripts: {{path: {directory}{policy}}}\nbuild:\n  git: false\n  scripts: []\n")).unwrap();
             let output = run(temp.path(), &["init", "directories"]);
@@ -253,6 +262,10 @@ fn default_script_ignores_keep_package_sources_but_explicit_policy_wins() {
             );
             let ignore = fs::read_to_string(temp.path().join(".Rbuildignore")).unwrap();
             assert_eq!(ignore.contains(&format!("^{directory}$")), explicit);
+            #[cfg(unix)]
+            if directory == "R" {
+                assert_eq!(ignore.contains("^helpers$"), explicit);
+            }
         }
     }
 }
@@ -558,5 +571,101 @@ fn hook_directory_exclusions_need_a_recursive_file_pattern() {
             ),
             &expected,
         );
+    }
+}
+
+#[test]
+fn targeted_ignore_settings_preserve_each_unspecified_directory_default() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join(".Rbuildignore"), "^manual$\n").unwrap();
+    fs::write(
+        root.join("_projr.yml"),
+        "directories:
+  raw-a: {path: first, ignore-git: false, ignore-rbuild: ignore}
+  raw-b: {path: second, ignore-git: ignore, ignore-rbuild: false}
+  raw-c: {path: third, ignore-git: manual}
+  raw-d: {path: fourth, ignore-rbuild: no-ignore}
+  scripts: {path: analysis, ignore-git: true}
+  scripts-alt: {path: other, ignore-rbuild: true}
+  scripts-pkg: {path: R, ignore-git: true}
+  data: {path: data, ignore-rbuild: true}
+  output: {path: results, ignore: [Git], ignore-rbuild: manual}
+",
+    )
+    .unwrap();
+    let output = run(root, &["init", "directories"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let git = fs::read_to_string(root.join(".gitignore")).unwrap();
+    let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
+    for (path, git_rule, rbuild_rule) in [
+        ("first", false, true),
+        ("second", true, false),
+        ("third", false, true),
+        ("fourth", true, false),
+        ("analysis", true, true),
+        ("other", false, true),
+        ("R", true, false),
+        ("data", false, true),
+        ("results", true, false),
+    ] {
+        assert_eq!(
+            git.lines().any(|line| line == format!("{path}/**")),
+            git_rule,
+            "{path}"
+        );
+        assert_eq!(
+            rbuild.lines().any(|line| line == format!("^{path}$")),
+            rbuild_rule,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn targeted_ignore_conflicts_and_invalid_values_stop_before_hooks_and_writes() {
+    for (general, specific, valid) in [
+        ("ignore", "ignore-git: false", false),
+        ("false", "ignore-rbuild: ignore", false),
+        ("true", "ignore-git: 'true'", false),
+        ("false", "ignore-rbuild: Manual", false),
+        ("true", "ignore-git: [git]", false),
+        ("true", "ignore-rbuild: all", false),
+        (
+            "false",
+            "ignore-git: manual, ignore-rbuild: no-ignore",
+            true,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+        fs::write(root.join("hook.py"), "open('hook-ran', 'w').close()\n").unwrap();
+        fs::write(root.join("_projr.yml"), format!(
+            "directories:\n  output: {{path: results, ignore: {general}}}\nbuild: {{git: false, scripts: [], hooks: {{pre: [hook.py]}}}}\n"
+        )).unwrap();
+        fs::write(
+            root.join("_projr-local.yml"),
+            format!("directories:\n  output: {{{specific}}}\n"),
+        )
+        .unwrap();
+        let output = run(root, &["build", "--patch"]);
+        assert_eq!(
+            output.status.success(),
+            valid,
+            "{specific}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(root.join("hook-ran").exists(), valid, "{specific}");
+        if !valid {
+            assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"v1.2.3\n");
+            for name in [".gitignore", ".Rbuildignore", "results"] {
+                assert!(!root.join(name).exists(), "{specific}: created {name}");
+            }
+        }
     }
 }
