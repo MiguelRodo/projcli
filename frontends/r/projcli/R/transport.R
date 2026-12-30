@@ -492,7 +492,7 @@ proj_cli <- function(
       "This CLI does not advertise the requested machine command."
     )
   }
-  if (identical(command, "capabilities")) {
+  if (command == "capabilities") {
     if (length(args)) {
       .proj_error(
         "invalid_arguments",

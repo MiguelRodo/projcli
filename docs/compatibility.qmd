@@ -7402,6 +7402,14 @@ and `tests/testthat/test-build-engines.R:1-36,612-650`.
   unconditional `tests/transport.R` checks, Air and lintr. Windows, the
   preview.4 transport integration and independent review remain pending.
   Published packages are unchanged.
+- **PR #347 review round 1.** At `bdca4436`, comparing attributes sent
+  `c(check = "capabilities")` through ordinary command dispatch. Comparing
+  the validated scalar by value restores the default reply and rejects
+  extra arguments for named requests too. The new parity regression failed
+  before the fix and passed afterwards. Linux CLI checks also confirmed
+  that named commands and arguments preserve literal `help` in path queries
+  and reject machine help for `init`. Ponytail review found no other
+  attribute-sensitive dispatch in this change.
 
 ## R frontend failure diagnostics (2 December 2026)
 

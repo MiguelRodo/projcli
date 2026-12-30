@@ -286,7 +286,11 @@ environment(probe)$.proj_process <- function(...) {
     )
   )
 }
-stopifnot(probe("capabilities")$result$capability_version == 1L)
+stopifnot(
+  probe("capabilities")$result$capability_version == 1L,
+  identical(probe(c(check = "capabilities")), probe())
+)
+code(probe(c(check = "capabilities"), "extra"), "invalid_arguments")
 code(probe("build"), "invalid_protocol")
 # A subcommand's --version=<value> passes the transport; the bare flag does not.
 argv <- get(".proj_argv", namespace)
