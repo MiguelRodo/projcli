@@ -761,11 +761,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">args_engine =</span> <span class="fu">list</span>(<span class="at">rmd =</span> <span class="fu">list</span>(<span class="at">quiet =</span> <span class="cn">TRUE</span>)), <span class="at">project =</span> <span class="st">"."</span>)</span>
 <span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="fu">projr_build_dev</span>(<span class="at">scripts =</span> <span class="fu">c</span>(<span class="st">"reports/*.Rmd"</span>, <span class="st">"!reports/draft.Rmd"</span>), <span class="at">project =</span> <span class="st">"."</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <table class="caption-top table">
-<colgroup>
-<col style="width: 33%">
-<col style="width: 33%">
-<col style="width: 33%">
-</colgroup>
 <thead>
 <tr class="header">
 <th>Argument</th>
@@ -782,26 +777,31 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tr class="even">
 <td>pipeline</td>
 <td>–pipeline</td>
-<td>Names or globs, or FALSE for none.</td>
+<td>Names or globs. Legacy projects also accept FALSE for none.</td>
 </tr>
 <tr class="odd">
+<td><a href="./r-frontend.html#choose-steps-for-one-run">steps</a></td>
+<td>–steps JSON</td>
+<td>Requires the development CLI. An unnamed character vector or an unnamed list replaces the whole selection. Use plain, nonblank strings. Incompatible with pipeline and scripts.</td>
+</tr>
+<tr class="even">
 <td>archive_github, archive_local</td>
 <td>–archive-github, –archive-local</td>
 <td>Production only. TRUE for every output, raw and docs label, or directory labels.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>always_archive</td>
 <td>–always-archive</td>
 <td>Production only; sent only when supplied.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>scripts (dev)</td>
 <td>–scripts</td>
-<td>Paths, globs or !exclusions; character() or “” runs no scripts.</td>
+<td>Legacy projects only. Paths, globs or !exclusions; character() or “” runs no scripts.</td>
 </tr>
 </tbody>
 </table>
-<p>These options need a CLI newer than preview.6. When an older CLI rejects them, the error names that requirement. Development builds take no archive arguments, as in projr. bump=TRUE on projr_build_dev warns and continues, as in projr 0.9. old_dev_remove must stay FALSE because CLI previews never delete earlier development caches; projr’s default is TRUE. An implicit production bump needs an explicit existing R callback. VERSION is authoritative; existing DESCRIPTION versions are synchronized by default. Bookdown markers remain rejected by the named build wrappers; generic proj_cli exposes documented CLI behavior. Help topic: help(“projr_build”, package=“projcli”).</p>
+<p>The options other than steps require a CLI newer than preview.6. Development builds take no archive arguments, as in projr. bump=TRUE on projr_build_dev warns and continues, as in projr 0.9. old_dev_remove must stay FALSE because CLI previews never delete earlier development caches; projr’s default is TRUE. An implicit production bump needs an explicit existing R callback. VERSION is authoritative; existing DESCRIPTION versions are synchronized by default. Bookdown markers remain rejected by the named build wrappers; generic proj_cli exposes documented CLI behavior. Help topic: help(“projr_build”, package=“projcli”).</p>
 </section>
 <section id="paths" class="level2">
 <h2 class="anchored" data-anchor-id="paths">Paths and versions</h2>
