@@ -25,7 +25,10 @@ claim one.
   empty and nonempty clears, another checkout's staging, ordinary archive
   bytes, latest destination protection, staging added after inventory and
   an unhashed CAS source. Changed-file rustfmt and `git diff --check` passed.
-  The resource gate deferred the Rust tests and API documentation checks.
+  On Linux, 120 tests passed across restore/get, manifest CSV, configured
+  local CAS, GitHub publication with mock requests and configured Xet.
+  All 48 enabled doctests passed and the API documentation built with
+  warnings denied. Platform CI remains pending.
 - **Ponytail review (full).** Filtering only new inventory rows would still
   copy private files into download staging and allow older publication rows
   to select them. Filter the guarded copy and check selected rows before
