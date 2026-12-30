@@ -934,7 +934,9 @@ claim one.
   link `store -> input/sub/../../offline`. Restore and get now share source's
   archive base check before inspecting labels. The Unix regression checks
   the edit, link target and reachability alongside the absent archive controls.
-  Post-fix runtime verification is pending.
+  At `d71453d2` the Linux restore/get, source, source URL and Zenodo
+  source suites passed all 113 tests, including the empty archive case.
+  The 48 enabled doctests and strict API documentation build also passed.
 - **Windows CI on `b5f4f845`.** The first build in
   `unrelated_build_uuid_keeps_a_source_only_archive_home_relative` failed
   with OS error 123. Appending `/store` to a verbatim Windows home path
