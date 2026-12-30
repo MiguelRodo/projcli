@@ -112,12 +112,15 @@ pub(crate) struct Retry {
     pub(crate) source_branch: String,
     /// The build's one-off archive request.
     pub(crate) archive: crate::one_off_archive::OneOffArchives,
-    /// BLAKE3 of the destinations' send settings and local histories.
+    /// BLAKE3 of the destinations' send settings, local histories and GitHub latest catalogs.
     pub(crate) plan: String,
     /// Local histories in plan order. Keep the wire keys and plan digest
     /// compatible with receipts containing only latest destinations.
     #[serde(rename = "latest", default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) local_history: Vec<crate::publication_history::Token>,
+    /// GitHub latest Release and asset fingerprints in send-plan order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) github_latest: Vec<String>,
     /// Expected directory history, build history and VERSION hashes by local base digest.
     #[serde(
         rename = "expected_latest",

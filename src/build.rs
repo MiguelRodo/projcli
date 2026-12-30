@@ -865,11 +865,16 @@ pub fn build_project_with_policies(
                 commit_before_send,
             )?;
         }
+        let push_first = commit_before_send && config.git.commit && push_target.is_some();
         if publishing {
-            let push_version = (commit_before_send && config.git.commit && push_target.is_some())
-                .then(|| initial_version.to_string(true));
+            let push_version = push_first.then(|| initial_version.to_string(true));
             for target in &mut ordinary {
                 target.capture_history(push_version.as_deref())?;
+            }
+            if push_first {
+                for target in &mut github {
+                    target.capture_generation()?;
+                }
             }
             let archives = crate::archive_check::selected(
                 project_root,
@@ -1431,6 +1436,7 @@ pub fn build_project_with_policies(
                 &mut github,
                 &initial_version.to_string(true),
                 &mut created_releases,
+                push_first,
             )
         };
         if r_actions.post_only() {
@@ -2114,6 +2120,11 @@ pub fn build_project_with_policies(
                                     archive: selection.archive.clone(),
                                     plan: plan_digest,
                                     local_history,
+                                    github_latest: targets
+                                        .github
+                                        .iter()
+                                        .filter_map(|target| target.generation())
+                                        .collect(),
                                     expected_local_history: Default::default(),
                                     files: String::new(),
                                 }),

@@ -456,6 +456,16 @@ claim one.
   tag argument on the existing push path; no separate tagging step or local
   tag to clean up.
 
+## Combined publication retry review (#340 and #341)
+
+- **Ponytail review, static only.** The two branches shared receipt fields
+  and preflight code. Keep completed local result counts separate from
+  GitHub `latest` catalogs. Check provider order and counts before comparing
+  the plan digest. Record the catalog or Release absence before checking
+  archive versions. The lifecycle diagram includes both checks.
+- **Unverified.** The results below apply to the individual branches. The
+  combined local and mock GitHub suites have not run on this merge.
+
 ## Ordinary local archive retry (projr 0.27.0)
 
 - **Same.** Recheck the history saved before analysis under the destination
@@ -504,6 +514,67 @@ claim one.
   writer saved only `latest` histories and results.
 - **Unverified.** The correction awaits CI. Comparative R execution and GitHub
   retry remain separate. Completed sends rely on metadata, without rehashing data.
+
+## GitHub latest publication retry (projr 0.27.0)
+
+- **Same goal.** Refuse a stale send from an older checkout. See the pinned
+  [retry conflict check](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L802-L846)
+  and [completion evidence](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/publication-retry.R#L307-L359).
+- **Different.** For push-first GitHub `latest`, projcli binds a BLAKE3
+  fingerprint of the Release ID and asset IDs, names and sizes in ID order
+  to the send plan. A changed catalog can reflect another writer or an
+  interrupted send. Either stops retry. A completed group stays complete,
+  but an unfinished group lacks evidence to skip individual completed
+  destinations safely. Older receipts without this evidence are refused.
+- **Evidence.** The first two runs stopped before the retry because
+  the fixture expected a star on the first successful upload. Since the
+  failed request left no asset, the new upload correctly advertised an
+  unstarred version. The corrected `test_configured_github_publication`
+  case uses two disposable Git upstreams and one loopback Release. It checks
+  v1.2.5 data, advertised version, all asset identities and bytes and
+  preservation of the failed v1.2.4 receipt. Controls cover unchanged
+  latest and archive retries. A second regression replaces an asset with
+  identical bytes and a different ID as the retry takes its claim.
+  The corrected baseline at `c62dfe27` replaced the newer data on retry.
+  At `8dcdf892`, all 37 tests in this suite passed locally, including both
+  regressions and the successful retry control.
+- **Ponytail review.** A preflight check alone left a gap before the writer
+  claim. Both send paths now reuse the catalog read under that claim and
+  require its exact ID before staging. After the local run, review found
+  that the initial Release existence check also fetched and discarded all
+  asset pages. It now uses the exact-tag lookup alone. The claim upload
+  still checks the full catalog before writing, and the sender reads it
+  again under the claim. This optimization has only static review and
+  formatting checks so far. Remote verification remains pending. No live
+  provider or native R comparison, per-asset byte verification, archive
+  protection or isolation from writers ignoring the claim is implied.
+
+- **First-send ordering (PR #341, round 1).** As in the pinned
+  [preflight history read](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/build-remote-versions.R#L46-L54),
+  capture the baseline before checking archive versions.
+  [CI at f5f2dc20](https://github.com/MiguelRodo/projcli/actions/runs/51775758924)
+  passed 37 cases and failed the new first-send regression. After the mock
+  served v1.2.3 and switched to another checkout's v1.2.5 publication,
+  v1.2.4 replaced the newer bytes. The late capture had accepted the newer
+  catalog as the starting state.
+- **Ponytail review and action.** Moving the read also requires distinguishing
+  a missing Release from a newly arrived one. Push-first builds now recheck
+  the catalog or absence before creation, use the new ID only after their
+  own successful creation, and exclude only the claimed lock ID and name
+  during the send comparison. The mock also covers a Release appearing
+  after a 404. Verification of both cases after the fix is pending.
+
+- **Ponytail review and action (PR #341, round 2).** Like projr 0.28.0's
+  [branch check](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/remote-github-httr.R#L108-L149),
+  creation needs a valid configured branch and a compatible tag. Two
+  lookups could skip branch resolution on an existing Release and then
+  accept absence as the baseline. The first lookup now supplies the
+  Release ID or absence for both decisions. Preparation refuses to
+  recreate a vanished Release when branch resolution was skipped.
+  Loopback cases in `test_configured_github_publication` check unchanged
+  HEAD and no creation after disappearance, and a preserved receipt with
+  no new claim or upload after an empty Release changes ID. Runtime
+  verification is pending. No live provider was used.
 
 ## Local latest publication retry (projr 0.27.0)
 
@@ -578,8 +649,8 @@ claim one.
   tests, 33 configured local tests, 48 doctests (four ignored) and strict
   rustdoc passed again.
 - **Unverified or pending.** No comparative R runtime or live provider test.
-  GitHub retries retain their previous behavior. The archive extension above
-  addresses the mixed local group gap in this earlier slice. Source change only.
+  The follow-ups above cover mixed local groups and GitHub `latest`. GitHub
+  `archive` retries still lack a catalog check. Source change only.
 
 ## Publication retry, slice 2 (projr 0.16.2)
 
@@ -618,8 +689,8 @@ claim one.
     the copy is accepted; projr requires a tracked `CHANGELOG.md`.
   - Changed settings include each GitHub destination's API origin and Release
     branch. A destination that now writes projcli manifests is refused.
-  - Without history tokens, a retry to a GitHub `latest` destination can replace a
-    newer build published by another checkout; projr refuses that case.
+  - This slice lacked GitHub `latest` conflict detection. See the GitHub
+    latest follow-up above for the current check.
 - **Tests.** `tests/test_real_git_publication.rs`:
   - a rejected push, then retries refused for a missing upstream commit,
     changed destination settings and a tampered copy, each with nothing sent;
