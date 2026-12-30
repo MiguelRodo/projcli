@@ -430,6 +430,13 @@ the base and version before hooks and scripts, including an unversioned preview.
 Private version staging is disposable. Control state such as manifest history,
 attempt records, logs and the live claim stays outside the version directory.
 
+In development source, cache inventories and ordinary verified transfers
+exclude the cache's own `projr/` and projr 0.28's `.projr/staging/`. Deeper
+`.projr/staging` markers signal another staging root and block that cache
+transfer, regardless of the active profile. Configured whole-tree sends
+refuse cache trees containing private staging. This does not change the
+location of projcli's own build root.
+
 ## Explicit path representation
 
 Auto/absolute/relative are independent of safe/final target and execution cwd.

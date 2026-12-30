@@ -122,6 +122,7 @@ impl Targets {
                 .iter()
                 .filter(|row| row.label == label && row.version == version && !row.r#fn.is_empty())
             {
+                crate::manifest::check_send_row(row)?;
                 let from = source.join(&row.r#fn);
                 crate::path_safety::resolve_path(from.as_std_path(), true)?;
                 anyhow::ensure!(

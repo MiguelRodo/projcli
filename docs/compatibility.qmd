@@ -9,6 +9,32 @@ Each entry states whether that label concerns documented intent, static source,
 or executed behavior. Only entries that identify a comparative runtime test
 claim one.
 
+## Cache staging ownership (development source)
+
+- **Same intent, static comparison.** [projr 0.28.0 cache guards](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/content-cache.R#L165-L182)
+  and [ownership tests](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/tests/testthat/test-staging-ownership.R#L23-L93)
+  protect a direct `.projr/staging/` and reject nested staging even without
+  the owner's profile. Cache inventory, ordinary sends and verified installs
+  now share that exclusion alongside projcli's existing `projr/` exclusion.
+  Siblings inside `.projr/` remain ordinary files.
+- **Different.** Where projr can filter a CAS payload, configured projcli
+  CAS and Xet sends refuse a cache with private staging before provider
+  entry. Replacing an existing ordinary cache payload with private staging
+  also fails. This preserves whole-tree snapshot semantics.
+- **Evidence.** The focused cases in `tests/test_restore_get.rs` exercise
+  empty and nonempty clears, another checkout's staging, ordinary archive
+  bytes, latest destination protection, staging added after inventory and
+  an unhashed CAS source. Changed-file rustfmt and `git diff --check` passed.
+  The resource gate deferred the Rust tests and API documentation checks.
+- **Ponytail review (full).** Filtering only new inventory rows would still
+  copy private files into download staging and allow older publication rows
+  to select them. Filter the guarded copy and check selected rows before
+  freezing or sending. An empty staging directory can also disappear under
+  a file named `.projr`, so check that conflict before any label changes.
+- **Unverified or separate.** No live provider or comparative R run, no
+  concurrent writer isolation, no cleanup of old publications and no
+  changes to explicit physical snapshots, Git staging or build-root layout.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)

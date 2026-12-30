@@ -413,6 +413,13 @@ whose files are identical. A root manifest.csv written by projr is imported once
 on the first write and left untouched.
 Git/remotes are optional; preview leaves production history unchanged.
 
+In development source, a cache with `hash: true` excludes `projr/` and
+`.projr/staging/` from its inventory and ordinary sends. A nested marker
+such as `tmp/.projr/staging` stops the inventory. Choose a separate cache for
+data you plan to publish. Configured CAS and Xet sends require a whole tree
+and refuse a cache containing either private subtree. An ordinary send also
+refuses to replace a cache payload containing private staging.
+
 Choose a system temporary directory **outside the Git worktree and all
 input, staging and publication trees**. For example, use a private temporary
 directory under your home folder if it lies outside those trees.
