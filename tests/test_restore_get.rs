@@ -101,6 +101,165 @@ fn build(root: &Path) {
     success(proj(root, &["build", "--non-interactive"]));
 }
 
+fn shared_cache(structure: &str, hash: bool) -> (tempfile::TempDir, std::path::PathBuf) {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fs::write(root.join("VERSION"), "v1.2.3\n").unwrap();
+    fs::write(root.join("_projr.yml"), format!(
+        "directories:\n  cache-shared: {{path: scratch, hash: {hash}}}\nremotes:\n  local:\n    store: {{path: archive, structure: {structure}}}\nbuild: {{git: false, steps: [], dest: {{store: {{content: [cache-shared]}}}}}}\n"
+    )).unwrap();
+    (temporary, root)
+}
+
+fn private_file(base: &Path) -> std::path::PathBuf {
+    let other = base.join(".projr/staging/another-checkout/v0.0.1/output");
+    fs::create_dir_all(&other).unwrap();
+    let file = other.join("private.txt");
+    fs::write(&file, "private").unwrap();
+    file
+}
+
+fn restore_cache(root: &Path) -> Output {
+    proj(
+        root,
+        &[
+            "restore",
+            "--destination",
+            "local:store",
+            "--label",
+            "cache-shared",
+            "--version",
+            "1.2.4",
+            "--clear",
+        ],
+    )
+}
+
+#[test]
+fn cache_publication_and_clear_skip_private_staging_but_keep_sibling_data() {
+    let (_temporary, root) = shared_cache("archive", true);
+    let cache = root.join("scratch");
+    let private = private_file(&cache);
+    fs::create_dir(cache.join("projr")).unwrap();
+    fs::write(cache.join("projr/internal"), "local").unwrap();
+    fs::write(cache.join(".projr/ordinary"), "payload").unwrap();
+    build(&root);
+    let archive = root.join("archive/cache-shared/v1.2.4");
+    assert_eq!(
+        files(&archive),
+        BTreeMap::from([(".projr/ordinary".into(), b"payload".to_vec())])
+    );
+    private_file(&archive);
+    fs::write(cache.join(".projr/ordinary"), "changed").unwrap();
+    fs::write(cache.join("extra"), "extra").unwrap();
+    success(restore_cache(&root));
+    assert_eq!(fs::read(cache.join(".projr/ordinary")).unwrap(), b"payload");
+    assert!(!cache.join("extra").exists());
+    assert_eq!(fs::read(private).unwrap(), b"private");
+    assert_eq!(fs::read(cache.join("projr/internal")).unwrap(), b"local");
+}
+
+#[test]
+fn cache_clear_preserves_inactive_staging_and_refuses_nested_owners_before_changes() {
+    for nested in [false, true] {
+        let (_temporary, root) = shared_cache("archive", true);
+        let cache = root.join("scratch");
+        let private = private_file(&if nested {
+            cache.join("tmp")
+        } else {
+            cache.clone()
+        });
+        fs::write(cache.join("extra"), "ordinary").unwrap();
+        fs::write(
+            root.join("manifest.csv"),
+            "label,fn,version,hash\ncache-shared,,v1.2.3,\n",
+        )
+        .unwrap();
+        let restore = proj(
+            &root,
+            &[
+                "restore",
+                "--label",
+                "cache-shared",
+                "--version",
+                "1.2.3",
+                "--clear",
+            ],
+        );
+        if nested {
+            for error in [failure(restore), failure(proj(&root, &["build"]))] {
+                assert!(error.contains("nested build staging"), "{error}");
+            }
+            assert_eq!(fs::read(cache.join("extra")).unwrap(), b"ordinary");
+            assert!(files(&root.join("archive")).is_empty());
+        } else {
+            success(restore);
+            assert!(!cache.join("extra").exists());
+        }
+        assert_eq!(fs::read(private).unwrap(), b"private");
+    }
+}
+
+#[test]
+fn cache_clear_cannot_replace_an_empty_staging_parent_with_a_file() {
+    let (_temporary, root) = shared_cache("archive", true);
+    let parent = root.join("scratch/.projr");
+    fs::write(&parent, "payload").unwrap();
+    build(&root);
+    fs::remove_file(&parent).unwrap();
+    fs::create_dir_all(parent.join("staging")).unwrap();
+    let error = failure(restore_cache(&root));
+    assert!(error.contains("private build staging"), "{error}");
+    assert!(parent.join("staging").is_dir());
+}
+
+#[test]
+fn cache_publication_preserves_foreign_staging_in_the_receiving_tree() {
+    let (_temporary, root) = shared_cache("latest", true);
+    fs::write(root.join("scratch/ordinary"), "payload").unwrap();
+    build(&root);
+    let destination = root.join("archive/cache-shared");
+    private_file(&destination.join("nested"));
+    let before = files(&destination);
+    fs::write(root.join("scratch/ordinary"), "changed").unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("nested build staging"), "{error}");
+    assert_eq!(files(&destination), before);
+}
+
+#[test]
+fn cache_send_rechecks_for_staging_created_after_inventory() {
+    let (_temporary, root) = shared_cache("archive", true);
+    fs::write(root.join("scratch/ordinary"), "payload").unwrap();
+    let config = root.join("_projr.yml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("steps: []", "scripts: [analysis.py]"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("analysis.py"),
+        "from pathlib import Path\nPath('scratch/new/.projr/staging').mkdir(parents=True)\n",
+    )
+    .unwrap();
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("nested build staging"), "{error}");
+    assert!(files(&root.join("archive")).is_empty());
+}
+
+#[test]
+fn configured_cache_snapshot_refuses_private_staging_even_without_hashing() {
+    let (_temporary, root) = shared_cache("cas", false);
+    let private = private_file(&root.join("scratch"));
+    let error = failure(proj(&root, &["build"]));
+    assert!(error.contains("private build staging"), "{error}");
+    assert!(files(&root.join("archive")).is_empty());
+    assert_eq!(fs::read(private).unwrap(), b"private");
+}
+
 #[test]
 fn newer_diagnostics_do_not_hide_the_archive_base_or_recorded_destination() {
     let (_temporary, root) = project("store/@uuid");

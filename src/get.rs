@@ -274,8 +274,7 @@ fn matching_versions(source: &Source, label: &str, id: Option<&str>) -> Result<V
 }
 
 /// MD5 of every regular file below `path`; links and special files are errors.
-/// A cache label's framework-owned `projr/` subdirectory is excluded, as projr's
-/// `.build_label_get_dir_exc` does.
+/// Cache labels exclude private staging just like build inventories.
 pub(crate) fn hash_dir(path: &Utf8Path, label: &str) -> Result<Files> {
     hash_dir_like(path, label, &[])
 }
@@ -302,7 +301,8 @@ pub(crate) fn is_raw(label: &str) -> bool {
     stripped(label).starts_with("raw")
 }
 
-fn is_cache(label: &str) -> bool {
+/// Detect the cache class for label-aware transfers.
+pub(crate) fn is_cache(label: &str) -> bool {
     stripped(label).starts_with("cache")
 }
 
@@ -513,10 +513,12 @@ pub(crate) fn copy_verified(
     label: &str,
     expected: &Files,
 ) -> Result<bool> {
-    crate::fs_utils::copy_dir_recursive(source, dest)?;
-    // A cache label's own `projr/` subdirectory is not part of its snapshot.
-    if is_cache(label) && fs::symlink_metadata(dest.join("projr")).is_ok() {
-        fs::remove_dir_all(dest.join("projr"))?;
+    if is_cache(label) {
+        crate::fs_utils::copy_dir_filtered(source, dest, &|child| {
+            crate::manifest::cache_payload(child.strip_prefix(source)?)
+        })?;
+    } else {
+        crate::fs_utils::copy_dir_recursive(source, dest)?;
     }
     if hash_dir_like(dest, label, expected)? == *expected {
         return Ok(true);
@@ -1103,6 +1105,20 @@ fn commit_with_finish(
         // Deletions run first, so a write onto a directory is safe only when
         // every file under that directory is itself being deleted.
         for name in &stage.write {
+            // Empty staging is invisible to the file inventory too. A file
+            // named .projr must never displace its parent directory.
+            if name.eq_ignore_ascii_case(".projr")
+                && is_cache(&labels[stage.index])
+                && path.join(name).is_dir()
+            {
+                for child in fs::read_dir(path.join(name))? {
+                    let child = Utf8PathBuf::try_from(child?.path())?;
+                    anyhow::ensure!(
+                        crate::manifest::cache_payload(child.strip_prefix(path)?)?,
+                        "Cannot replace private build staging under {path}"
+                    );
+                }
+            }
             let prefix = format!("{name}/");
             let start = stage.existing.partition_point(|(file, _)| file < &prefix);
             let kept = stage.existing[start..]

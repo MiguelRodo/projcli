@@ -79,8 +79,10 @@ An empty or absent declared directory has one row with blank filename and hash.
 MD5 provides legacy comparison compatibility, not authenticity or security.
 
 Production captures hash-enabled raw/cache directories before analysis, after
-start hooks and preparation. Cache capture excludes its framework-owned projr
-subtree. After successful output promotion it captures hash-enabled output/docs,
+start hooks and preparation. Cache capture excludes its framework-owned `projr/`
+subtree. Development source also excludes `.projr/staging/` and rejects
+nested staging roots in the inventoried cache. After successful output
+promotion it captures hash-enabled output/docs,
 then writes those snapshots followed by prior history. Exact duplicate rows are
 omitted; different versions retain records. With no eligible cache the pre-state
 stays in memory; otherwise it is also saved at

@@ -212,6 +212,58 @@ pub fn deduplicate(rows: impl IntoIterator<Item = ManifestRow>) -> Vec<ManifestR
         .collect()
 }
 
+/// Decide at each entry before descending. Staging can belong to another
+/// checkout or an inactive profile, even when no cache is selected here.
+pub(crate) fn cache_payload(relative: &Utf8Path) -> anyhow::Result<bool> {
+    if relative == "projr" {
+        return Ok(false);
+    }
+    if relative
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("staging"))
+        && let Some(parent) = relative.parent()
+        && parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".projr"))
+    {
+        anyhow::ensure!(
+            parent.components().count() == 1,
+            "Cache contains nested build staging at {relative}. Choose a separate directory."
+        );
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Older histories can name staging files even after inventory rules change.
+pub(crate) fn check_send_row(row: &ManifestRow) -> anyhow::Result<()> {
+    if crate::get::is_cache(&row.label) {
+        for path in Utf8Path::new(&row.r#fn).ancestors() {
+            anyhow::ensure!(
+                cache_payload(path)?,
+                "Cannot publish private build staging in {}",
+                row.label
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Recheck staging after analysis. A whole-tree transfer cannot skip private entries.
+pub(crate) fn check_cache_tree(label: &str, path: &Utf8Path, whole: bool) -> anyhow::Result<()> {
+    if crate::get::is_cache(label) && path.try_exists()? {
+        crate::fs_utils::validate_copy_source_tree(path, &|child| {
+            let include = cache_payload(child.strip_prefix(path)?)?;
+            anyhow::ensure!(
+                include || !whole,
+                "Cannot publish {label} as a complete snapshot with private build staging at {child}"
+            );
+            Ok(include)
+        })?;
+    }
+    Ok(())
+}
+
 // Shared physical file inventory; no version/label or persistence policy.
 pub(crate) fn inventory_directory(
     directory: &Utf8Path,
@@ -266,13 +318,11 @@ pub(crate) fn inventory(
                 entry.with_context(|| format!("Cannot inspect manifest entry in {path}"))?;
             let child = camino::Utf8PathBuf::try_from(entry.path())
                 .context("Manifest filename must be UTF-8")?;
-            let relative = child
-                .strip_prefix(root)?
-                .as_str()
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            if cache && relative.split('/').next() == Some("projr") {
+            let relative = child.strip_prefix(root)?;
+            if cache && !cache_payload(relative)? {
                 continue;
             }
+            let relative = relative.as_str().replace(std::path::MAIN_SEPARATOR, "/");
             let ty = entry
                 .file_type()
                 .with_context(|| format!("Cannot inspect manifest source type {child}"))?;
@@ -311,7 +361,7 @@ pub(crate) fn inventory(
 
 /// Recursively inventories regular files using streaming MD5. Missing/empty
 /// directories get an empty marker; inspection/read failures propagate.
-/// Cache captures exclude the whole framework-owned projr subtree.
+/// Cache captures exclude projr/ and .projr/staging/ and reject nested staging.
 /// Links and special files are rejected; no file is executed or mutated.
 pub fn capture_directory(
     label: &str,

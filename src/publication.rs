@@ -969,6 +969,7 @@ pub(crate) fn publish_local(
                             .is_none(),
                         "Duplicate current publication filename"
                     );
+                    crate::manifest::check_send_row(row)?;
                     let input = source.join(&row.r#fn);
                     crate::path_safety::resolve_path(input.as_std_path(), true)?;
                     anyhow::ensure!(
@@ -995,7 +996,9 @@ pub(crate) fn publish_local(
                     fs::set_permissions(directory.join(relative), mode)?;
                 }
                 native_name(&target.base)?;
-                inventory(&destination(target, label, false, version))?;
+                let full = destination(target, label, false, version);
+                crate::manifest::check_cache_tree(label, &full, true)?;
+                inventory(&full)?;
                 let empty = destination(target, label, true, version);
                 crate::path_safety::resolve_path(empty.as_std_path(), true)?;
                 if empty.try_exists()? {

@@ -948,7 +948,7 @@ pub fn build_project_with_policies(
             staged_outputs
                 .iter()
                 .map(|(staged, _)| staged)
-                .chain(publication_sources.map(|(_, source)| source))
+                .chain(publication_sources.clone().map(|(_, source)| source))
                 // Even a no-op send can inventory the existing local destination.
                 .chain(
                     ordinary
@@ -2042,6 +2042,29 @@ pub fn build_project_with_policies(
                     }
                     Ok(())
                 };
+                if output_run {
+                    for (label, path) in ordinary
+                        .iter()
+                        .flat_map(|target| target.labels())
+                        .chain(github.iter().flat_map(|target| target.labels()))
+                    {
+                        crate::manifest::check_cache_tree(label, path, false)?;
+                    }
+                }
+                for (label, path) in publication_sources {
+                    crate::manifest::check_cache_tree(label, path, true)?;
+                }
+                if let Some(remotes) = &config.remotes.local {
+                    for target in &config.dest {
+                        let remote = remotes
+                            .get(target)
+                            .context("Validated publication target disappeared")?;
+                        for label in &remote.content {
+                            let source = config.get_path(project_root, label)?;
+                            crate::manifest::check_cache_tree(label, &source, true)?;
+                        }
+                    }
+                }
                 let mut committed_transition = None;
                 if commit_first {
                     if let Some(target) = &push_target {
