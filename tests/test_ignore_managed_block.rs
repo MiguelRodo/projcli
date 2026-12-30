@@ -460,6 +460,7 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
     fs::create_dir_all(real.join("external/inputs")).unwrap();
     fs::write(real.join("external/inputs/sample.csv"), "sample").unwrap();
     std::os::unix::fs::symlink("../external", root.join("outside")).unwrap();
+    std::os::unix::fs::symlink("../external", root.join("sibling")).unwrap();
     fs::create_dir(root.join("real")).unwrap();
     std::os::unix::fs::symlink("real", root.join("linked")).unwrap();
     fs::write(root.join(".Rbuildignore"), "").unwrap();
@@ -470,17 +471,22 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
   raw-data: {{path: {}, ignore-git: true, ignore-rbuild: true}}
   raw-extra: {{path: {}, ignore-git: true, ignore-rbuild: true}}
   raw-linked: {{path: linked/inputs, ignore-git: true, ignore-rbuild: true}}
-  raw-outside: {{path: outside/inputs, ignore-git: true, ignore-rbuild: true}}
+  raw-outside: {{path: sibling/inputs, ignore-git: true, ignore-rbuild: true}}
+  raw-absolute: {{path: {}, ignore-git: true, ignore-rbuild: true}}
 ",
             serde_json::to_string(&alias.join("study/inputs")).unwrap(),
             serde_json::to_string(&alias.join("external")).unwrap(),
+            serde_json::to_string(&alias.join("study/outside/inputs")).unwrap(),
         ),
     )
     .unwrap();
     let git = refresh(&root);
     let rbuild = fs::read_to_string(root.join(".Rbuildignore")).unwrap();
     assert!(!git.contains("external") && !rbuild.contains("external"));
-    assert!(!git.contains("outside"), "{git}");
+    assert!(
+        !git.contains("outside") && !git.contains("sibling"),
+        "{git}"
+    );
     assert!(git.lines().any(|rule| rule == "inputs/**"), "{git}");
     fs::write(root.join("real/inputs/sample.csv"), "sample").unwrap();
     assert_git_ignores(&root, &["inputs/sample.csv", "real/inputs/sample.csv"]);
@@ -492,6 +498,8 @@ fn targeted_ignore_resolves_checkout_alias_but_skips_external_directories() {
         "^real/inputs/$",
         "^linked/inputs$",
         "^linked/inputs/$",
+        "^sibling/inputs$",
+        "^sibling/inputs/$",
         "^outside/inputs$",
         "^outside/inputs/$",
     ] {

@@ -255,7 +255,11 @@ Automatic directory rules use project-relative names after resolving parent
 components and existing symlinks in both relative and absolute paths.
 When R excludes a directory, its rules also cover the configured in-project
 name if it differs from the resolved name and contains no `..` components.
-This R rule still applies when the link points outside the project.
+An absolute path can name the checkout through a symlink. The R rule
+still applies when a link inside the checkout points outside the project.
+Script groups keep package sources by default if either the configured
+or resolved project-relative name starts with a package source directory.
+An explicit R setting takes precedence.
 Neither file gets a rule for the external physical path.
 Generated native output rules use the same script directory even if the
 group itself stays included.

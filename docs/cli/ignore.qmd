@@ -81,7 +81,13 @@ also excludes `linked/inputs` because R can list the same files through the
 link. This additional rule uses the configured path only when it is inside
 the checkout and contains no `..` components. If `linked` points outside the
 checkout, R still excludes `linked/inputs`. Git gets no directory rule for
-that link and neither file lists the external path.
+that link and neither file lists the external path. The same rules apply
+when the absolute path reaches the checkout through a symlink.
+
+For script groups, R package sources stay included by default if either
+name is under `R`, `man`, `inst`, `src`, `data`, `tests` or `vignettes`.
+For example, if `R` links to `helpers`, declaring `scripts: {path: R}`
+keeps both names. Setting `ignore-rbuild: true` excludes both.
 
 For a script group at `work/../source/l1`, a planned native report under
 `source/l1/unit` gets a Git rule such as `/source/l1/unit/report.html`.

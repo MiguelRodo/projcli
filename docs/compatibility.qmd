@@ -95,6 +95,18 @@ claim one.
   still inherit starter paths. Post-fix execution, R package contents and
   direct projr comparison for these cases remain unverified.
 
+- **Review round 7, same intent and new regression coverage.** In a disposable
+  Unix fixture, [projr 0.28.0's path helper](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/dir-ignore.R#L99-L129)
+  returned `outside/inputs` through an absolute checkout alias and no name
+  for the direct external directory. **Ponytail review (static)** traced the
+  missing R exclusion to a literal checkout prefix check. The writer now
+  checks ancestor identity when that prefix differs. Git still uses the
+  resolved path. The Unix checkout alias test covers both spellings.
+  The default script test in `tests/test_script_groups.rs` checks that
+  `R` linked to `helpers` keeps both names unless explicitly excluded.
+  This package-source exception remains a projcli difference. Rust execution
+  and package contents with these changes remain unverified.
+
 ## Active directory ignore scalars (development source)
 
 - **Same intent, static comparison.** [projr 0.27.0 validation](https://github.com/SATVILab/projr/blob/c9c7fc6db7f6a831da50b653c23a32eddb8c9994/R/yml-check.R#L629-L650)

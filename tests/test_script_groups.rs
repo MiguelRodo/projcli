@@ -242,7 +242,16 @@ fn default_script_ignores_keep_package_sources_but_explicit_policy_wins() {
                 "Title: Package metadata\nVersion: 1.2.3\n",
             )
             .unwrap();
-            let policy = if explicit { ", ignore: rbuild" } else { "" };
+            #[cfg(unix)]
+            if directory == "R" {
+                fs::create_dir(temp.path().join("helpers")).unwrap();
+                std::os::unix::fs::symlink("helpers", temp.path().join("R")).unwrap();
+            }
+            let policy = match (directory, explicit) {
+                ("R", true) => ", ignore-rbuild: true",
+                (_, true) => ", ignore: rbuild",
+                (_, false) => "",
+            };
             fs::write(temp.path().join("_projr.yml"),format!(
                 "directories:\n  scripts: {{path: {directory}{policy}}}\nbuild:\n  git: false\n  scripts: []\n")).unwrap();
             let output = run(temp.path(), &["init", "directories"]);
@@ -253,6 +262,10 @@ fn default_script_ignores_keep_package_sources_but_explicit_policy_wins() {
             );
             let ignore = fs::read_to_string(temp.path().join(".Rbuildignore")).unwrap();
             assert_eq!(ignore.contains(&format!("^{directory}$")), explicit);
+            #[cfg(unix)]
+            if directory == "R" {
+                assert_eq!(ignore.contains("^helpers$"), explicit);
+            }
         }
     }
 }

@@ -82,6 +82,28 @@ pub fn update_ignores_for(
     update_ignores_for_generated(project_root, validated, &[], &[])
 }
 
+// R lists linked files under their configured names, including through a checkout alias.
+fn package_path<'a>(
+    path: &'a camino::Utf8Path,
+    root: &camino::Utf8Path,
+) -> anyhow::Result<Option<&'a camino::Utf8Path>> {
+    if path.iter().any(|part| part == "..") {
+        return Ok(None);
+    }
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Ok(Some(relative));
+    }
+    for ancestor in path.ancestors().skip(1) {
+        match ancestor.canonicalize_utf8() {
+            Ok(resolved) if resolved == root => return Ok(Some(path.strip_prefix(ancestor)?)),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("Cannot resolve {ancestor}")),
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn update_ignores_for_generated(
     project_root: &camino::Utf8Path,
     validated: &ValidatedConfig,
@@ -119,11 +141,7 @@ pub(crate) fn update_ignores_for_generated(
         let directory =
             camino::Utf8PathBuf::try_from(resolved).context("Ignore directory must be UTF-8")?;
         let physical = directory.strip_prefix(project_root).ok();
-        // R can list inputs through an in-project link even if it leads outside.
-        let alias = anchored
-            .strip_prefix(project_root)
-            .ok()
-            .filter(|name| !name.iter().any(|part| part == ".."));
+        let alias = package_path(&anchored, project_root)?;
         let Some(relative) = physical.or(alias) else {
             continue;
         };
@@ -143,10 +161,12 @@ pub(crate) fn update_ignores_for_generated(
         }
         let should_git = physical.is_some() && git.unwrap_or(!data && !scripts);
         let should_rbuild = rbuild.unwrap_or_else(|| {
-            let package_source = relative.components().next().is_some_and(|part| {
-                ["R", "man", "inst", "src", "data", "tests", "vignettes"]
-                    .iter()
-                    .any(|name| part.as_str().eq_ignore_ascii_case(name))
+            let package_source = physical.into_iter().chain(alias).any(|name| {
+                name.components().next().is_some_and(|part| {
+                    ["R", "man", "inst", "src", "data", "tests", "vignettes"]
+                        .iter()
+                        .any(|name| part.as_str().eq_ignore_ascii_case(name))
+                })
             });
             !(data || scripts && package_source)
         });
