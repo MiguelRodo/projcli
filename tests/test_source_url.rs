@@ -407,8 +407,11 @@ fn pinned_downloads_install_verify_and_reuse_offline() {
     assert!(!log.contains(&server.base), "the URL is not logged");
     assert_eq!(server.hits.load(Ordering::SeqCst), 2);
 
-    // A pinned download already in place needs no network access.
+    // Rotating a signed query leaves the pinned resource usable offline.
     drop(server);
+    let yaml = root.join("_projr.yml");
+    let config = fs::read_to_string(&yaml).unwrap();
+    fs::write(yaml, config.replace("/moved", "/moved?signature=rotated")).unwrap();
     success(proj(&root, &["build"]));
     let path = root.join(".projr/source/raw-data.json");
     record["files"]["data.csv"] = format!("sha256:{hash}").into();
@@ -443,6 +446,33 @@ fn checksum_mismatch_fails_before_hooks_and_changes_nothing() {
     assert!(error.contains("checksum mismatch for data.csv"), "{error}");
     assert!(!error.contains(&server.base), "{error}");
     assert!(!root.join("seen.txt").exists() && !root.join("input/data.csv").exists());
+}
+
+#[test]
+fn if_empty_fetches_a_pinned_zip_again_after_an_empty_extraction() {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.add_directory("empty/", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    let body = zip.finish().unwrap().into_inner();
+    let hash = sha256(&body);
+    let server = Server::start(Routes::from([(
+        "/empty.zip".into(),
+        (200, Vec::new(), body),
+    )]));
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    consumer(
+        &root,
+        &format!(
+            "{{url: \"{}/empty.zip\", extract: true, sha256: {hash}}}",
+            server.base
+        ),
+        "data",
+    );
+    for (cue, hits) in [("if-change", 1), ("if-change", 1), ("if-empty", 2)] {
+        success(proj(&root, &["source", "--cue", cue]));
+        assert_eq!(server.hits.load(Ordering::SeqCst), hits, "{cue}");
+    }
 }
 
 #[test]

@@ -136,6 +136,11 @@ impl Definition {
         self.sha256.clone().unwrap_or_else(|| "latest".into())
     }
 
+    /// Stable address for matching a checksum pin, excluding signed queries and fragments.
+    pub(crate) fn location(&self) -> &str {
+        self.url.split(['?', '#']).next().unwrap_or_default()
+    }
+
     /// The same download path and checksum are used for reuse and transfer.
     pub(crate) fn file(&self) -> RemoteFile {
         RemoteFile {

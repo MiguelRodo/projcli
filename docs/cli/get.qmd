@@ -16,6 +16,17 @@ A single snapshot can mix formats. The SHA-256 in the snapshot filename still
 identifies the exact CSV bytes. Matching local files are checked with their
 recorded algorithms. New projcli captures continue to write bare MD5.
 
+For local archives laid out as `<base>/<label>/<version>`, keep the label
+directory directly under the base. Restore and get reject a symbolic link at
+`<label>` or the requested version directory because it can redirect the
+lookup into a download destination. This includes the `-empty` variant.
+Both commands also check links at other version entries under each selected
+label. They stop if a link cannot be resolved or its target overlaps a
+destination. For example, if `raw-data/v1.2.4` points at `downloads/raw-data`,
+getting v1.2.5 with `--out downloads --overwrite` stops to protect v1.2.4.
+When the archive omits the label, the version checks run under the base.
+Latest layouts with appended labels check both `<label>` and `<label>-empty`.
+
 ## proj restore
 
 ```bash
@@ -69,7 +80,9 @@ Other labels come from the destination:
   first replacement if a directory equals, contains or lies inside the
   archive. This also protects it when `--clear` restores an empty snapshot
   without downloading files. For a changed directory, the selected local
-  title must resolve even when no payload is needed.
+  title must resolve even when no payload is needed. The archive can be
+  offline in that case. Restore rejects symbolic links along the archive
+  base path because clearing a directory the link traverses can break it.
 
 Without `--destination`, a raw label whose build fetched it from a Zenodo
 record or draft (`build.source` with a `remotes.zenodo` remote, as named under
@@ -156,7 +169,11 @@ Without `--label`, the labels recorded for the build are copied. Without
 
 - `--path` must be the root of the producing analysis. Its own directories, its
   registered local remotes and the default `_archive` are searched, at their
-  recorded destinations. If the producer retains its snapshot ID but lacks
+  recorded destinations. A local archive path beginning with `~/` stays
+  literal under the producer root only when the projcli attempt records
+  that local title and expanded path. Otherwise `~/` expands using an
+  absolute `HOME`.
+  If the producer retains its snapshot ID but lacks
   the list, a matching archive list can verify files in the producer's own
   directory. This does not change the producer.
 - `--repo owner/repo[@branch]` reads the producer's configuration, BUILDLOG,
@@ -211,6 +228,11 @@ directory names, as in projr: no leading `.`, no trailing `.` or space, none of
   without notice.
 - A destination that changed while restoring stops the restore before anything
   changes.
+- In development source, get and restore protect older archive versions.
+  A version link cannot depend on a destination directory, even if the link
+  uses `..` to reach a final target outside that directory. A destination
+  also cannot require creating a missing parent inside the local archive
+  before following `..`.
 - Links and special files are rejected in sources and destinations. GitHub
   transfers are bounded, extracted privately and checked for unsafe ZIP members.
   Tokens never appear in errors and are not sent on download redirects.
