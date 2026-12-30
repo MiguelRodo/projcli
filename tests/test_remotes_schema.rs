@@ -633,6 +633,45 @@ fn base_rule_uses_the_last_completed_build_and_previews_skip_placeholders() {
 }
 
 #[test]
+fn empty_local_send_keeps_prior_rules_without_requiring_a_branch() {
+    let (_temporary, root) = project(json!({
+        "remotes":{"local":{
+            "store":{"path":"../archive-@branch","content":[]},
+            "inside":{"path":"store/@branch","content":[]},
+            "literal":{"path":"@branching-@version","content":[]}
+        }},
+        "build":{"dest":["store","inside","literal"]}
+    }));
+    fs::remove_dir_all(root.join(".git")).unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        "# Start of projr section\nstore/prior/**\n# End of projr section\n",
+    )
+    .unwrap();
+    ok(build(&root, &[], None));
+    let rules = fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(
+        rules.lines().any(|line| line == "store/prior/**"),
+        "{rules}"
+    );
+    assert!(rules.contains("@branching-v1.2.4/**"), "{rules}");
+    assert!(!rules.contains("store/branch"), "{rules}");
+    assert!(!root.join("store").exists());
+    assert!(!root.join("../archive-branch").exists());
+    fs::remove_file(root.join("hook-ran")).unwrap();
+
+    write_config(
+        &root,
+        json!({
+            "remotes":{"local":{"store":{"path":"../archive-@branch","content":["output"]}}},
+            "build":{"dest":"store"}
+        }),
+    );
+    assert!(failed(build(&root, &[], None)).contains("@branch needs a named Git branch"));
+    assert!(!root.join("hook-ran").exists());
+}
+
+#[test]
 fn existing_release_needs_no_branch_resolution() {
     let server = Server::start(State {
         release: true,

@@ -289,6 +289,18 @@ claim one.
   test_real_git_publication` passed 103 tests with three ignored on
   `d2956bbb` combined with `5c208a28`. Cross-platform checks on the merge
   and a direct comparison with projr remain unverified.
+- **Ponytail review, same branch independence for empty sends.** Outside
+  Git, the integrated build at `9706eb0f` failed on `../archive-@branch`
+  even with `content: []`. [projr 0.28.0 directory rules](https://github.com/SATVILab/projr/blob/99958f50caf5789aee494ecef2c28399e0bb853a/R/dir-ignore.R#L179-L224)
+  use patterns without a branch lookup. The ignore planner now validates
+  an unresolved branch path and retains matching prior concrete rules
+  without adding a fictitious branch. Actual sends and explicit archive
+  checks still expand the original path before hooks.
+  `empty_local_send_keeps_prior_rules_without_requiring_a_branch` in
+  `tests/test_remotes_schema.rs` checks paths inside and outside the project,
+  the prior rule, literal `@branching` and refusal before the hook when
+  sending output. Local rustfmt and diff checks passed. The focused test
+  is queued. Native R comparison and cross-platform execution remain unverified.
 
 ## Manual lines in automatic ignore updates (development source)
 

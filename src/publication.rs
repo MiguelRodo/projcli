@@ -233,7 +233,14 @@ pub(crate) fn ignore_paths(
     let mut archive_templates = Vec::new();
     for (_, definition) in selected.local.iter().flatten() {
         let path = definition.get("path").and_then(Value::as_str);
-        let (expanded, base) = local_base(root, path, templates)?;
+        // Only configured sends and explicit archive checks require a real branch.
+        let missing_branch =
+            templates.head().is_none() && path.is_some_and(crate::template::needs_branch);
+        let (expanded, base) = if missing_branch {
+            local_base(root, path, &crate::template::Templates::validation())?
+        } else {
+            local_base(root, path, templates)?
+        };
         if let Some(path) = path
             && expanded != path
         {
@@ -243,7 +250,7 @@ pub(crate) fn ignore_paths(
                 archive_templates.push(relative.iter().collect::<Vec<_>>().join("/"));
             }
             // Keep prior rules, but never write the validation-only expansion.
-            if config.output_run == Some(false) {
+            if missing_branch || config.output_run == Some(false) {
                 validate_ignore_path(root, &base)?;
                 continue;
             }

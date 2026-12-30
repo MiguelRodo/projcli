@@ -482,6 +482,10 @@ prove that a directory is an archive.
 With `build.output_run: false`, literal paths and matching prior rules still
 apply. A path like `store/@branch` adds no new branch directory rule, so a
 hook can create `store/branch/new.txt` without a validation value hiding it.
+The same rule applies outside Git when a selected local archive uses
+`@branch` and has no labels to send, including `content: []` and automatic
+selection with only script groups. Sending to that path or explicitly
+requesting its archive version check still requires a checkout before hooks.
 
 Missing rules and arbitrary globs do not supply prior paths. If you change
 or deselect the template, protect old archives with manual rules outside

@@ -195,6 +195,12 @@ pub(crate) fn archive_pattern(text: &str) -> Option<(String, String)> {
     Some((pattern, git))
 }
 
+/// Whether expansion needs a checkout, respecting placeholder boundaries.
+pub(crate) fn needs_branch(text: &str) -> bool {
+    text.match_indices('@')
+        .any(|(at, _)| placeholder(&text[at + 1..]) == Some("branch"))
+}
+
 /// Whether expansion needs a project version, respecting placeholder boundaries.
 pub(crate) fn needs_version(text: &str) -> bool {
     text.match_indices('@')
