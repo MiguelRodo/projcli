@@ -193,7 +193,10 @@ claim one.
   The null and empty registration controls passed. Get, restore and replay
   now share layout checks at selection. Added controls for an unrelated
   malformed title and a valid recorded definition overriding a malformed
-  active one. Post-fix execution and native comparison remain pending.
+  active one. At `1cf96476` the local build history, restore/get, source
+  and Zenodo source suites passed 130 tests on Linux. The independent
+  overwrite check also preserved edited output for invalid paths,
+  structures and label placement. Native comparison remains pending.
 
 ## Checkout ownership during a nested build (development source)
 
