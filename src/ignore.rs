@@ -154,22 +154,14 @@ pub(crate) fn update_ignores_for_generated(
             };
 
             if let Some(path_str) = path_str_opt {
+                validate_directory(camino::Utf8Path::new(&path_str))?;
                 let path_str = if cfg!(windows) {
                     path_str.replace('\\', "/")
                 } else {
                     path_str
                 };
                 if should_git {
-                    let literal = path_str
-                        .chars()
-                        .flat_map(|character| {
-                            if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                                vec!['\\', character]
-                            } else {
-                                vec![character]
-                            }
-                        })
-                        .collect::<String>();
+                    let literal = git_literal(&path_str);
                     let git_pattern = format!("{}/**", literal.trim_end_matches('/'));
                     git_dirs.push(git_pattern);
                 }
@@ -304,16 +296,7 @@ pub(crate) fn update_ignores_for_generated(
                 } else {
                     relative.to_string()
                 };
-                let escaped = value
-                    .chars()
-                    .flat_map(|c| {
-                        if matches!(c, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
-                            vec!['\\', c]
-                        } else {
-                            vec![c]
-                        }
-                    })
-                    .collect::<String>();
+                let escaped = git_literal(&value);
                 git_ignores.push(format!("/{escaped}"));
             }
         }
@@ -344,6 +327,111 @@ pub(crate) fn update_ignores_for_generated(
     }
 
     Ok(())
+}
+
+fn git_literal(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '\\' | '#' | '!' | '*' | '?' | '[' | ']') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+/// Keep a relative directory name on one line in both managed ignore files.
+pub(crate) fn validate_directory(relative: &camino::Utf8Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !relative.as_str().contains(['\r', '\n', '\0']),
+        "Invalid line break or NUL in ignore directory"
+    );
+    Ok(())
+}
+
+// Only walk the components of a selected, recognised projr template. Never
+// follow a link, expand a user glob or descend into an archive's contents.
+fn inherited_directories(
+    root: &camino::Utf8Path,
+    template: &str,
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let mut parents = vec![root.to_owned()];
+    for part in template.split('/') {
+        let matcher = crate::template::archive_pattern(part)
+            .map(|(pattern, _)| regex::Regex::new(&pattern))
+            .transpose()?;
+        let mut children = Vec::new();
+        for parent in parents {
+            if let Some(matcher) = &matcher {
+                for entry in fs::read_dir(&parent)? {
+                    let entry = entry?;
+                    if let Some(name) = entry.file_name().to_str()
+                        && matcher.is_match(name)
+                        && entry.file_type()?.is_dir()
+                    {
+                        children.push(parent.join(name));
+                    }
+                }
+            } else {
+                let child = parent.join(part);
+                match fs::symlink_metadata(&child) {
+                    Ok(metadata) if metadata.is_dir() => children.push(child),
+                    Ok(_) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        parents = children;
+    }
+    Ok(parents)
+}
+
+/// Keep concrete managed directory rules and narrow exact projr template
+/// rules to existing directories. Never copy wildcards from the ignore file.
+pub(crate) fn prior_archives(
+    root: &camino::Utf8Path,
+    templates: &[String],
+) -> anyhow::Result<Vec<camino::Utf8PathBuf>> {
+    let path = root.join(".gitignore");
+    if !path.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let text = crate::fs_utils::read_managed_text(&path)?;
+    let lines = ignore_lines(&path, &text)?.lines;
+    let Some((start, end)) = managed_block(&lines, &path)? else {
+        return Ok(Vec::new());
+    };
+    let rules = &lines[start + 1..end];
+    let mut paths = Vec::new();
+    let mut patterns = Vec::new();
+    for template in templates {
+        if let Some((pattern, git)) = crate::template::archive_pattern(template) {
+            if rules.contains(&git.as_str()) {
+                paths.extend(inherited_directories(root, template)?);
+            }
+            patterns.push(pattern);
+        }
+    }
+    let patterns = regex::RegexSet::new(patterns)?;
+    for line in rules {
+        let Some(rule) = line.strip_suffix("/**") else {
+            continue;
+        };
+        let mut literal = String::new();
+        let mut chars = rule.chars();
+        while let Some(c) = chars.next() {
+            literal.push(if c == '\\' {
+                chars.next().unwrap_or(c)
+            } else {
+                c
+            });
+        }
+        if patterns.is_match(&literal) && git_literal(&literal) == rule {
+            paths.push(root.join(literal));
+        }
+    }
+    Ok(paths)
 }
 
 /// Start line written for a new managed block, byte-identical to projr's.

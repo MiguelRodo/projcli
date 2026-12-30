@@ -137,6 +137,20 @@ pub(crate) struct Selected {
     pub(crate) github_xet: Map<String, Value>,
     pub(crate) github_cas: Map<String, Value>,
 }
+/// Automatic publication skips both cache and script directories.
+pub(crate) fn automatic_content(label: &str) -> bool {
+    !label.to_ascii_lowercase().starts_with("cache") && !crate::script_selection::is_scripts(label)
+}
+
+/// Explicit publication may select a cache, but never a script group.
+pub(crate) fn check_content_label(label: &str) -> Result<()> {
+    anyhow::ensure!(
+        !crate::script_selection::is_scripts(label),
+        "Script directory '{label}' cannot be selected for publication"
+    );
+    Ok(())
+}
+
 fn name(value: &str) -> Result<String> {
     anyhow::ensure!(
         !value.trim().is_empty() && !value.chars().any(char::is_control),
@@ -512,10 +526,10 @@ fn selected_definition(
         };
         mapping.insert("content".into(), content);
     }
-    // Check the effective content only: a build.dest subset may leave out
-    // generated items the remote declares.
+    // A build.dest subset can omit script groups or generated items declared by the remote.
     if let (Some(kind), Some(Value::Array(labels))) = (kind, mapping.get("content")) {
         for label in labels.iter().filter_map(Value::as_str) {
+            check_content_label(label)?;
             anyhow::ensure!(
                 !generated(label),
                 "Publishing {label} to {kind} destination {title} is not supported yet"
@@ -647,6 +661,9 @@ pub(crate) fn selected(config: &ProjConfig) -> Result<Selected> {
             } else {
                 remote.content.clone()
             };
+            for label in &content {
+                check_content_label(label)?;
+            }
             if !content.is_empty() {
                 legacy_cas.push(title.clone());
             }

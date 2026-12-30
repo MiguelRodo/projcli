@@ -139,7 +139,7 @@ pub(crate) fn selected_labels(
             let mut labels: Vec<_> = config
                 .directories
                 .keys()
-                .filter(|label| !label.to_ascii_lowercase().starts_with("cache"))
+                .filter(|label| crate::remote_registry::automatic_content(label))
                 .cloned()
                 .collect();
             labels.sort();
@@ -158,6 +158,7 @@ pub(crate) fn selected_labels(
     };
     crate::path_safety::validate_directory_labels(labels.iter().map(String::as_str))?;
     for label in &labels {
+        crate::remote_registry::check_content_label(label)?;
         anyhow::ensure!(
             config.directories.contains_key(label),
             "CAS label is undeclared: {label}"

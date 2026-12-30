@@ -127,8 +127,9 @@ pub(crate) fn definition(value: &Value) -> anyhow::Result<Definition> {
 pub(crate) fn content_has(value: Option<&Value>, label: &str, raw: &Value) -> anyhow::Result<bool> {
     match value {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(false),
-        Some(Value::Bool(true)) => Ok(!label.to_ascii_lowercase().starts_with("cache")),
+        Some(Value::Bool(true)) => Ok(crate::remote_registry::automatic_content(label)),
         Some(Value::Array(labels)) => {
+            crate::remote_registry::check_content_label(label)?;
             let declared = raw["directories"]
                 .as_object()
                 .context("Directories must be a mapping")?;
